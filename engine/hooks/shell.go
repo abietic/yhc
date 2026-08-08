@@ -31,6 +31,7 @@ type (
 	hookTurnIDContextKey               struct{}
 	asyncShellHookDispatcherContextKey struct{}
 	executionPolicyMismatchContextKey  struct{}
+	executionBindingContextKey         struct{}
 )
 
 type asyncShellHookDispatcher func(event, toolName string, hook ShellHook, env map[string]string)
@@ -42,6 +43,21 @@ func WithHookStatusEmitter(ctx context.Context, emitter func(hookCommand, status
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, hookStatusEmitterContextKey{}, emitter)
+}
+
+func withExecutionBinding(ctx context.Context, binding *containment.Binding) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, executionBindingContextKey{}, binding)
+}
+
+func executionBinding(ctx context.Context) *containment.Binding {
+	if ctx == nil {
+		return nil
+	}
+	binding, _ := ctx.Value(executionBindingContextKey{}).(*containment.Binding)
+	return binding
 }
 
 // WithHookTurnID associates asynchronously completed hooks with the turn that
@@ -398,15 +414,36 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 	// can terminate the whole process tree rather than only the outer shell.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
-	cmd := exec.Command("sh", "-c", hook.Command)
-	prepareShellProcess(cmd)
+	result := &ShellHookResult{
+		Command:               hook.Command,
+		ExecutionPolicyDigest: policy.Digest(),
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		markShellHookContextDone(result, timeout, ctxErr)
+		return result, nil
+	}
 
 	// Build environment: inherit current process env, then overlay hook env.
-	cmd.Env = os.Environ()
+	environment := os.Environ()
 	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+		environment = append(environment, k+"="+v)
 	}
+	path, args, dir := "sh", []string{"-c", hook.Command}, ""
+	if binding := executionBinding(ctx); binding != nil {
+		if !validHookExecutionBinding(binding) || binding.PolicyDigest() != policy.Digest() {
+			return nil, fmt.Errorf("hook execution binding mismatch")
+		}
+		spec, err := binding.Prepare(ctx, containment.SpawnRequest{Binding: binding, Executable: path, Args: args, Dir: dir, Env: environment})
+		if err != nil || spec.BindingDigest != binding.Digest() {
+			return nil, fmt.Errorf("hook execution binding unavailable")
+		}
+		path, args, dir, environment = spec.Path, spec.Args, spec.Dir, spec.Env
+	}
+	// Cancellation below owns process-tree termination. Detach only the exec
+	// helper's automatic cancellation so it cannot kill the group leader first.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), path, args...)
+	cmd.Dir, cmd.Env = dir, environment
+	prepareShellProcess(cmd)
 
 	// Pass the env map as JSON on stdin (matches reference behavior of writing
 	// jsonInput to stdin).
@@ -420,13 +457,12 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	result := &ShellHookResult{
-		Command:               hook.Command,
-		Stdout:                stdout.String(),
-		Stderr:                stderr.String(),
-		ExecutionPolicyDigest: policy.Digest(),
+	// Close the prepare-to-start cancellation window without giving os/exec
+	// ownership of leader-only termination after the process has started.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		markShellHookContextDone(result, timeout, ctxErr)
+		return result, nil
 	}
-
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start hook command: %w", err)
 	}
@@ -444,15 +480,7 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 		result.Stdout = stdout.String()
 		result.Stderr = stderr.String()
 		result.TerminationEscalated = escalated
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			result.TimedOut = true
-			result.ExitCode = 143
-			result.Stderr = prependHookStderr(fmt.Sprintf("Hook timed out after %s", timeout), result.Stderr)
-		} else {
-			result.Cancelled = true
-			result.ExitCode = 137
-			result.Stderr = prependHookStderr("Hook cancelled", result.Stderr)
-		}
+		markShellHookContextDone(result, timeout, ctx.Err())
 		return result, nil
 	}
 
@@ -469,6 +497,18 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 
 	result.ExitCode = 0
 	return result, nil
+}
+
+func markShellHookContextDone(result *ShellHookResult, timeout time.Duration, ctxErr error) {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		result.TimedOut = true
+		result.ExitCode = 143
+		result.Stderr = prependHookStderr(fmt.Sprintf("Hook timed out after %s", timeout), result.Stderr)
+		return
+	}
+	result.Cancelled = true
+	result.ExitCode = 137
+	result.Stderr = prependHookStderr("Hook cancelled", result.Stderr)
 }
 
 func prependHookStderr(prefix, stderr string) string {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/hooks"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
@@ -51,6 +53,8 @@ type Config struct {
 	FallbackModelFlag      string
 	ProviderPreflight      bool
 	PermissionModeFlag     string
+	SandboxProfileFlag     string
+	SandboxProfileFlagSet  bool
 	ApprovalReviewShadow   bool
 	ApprovalReviewProvider string
 	ApprovalReviewModel    string
@@ -88,6 +92,8 @@ type Agent struct {
 	callID                atomic.Int64
 	permissionRegistry    *engine.PermissionCoordinatorRegistry
 	approvalReviewAudit   *permission.ReviewAuditStore
+	sandboxDiagnosticOnce sync.Once
+	sandboxDiagnosticOut  io.Writer
 	initialized           bool
 	goalCapabilityVersion int
 
@@ -372,12 +378,46 @@ func NewAgent(cfg Config) (*Agent, error) {
 		approvalReviewAudit = store
 	}
 	return &Agent{
-		sessions:            make(map[acpsdk.SessionId]*Session),
-		sessionRoots:        newACPSessionRootLocator(),
-		config:              cfg,
-		permissionRegistry:  engine.NewPermissionCoordinatorRegistry(),
-		approvalReviewAudit: approvalReviewAudit,
+		sessions:             make(map[acpsdk.SessionId]*Session),
+		sessionRoots:         newACPSessionRootLocator(),
+		config:               cfg,
+		permissionRegistry:   engine.NewPermissionCoordinatorRegistry(),
+		approvalReviewAudit:  approvalReviewAudit,
+		sandboxDiagnosticOut: os.Stderr,
 	}, nil
+}
+
+func (a *Agent) emitExecutionContainmentStartupDiagnostic(eng *engine.QueryEngine) {
+	if a == nil || eng == nil {
+		return
+	}
+	a.sandboxDiagnosticOnce.Do(func() {
+		code, message := eng.ExecutionContainmentStartupDiagnostic()
+		if code == "" || message == "" || a.sandboxDiagnosticOut == nil {
+			return
+		}
+		fmt.Fprintf(a.sandboxDiagnosticOut, "Warning [%s]: %s\n", code, message)
+	})
+}
+
+func (a *Agent) resolveSandboxSelection(appConfig *config.Config) (*engine.SandboxSelection, error) {
+	var userConfig *config.SandboxConfig
+	if appConfig != nil {
+		userConfig = appConfig.Sandbox
+	}
+	selection, err := config.ResolveSandbox(config.SandboxSelectionInput{
+		Config:        userConfig,
+		CLIProfile:    a.config.SandboxProfileFlag,
+		CLIProfileSet: a.config.SandboxProfileFlagSet,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return engine.NewSandboxSelection(
+		containment.Profile(selection.GuestProfile),
+		containment.SelectionSource(selection.Source),
+		selection.ExtraReadRoots,
+	)
 }
 
 // SetConnection stores the ACP connection for sending notifications to the client.
@@ -1446,6 +1486,10 @@ func (a *Agent) createEngineWithSessionMCP(
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	appConfig := configSources.Effective
+	sandboxSelection, err := a.resolveSandboxSelection(appConfig)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox selection: %w", err)
+	}
 
 	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, configSources)
 	if err != nil {
@@ -1461,17 +1505,20 @@ func (a *Agent) createEngineWithSessionMCP(
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
-	executionPolicy := engine.ResolveDisabledExecutionPolicy(cwd, commands.EntrypointACP)
+	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
+	if err != nil {
+		return nil, fmt.Errorf("resolve execution bindings: %w", err)
+	}
 	_ = tools.InitSkills(cwd)
 	tools.WebFetchSideModel = chatModel
 	var mcpManager *tools.MCPToolManager
 	if setup != nil && len(setup.servers) > 0 {
-		mcpManager, err = tools.PrepareSessionMCPManager(
+		mcpManager, err = tools.PrepareSessionMCPManagerWithBinding(
 			ctx,
 			cwd,
 			reg,
 			setup.forCWD(cwd),
-			executionPolicy,
+			executionBindings.StdioMCP(),
 		)
 		if err != nil {
 			return nil, err
@@ -1504,7 +1551,8 @@ func (a *Agent) createEngineWithSessionMCP(
 		ModelResolver:             modelResolver,
 		PromptCapabilityResolver:  engine.DefaultPromptCapabilityResolver(),
 		PermissionMode:            permMode,
-		ExecutionPolicy:           executionPolicy,
+		SandboxSelection:          sandboxSelection,
+		ExecutionBindings:         executionBindings,
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             string(sessionID),
@@ -1536,7 +1584,9 @@ func (a *Agent) createEngineWithSessionMCP(
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(sessionID)
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(sessionID)
 
-	return engine.NewQueryEngine(engineCfg), nil
+	eng := engine.NewQueryEngine(engineCfg)
+	a.emitExecutionContainmentStartupDiagnostic(eng)
+	return eng, nil
 }
 
 func (a *Agent) resolvePermissionMode(appConfig *config.Config) permission.Mode {
@@ -2767,6 +2817,10 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	appConfig := configSources.Effective
+	sandboxSelection, err := a.resolveSandboxSelection(appConfig)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox selection: %w", err)
+	}
 
 	ctx := context.Background()
 	chatModel, modelName, fallbackModel, modelResolver, err := a.resolveModelRuntime(ctx, configSources)
@@ -2783,7 +2837,10 @@ func (a *Agent) createEngineForSessionWithConstructor(
 
 	reg := tools.NewRegistry()
 	tools.RegisterDefaults(reg)
-	executionPolicy := engine.ResolveDisabledExecutionPolicy(cwd, commands.EntrypointACP)
+	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
+	if err != nil {
+		return nil, fmt.Errorf("resolve execution bindings: %w", err)
+	}
 	_ = tools.InitSkills(cwd)
 	tools.WebFetchSideModel = chatModel
 
@@ -2815,7 +2872,8 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		ModelResolver:             modelResolver,
 		PromptCapabilityResolver:  engine.DefaultPromptCapabilityResolver(),
 		PermissionMode:            permMode,
-		ExecutionPolicy:           executionPolicy,
+		SandboxSelection:          sandboxSelection,
+		ExecutionBindings:         executionBindings,
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             sessionID,
@@ -2840,7 +2898,9 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
-	return construct(engineCfg), nil
+	eng := construct(engineCfg)
+	a.emitExecutionContainmentStartupDiagnostic(eng)
+	return eng, nil
 }
 
 func (a *Agent) restoreEngineForSession(

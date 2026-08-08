@@ -116,7 +116,18 @@ func cloneMCPServerConfig(config mcp.ServerConfig) mcp.ServerConfig {
 			cloned.Headers[name] = value
 		}
 	}
+	cloned.ExecutionBinding = config.ExecutionBinding
 	return cloned
+}
+
+// PrepareSessionMCPManagerWithBinding initializes session MCP before engine
+// construction with an explicit stdio binding. The legacy variadic policy API
+// remains available for embedded callers.
+func PrepareSessionMCPManagerWithBinding(ctx context.Context, projectDir string, registry *Registry, servers []SessionMCPServer, binding *containment.Binding) (*MCPToolManager, error) {
+	if !validMCPExecutionBinding(binding) {
+		return nil, &SessionMCPSetupError{DescriptorIndex: 0, Reason: "execution_binding_invalid"}
+	}
+	return prepareSessionMCPManager(ctx, projectDir, registry, servers, binding.Policy(), binding)
 }
 
 type mcpServerGeneration struct {
@@ -193,6 +204,14 @@ func PrepareSessionMCPManager(
 	servers []SessionMCPServer,
 	policies ...*containment.Snapshot,
 ) (*MCPToolManager, error) {
+	var policy *containment.Snapshot
+	if len(policies) > 0 {
+		policy = policies[0]
+	}
+	return prepareSessionMCPManager(ctx, projectDir, registry, servers, policy, nil)
+}
+
+func prepareSessionMCPManager(ctx context.Context, projectDir string, registry *Registry, servers []SessionMCPServer, requestedPolicy *containment.Snapshot, binding *containment.Binding) (*MCPToolManager, error) {
 	if len(servers) == 0 {
 		return nil, errors.New("session MCP setup requires at least one descriptor")
 	}
@@ -221,8 +240,8 @@ func PrepareSessionMCPManager(
 	}
 
 	policy := containment.DisabledCompatibilitySnapshot(projectDir, containment.EntrypointEmbedded)
-	if len(policies) > 0 && policies[0] != nil {
-		policy = policies[0]
+	if requestedPolicy != nil {
+		policy = requestedPolicy
 	}
 	manager := NewMCPToolManager()
 	if err := manager.BindExecutionPolicy(policy); err != nil {
@@ -231,10 +250,16 @@ func PrepareSessionMCPManager(
 			Reason:          "execution_policy_invalid",
 		}
 	}
+	if binding != nil {
+		if err := manager.BindExecutionBinding(binding); err != nil {
+			return nil, &SessionMCPSetupError{DescriptorIndex: servers[0].DescriptorIndex, Reason: "execution_binding_invalid"}
+		}
+	}
 	boundServers := make([]SessionMCPServer, len(servers))
 	for index := range servers {
 		boundServers[index] = cloneSessionMCPServer(servers[index])
 		boundServers[index].Config.ExecutionPolicy = policy
+		boundServers[index].Config.ExecutionBinding = binding
 	}
 	servers = boundServers
 	expectedGeneration := registry.Generation()

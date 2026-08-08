@@ -1,8 +1,8 @@
 // Package containment defines immutable host-execution policy identities.
 //
-// P42.0 deliberately has no platform enforcement implementation. Its disabled
-// compatibility adapter describes the current ambient-host behavior without
-// claiming that a process is sandboxed.
+// This package currently defines immutable containment identity and proof
+// ownership only. Platform enforcement and process-launch wiring remain out of
+// scope; the disabled compatibility adapter never claims a sandbox.
 package containment
 
 import (
@@ -18,7 +18,10 @@ import (
 	"strings"
 )
 
-const PolicyVersion = "p42.0"
+const (
+	PolicyVersion               = "p42.1"
+	LegacyDisabledPolicyVersion = "p42.0"
+)
 
 const (
 	maxIdentityLength = 128
@@ -61,7 +64,21 @@ const (
 // AdapterFamily identifies the platform adapter, not a permission decision.
 type AdapterFamily string
 
-const AdapterAmbientHost AdapterFamily = "ambient-host"
+const (
+	AdapterAmbientHost    AdapterFamily = "ambient-host"
+	AdapterDarwinSeatbelt AdapterFamily = "darwin-seatbelt"
+)
+
+// SelectionSource identifies the stable owner of a policy choice.
+type SelectionSource string
+
+const (
+	SelectionCompatibilityDefault SelectionSource = "compatibility-default"
+	SelectionDefault              SelectionSource = "default"
+	SelectionUserConfig           SelectionSource = "user-config"
+	SelectionCLI                  SelectionSource = "cli"
+	SelectionChild                SelectionSource = "child"
+)
 
 // NetworkMode is an explicit, value-free network projection identity.
 type NetworkMode string
@@ -95,11 +112,27 @@ type EnvironmentPolicy struct {
 // CredentialPolicy contains opaque credential and socket projection identities,
 // never credential material.
 type CredentialPolicy struct {
+	Mode         CredentialMode
 	ProjectionID string
 	SocketIDs    []string
 }
 
-// ResourceLimits are declarative bounds; P42.0 does not enforce them.
+// CredentialMode records a value-free credential compatibility boundary.
+type CredentialMode string
+
+// CredentialAmbientEnvironment is a policy label, not credential material.
+const CredentialAmbientEnvironment CredentialMode = "ambient-environment" //nolint:gosec
+
+// RootIdentity pins the workspace object used to resolve the policy. Its path
+// and host-local device/inode values are identity data, never diagnostics.
+type RootIdentity struct {
+	Path   string
+	Device uint64
+	Inode  uint64
+}
+
+// ResourceLimits are declarative identities. Each runtime owner must prove the
+// subset it actually enforces before a consumer may rely on an axis.
 type ResourceLimits struct {
 	WallTimeMillis  int64
 	MemoryBytes     int64
@@ -127,12 +160,13 @@ type Spec struct {
 	Version              string
 	Profile              Profile
 	State                State
-	SelectionSource      string
+	SelectionSource      SelectionSource
 	Adapter              AdapterFamily
 	Platform             string
 	Architecture         string
 	CapabilityGeneration string
 	CWD                  string
+	Root                 RootIdentity
 	ReadRoots            []string
 	WriteRoots           []string
 	TempRoots            []string
@@ -219,7 +253,7 @@ func NewExecutionPolicySnapshot(spec *Spec) (*ExecutionPolicySnapshot, error) {
 	}, nil
 }
 
-// DisabledCompatibility returns the P42.0 ambient-host compatibility policy.
+// DisabledCompatibility returns the ambient-host compatibility policy.
 // It is intentionally total: an empty CWD or invalid entrypoint is normalized to
 // a truthful local default rather than panicking.
 func DisabledCompatibility(cwd string, entrypoint Entrypoint) *ExecutionPolicySnapshot {
@@ -230,14 +264,14 @@ func DisabledCompatibility(cwd string, entrypoint Entrypoint) *ExecutionPolicySn
 		Version:         PolicyVersion,
 		Profile:         ProfileDangerFullAccess,
 		State:           StateDisabled,
-		SelectionSource: "compatibility-default",
+		SelectionSource: SelectionCompatibilityDefault,
 		Adapter:         AdapterAmbientHost,
 		Platform:        runtime.GOOS,
 		Architecture:    runtime.GOARCH,
 		CWD:             cwd,
 		Network:         NetworkPolicy{Mode: NetworkAmbient, ProjectionID: "ambient-host"},
 		Environment:     EnvironmentPolicy{ProjectionID: "ambient-host"},
-		Credentials:     CredentialPolicy{ProjectionID: "ambient-host"},
+		Credentials:     CredentialPolicy{Mode: CredentialAmbientEnvironment, ProjectionID: "ambient-host"},
 		Descendants:     DescendantPolicy{Mode: DescendantAmbient},
 		Entrypoint:      entrypoint,
 		Lineage:         Lineage{RootID: "root"},
@@ -363,7 +397,7 @@ func (s *ExecutionPolicySnapshot) DeriveExactChildFor(cwd, childIdentity string)
 }
 
 func canonicalSpec(spec Spec) (Spec, error) {
-	if spec.Version != PolicyVersion {
+	if spec.Version != PolicyVersion && spec.Version != LegacyDisabledPolicyVersion {
 		return Spec{}, invalid("version", "unsupported")
 	}
 	if !validProfile(spec.Profile) || !validState(spec.State) {
@@ -375,14 +409,30 @@ func canonicalSpec(spec Spec) (Spec, error) {
 	if !validEntrypoint(spec.Entrypoint) {
 		return Spec{}, invalid("entrypoint", "unsupported")
 	}
-	if spec.Adapter != AdapterAmbientHost {
+	if spec.Adapter != AdapterAmbientHost && spec.Adapter != AdapterDarwinSeatbelt {
 		return Spec{}, invalid("adapter", "unsupported")
 	}
 	if spec.Adapter == AdapterAmbientHost && (spec.Profile != ProfileDangerFullAccess || spec.State != StateDisabled) {
 		return Spec{}, invalid("adapter", "ambient-host requires disabled danger-full-access")
 	}
-	if spec.SelectionSource != "compatibility-default" {
+	if spec.Adapter == AdapterDarwinSeatbelt {
+		if spec.Profile != ProfileWorkspaceWrite || (spec.State != StateDegraded && spec.State != StateUnavailable) {
+			return Spec{}, invalid("adapter", "darwin-seatbelt requires degraded or unavailable workspace-write")
+		}
+		if spec.Network.Mode != NetworkDenied || spec.Credentials.Mode != CredentialAmbientEnvironment || !validIdentity(spec.CapabilityGeneration) {
+			return Spec{}, invalid("adapter", "darwin-seatbelt requires denied network, ambient credentials, and generation")
+		}
+	}
+	if !validSelectionSource(spec.SelectionSource) {
 		return Spec{}, invalid("selection_source", "unsupported")
+	}
+	if spec.Version == LegacyDisabledPolicyVersion &&
+		(spec.Profile != ProfileDangerFullAccess || spec.State != StateDisabled || spec.Adapter != AdapterAmbientHost ||
+			spec.SelectionSource != SelectionCompatibilityDefault || spec.CapabilityGeneration != "" || spec.Credentials.Mode != "" || spec.Root != (RootIdentity{})) {
+		return Spec{}, invalid("legacy", "only disabled ambient compatibility is accepted")
+	}
+	if spec.Version == PolicyVersion && spec.Credentials.Mode != CredentialAmbientEnvironment {
+		return Spec{}, invalid("credentials.mode", "ambient-environment is required")
 	}
 	if !validIdentity(spec.Platform) || !validIdentity(spec.Architecture) ||
 		!validOptionalIdentity(spec.CapabilityGeneration) ||
@@ -405,6 +455,25 @@ func canonicalSpec(spec Spec) (Spec, error) {
 	var err error
 	if spec.CWD, err = canonicalPath(spec.CWD); err != nil {
 		return Spec{}, invalid("cwd", "cannot canonicalize")
+	}
+	if spec.Root.Path != "" {
+		if spec.Root.Path, err = canonicalPath(spec.Root.Path); err != nil {
+			return Spec{}, invalid("root", "cannot canonicalize")
+		}
+	}
+	if spec.Adapter == AdapterDarwinSeatbelt {
+		if spec.Root.Path != spec.CWD {
+			return Spec{}, invalid("root", "darwin-seatbelt requires workspace root identity")
+		}
+		if spec.State == StateDegraded && (spec.Root.Device == 0 || spec.Root.Inode == 0) {
+			return Spec{}, invalid("root", "available darwin-seatbelt requires immutable workspace identity")
+		}
+		if spec.State == StateUnavailable && (spec.Root.Device == 0) != (spec.Root.Inode == 0) {
+			return Spec{}, invalid("root", "partial workspace identity is not accepted")
+		}
+	}
+	if spec.Adapter == AdapterDarwinSeatbelt && spec.State == StateDegraded && (spec.Platform != "darwin" || (spec.Architecture != "amd64" && spec.Architecture != "arm64")) {
+		return Spec{}, invalid("adapter", "darwin-seatbelt requires darwin amd64 or arm64")
 	}
 	if spec.ReadRoots, err = canonicalPaths(spec.ReadRoots); err != nil {
 		return Spec{}, err
@@ -545,6 +614,15 @@ func validState(value State) bool {
 func validEntrypoint(value Entrypoint) bool {
 	switch value {
 	case EntrypointTUI, EntrypointPlain, EntrypointHeadless, EntrypointHeadlessGoal, EntrypointACP, EntrypointChildAgent, EntrypointEmbedded, EntrypointStandaloneMCP:
+		return true
+	default:
+		return false
+	}
+}
+
+func validSelectionSource(value SelectionSource) bool {
+	switch value {
+	case SelectionCompatibilityDefault, SelectionDefault, SelectionUserConfig, SelectionCLI, SelectionChild:
 		return true
 	default:
 		return false

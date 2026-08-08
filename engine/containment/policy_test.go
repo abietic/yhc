@@ -177,6 +177,62 @@ func TestContextBindingDoesNotSynthesizePolicy(t *testing.T) {
 	}
 }
 
+func TestP511PolicyIdentityExcludesProofAndRedactsRootIdentity(t *testing.T) {
+	workspace := t.TempDir()
+	spec := darwinWorkspaceSpec(t, workspace, StateDegraded)
+	left, err := NewExecutionPolicySnapshot(&spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutProof := spec
+	withoutProof.CapabilityGeneration = "generation-2"
+	right, err := NewExecutionPolicySnapshot(&withoutProof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left.Digest() == right.Digest() {
+		t.Fatal("capability generation did not affect policy identity")
+	}
+	if got := fmt.Sprintf("%+v", left.Diagnostic()); contains(got, workspace) || contains(got, "RootIdentity") || contains(got, "Device:") || contains(got, "Inode:") {
+		t.Fatalf("diagnostic leaked root identity: %s", got)
+	}
+	legacy := testSpec(t)
+	legacy.Version = LegacyDisabledPolicyVersion
+	legacy.CapabilityGeneration = ""
+	legacy.Credentials.Mode = ""
+	if _, err := NewExecutionPolicySnapshot(&legacy); err != nil {
+		t.Fatalf("legacy compatibility policy rejected: %v", err)
+	}
+	legacy.CapabilityGeneration = "generation-1"
+	if _, err := NewExecutionPolicySnapshot(&legacy); err == nil {
+		t.Fatal("legacy capability claim accepted")
+	}
+}
+
+func TestP511PolicyRejectsUnsupportedSeatbeltPlatformAndSelection(t *testing.T) {
+	spec := darwinWorkspaceSpec(t, t.TempDir(), StateDegraded)
+	spec.Platform = "linux"
+	if _, err := NewExecutionPolicySnapshot(&spec); err == nil {
+		t.Fatal("non-Darwin Seatbelt policy accepted")
+	}
+	spec = darwinWorkspaceSpec(t, t.TempDir(), StateDegraded)
+	spec.Architecture = "386"
+	if _, err := NewExecutionPolicySnapshot(&spec); err == nil {
+		t.Fatal("unsupported Darwin architecture accepted")
+	}
+	spec = darwinWorkspaceSpec(t, t.TempDir(), StateUnavailable)
+	spec.Platform, spec.Architecture = "linux", "amd64"
+	spec.Root.Device, spec.Root.Inode = 0, 0
+	if _, err := NewExecutionPolicySnapshot(&spec); err != nil {
+		t.Fatalf("unsupported platform unavailable policy rejected: %v", err)
+	}
+	spec = darwinWorkspaceSpec(t, t.TempDir(), StateDegraded)
+	spec.SelectionSource = "untrusted"
+	if _, err := NewExecutionPolicySnapshot(&spec); err == nil {
+		t.Fatal("unknown selection source accepted")
+	}
+}
+
 func testSpec(t *testing.T) Spec {
 	t.Helper()
 	return Spec{
@@ -185,9 +241,23 @@ func testSpec(t *testing.T) Spec {
 		Platform: "darwin", Architecture: "arm64", CapabilityGeneration: "generation-1",
 		CWD: t.TempDir(), Network: NetworkPolicy{Mode: NetworkAmbient, ProjectionID: "ambient-host"},
 		Environment: EnvironmentPolicy{ProjectionID: "ambient-host"},
-		Credentials: CredentialPolicy{ProjectionID: "ambient-host"},
+		Credentials: CredentialPolicy{Mode: CredentialAmbientEnvironment, ProjectionID: "ambient-host"},
 		Descendants: DescendantPolicy{Mode: DescendantAmbient}, Entrypoint: EntrypointTUI,
 		Lineage: Lineage{RootID: "root-1"},
+	}
+}
+
+func darwinWorkspaceSpec(t *testing.T, workspace string, state State) Spec {
+	t.Helper()
+	return Spec{
+		Version: PolicyVersion, Profile: ProfileWorkspaceWrite, State: state,
+		SelectionSource: "compatibility-default", Adapter: AdapterDarwinSeatbelt,
+		Platform: "darwin", Architecture: "arm64", CapabilityGeneration: "generation-1",
+		CWD: workspace, WriteRoots: []string{workspace}, Network: NetworkPolicy{Mode: NetworkDenied, ProjectionID: "network-denied"},
+		Environment: EnvironmentPolicy{ProjectionID: "ambient-environment"},
+		Credentials: CredentialPolicy{Mode: CredentialAmbientEnvironment, ProjectionID: "ambient-environment"},
+		Descendants: DescendantPolicy{Mode: DescendantCleanupRequired}, Entrypoint: EntrypointTUI,
+		Lineage: Lineage{RootID: "root-1"}, Root: RootIdentity{Path: workspace, Device: 1, Inode: 2},
 	}
 }
 

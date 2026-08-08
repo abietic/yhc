@@ -19,6 +19,7 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
@@ -51,6 +52,8 @@ type runtimeFlags struct {
 	maxTurnsSet            bool
 	tools                  []string
 	toolsSet               bool
+	sandbox                string
+	sandboxSet             bool
 }
 
 type rootOptions struct {
@@ -148,11 +151,37 @@ func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 	flags.StringVar(&values.approvalReviewAuditDir, "permission-review-audit-dir", "", "Override the local permission reviewer audit directory")
 	flags.IntVar(&values.maxTurns, "max-turns", 0, "Max conversation turns (0 = unlimited)")
 	flags.StringSliceVar(&values.tools, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
+	flags.StringVar(&values.sandbox, "sandbox", "", "Sandbox profile (workspace-write or danger-full-access)")
 }
 
 func (flags *runtimeFlags) captureExplicit(cmd *cobra.Command) {
 	flags.maxTurnsSet = cmd.Flags().Changed("max-turns")
 	flags.toolsSet = cmd.Flags().Changed("tools")
+	flags.sandboxSet = cmd.Flags().Changed("sandbox")
+}
+
+func resolveSandboxSelection(flags runtimeFlags, appConfig *config.Config) (config.SandboxSelection, error) {
+	var sandboxConfig *config.SandboxConfig
+	if appConfig != nil {
+		sandboxConfig = appConfig.Sandbox
+	}
+	return config.ResolveSandbox(config.SandboxSelectionInput{
+		Config:        sandboxConfig,
+		CLIProfile:    flags.sandbox,
+		CLIProfileSet: flags.sandboxSet,
+	})
+}
+
+func resolveEngineSandboxSelection(flags runtimeFlags, appConfig *config.Config) (*engine.SandboxSelection, error) {
+	selection, err := resolveSandboxSelection(flags, appConfig)
+	if err != nil {
+		return nil, err
+	}
+	return engine.NewSandboxSelection(
+		containment.Profile(selection.GuestProfile),
+		containment.SelectionSource(selection.Source),
+		selection.ExtraReadRoots,
+	)
 }
 
 // Execute runs the root command.
@@ -212,7 +241,6 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 	}
 	engineCfg.EnableLongSessionServices = true
 	engineCfg.CommandEntrypoint = commands.EntrypointTUI
-	engineCfg.ExecutionPolicy = engine.ResolveDisabledExecutionPolicy(engineCfg.CWD, engineCfg.CommandEntrypoint)
 	terminalCaps := terminalcap.Current(mouse)
 	focusState := terminalcap.NewFocusState(terminalCaps.FocusReporting)
 	if engineCfg.NotifyManager != nil {
@@ -232,6 +260,7 @@ func runTUI(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string
 	engineCfg.PermissionPrompt = app.MakePermissionPromptFn()
 	engineCfg.RepeatedToolCallPrompt = app.MakeRepeatedToolCallPromptFn()
 	eng := engine.NewQueryEngine(engineCfg)
+	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
 
@@ -347,13 +376,13 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 	}
 	engineCfg.EnableLongSessionServices = true
 	engineCfg.CommandEntrypoint = commands.EntrypointPlain
-	engineCfg.ExecutionPolicy = engine.ResolveDisabledExecutionPolicy(engineCfg.CWD, engineCfg.CommandEntrypoint)
 
 	input := newPlainInputBroker(bufio.NewReader(os.Stdin))
 	plainPrompt := makePlainPermissionPrompt(input, os.Stdout)
 	engineCfg.PermissionPrompt = plainPrompt
 
 	eng := engine.NewQueryEngine(engineCfg)
+	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
 	if err := resumeConfiguredSession(ctx, eng, resumeID, os.Stderr); err != nil {
@@ -383,6 +412,17 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 		os.Stdout,
 		os.Stderr,
 	)
+}
+
+func emitExecutionContainmentStartupDiagnostic(stderr io.Writer, eng *engine.QueryEngine) {
+	if stderr == nil || eng == nil {
+		return
+	}
+	code, message := eng.ExecutionContainmentStartupDiagnostic()
+	if code == "" || message == "" {
+		return
+	}
+	fmt.Fprintf(stderr, "Warning [%s]: %s\n", code, message)
 }
 
 func drivePlainPendingProjectGraphPermission(
@@ -1094,6 +1134,17 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, nil, fmt.Errorf("load config: %w", err)
 	}
 	appConfig := configSources.Effective
+	sandboxSelection, err := resolveEngineSandboxSelection(flags, appConfig)
+	if err != nil {
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, err
+	}
+	for _, diagnostic := range configSources.SandboxDiagnostics {
+		fmt.Fprintf(stderr, "Warning [%s]: %s", diagnostic.Code, diagnostic.Message)
+		if len(diagnostic.Keys) > 0 {
+			fmt.Fprintf(stderr, " (keys: %s)", strings.Join(diagnostic.Keys, ", "))
+		}
+		fmt.Fprintln(stderr)
+	}
 	maxTurns := resolveMaxTurns(appConfig, flags)
 	if maxTurns < 0 {
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, fmt.Errorf("max turns must be zero (unlimited) or positive")
@@ -1198,6 +1249,7 @@ func buildEngineConfig(ctx context.Context, flags runtimeFlags, stderr io.Writer
 		ModelResolver:            runtime,
 		PromptCapabilityResolver: engine.DefaultPromptCapabilityResolver(),
 		PermissionMode:           permMode,
+		SandboxSelection:         sandboxSelection,
 		HookExecutor:             hookExec,
 		NotifyManager:            notifyMgr,
 		WebFetchModel:            chatModel,

@@ -3,8 +3,10 @@ package tools
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -16,13 +18,14 @@ import (
 
 // ShellResult holds the output and metadata from a shell command execution.
 type ShellResult struct {
-	Stdout   string
-	Stderr   string
-	ExitCode int
-	CWD      string
-	Duration time.Duration
-	TimedOut bool
-	Canceled bool
+	Stdout    string
+	Stderr    string
+	ExitCode  int
+	CWD       string
+	Duration  time.Duration
+	TimedOut  bool
+	Canceled  bool
+	Truncated bool
 }
 
 // ShellInfo provides metadata about a running shell session.
@@ -50,6 +53,8 @@ type PersistentShell struct {
 	startedAt time.Time
 	stderrBuf *stderrBuffer
 	policy    *containment.Snapshot
+	binding   *containment.Binding
+	outputMax int64
 }
 
 // UpdateCWD sends a pwd command to the shell and returns the current directory.
@@ -101,10 +106,17 @@ func (s *PersistentShell) UpdateCWD() string {
 
 // ShellManager manages multiple persistent shell sessions.
 type ShellManager struct {
-	shells       map[string]*PersistentShell
-	mu           sync.RWMutex
-	defaultShell string
-	policy       *containment.Snapshot
+	shells         map[string]*PersistentShell
+	mu             sync.RWMutex
+	defaultShell   string
+	policy         *containment.Snapshot
+	binding        *containment.Binding
+	bindingDigest  string
+	executionProof containment.ExecutionProof
+	start          func(*exec.Cmd) error
+	// beforeGuestStartForTest holds the final identity check immediately before
+	// exec.Cmd.Start. Production code leaves it nil.
+	beforeGuestStartForTest func()
 	// beforeFirstPolicyCommitForTest lets white-box tests hold the gap between
 	// the optimistic read and the authoritative write-lock commit. Production
 	// code leaves it nil.
@@ -117,6 +129,71 @@ func NewShellManager() *ShellManager {
 		shells:       make(map[string]*PersistentShell),
 		defaultShell: "default",
 	}
+}
+
+// NewShellManagerWithGuestBinding pins an immutable Guest binding. An
+// unavailable binding remains composable but fails closed on its first spawn.
+func validateGuestBindingForShell(binding *containment.Binding) (containment.ExecutionProof, error) {
+	if binding == nil || binding.ProcessClass() != containment.ProcessClassGuest || binding.Digest() == "" || binding.Policy() == nil {
+		return containment.ExecutionProof{}, fmt.Errorf("shell guest binding must be valid")
+	}
+	if binding.Availability() == containment.BindingAvailable && binding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
+		spec := binding.Policy().Spec()
+		if spec.Root.Path == "" || spec.Root.Device == 0 || spec.Root.Inode == 0 || spec.Descendants.Mode != containment.DescendantCleanupRequired || spec.Resources.WallTimeMillis <= 0 || spec.Resources.OutputBytes <= 0 {
+			return containment.ExecutionProof{}, fmt.Errorf("shell guest policy is incomplete")
+		}
+		runtime := containment.AxisRootIdentity | containment.AxisDescendantCleanup | containment.AxisWallTime | containment.AxisOutput
+		proof, err := containment.NewExecutionProof(binding, runtime)
+		if err != nil || proof.RuntimeAxes != runtime || proof.Enforced != binding.AdapterAxes()|runtime {
+			return containment.ExecutionProof{}, fmt.Errorf("shell guest execution proof unavailable")
+		}
+		return proof, nil
+	}
+	return containment.ExecutionProof{}, nil
+}
+
+func NewShellManagerWithGuestBinding(binding *containment.Binding) (*ShellManager, error) {
+	proof, err := validateGuestBindingForShell(binding)
+	if err != nil {
+		return nil, err
+	}
+	return &ShellManager{shells: make(map[string]*PersistentShell), defaultShell: "default", policy: binding.Policy(), binding: binding, bindingDigest: binding.Digest(), executionProof: proof}, nil
+}
+
+// BindGuestBinding atomically pins the first Guest binding and rejects replacement.
+func (m *ShellManager) BindGuestBinding(binding *containment.Binding) error {
+	proof, err := validateGuestBindingForShell(binding)
+	if m == nil || err != nil {
+		return fmt.Errorf("shell guest binding must be valid")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.binding != nil && m.binding.Digest() != binding.Digest() {
+		return fmt.Errorf("shell guest binding replacement rejected")
+	}
+	if m.policy != nil && m.policy.Digest() != binding.PolicyDigest() {
+		return fmt.Errorf("shell execution policy mismatch")
+	}
+	m.binding, m.bindingDigest, m.policy, m.executionProof = binding, binding.Digest(), binding.Policy(), proof
+	return nil
+}
+
+func (m *ShellManager) GuestExecutionProof() containment.ExecutionProof {
+	if m == nil {
+		return containment.ExecutionProof{}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.executionProof
+}
+
+func (m *ShellManager) GuestBindingDigest() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.bindingDigest
 }
 
 // NewShellManagerWithExecutionPolicy creates a manager pinned to one immutable
@@ -230,9 +307,47 @@ func (m *ShellManager) getOrCreateAt(
 
 // startShell spawns a new bash process and wires up its stdin/stdout/stderr.
 func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
-	cmd := exec.Command("bash", "--noediting", "--noprofile", "--norc")
-	if cwd != "" {
-		cmd.Dir = cwd
+	var cmd *exec.Cmd
+	var binding *containment.Binding
+	var outputMax int64
+	if m.binding != nil {
+		binding = m.binding
+		if binding.Availability() != containment.BindingAvailable {
+			return nil, fmt.Errorf("shell guest binding unavailable")
+		}
+		spec := binding.Policy().Spec()
+		if cwd == "" {
+			cwd = spec.CWD
+		}
+		executable := "bash"
+		if binding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
+			if err := containment.RevalidateRootIdentity(spec.Root); err != nil {
+				return nil, fmt.Errorf("shell guest root identity invalid")
+			}
+			requestedRoot, err := containment.CaptureRootIdentity(cwd)
+			if err != nil || requestedRoot != spec.Root {
+				return nil, fmt.Errorf("shell guest working directory rejected")
+			}
+			cwd = spec.CWD
+			executable = "/bin/bash"
+			outputMax = spec.Resources.OutputBytes
+		}
+		env := append([]string(nil), os.Environ()...)
+		request := containment.SpawnRequest{Binding: binding, Executable: executable, Args: []string{"--noediting", "--noprofile", "--norc"}, Dir: cwd, Env: env}
+		spawn, err := binding.Prepare(context.Background(), request)
+		if err != nil || spawn.BindingDigest != m.bindingDigest || spawn.Dir != cwd || !equalStringSlices(spawn.Env, env) {
+			return nil, fmt.Errorf("shell guest binding preparation rejected")
+		}
+		// Persistent shells outlive individual tool calls. Their lifecycle is
+		// owned explicitly by Kill/KillAll, so do not bind them to a request
+		// context that could kill only the process-group leader.
+		cmd = exec.CommandContext(context.Background(), spawn.Path, spawn.Args...)
+		cmd.Dir, cmd.Env = spawn.Dir, append([]string(nil), spawn.Env...)
+	} else {
+		cmd = exec.CommandContext(context.Background(), "bash", "--noediting", "--noprofile", "--norc")
+		if cwd != "" {
+			cmd.Dir = cwd
+		}
 	}
 	setProcessGroup(cmd)
 
@@ -251,7 +366,24 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 		return nil, fmt.Errorf("stderr pipe: %w", err)
 	}
 
-	if err := cmd.Start(); err != nil {
+	if binding != nil {
+		if beforeStart := m.beforeGuestStartForTest; beforeStart != nil {
+			beforeStart()
+		}
+		if m.binding != binding || binding.Digest() != m.bindingDigest {
+			return nil, fmt.Errorf("shell guest binding mismatch")
+		}
+		if binding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
+			if err := containment.RevalidateRootIdentity(binding.Policy().Spec().Root); err != nil {
+				return nil, fmt.Errorf("shell guest root identity invalid")
+			}
+		}
+	}
+	start := m.start
+	if start == nil {
+		start = (*exec.Cmd).Start
+	}
+	if err := start(cmd); err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
 
@@ -262,22 +394,39 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 		stderrRC:  stderrPipe,
 		stdout:    bufio.NewReaderSize(stdoutPipe, 64*1024),
 		stderr:    bufio.NewReaderSize(stderrPipe, 64*1024),
-		cwd:       "",
+		cwd:       cwd,
 		env:       make(map[string]string),
 		running:   true,
 		shellID:   id,
 		policy:    m.policy,
+		binding:   binding,
+		outputMax: outputMax,
 		startedAt: time.Now(),
-		stderrBuf: &stderrBuffer{},
+		stderrBuf: &stderrBuffer{max: outputMax},
 	}
 
 	// Drain stderr in background to prevent blocking
 	go shell.drainStderr()
 
-	// Get initial CWD
-	shell.cwd = shell.getCWDUnsafe()
+	// Guest creation is already pinned to policy CWD; avoid an extra unbounded
+	// protocol round trip before the WallTime clock exists.
+	if binding == nil {
+		shell.cwd = shell.getCWDUnsafe()
+	}
 
 	return shell, nil
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ExecutionPolicyDigest returns the identity pinned before this shell spawned.
@@ -323,42 +472,124 @@ func (s *PersistentShell) getCWDUnsafe() string {
 	return strings.TrimSpace(output.String())
 }
 
-// stderrBuffer collects stderr lines from the shell process.
+// stderrBuffer is a byte-bounded collector; it deliberately does not retain a
+// line slice per fragment, so empty-line floods cannot grow its metadata.
 type stderrBuffer struct {
-	mu    sync.Mutex
-	lines []string
+	mu        sync.Mutex
+	max       int64
+	data      strings.Builder
+	truncated bool
 }
 
-func (b *stderrBuffer) append(line string) {
+func (b *stderrBuffer) append(fragment string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.lines = append(b.lines, line)
+	if b.max <= 0 {
+		b.data.WriteString(fragment)
+		return
+	}
+	remaining := b.max - int64(b.data.Len())
+	if remaining <= 0 {
+		b.truncated = true
+		return
+	}
+	if int64(len(fragment)) > remaining {
+		fragment = fragment[:remaining]
+		b.truncated = true
+	}
+	b.data.WriteString(fragment)
 }
 
-func (b *stderrBuffer) drain() string {
+func (b *stderrBuffer) drain() (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	result := strings.Join(b.lines, "\n")
-	b.lines = b.lines[:0]
-	return result
+	result, truncated := b.data.String(), b.truncated
+	b.data.Reset()
+	b.truncated = false
+	return result, truncated
 }
 
 // drainStderr reads stderr in background to prevent pipe blocking.
 func (s *PersistentShell) drainStderr() {
 	for {
-		line, err := s.stderr.ReadString('\n')
-		if line != "" {
-			s.stderrBuf.append(strings.TrimRight(line, "\n\r"))
+		fragment, err := readShellFragment(s.stderr)
+		if fragment != "" {
+			s.stderrBuf.append(fragment)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 			break
 		}
 	}
 }
 
 // getStderrBuffer returns collected stderr for a shell.
-func (s *PersistentShell) getStderrBuffer() string {
+func (s *PersistentShell) getStderrBuffer() (string, bool) {
 	return s.stderrBuf.drain()
+}
+
+// readShellFragment never asks bufio to allocate an unbounded line. ErrBufferFull
+// returns a bounded fragment; callers continue until the protocol sentinel.
+func readShellFragment(reader *bufio.Reader) (string, error) {
+	fragment, err := reader.ReadSlice('\n')
+	return string(fragment), err
+}
+
+func appendBoundedShellOutput(output *strings.Builder, max int64, fragment string, truncated *bool) {
+	if fragment == "" {
+		return
+	}
+	if max <= 0 {
+		output.WriteString(fragment)
+		return
+	}
+	remaining := max - int64(output.Len())
+	if remaining <= 0 {
+		*truncated = true
+		return
+	}
+	if int64(len(fragment)) > remaining {
+		fragment = fragment[:remaining]
+		*truncated = true
+	}
+	output.WriteString(fragment)
+}
+
+// normalizeShellOutput preserves the historical line-oriented Bash result:
+// CRLF becomes LF and exactly one terminal line delimiter is omitted.
+func normalizeShellOutput(raw string) string {
+	parts := strings.Split(raw, "\n")
+	if len(parts) > 1 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	for index := range parts {
+		parts[index] = strings.TrimRight(parts[index], "\r")
+	}
+	return strings.Join(parts, "\n")
+}
+
+const maxShellProtocolBytes = 16 * 1024
+
+func readShellProtocol(reader *bufio.Reader, initial, endMarker string) (string, int, error) {
+	protocol := initial
+	for {
+		if index := strings.Index(protocol, endMarker); index >= 0 {
+			rest := protocol[index+len(endMarker):]
+			if terminator := strings.Index(rest, "___"); terminator >= 0 {
+				return protocol[:index], parseExitCode(endMarker+rest[:terminator+3], endMarker), nil
+			}
+		}
+		if len(protocol) >= maxShellProtocolBytes {
+			return "", 0, fmt.Errorf("shell terminal protocol exceeded limit")
+		}
+		fragment, err := readShellFragment(reader)
+		if len(protocol)+len(fragment) > maxShellProtocolBytes {
+			return "", 0, fmt.Errorf("shell terminal protocol exceeded limit")
+		}
+		protocol += fragment
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return "", 0, fmt.Errorf("shell terminal protocol incomplete")
+		}
+	}
 }
 
 // Execute runs a command in the specified shell and returns the result.
@@ -390,8 +621,24 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 		shell.mu.Unlock()
 	}
 	defer shell.mu.Unlock()
+	if shell.binding != nil {
+		if shell.binding.Digest() != m.GuestBindingDigest() {
+			m.retireLocked(shellID, shell)
+			return nil, fmt.Errorf("shell guest binding mismatch")
+		}
+		if shell.binding.AdapterFamily() == containment.AdapterDarwinSeatbelt && containment.RevalidateRootIdentity(shell.binding.Policy().Spec().Root) != nil {
+			m.retireLocked(shellID, shell)
+			return nil, fmt.Errorf("shell guest root identity invalid")
+		}
+	}
 
 	// Create a context with timeout if specified
+	if shell.binding != nil && shell.binding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
+		limit := time.Duration(shell.binding.Policy().Spec().Resources.WallTimeMillis) * time.Millisecond
+		if timeout <= 0 || timeout > limit {
+			timeout = limit
+		}
+	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -403,15 +650,17 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 	// Generate unique sentinel markers for this execution
 	sentinel := uuid.New().String()
 	startMarker := fmt.Sprintf("___SENTINEL_START_%s___", sentinel)
+	cwdMarker := fmt.Sprintf("___SENTINEL_CWD_%s___", sentinel)
 	endMarker := fmt.Sprintf("___SENTINEL_END_%s_", sentinel)
 
 	// Drain any existing stderr before our command
-	shell.getStderrBuffer()
+	_, _ = shell.getStderrBuffer()
 
-	// Write the command wrapped in sentinels
-	// The end sentinel includes the exit code of the command
-	wrappedCmd := fmt.Sprintf("echo '%s'; %s 2>&1; echo '%s'\"$?\"'___'\n",
-		startMarker, command, endMarker)
+	// Keep stderr merged with stdout as before. The terminal protocol carries
+	// both the persistent Bash CWD and exit status, so Guest execution never
+	// needs an unbounded follow-up pwd round trip.
+	wrappedCmd := fmt.Sprintf("echo '%s'; %s 2>&1; __eino_status=$?; printf '%s%%s%s%%s___\\n' \"$PWD\" \"$__eino_status\"\n",
+		startMarker, command, cwdMarker, endMarker)
 
 	_, err := io.WriteString(shell.stdin, wrappedCmd)
 	if err != nil {
@@ -422,9 +671,11 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 	// Read output between sentinels using a dedicated goroutine that
 	// terminates cleanly once the end sentinel is found.
 	type readResult struct {
-		output   string
-		exitCode int
-		err      error
+		output    string
+		cwd       string
+		exitCode  int
+		truncated bool
+		err       error
 	}
 	resultCh := make(chan readResult, 1)
 
@@ -433,55 +684,86 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 
 	go func() {
 		var output strings.Builder
+		truncated := false
 		inOutput := false
-		var exitCode int
-		var recentLines []string // ring buffer of last 5 lines
-		lineCount := 0           // total lines seen
-		lastEmit := time.Now()   // throttle progress emission
+		terminalWindow := ""
+		var recentLines []string
+		lineCount := 0
+		partialLine := false
+		lastEmit := time.Now()
 		const emitInterval = 500 * time.Millisecond
 		const maxRecent = 5
 
-		for {
-			line, readErr := shell.stdout.ReadString('\n')
-			if line != "" {
-				line = strings.TrimRight(line, "\n\r")
+		observeProgress := func(fragment string) {
+			if fragment == "" {
+				return
+			}
+			lineCount += strings.Count(fragment, "\n")
+			partialLine = !strings.HasSuffix(fragment, "\n")
+			progressLine := strings.TrimRight(fragment, "\n\r")
+			if len(progressLine) > 4*1024 {
+				progressLine = progressLine[len(progressLine)-4*1024:] + "[fragment truncated]"
+			}
+			if len(recentLines) >= maxRecent {
+				recentLines = recentLines[1:]
+			}
+			recentLines = append(recentLines, progressLine)
+			if progressFn != nil && time.Since(lastEmit) >= emitInterval {
+				visibleLines := lineCount
+				if partialLine {
+					visibleLines++
+				}
+				progressFn(ToolProgressEvent{
+					ToolName: "Bash",
+					Content:  fmt.Sprintf("[%d lines] %s", visibleLines, strings.Join(recentLines, "\n")),
+				})
+				lastEmit = time.Now()
+			}
+		}
 
-				if strings.Contains(line, startMarker) {
+		for {
+			fragment, readErr := readShellFragment(shell.stdout)
+			if !inOutput {
+				if strings.Contains(fragment, startMarker) {
 					inOutput = true
 					continue
 				}
-
-				if strings.Contains(line, endMarker) {
-					exitCode = parseExitCode(line, endMarker)
-					resultCh <- readResult{output: output.String(), exitCode: exitCode}
+				if readErr != nil && !errors.Is(readErr, bufio.ErrBufferFull) {
+					resultCh <- readResult{err: readErr}
 					return
 				}
-
-				if inOutput {
-					if output.Len() > 0 {
-						output.WriteByte('\n')
-					}
-					output.WriteString(line)
-					lineCount++
-
-					// Track recent lines for progress display
-					if len(recentLines) >= maxRecent {
-						recentLines = recentLines[1:]
-					}
-					recentLines = append(recentLines, line)
-
-					// Emit progress at intervals (throttled)
-					if progressFn != nil && time.Since(lastEmit) >= emitInterval {
-						progressFn(ToolProgressEvent{
-							ToolName: "Bash",
-							Content:  fmt.Sprintf("[%d lines] %s", lineCount, strings.Join(recentLines, "\n")),
-						})
-						lastEmit = time.Now()
-					}
-				}
+				continue
 			}
 
-			if readErr != nil {
+			combined := terminalWindow + fragment
+			if index := strings.Index(combined, cwdMarker); index >= 0 {
+				prefix := combined[:index]
+				appendBoundedShellOutput(&output, shell.outputMax, prefix, &truncated)
+				observeProgress(prefix)
+				commandCWD, exitCode, err := readShellProtocol(shell.stdout, combined[index+len(cwdMarker):], endMarker)
+				if err != nil {
+					resultCh <- readResult{err: err}
+					return
+				}
+				normalized := normalizeShellOutput(output.String())
+				if truncated {
+					normalized += "\n[stdout truncated]"
+				}
+				resultCh <- readResult{output: normalized, cwd: commandCWD, exitCode: exitCode, truncated: truncated}
+				return
+			}
+
+			keep := len(cwdMarker) - 1
+			safe := len(combined) - keep
+			if safe > 0 {
+				prefix := combined[:safe]
+				appendBoundedShellOutput(&output, shell.outputMax, prefix, &truncated)
+				observeProgress(prefix)
+				terminalWindow = combined[safe:]
+			} else {
+				terminalWindow = combined
+			}
+			if readErr != nil && !errors.Is(readErr, bufio.ErrBufferFull) {
 				resultCh <- readResult{err: readErr}
 				return
 			}
@@ -490,7 +772,9 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 
 	// Wait for either result or context cancellation.
 	var output string
+	var commandCWD string
 	var exitCode int
+	truncated := false
 	timedOut := false
 	canceled := false
 
@@ -511,29 +795,36 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 			return nil, fmt.Errorf("read from shell: %w", res.err)
 		}
 		output = res.output
+		commandCWD = res.cwd
 		exitCode = res.exitCode
+		truncated = res.truncated
 	}
 
 	duration := time.Since(start)
 
-	// Get updated CWD after command execution (only if not timed out)
+	// The terminal protocol captures the persistent shell CWD inside the same
+	// wall-time-bounded read as command output.
 	currentCWD := shell.cwd
-	if !timedOut && shell.running {
-		currentCWD = shell.getCWDUnsafe()
+	if !timedOut && shell.running && commandCWD != "" {
+		currentCWD = commandCWD
 		shell.cwd = currentCWD
 	}
 
 	// Collect stderr
-	stderr := shell.getStderrBuffer()
+	stderr, stderrTruncated := shell.getStderrBuffer()
+	if stderrTruncated {
+		stderr += "[stderr truncated]"
+	}
 
 	return &ShellResult{
-		Stdout:   output,
-		Stderr:   stderr,
-		ExitCode: exitCode,
-		CWD:      currentCWD,
-		Duration: duration,
-		TimedOut: timedOut,
-		Canceled: canceled,
+		Stdout:    output,
+		Stderr:    stderr,
+		ExitCode:  exitCode,
+		CWD:       currentCWD,
+		Duration:  duration,
+		TimedOut:  timedOut,
+		Canceled:  canceled,
+		Truncated: truncated || stderrTruncated,
 	}, nil
 }
 

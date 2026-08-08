@@ -9,11 +9,104 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/tools"
 )
+
+func TestP511RestoreStagingRebindsOwnedGuestBeforeActivation(t *testing.T) {
+	hostRoot := t.TempDir()
+	restoredRoot := filepath.Join(hostRoot, "restored")
+	if err := os.Mkdir(restoredRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcriptDir := t.TempDir()
+	const sessionID = "p511-contained-restore"
+	writeP234aRestoreSource(t, transcriptDir, sessionID, restoredRoot)
+	selection, err := NewSandboxSelection(
+		containment.ProfileWorkspaceWrite,
+		containment.SelectionDefault,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := p234aEngineConfig(t, transcriptDir, "p511-host")
+	config.CWD = hostRoot
+	config.SandboxSelection = selection
+	eng := NewRestoreStagingQueryEngine(config)
+	initial := eng.ExecutionBindingMatrix()
+	if initial == nil {
+		t.Fatal("initial execution bindings are unavailable")
+	}
+
+	if _, err := eng.ResumeSession(t.Context(), sessionID); err != nil {
+		t.Fatalf("staged resume: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.AbortRestoreStaging() })
+	canonicalRoot, err := canonicalExistingDirectory(restoredRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebound := eng.ExecutionBindingMatrix()
+	if got := rebound.Guest().Policy().Spec().CWD; got != canonicalRoot {
+		t.Fatalf("restored Guest CWD = %q, want %q", got, canonicalRoot)
+	}
+	if eng.GetCWD() != restoredRoot {
+		t.Fatalf("restored engine CWD = %q, want operational root %q", eng.GetCWD(), restoredRoot)
+	}
+	if rebound.Guest().Digest() == initial.Guest().Digest() {
+		t.Fatal("restored Guest retained the constructor-root binding")
+	}
+	if got := eng.shellManager.GuestBindingDigest(); got != rebound.Guest().Digest() {
+		t.Fatalf("restored shell binding = %q, want %q", got, rebound.Guest().Digest())
+	}
+	if rebound.ShellHooks().Digest() != initial.ShellHooks().Digest() ||
+		rebound.StdioMCP().Digest() != initial.StdioMCP().Digest() {
+		t.Fatal("restore replaced independent ambient hook or stdio MCP authority")
+	}
+}
+
+func TestP511RestoreRejectsExternalShellManagerRootReplacement(t *testing.T) {
+	hostRoot := t.TempDir()
+	restoredRoot := filepath.Join(hostRoot, "restored")
+	if err := os.Mkdir(restoredRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcriptDir := t.TempDir()
+	const sessionID = "p511-external-shell-restore"
+	writeP234aRestoreSource(t, transcriptDir, sessionID, restoredRoot)
+	selection, err := NewSandboxSelection(
+		containment.ProfileWorkspaceWrite,
+		containment.SelectionDefault,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := p234aEngineConfig(t, transcriptDir, "p511-external-host")
+	config.CWD = hostRoot
+	config.SandboxSelection = selection
+	config.ShellManager = tools.NewShellManager()
+	eng := NewRestoreStagingQueryEngine(config)
+	initialDigest := eng.shellManager.GuestBindingDigest()
+	initialCWD := eng.GetCWD()
+
+	if _, err := eng.ResumeSession(t.Context(), sessionID); err == nil {
+		t.Fatal("restore replaced an externally owned Guest shell binding")
+	}
+	if got := eng.shellManager.GuestBindingDigest(); got != initialDigest {
+		t.Fatalf("external shell binding changed from %q to %q", initialDigest, got)
+	}
+	if eng.GetCWD() != initialCWD {
+		t.Fatalf("failed restore changed engine CWD to %q", eng.GetCWD())
+	}
+	if err := eng.AbortRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestP234aRestoreStagingAbortIsIdempotentAndNonPersisting(t *testing.T) {
 	t.Parallel()

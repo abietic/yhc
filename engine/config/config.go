@@ -68,6 +68,8 @@ type Config struct {
 	// Goal gates supported saved-root Goal workflows. It is enabled by default,
 	// and no token budget is implied unless a positive value is configured.
 	Goal *GoalConfig `json:"goal,omitempty"`
+	// Sandbox contains user-owned sandbox selection authority.
+	Sandbox *SandboxConfig `json:"sandbox,omitempty"`
 
 	maxTurnsSet            bool
 	portfolioDefinitionSet bool
@@ -150,7 +152,7 @@ func LoadUserConfig() (*Config, error) {
 // relative to the given project directory.
 // If the file does not exist, a nil config and nil error are returned.
 func LoadProjectConfig(projectDir string) (*Config, error) {
-	config, _, err := loadProjectConfigFromPath(ProjectConfigPath(projectDir))
+	config, _, _, err := loadProjectConfigFromPath(ProjectConfigPath(projectDir))
 	return config, err
 }
 
@@ -159,7 +161,7 @@ func LoadProjectConfig(projectDir string) (*Config, error) {
 // This file is intended for private per-developer settings not committed to git.
 // If the file does not exist, a nil config and nil error are returned.
 func LoadProjectLocalConfig(projectDir string) (*Config, error) {
-	config, _, err := loadProjectConfigFromPath(ProjectLocalConfigPath(projectDir))
+	config, _, _, err := loadProjectConfigFromPath(ProjectLocalConfigPath(projectDir))
 	return config, err
 }
 
@@ -183,7 +185,7 @@ func LoadConfigSources(projectDir string) (*ConfigSources, error) {
 	if err != nil {
 		return nil, err
 	}
-	project, forbidden, err := loadProjectConfigFromPath(projectPath)
+	project, forbidden, sandboxPresent, err := loadProjectConfigFromPath(projectPath)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +200,16 @@ func LoadConfigSources(projectDir string) (*ConfigSources, error) {
 			Message: "project portfolio fields were ignored as one authority subset",
 		})
 	}
+	sandboxDiagnostics := []SandboxDiagnostic(nil)
+	if sandboxPresent {
+		sandboxDiagnostics = append(sandboxDiagnostics, SandboxDiagnostic{
+			Code:    "forbidden_project_sandbox_keys",
+			Level:   "warning",
+			Source:  "project",
+			Keys:    []string{"sandbox"},
+			Message: "project sandbox settings were ignored",
+		})
+	}
 	return &ConfigSources{
 		User:                 user,
 		Project:              project,
@@ -206,6 +218,7 @@ func LoadConfigSources(projectDir string) (*ConfigSources, error) {
 		ProjectPath:          projectPath,
 		ProjectForbiddenKeys: append([]string(nil), forbidden...),
 		Diagnostics:          diagnostics,
+		SandboxDiagnostics:   sandboxDiagnostics,
 	}, nil
 }
 
@@ -270,6 +283,12 @@ func applyOverrides(dst, src *Config, allowPortfolioDefinitions bool) {
 		}
 		if src.FailoverPolicies != nil {
 			dst.FailoverPolicies = cloneMap(src.FailoverPolicies)
+		}
+		if src.Sandbox != nil {
+			dst.Sandbox = &SandboxConfig{
+				GuestProfile:   src.Sandbox.GuestProfile,
+				ExtraReadRoots: append([]string(nil), src.Sandbox.ExtraReadRoots...),
+			}
 		}
 	}
 	if src.maxTurnsSet || src.MaxTurns != 0 {
@@ -381,17 +400,17 @@ var forbiddenProjectPortfolioKeys = map[string]struct{}{
 	"failover_policies": {},
 }
 
-func loadProjectConfigFromPath(path string) (*Config, []string, error) {
+func loadProjectConfigFromPath(path string) (*Config, []string, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil, nil
+			return nil, nil, false, nil
 		}
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	var forbidden []string
 	for key := range forbiddenProjectPortfolioKeys {
@@ -399,6 +418,8 @@ func loadProjectConfigFromPath(path string) (*Config, []string, error) {
 			forbidden = append(forbidden, key)
 		}
 	}
+	_, sandboxPresent := fields["sandbox"]
+	delete(fields, "sandbox")
 	sort.Strings(forbidden)
 	if len(forbidden) > 0 {
 		for _, key := range forbidden {
@@ -408,16 +429,16 @@ func loadProjectConfigFromPath(path string) (*Config, []string, error) {
 	}
 	sanitized, err := json.Marshal(fields)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	var config Config
 	if err := json.Unmarshal(sanitized, &config); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := validateGoalConfig(&config); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return &config, forbidden, nil
+	return &config, forbidden, sandboxPresent, nil
 }
 
 func validateGoalConfig(config *Config) error {
@@ -478,6 +499,14 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	if raw, ok := fields["failover_policies"]; ok {
 		if err := decodeStrictJSON(raw, &decoded.FailoverPolicies); err != nil {
 			return fmt.Errorf("failover_policies: %w", err)
+		}
+	}
+	if raw, ok := fields["sandbox"]; ok {
+		if err := decodeStrictJSON(raw, &decoded.Sandbox); err != nil {
+			return fmt.Errorf("sandbox: invalid")
+		}
+		if err := validateSandboxConfig(decoded.Sandbox); err != nil {
+			return err
 		}
 	}
 	*c = Config(decoded)

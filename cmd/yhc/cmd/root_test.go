@@ -16,14 +16,37 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 )
+
+func TestSandboxFlagExplicitCaptureAndSelection(t *testing.T) {
+	command := &cobra.Command{}
+	flags := runtimeFlags{}
+	bindRuntimeFlags(command.Flags(), &flags)
+	if err := command.Flags().Set("sandbox", "danger-full-access"); err != nil {
+		t.Fatal(err)
+	}
+	flags.captureExplicit(command)
+	if !flags.sandboxSet || flags.sandbox != "danger-full-access" {
+		t.Fatalf("sandbox flags = %#v", flags)
+	}
+	selection, err := resolveSandboxSelection(flags, &config.Config{Sandbox: &config.SandboxConfig{GuestProfile: "workspace-write"}})
+	if err != nil || selection.GuestProfile != "danger-full-access" || selection.Source != config.SandboxSelectionCLI {
+		t.Fatalf("sandbox selection = %#v, %v", selection, err)
+	}
+	engineSelection, err := resolveEngineSandboxSelection(flags, &config.Config{Sandbox: &config.SandboxConfig{GuestProfile: "workspace-write"}})
+	if err != nil || engineSelection.Profile != containment.ProfileDangerFullAccess || engineSelection.Source != containment.SelectionCLI {
+		t.Fatalf("engine sandbox selection = %#v, %v", engineSelection, err)
+	}
+}
 
 func TestP49GoalCapabilityDefaultsEnabled(t *testing.T) {
 	capability := goalCapabilityConfig(nil)

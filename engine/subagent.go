@@ -73,15 +73,16 @@ type SubAgentExecutor struct {
 	RuntimeState *RuntimeStateStore
 	// ToolSelection and SimpleTools preserve the parent's model-visible tool
 	// policy when a child QueryEngine is created.
-	ToolSelection   *tools.ToolSelection
-	SimpleTools     bool
-	AgentRunner     *tools.AgentRunner
-	TaskManager     *tools.TaskManager
-	MCPManager      *tools.MCPToolManager
-	ExecutionPolicy *containment.Snapshot
-	SkillRegistry   *skills.SkillRegistry
-	WebFetchModel   model.BaseChatModel
-	WorktreeService *worktree.Service
+	ToolSelection     *tools.ToolSelection
+	SimpleTools       bool
+	AgentRunner       *tools.AgentRunner
+	TaskManager       *tools.TaskManager
+	MCPManager        *tools.MCPToolManager
+	ExecutionPolicy   *containment.Snapshot
+	ExecutionBindings *containment.Bindings
+	SkillRegistry     *skills.SkillRegistry
+	WebFetchModel     model.BaseChatModel
+	WorktreeService   *worktree.Service
 
 	agentDefinitionsMu       sync.RWMutex
 	workBoardShadow          *workboard.Shadow
@@ -105,11 +106,14 @@ type SubAgentExecutor struct {
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
 func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry, cwd string) *SubAgentExecutor {
 	defs, _ := LoadAgentDefinitions(cwd)
+	policy := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointEmbedded)
+	bindings, _ := ambientBindingsForPolicy(policy)
 	return &SubAgentExecutor{
 		ChatModel:          chatModel,
 		ToolRegistry:       registry,
 		CWD:                cwd,
-		ExecutionPolicy:    containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointEmbedded),
+		ExecutionPolicy:    policy,
+		ExecutionBindings:  bindings,
 		MemoryProjectRoot:  cwd,
 		AgentDefinitions:   defs,
 		goalBindings:       make(map[string]goalExecutionIdentity),
@@ -1025,9 +1029,9 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if mcpManager == nil {
 		mcpManager = tools.MCPManagerFromCtx(ctx)
 	}
-	childPolicy, err := e.childExecutionPolicy(ctx, cwd, opts.AgentID)
+	childBindings, err := e.childExecutionBindings(ctx, cwd, opts.AgentID)
 	if err != nil {
-		return nil, fmt.Errorf("derive child execution policy: %w", err)
+		return nil, fmt.Errorf("derive child execution bindings: %w", err)
 	}
 	engineCfg := QueryEngineConfig{
 		SessionID:                   opts.SessionID,
@@ -1062,7 +1066,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		SimpleTools:                 e.SimpleTools,
 		HookExecutor:                hookExec,
 		PermissionMode:              permMode,
-		ExecutionPolicy:             childPolicy,
+		ExecutionBindings:           childBindings,
 		CanUseTool:                  canUseTool,
 		PermissionPrompt:            e.ParentPermissionPrompt,
 		PermissionRegistry:          e.PermissionRegistry,
@@ -1204,14 +1208,33 @@ func (e *SubAgentExecutor) childExecutionPolicy(
 	cwd string,
 	childIdentity string,
 ) (*containment.Snapshot, error) {
+	bindings, err := e.childExecutionBindings(ctx, cwd, childIdentity)
+	if err != nil {
+		return nil, err
+	}
+	return bindings.Guest().Policy(), nil
+}
+
+func (e *SubAgentExecutor) childExecutionBindings(
+	ctx context.Context,
+	cwd string,
+	childIdentity string,
+) (*containment.Bindings, error) {
+	if e.ExecutionBindings != nil {
+		return DeriveChildExecutionBindings(ctx, e.ExecutionBindings, cwd, childIdentity)
+	}
 	parentPolicy := e.ExecutionPolicy
 	if parentPolicy == nil {
 		parentPolicy, _ = containment.FromContext(ctx)
 	}
 	if parentPolicy == nil {
-		return nil, fmt.Errorf("parent execution policy is unavailable")
+		return nil, fmt.Errorf("parent execution identity is unavailable")
 	}
-	return parentPolicy.DeriveExactChildFor(cwd, childIdentity)
+	childPolicy, err := parentPolicy.DeriveExactChildFor(cwd, childIdentity)
+	if err != nil {
+		return nil, err
+	}
+	return ambientBindingsForPolicy(childPolicy)
 }
 
 func withAgentSkillToolDescription(

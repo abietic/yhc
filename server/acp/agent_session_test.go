@@ -1622,7 +1622,15 @@ func TestACP_PermissionRegistryUsesActualSessionCWDAndCanonicalProjectIdentity(t
 	secondEngine := agent.sessions[second.SessionId].Engine
 	agent.mu.Unlock()
 	if firstEngine.GetCWD() != projectRoot || secondEngine.GetCWD() != alias {
-		t.Fatalf("engine CWDs = %q and %q, want requested roots", firstEngine.GetCWD(), secondEngine.GetCWD())
+		t.Fatalf("engine CWDs = %q and %q, want operational roots %q and %q", firstEngine.GetCWD(), secondEngine.GetCWD(), projectRoot, alias)
+	}
+	canonicalProjectRoot, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstEngine.ExecutionBindingMatrix().Guest().Policy().Spec().CWD != canonicalProjectRoot ||
+		secondEngine.ExecutionBindingMatrix().Guest().Policy().Spec().CWD != canonicalProjectRoot {
+		t.Fatal("ACP operational CWD aliases did not share the canonical Guest root")
 	}
 	shared, ok := agent.permissionRegistry.CoordinatorForProject(projectRoot)
 	if !ok || shared.EngineCount() != 2 {

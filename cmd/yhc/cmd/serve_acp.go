@@ -48,6 +48,8 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags) error {
 		FallbackModelFlag:      flags.fallbackModel,
 		ProviderPreflight:      flags.preflight || envFlagEnabled("EINO_AGENT_PROVIDER_PREFLIGHT"),
 		PermissionModeFlag:     flags.permissionMode,
+		SandboxProfileFlag:     flags.sandbox,
+		SandboxProfileFlagSet:  flags.sandboxSet,
 		ApprovalReviewShadow:   flags.approvalReviewShadow,
 		ApprovalReviewProvider: flags.approvalReviewProvider,
 		ApprovalReviewModel:    flags.approvalReviewModel,

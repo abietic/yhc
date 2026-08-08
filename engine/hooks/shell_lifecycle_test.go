@@ -55,6 +55,26 @@ func TestExecuteShellHookParentCancellationIsNonTimeout(t *testing.T) {
 	}
 }
 
+func TestExecuteShellHookPreCancelledDoesNotStart(t *testing.T) {
+	marker := fmt.Sprintf("%s/not-started", t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	result, err := ExecuteShellHook(ctx, &ShellHook{
+		Command: fmt.Sprintf("printf started > %s", shellQuote(marker)),
+		Timeout: time.Second,
+	}, nil)
+	if err != nil {
+		t.Fatalf("ExecuteShellHook returned error: %v", err)
+	}
+	if result.TimedOut || !result.Cancelled || result.ExitCode != 137 {
+		t.Fatalf("pre-cancelled result = %#v", result)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("pre-cancelled hook started and wrote marker: %v", err)
+	}
+}
+
 func TestExecuteShellHookEscalatesAndStopsDescendantSideEffects(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX signal escalation contract")

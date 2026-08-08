@@ -25,8 +25,10 @@ const stdioGracePeriod = 250 * time.Millisecond
 // OS-specific process-tree owner. It deliberately does not use the SDK command
 // transport because that transport owns only the direct child.
 type stdioProcessTransport struct {
-	cmd    *exec.Cmd
-	policy *containment.Snapshot
+	cmd                   *exec.Cmd
+	policy                *containment.Snapshot
+	binding               *containment.Binding
+	preparedBindingDigest string
 
 	mu       sync.Mutex
 	stdin    io.WriteCloser
@@ -60,16 +62,37 @@ func newStdioProcessTransport(config ServerConfig) (*stdioProcessTransport, erro
 		return nil, errors.New("mcp: stdio transport requires an execution policy")
 	}
 
+	environment := inheritedEnvironmentWithOverlay(os.Environ(), config.Env)
+	path, args, dir, preparedBindingDigest := config.Command, config.Args, config.CWD, ""
+	if config.ExecutionBinding != nil {
+		if !validStdioExecutionBinding(config.ExecutionBinding) || config.ExecutionBinding.PolicyDigest() != config.ExecutionPolicy.Digest() {
+			return nil, errors.New("mcp: stdio execution binding mismatch")
+		}
+		spec, err := config.ExecutionBinding.Prepare(context.Background(), containment.SpawnRequest{Binding: config.ExecutionBinding, Executable: path, Args: args, Dir: dir, Env: environment})
+		if err != nil || spec.BindingDigest != config.ExecutionBinding.Digest() {
+			return nil, errors.New("mcp: stdio execution binding unavailable")
+		}
+		path, args, dir, environment = spec.Path, spec.Args, spec.Dir, spec.Env
+		preparedBindingDigest = spec.BindingDigest
+	}
 	// Do not bind only the direct child to request cancellation: this transport
 	// owns and terminates the complete process group or Job Object itself.
 	//nolint:noctx // Direct-child CommandContext cleanup would violate tree ownership.
-	cmd := exec.Command(config.Command, config.Args...)
-	cmd.Env = inheritedEnvironmentWithOverlay(os.Environ(), config.Env)
-	cmd.Dir = config.CWD
+	cmd := exec.Command(path, args...)
+	cmd.Env = environment
+	cmd.Dir = dir
 	if err := configureStdioProcess(cmd); err != nil {
 		return nil, err
 	}
-	return &stdioProcessTransport{cmd: cmd, policy: config.ExecutionPolicy}, nil
+	return &stdioProcessTransport{cmd: cmd, policy: config.ExecutionPolicy, binding: config.ExecutionBinding, preparedBindingDigest: preparedBindingDigest}, nil
+}
+
+func validStdioExecutionBinding(binding *containment.Binding) bool {
+	if binding == nil || binding.ProcessClass() != containment.ProcessClassStdioMCP || binding.Availability() != containment.BindingAvailable || binding.AdapterFamily() != containment.AdapterAmbientHost {
+		return false
+	}
+	diagnostic := binding.Policy().Diagnostic()
+	return diagnostic.Profile == containment.ProfileDangerFullAccess && diagnostic.State == containment.StateDisabled
 }
 
 func (t *stdioProcessTransport) executionPolicyDigest() string {
@@ -90,6 +113,9 @@ func (t *stdioProcessTransport) Connect(ctx context.Context) (sdkmcp.Connection,
 	defer t.mu.Unlock()
 	if t.stdin != nil || t.waitDone != nil {
 		return nil, errors.New("mcp: stdio transport already connected")
+	}
+	if t.binding != nil && (t.binding.Digest() == "" || t.preparedBindingDigest != t.binding.Digest()) {
+		return nil, errors.New("mcp: stdio execution binding unavailable")
 	}
 
 	stdout, err := t.cmd.StdoutPipe()

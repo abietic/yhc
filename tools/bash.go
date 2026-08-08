@@ -236,7 +236,7 @@ func executeBashOutput(manager *ShellManager, input string) (string, error) {
 	shell := manager.shells[params.BashID]
 	manager.mu.RUnlock()
 	if shell != nil {
-		stderr = shell.getStderrBuffer()
+		stderr, _ = shell.getStderrBuffer()
 	}
 
 	var sb strings.Builder

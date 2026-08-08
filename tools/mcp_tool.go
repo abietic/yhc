@@ -82,6 +82,7 @@ type MCPToolManager struct {
 	beforeOwnedRefreshPublishForTest    func()
 	beforeSessionReconnectForTest       func([]*mcp.MCPClient)
 	executionPolicy                     *containment.Snapshot
+	executionBinding                    *containment.Binding
 
 	// ApprovalFn is called before registering tools from a newly connected server.
 	// If nil, all servers are auto-approved.
@@ -139,6 +140,9 @@ func (m *MCPToolManager) BindExecutionPolicy(policy *containment.Snapshot) error
 	defer m.lifecycleMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.executionBinding != nil && m.executionBinding.PolicyDigest() != policy.Digest() {
+		return fmt.Errorf("MCP execution policy replacement rejected")
+	}
 	if m.executionPolicy != nil && m.executionPolicy.Digest() != policy.Digest() {
 		return fmt.Errorf("MCP execution policy replacement rejected")
 	}
@@ -146,6 +150,43 @@ func (m *MCPToolManager) BindExecutionPolicy(policy *containment.Snapshot) error
 		m.executionPolicy = policy
 	}
 	return nil
+}
+
+// BindExecutionBinding pins the ambient process identity for every stdio MCP
+// child managed by m. It intentionally does not turn HTTP/SSE into containment.
+func (m *MCPToolManager) BindExecutionBinding(binding *containment.Binding) error {
+	if m == nil || !validMCPExecutionBinding(binding) {
+		return fmt.Errorf("MCP execution binding must be an available ambient stdio-mcp binding")
+	}
+	m.lifecycleMu.Lock()
+	defer m.lifecycleMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.executionBinding != nil && m.executionBinding.Digest() != binding.Digest() {
+		return fmt.Errorf("MCP execution binding replacement rejected")
+	}
+	if m.executionPolicy != nil && m.executionPolicy.Digest() != binding.PolicyDigest() {
+		return fmt.Errorf("MCP execution policy replacement rejected")
+	}
+	m.executionBinding, m.executionPolicy = binding, binding.Policy()
+	return nil
+}
+
+func validMCPExecutionBinding(binding *containment.Binding) bool {
+	if binding == nil || binding.ProcessClass() != containment.ProcessClassStdioMCP || binding.Availability() != containment.BindingAvailable || binding.AdapterFamily() != containment.AdapterAmbientHost {
+		return false
+	}
+	diagnostic := binding.Policy().Diagnostic()
+	return diagnostic.Profile == containment.ProfileDangerFullAccess && diagnostic.State == containment.StateDisabled
+}
+
+func (m *MCPToolManager) ExecutionBindingDigest() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.executionBinding.Digest()
 }
 
 // ExecutionPolicyDigest returns the manager's immutable process identity.
@@ -169,6 +210,7 @@ func (m *MCPToolManager) bindServerConfig(config *mcp.ServerConfig) (*mcp.Server
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	policy := bound.ExecutionPolicy
+	binding := bound.ExecutionBinding
 	if policy == nil {
 		policy = m.executionPolicy
 	}
@@ -181,10 +223,22 @@ func (m *MCPToolManager) bindServerConfig(config *mcp.ServerConfig) (*mcp.Server
 	if m.executionPolicy != nil && m.executionPolicy.Digest() != policy.Digest() {
 		return nil, fmt.Errorf("execution policy mismatch")
 	}
+	if binding == nil {
+		binding = m.executionBinding
+	}
+	if binding != nil {
+		if !validMCPExecutionBinding(binding) || binding.PolicyDigest() != policy.Digest() || (m.executionBinding != nil && m.executionBinding.Digest() != binding.Digest()) {
+			return nil, fmt.Errorf("execution binding mismatch")
+		}
+		if m.executionBinding == nil {
+			m.executionBinding = binding
+		}
+	}
 	if m.executionPolicy == nil {
 		m.executionPolicy = policy
 	}
 	bound.ExecutionPolicy = policy
+	bound.ExecutionBinding = binding
 	return &bound, nil
 }
 
@@ -1160,13 +1214,35 @@ func InitMCP(ctx context.Context, projectDir string, registry *Registry) error {
 // InitMCPManager initializes an engine-scoped MCP manager without mutating the
 // process-wide compatibility singleton.
 func InitMCPManager(ctx context.Context, projectDir string, registry *Registry, policies ...*containment.Snapshot) (*MCPToolManager, error) {
+	var policy *containment.Snapshot
+	if len(policies) > 0 {
+		policy = policies[0]
+	}
+	return initMCPManager(ctx, projectDir, registry, policy, nil)
+}
+
+// InitMCPManagerWithBinding binds configured stdio MCP before any server is
+// connected. HTTP and SSE retain the value only as identity metadata.
+func InitMCPManagerWithBinding(ctx context.Context, projectDir string, registry *Registry, binding *containment.Binding) (*MCPToolManager, error) {
+	if !validMCPExecutionBinding(binding) {
+		return nil, fmt.Errorf("mcp_tool: bind execution binding: invalid binding")
+	}
+	return initMCPManager(ctx, projectDir, registry, binding.Policy(), binding)
+}
+
+func initMCPManager(ctx context.Context, projectDir string, registry *Registry, requestedPolicy *containment.Snapshot, binding *containment.Binding) (*MCPToolManager, error) {
 	manager := NewMCPToolManager()
 	policy := containment.DisabledCompatibilitySnapshot(projectDir, containment.EntrypointEmbedded)
-	if len(policies) > 0 && policies[0] != nil {
-		policy = policies[0]
+	if requestedPolicy != nil {
+		policy = requestedPolicy
 	}
 	if err := manager.BindExecutionPolicy(policy); err != nil {
 		return manager, fmt.Errorf("mcp_tool: bind execution policy: %w", err)
+	}
+	if binding != nil {
+		if err := manager.BindExecutionBinding(binding); err != nil {
+			return manager, fmt.Errorf("mcp_tool: bind execution binding: %w", err)
+		}
 	}
 	manager.mu.Lock()
 	manager.registry = registry

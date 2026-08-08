@@ -2,6 +2,9 @@ package tools
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -9,6 +12,299 @@ import (
 
 	"github.com/abietic/yhc/engine/containment"
 )
+
+type p51ShellAdapter struct {
+	request        containment.SpawnRequest
+	preparedDigest string
+}
+
+func (*p51ShellAdapter) Family() containment.AdapterFamily { return containment.AdapterDarwinSeatbelt }
+func (*p51ShellAdapter) CapabilityGeneration() string      { return "p51" }
+func (*p51ShellAdapter) Probe(context.Context, *containment.Snapshot) containment.ProbeResult {
+	return containment.ProbeResult{}
+}
+
+func (a *p51ShellAdapter) Prepare(_ context.Context, request containment.SpawnRequest) (containment.SpawnSpec, error) {
+	a.request = request
+	digest := a.preparedDigest
+	if digest == "" {
+		digest = request.Binding.Digest()
+	}
+	return containment.SpawnSpec{Path: request.Executable, Args: request.Args, Dir: request.Dir, Env: request.Env, BindingDigest: digest}, nil
+}
+
+func p51GuestBinding(t *testing.T) (*containment.Binding, *p51ShellAdapter) {
+	t.Helper()
+	cwd := t.TempDir()
+	root, err := containment.CaptureRootIdentity(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd = root.Path
+	policy, err := containment.NewExecutionPolicySnapshot(&containment.Spec{
+		Version: containment.PolicyVersion, Profile: containment.ProfileWorkspaceWrite, State: containment.StateDegraded,
+		SelectionSource: "compatibility-default", Adapter: containment.AdapterDarwinSeatbelt, Platform: "darwin", Architecture: "arm64", CapabilityGeneration: "p51", CWD: cwd,
+		WriteRoots: []string{cwd}, Network: containment.NetworkPolicy{Mode: containment.NetworkDenied, ProjectionID: "n"}, Environment: containment.EnvironmentPolicy{ProjectionID: "e"}, Credentials: containment.CredentialPolicy{Mode: containment.CredentialAmbientEnvironment, ProjectionID: "e"},
+		Root: root, Descendants: containment.DescendantPolicy{Mode: containment.DescendantCleanupRequired}, Resources: containment.ResourceLimits{WallTimeMillis: 100, OutputBytes: 128}, Entrypoint: containment.EntrypointTUI, Lineage: containment.Lineage{RootID: "p51"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := &p51ShellAdapter{}
+	binding, err := containment.NewBinding(containment.ProcessClassGuest, policy, adapter, containment.AdapterProof{PolicyDigest: policy.Digest(), CapabilityGeneration: "p51", Enforced: containment.AxisFilesystemRead | containment.AxisFilesystemWrite | containment.AxisNetworkDenied | containment.AxisRootIdentity | containment.AxisDescendantConfinement})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return binding, adapter
+}
+
+func TestP511GuestBindingPreparesExactLaunchAndBoundsOutput(t *testing.T) {
+	binding, adapter := p51GuestBinding(t)
+	mgr, err := NewShellManagerWithGuestBinding(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.KillAll() })
+	starts := 0
+	mgr.start = func(cmd *exec.Cmd) error { starts++; return cmd.Start() }
+	result, err := mgr.ExecuteAt(context.Background(), "guest", binding.Policy().Spec().CWD, "printf '%0200d' 0", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if starts != 1 || adapter.request.Executable != "/bin/bash" || strings.Join(adapter.request.Args, " ") != "--noediting --noprofile --norc" || adapter.request.Dir != binding.Policy().Spec().CWD || adapter.request.Binding != binding || !equalStringSlices(adapter.request.Env, os.Environ()) {
+		t.Fatalf("guest launch = %#v starts=%d", adapter.request, starts)
+	}
+	if len(result.Stdout) > 160 || !result.Truncated {
+		t.Fatalf("unbounded guest output: %d %#v", len(result.Stdout), result)
+	}
+	recovered, err := mgr.Execute(context.Background(), "guest", "echo recovered", time.Second)
+	if err != nil || recovered.Stdout != "recovered" {
+		t.Fatalf("persistent recovery = %#v, %v", recovered, err)
+	}
+}
+
+func TestP511GuestOperationalAliasSpawnsAtCanonicalBindingRoot(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Darwin root identity only")
+	}
+	binding, adapter := p51GuestBinding(t)
+	alias := filepath.Join(t.TempDir(), "workspace-alias")
+	if err := os.Symlink(binding.Policy().Spec().CWD, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	mgr, err := NewShellManagerWithGuestBinding(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.KillAll() })
+	result, err := mgr.ExecuteAt(context.Background(), "alias", alias, "echo canonical", time.Second)
+	if err != nil || result.Stdout != "canonical" {
+		t.Fatalf("operational alias execution = %#v, %v", result, err)
+	}
+	if got, want := adapter.request.Dir, binding.Policy().Spec().CWD; got != want || result.CWD != want {
+		t.Fatalf("spawn/result CWD = %q/%q, want canonical binding root %q", got, result.CWD, want)
+	}
+}
+
+func TestP511AmbientGuestBindingPreservesCompatibility(t *testing.T) {
+	cwd := t.TempDir()
+	policy, err := containment.NewAmbientHostSnapshot(cwd, containment.EntrypointHeadless, containment.SelectionCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := containment.NewBinding(containment.ProcessClassGuest, policy, containment.NewAmbientHostAdapter(), containment.AdapterProof{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewShellManagerWithGuestBinding(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.KillAll() })
+	starts := 0
+	mgr.start = func(cmd *exec.Cmd) error { starts++; return cmd.Start() }
+	result, err := mgr.ExecuteAt(context.Background(), "ambient", cwd, "echo ambient", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if starts != 1 || result.Stdout != "ambient" || mgr.GuestExecutionProof() != (containment.ExecutionProof{}) {
+		t.Fatalf("ambient execution = %#v starts=%d proof=%#v", result, starts, mgr.GuestExecutionProof())
+	}
+}
+
+func TestP511GuestBindingFailuresMakeZeroStartAttempts(t *testing.T) {
+	t.Run("prepare digest mismatch", func(t *testing.T) {
+		binding, adapter := p51GuestBinding(t)
+		adapter.preparedDigest = "mismatch"
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts := 0
+		mgr.start = func(*exec.Cmd) error { starts++; return nil }
+		if _, err := mgr.ExecuteAt(context.Background(), "guest", binding.Policy().Spec().CWD, "true", time.Second); err == nil {
+			t.Fatal("digest mismatch reached execution")
+		}
+		if starts != 0 {
+			t.Fatalf("start attempts = %d, want zero", starts)
+		}
+	})
+
+	t.Run("root replacement", func(t *testing.T) {
+		binding, _ := p51GuestBinding(t)
+		root := binding.Policy().Spec().CWD
+		moved := root + "-moved"
+		if err := os.Rename(root, moved); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(moved) })
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts := 0
+		mgr.start = func(*exec.Cmd) error { starts++; return nil }
+		if _, err := mgr.ExecuteAt(context.Background(), "guest", root, "true", time.Second); err == nil {
+			t.Fatal("replaced root reached execution")
+		}
+		if starts != 0 {
+			t.Fatalf("start attempts = %d, want zero", starts)
+		}
+	})
+
+	t.Run("root replacement immediately before start", func(t *testing.T) {
+		binding, _ := p51GuestBinding(t)
+		root := binding.Policy().Spec().CWD
+		moved := root + "-moved"
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.beforeGuestStartForTest = func() {
+			if err := os.Rename(root, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(moved) })
+		starts := 0
+		mgr.start = func(*exec.Cmd) error { starts++; return nil }
+		if _, err := mgr.ExecuteAt(context.Background(), "guest", root, "true", time.Second); err == nil {
+			t.Fatal("final root replacement reached execution")
+		}
+		if starts != 0 {
+			t.Fatalf("start attempts = %d, want zero", starts)
+		}
+	})
+
+	t.Run("unavailable binding", func(t *testing.T) {
+		available, adapter := p51GuestBinding(t)
+		spec := available.Policy().Spec()
+		spec.State = containment.StateUnavailable
+		policy, err := containment.NewExecutionPolicySnapshot(&spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding, err := containment.NewUnavailableBinding(containment.ProcessClassGuest, policy, adapter, containment.ReasonProbeFailed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts := 0
+		mgr.start = func(*exec.Cmd) error { starts++; return nil }
+		if _, err := mgr.ExecuteAt(context.Background(), "guest", spec.CWD, "true", time.Second); err == nil {
+			t.Fatal("unavailable binding reached execution")
+		}
+		if starts != 0 {
+			t.Fatalf("start attempts = %d, want zero", starts)
+		}
+	})
+}
+
+func TestP511GuestCommandLifecycleIsBoundedAndCompatible(t *testing.T) {
+	t.Run("marker split across reader buffer", func(t *testing.T) {
+		binding, _ := p51GuestBinding(t)
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.KillAll() })
+		result, err := mgr.ExecuteAt(context.Background(), "guest", binding.Policy().Spec().CWD, "printf '%065520d' 0", time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.TimedOut || !result.Truncated {
+			t.Fatalf("split marker result = %#v", result)
+		}
+	})
+
+	t.Run("stderr stays merged and bounded", func(t *testing.T) {
+		binding, _ := p51GuestBinding(t)
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.KillAll() })
+		command := `i=0; while [ "$i" -lt 5000 ]; do printf '01234567890123456789' >&2; i=$((i+1)); done`
+		result, err := mgr.ExecuteAt(context.Background(), "guest", binding.Policy().Spec().CWD, command, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Stderr != "" || !result.Truncated || len(result.Stdout) > 160 {
+			t.Fatalf("stderr compatibility = %#v", result)
+		}
+	})
+
+	t.Run("cwd is captured without an unbounded round trip", func(t *testing.T) {
+		binding, _ := p51GuestBinding(t)
+		root := binding.Policy().Spec().CWD
+		child := filepath.Join(root, "child")
+		if err := os.Mkdir(child, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.KillAll() })
+		result, err := mgr.ExecuteAt(context.Background(), "guest", root, "cd child", time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.CWD != child {
+			t.Fatalf("cwd = %q, want %q", result.CWD, child)
+		}
+		next, err := mgr.Execute(context.Background(), "guest", `[ "${PWD##*/}" = child ] && echo preserved`, time.Second)
+		if err != nil || next.Stdout != "preserved" || next.CWD != child {
+			t.Fatalf("persistent cwd = %#v, %v", next, err)
+		}
+	})
+
+	t.Run("policy wall time overrides a broader caller timeout", func(t *testing.T) {
+		binding, _ := p51GuestBinding(t)
+		mgr, err := NewShellManagerWithGuestBinding(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.KillAll() })
+		started := time.Now()
+		result, err := mgr.ExecuteAt(context.Background(), "guest", binding.Policy().Spec().CWD, "sleep 5", 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.TimedOut || time.Since(started) > 2*time.Second {
+			t.Fatalf("hard wall time result=%#v elapsed=%s", result, time.Since(started))
+		}
+	})
+}
 
 func TestShellManagerTimeoutRetiresShellAndRecovers(t *testing.T) {
 	mgr := NewShellManager()

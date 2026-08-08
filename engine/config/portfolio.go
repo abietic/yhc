@@ -95,6 +95,7 @@ type ConfigSources struct {
 	ProjectPath          string
 	ProjectForbiddenKeys []string
 	Diagnostics          []PortfolioDiagnostic
+	SandboxDiagnostics   []SandboxDiagnostic
 }
 
 type ResolvedAccount struct {

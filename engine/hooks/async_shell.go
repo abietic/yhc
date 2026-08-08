@@ -113,6 +113,7 @@ func (r *asyncShellRuntime) dispatch(ctx context.Context, turnID, event, toolNam
 	id := fmt.Sprintf("async_hook_%d", r.nextID.Add(1))
 	startedAt := time.Now().UTC()
 	policy, _ := containment.FromContext(ctx)
+	binding := executionBinding(ctx)
 	policyMismatch := executionPolicyMismatch(ctx)
 	policyDigest := ""
 	if policy != nil {
@@ -126,6 +127,7 @@ func (r *asyncShellRuntime) dispatch(ctx context.Context, turnID, event, toolNam
 	})
 	_, err := r.registry.ExecuteAsyncTransient(context.Background(), event, func(ctx context.Context) (any, error) {
 		ctx = containment.WithSnapshot(ctx, policy)
+		ctx = withExecutionBinding(ctx, binding)
 		if policyMismatch {
 			ctx = withExecutionPolicyMismatch(ctx)
 		}

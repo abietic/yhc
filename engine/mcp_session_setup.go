@@ -56,12 +56,12 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 	registry := e.toolRegistry
 	e.mu.Unlock()
 
-	manager, err := tools.PrepareSessionMCPManager(
+	manager, err := tools.PrepareSessionMCPManagerWithBinding(
 		ctx,
 		cwd,
 		registry,
 		servers,
-		e.executionPolicy,
+		e.executionBindings.StdioMCP(),
 	)
 	if err != nil {
 		return err

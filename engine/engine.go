@@ -117,6 +117,7 @@ type QueryEngine struct {
 	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
 	executionPolicy              *containment.Snapshot
+	executionBindings            *containment.Bindings
 	ownsAgentRunner              bool
 	ownsShellManager             bool
 	ownsMCPManager               bool
@@ -205,6 +206,8 @@ type QueryEngineConfig struct {
 	RepeatedToolCallPrompt    RepeatedToolCallPromptFn
 	PermissionMode            permission.Mode
 	ExecutionPolicy           *containment.Snapshot
+	ExecutionBindings         *containment.Bindings
+	SandboxSelection          *SandboxSelection
 	HookExecutor              *hooks.Executor
 	SummaryModel              model.BaseChatModel         // small/fast model for tool use summaries
 	SummaryModelSelector      string                      // truthful selector for trusted summary compatibility injection
@@ -319,6 +322,10 @@ func newQueryEngineWithOptions(
 	if config.RootSessionID == "" {
 		config.RootSessionID = config.SessionID
 	}
+	if config.CommandEntrypoint == "" {
+		config.CommandEntrypoint = commands.EntrypointHeadless
+	}
+	bindExecutionPolicy(&config)
 	if config.PermissionProjectRoot == "" {
 		config.PermissionProjectRoot = config.CWD
 	}
@@ -331,10 +338,6 @@ func newQueryEngineWithOptions(
 	if config.MaxTurns < 0 {
 		panic("engine: MaxTurns must be zero (unlimited) or positive")
 	}
-	if config.CommandEntrypoint == "" {
-		config.CommandEntrypoint = commands.EntrypointHeadless
-	}
-	bindExecutionPolicy(&config)
 	if config.WorkspaceCommandRunner == nil {
 		config.WorkspaceCommandRunner = execWorkspaceCommandRunner{}
 	}
@@ -457,34 +460,47 @@ func newQueryEngineWithOptions(
 	}
 	shellManager := config.ShellManager
 	ownsShellManager := shellManager == nil
+	guestBinding := config.ExecutionBindings.Guest()
 	if shellManager == nil {
-		shellManager = tools.NewShellManagerWithExecutionPolicy(config.ExecutionPolicy)
-	} else if err := shellManager.BindExecutionPolicy(config.ExecutionPolicy); err != nil {
-		panic(fmt.Sprintf("engine: bind shell execution policy: %v", err))
+		var err error
+		shellManager, err = tools.NewShellManagerWithGuestBinding(guestBinding)
+		if err != nil {
+			panic(fmt.Sprintf("engine: initialize Guest shell binding: %v", err))
+		}
+	} else if err := shellManager.BindGuestBinding(guestBinding); err != nil {
+		panic(fmt.Sprintf("engine: bind Guest shell identity: %v", err))
+	}
+	if guestBinding.Availability() == containment.BindingAvailable && guestBinding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
+		proof := shellManager.GuestExecutionProof()
+		if proof.BindingDigest != guestBinding.Digest() || proof.PolicyDigest != guestBinding.PolicyDigest() {
+			panic("engine: Guest execution proof does not match binding")
+		}
 	}
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil || config.OwnsMCPManager
+	stdioMCPBinding := config.ExecutionBindings.StdioMCP()
 	if mcpManager == nil {
 		if construction.administration || construction.restoreStaging {
 			mcpManager = tools.NewMCPToolManager()
 		} else {
-			mcpManager, _ = tools.InitMCPManager(context.Background(), config.CWD, config.ToolRegistry, config.ExecutionPolicy)
+			mcpManager, _ = tools.InitMCPManagerWithBinding(context.Background(), config.CWD, config.ToolRegistry, stdioMCPBinding)
 		}
 	}
 	if mcpManager == nil {
 		mcpManager = tools.NewMCPToolManager()
 	}
-	mcpPolicyDigest := mcpManager.ExecutionPolicyDigest()
-	if config.ExecutionPolicy.Spec().Lineage.ParentDigest == mcpPolicyDigest && mcpPolicyDigest != "" {
-		// A child may reuse already-running parent-owned MCP generations. Any
-		// later process launch remains pinned to the equal-authority root identity.
-	} else {
-		if err := mcpManager.BindExecutionPolicy(config.ExecutionPolicy); err != nil {
-			panic(fmt.Sprintf("engine: bind MCP execution policy: %v", err))
+	if digest := mcpManager.ExecutionBindingDigest(); digest == "" {
+		if policyDigest := mcpManager.ExecutionPolicyDigest(); policyDigest != "" && policyDigest != stdioMCPBinding.PolicyDigest() {
+			panic("engine: stdio MCP binding replacement rejected")
 		}
+		if err := mcpManager.BindExecutionBinding(stdioMCPBinding); err != nil {
+			panic(fmt.Sprintf("engine: bind stdio MCP identity: %v", err))
+		}
+	} else if digest != stdioMCPBinding.Digest() {
+		panic("engine: stdio MCP binding replacement rejected")
 	}
-	if err := config.HookExecutor.BindExecutionPolicy(config.ExecutionPolicy); err != nil {
-		panic(fmt.Sprintf("engine: bind hook execution policy: %v", err))
+	if err := config.HookExecutor.BindExecutionBinding(config.ExecutionBindings.ShellHooks()); err != nil {
+		panic(fmt.Sprintf("engine: bind shell-hook identity: %v", err))
 	}
 	eng := &QueryEngine{
 		config:                      config,
@@ -518,6 +534,7 @@ func newQueryEngineWithOptions(
 		shellManager:                shellManager,
 		mcpManager:                  mcpManager,
 		executionPolicy:             config.ExecutionPolicy,
+		executionBindings:           config.ExecutionBindings,
 		ownsAgentRunner:             ownsAgentRunner,
 		ownsShellManager:            ownsShellManager,
 		ownsMCPManager:              ownsMCPManager,
@@ -720,6 +737,7 @@ func newQueryEngineWithOptions(
 		subExec.sessionDeletionGate = deletionGate
 		subExec.MCPManager = eng.mcpManager
 		subExec.ExecutionPolicy = eng.executionPolicy
+		subExec.ExecutionBindings = eng.executionBindings
 		subExec.SkillRegistry = eng.skillRegistry
 		subExec.WebFetchModel = eng.webFetchModel
 		subExec.goalBindingSnapshot = eng.currentGoalExecutionIdentity
@@ -4609,6 +4627,14 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		)
 	}
 	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
+	preparedGuestExecution, err := e.prepareResumedGuestExecution(
+		ctx,
+		restoreContext.cwd,
+		resumed.SessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
 	var restoredShellHooks *hooks.ShellHookConfig
 	if !e.administrationOnly {
@@ -4786,6 +4812,13 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.goalMu.Lock()
 	e.mu.Lock()
+	if preparedGuestExecution != nil && preparedGuestExecution.replace {
+		e.shellManager = preparedGuestExecution.shellManager
+		e.executionBindings = preparedGuestExecution.bindings
+		e.executionPolicy = preparedGuestExecution.bindings.Guest().Policy()
+		e.config.ExecutionBindings = preparedGuestExecution.bindings
+		e.config.ExecutionPolicy = e.executionPolicy
+	}
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.transcriptCheckpointRequired = false
 	e.totalUsage = &schema.TokenUsage{
@@ -4873,6 +4906,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		e.subagentExecutor.RootSessionID = resumed.SessionID
 		e.subagentExecutor.PermissionMode = e.config.PermissionMode
 		e.subagentExecutor.ParentModelName = e.config.Model
+		e.subagentExecutor.ExecutionBindings = e.executionBindings
+		e.subagentExecutor.ExecutionPolicy = e.executionPolicy
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 		e.subagentExecutor.goalBindingSnapshot = e.currentGoalExecutionIdentity
 		e.subagentExecutor.goalUsageReporterFactory = e.bindGoalUsageReporterForChild

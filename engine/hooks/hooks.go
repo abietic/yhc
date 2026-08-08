@@ -164,6 +164,7 @@ type Executor struct {
 	asyncShell        *asyncShellRuntime
 	executionPolicyMu sync.Mutex
 	executionPolicy   *containment.Snapshot
+	executionBinding  *containment.Binding
 }
 
 // NewExecutor creates a new hook executor.
@@ -179,6 +180,9 @@ func (e *Executor) BindExecutionPolicy(policy *containment.Snapshot) error {
 	}
 	e.executionPolicyMu.Lock()
 	defer e.executionPolicyMu.Unlock()
+	if e.executionBinding != nil && e.executionBinding.PolicyDigest() != policy.Digest() {
+		return fmt.Errorf("hook execution policy replacement rejected")
+	}
 	if e.executionPolicy != nil && e.executionPolicy.Digest() != policy.Digest() {
 		return fmt.Errorf("hook execution policy replacement rejected")
 	}
@@ -189,6 +193,44 @@ func (e *Executor) BindExecutionPolicy(policy *containment.Snapshot) error {
 		return fmt.Errorf("hook execution policy replacement rejected")
 	}
 	return nil
+}
+
+// BindExecutionBinding pins the explicit ambient process identity used by
+// shell hooks. A policy-only caller remains supported for embedded callers,
+// but cannot replace a binding once one is present.
+func (e *Executor) BindExecutionBinding(binding *containment.Binding) error {
+	if e == nil || !validHookExecutionBinding(binding) {
+		return fmt.Errorf("hook execution binding must be an available ambient shell-hooks binding")
+	}
+	e.executionPolicyMu.Lock()
+	defer e.executionPolicyMu.Unlock()
+	if e.executionBinding != nil && e.executionBinding.Digest() != binding.Digest() {
+		return fmt.Errorf("hook execution binding replacement rejected")
+	}
+	if e.executionPolicy != nil && e.executionPolicy.Digest() != binding.PolicyDigest() {
+		return fmt.Errorf("hook execution policy replacement rejected")
+	}
+	e.executionBinding = binding
+	e.executionPolicy = binding.Policy()
+	return nil
+}
+
+func validHookExecutionBinding(binding *containment.Binding) bool {
+	if binding == nil || binding.ProcessClass() != containment.ProcessClassShellHooks || binding.Availability() != containment.BindingAvailable || binding.AdapterFamily() != containment.AdapterAmbientHost {
+		return false
+	}
+	diagnostic := binding.Policy().Diagnostic()
+	return diagnostic.Profile == containment.ProfileDangerFullAccess && diagnostic.State == containment.StateDisabled
+}
+
+// ExecutionBindingDigest returns the explicit shell-hook binding identity.
+func (e *Executor) ExecutionBindingDigest() string {
+	if e == nil {
+		return ""
+	}
+	e.executionPolicyMu.Lock()
+	defer e.executionPolicyMu.Unlock()
+	return e.executionBinding.Digest()
 }
 
 // ExecutionPolicyDigest returns the hook executor's bound identity.
@@ -210,19 +252,29 @@ func (e *Executor) executionPolicyContext(ctx context.Context) context.Context {
 	}
 	e.executionPolicyMu.Lock()
 	policy := e.executionPolicy
+	binding := e.executionBinding
 	e.executionPolicyMu.Unlock()
+	if binding != nil {
+		// The class-specific binding is the authority for hook processes. Query
+		// contexts normally carry the independent Guest policy, so inheriting it
+		// must not be treated as an attempted hook-policy replacement.
+		ctx = containment.WithSnapshot(ctx, policy)
+		ctx = context.WithValue(ctx, executionPolicyMismatchContextKey{}, false)
+		return withExecutionBinding(ctx, binding)
+	}
 	if existing, ok := containment.FromContext(ctx); ok {
 		if policy == nil || existing.Digest() == policy.Digest() {
-			return ctx
+			return withExecutionBinding(ctx, binding)
 		}
-		return withExecutionPolicyMismatch(
+		return withExecutionBinding(withExecutionPolicyMismatch(
 			containment.WithSnapshot(ctx, policy),
-		)
+		), binding)
 	}
 	if policy == nil {
 		policy = containment.DisabledCompatibilitySnapshot("", containment.EntrypointEmbedded)
 	}
-	return containment.WithSnapshot(ctx, policy)
+	ctx = containment.WithSnapshot(ctx, policy)
+	return withExecutionBinding(ctx, binding)
 }
 
 func (e *Executor) asyncShellContext(ctx context.Context) context.Context {
