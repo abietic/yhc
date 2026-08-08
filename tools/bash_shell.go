@@ -114,6 +114,9 @@ type ShellManager struct {
 	bindingDigest  string
 	executionProof containment.ExecutionProof
 	start          func(*exec.Cmd) error
+	// captureRootIdentityForTest supplies a platform-neutral root identity
+	// oracle to white-box tests. Production always uses Darwin containment.
+	captureRootIdentityForTest func(string) (containment.RootIdentity, error)
 	// beforeGuestStartForTest holds the final identity check immediately before
 	// exec.Cmd.Start. Production code leaves it nil.
 	beforeGuestStartForTest func()
@@ -121,6 +124,27 @@ type ShellManager struct {
 	// the optimistic read and the authoritative write-lock commit. Production
 	// code leaves it nil.
 	beforeFirstPolicyCommitForTest func()
+}
+
+func (m *ShellManager) captureGuestRootIdentity(path string) (containment.RootIdentity, error) {
+	if capture := m.captureRootIdentityForTest; capture != nil {
+		return capture(path)
+	}
+	return containment.CaptureRootIdentity(path)
+}
+
+func (m *ShellManager) revalidateGuestRootIdentity(identity containment.RootIdentity) error {
+	if m.captureRootIdentityForTest == nil {
+		return containment.RevalidateRootIdentity(identity)
+	}
+	if identity.Path == "" || identity.Device == 0 || identity.Inode == 0 {
+		return fmt.Errorf("guest root identity invalid")
+	}
+	current, err := m.captureGuestRootIdentity(identity.Path)
+	if err != nil || current != identity {
+		return fmt.Errorf("guest root identity changed")
+	}
+	return nil
 }
 
 // NewShellManager creates a new shell manager with no active shells.
@@ -321,10 +345,10 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 		}
 		executable := "bash"
 		if binding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
-			if err := containment.RevalidateRootIdentity(spec.Root); err != nil {
+			if err := m.revalidateGuestRootIdentity(spec.Root); err != nil {
 				return nil, fmt.Errorf("shell guest root identity invalid")
 			}
-			requestedRoot, err := containment.CaptureRootIdentity(cwd)
+			requestedRoot, err := m.captureGuestRootIdentity(cwd)
 			if err != nil || requestedRoot != spec.Root {
 				return nil, fmt.Errorf("shell guest working directory rejected")
 			}
@@ -374,7 +398,7 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 			return nil, fmt.Errorf("shell guest binding mismatch")
 		}
 		if binding.AdapterFamily() == containment.AdapterDarwinSeatbelt {
-			if err := containment.RevalidateRootIdentity(binding.Policy().Spec().Root); err != nil {
+			if err := m.revalidateGuestRootIdentity(binding.Policy().Spec().Root); err != nil {
 				return nil, fmt.Errorf("shell guest root identity invalid")
 			}
 		}
@@ -626,7 +650,7 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 			m.retireLocked(shellID, shell)
 			return nil, fmt.Errorf("shell guest binding mismatch")
 		}
-		if shell.binding.AdapterFamily() == containment.AdapterDarwinSeatbelt && containment.RevalidateRootIdentity(shell.binding.Policy().Spec().Root) != nil {
+		if shell.binding.AdapterFamily() == containment.AdapterDarwinSeatbelt && m.revalidateGuestRootIdentity(shell.binding.Policy().Spec().Root) != nil {
 			m.retireLocked(shellID, shell)
 			return nil, fmt.Errorf("shell guest root identity invalid")
 		}
