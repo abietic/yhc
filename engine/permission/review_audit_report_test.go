@@ -3,6 +3,7 @@ package permission
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +16,45 @@ func reviewAuditReportRecord(
 	record := validReviewAuditRecord(kind)
 	record.EventID = reviewAuditReportEventID(event)
 	return record
+}
+
+func TestBuildReviewAuditReportDispatcherDiagnostics(t *testing.T) {
+	diagnostic := func(
+		code ReviewAuditDispatcherDiagnostic,
+		count uint64,
+	) ReviewAuditRecord {
+		record := reviewAuditReportRecord(1, ReviewAuditKindDispatcherDiagnostic)
+		record.DispatcherDiagnostic = code
+		record.DiagnosticCount = count
+		return record
+	}
+	report := BuildReviewAuditReport(
+		ReviewAuditLoadResult{Records: []ReviewAuditRecord{
+			diagnostic(ReviewAuditDiagnosticEnqueueDrop, 2),
+			diagnostic(ReviewAuditDiagnosticEnqueueDrop, 3),
+			diagnostic(ReviewAuditDiagnosticSinkFailure, math.MaxUint64),
+			diagnostic(ReviewAuditDiagnosticSinkFailure, 1),
+			diagnostic(ReviewAuditDiagnosticFlushExpiry, 4),
+			diagnostic(ReviewAuditDiagnosticAfterClose, 5),
+		}},
+		ReviewAuditRetentionReport{Basis: "size_window"},
+	)
+	if report.Status != ReviewAuditReportPartial {
+		t.Fatalf("status = %s, want partial", report.Status)
+	}
+	if report.Diagnostics.EnqueueDrops != 5 ||
+		report.Diagnostics.SinkFailures != math.MaxUint64 ||
+		report.Diagnostics.ShutdownFlushExpiry != 4 ||
+		report.Diagnostics.EnqueueAfterClose != 5 {
+		t.Fatalf("diagnostics = %+v", report.Diagnostics)
+	}
+	if report.Outcomes.EligibleActions != 0 ||
+		report.Outcomes.ReviewerAttempts != 0 ||
+		report.Outcomes.TerminalResults != 0 ||
+		report.Diagnostics.OrphanRecords != 0 ||
+		report.Diagnostics.UnmatchedComparisons != 0 {
+		t.Fatalf("dispatcher diagnostics affected lifecycle aggregates: %+v", report)
+	}
 }
 
 func reviewAuditReportEventID(event int) string {

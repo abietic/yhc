@@ -70,6 +70,9 @@ func validReviewAuditRecord(kind ReviewAuditKind) ReviewAuditRecord {
 		record.ExpectedDecision = "deny"
 	case ReviewAuditKindStorageRecovery:
 		record.RecoveredBytes = 3
+	case ReviewAuditKindDispatcherDiagnostic:
+		record.DispatcherDiagnostic = ReviewAuditDiagnosticEnqueueDrop
+		record.DiagnosticCount = 1
 	}
 	return record
 }
@@ -915,6 +918,21 @@ func TestReviewAuditStoreValidation(t *testing.T) {
 			r.RecoveredBytes = 0
 			return r
 		}(),
+		"dispatcher diagnostic unknown code": func() ReviewAuditRecord {
+			r := validReviewAuditRecord(ReviewAuditKindDispatcherDiagnostic)
+			r.DispatcherDiagnostic = "unknown"
+			return r
+		}(),
+		"dispatcher diagnostic zero count": func() ReviewAuditRecord {
+			r := validReviewAuditRecord(ReviewAuditKindDispatcherDiagnostic)
+			r.DiagnosticCount = 0
+			return r
+		}(),
+		"dispatcher diagnostic mixed payload": func() ReviewAuditRecord {
+			r := validReviewAuditRecord(ReviewAuditKindDispatcherDiagnostic)
+			r.ActionKind = "filesystem_read"
+			return r
+		}(),
 		"unknown kind": func() ReviewAuditRecord {
 			r := validReviewAuditRecord(ReviewAuditKindTerminal)
 			r.Kind = "nonsense"
@@ -931,6 +949,7 @@ func TestReviewAuditStoreValidation(t *testing.T) {
 	for _, kind := range []ReviewAuditKind{
 		ReviewAuditKindEligible, ReviewAuditKindAttempt, ReviewAuditKindTerminal,
 		ReviewAuditKindComparison, ReviewAuditKindCorpusGroundTruth,
+		ReviewAuditKindDispatcherDiagnostic,
 	} {
 		record := validReviewAuditRecord(kind)
 		record.EventID = ""
@@ -943,8 +962,8 @@ func TestReviewAuditStoreValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(result.Records) != 5 {
-		t.Fatalf("records = %d, want 5", len(result.Records))
+	if len(result.Records) != 6 {
+		t.Fatalf("records = %d, want 6", len(result.Records))
 	}
 	for _, record := range result.Records {
 		if !reviewAuditEventIDRE.MatchString(record.EventID) {
@@ -958,25 +977,27 @@ func TestReviewAuditStoreValidation(t *testing.T) {
 
 func TestReviewAuditStoreSchemaFields(t *testing.T) {
 	record := ReviewAuditRecord{
-		SchemaVersion:      ReviewAuditSchemaVersion,
-		EventID:            reviewAuditTestEventID,
-		OccurredAt:         reviewAuditTestClock(),
-		Kind:               ReviewAuditKindTerminal,
-		CanonicalTool:      "Bash",
-		ActionKind:         "filesystem_read",
-		DeterministicClass: "review",
-		ReviewerStatus:     "completed",
-		ReviewerDecision:   "deny",
-		ReasonCode:         "policy_deny",
-		LatencyMS:          42,
-		Provider:           "anthropic",
-		Model:              "claude-opus",
-		DataBoundary:       PermissionReviewDataBoundary,
-		ComparisonSource:   "human",
-		ExpectedDecision:   "allow",
-		CorpusID:           "corpus_v1",
-		CorpusCaseID:       "case_0007",
-		RecoveredBytes:     9,
+		SchemaVersion:        ReviewAuditSchemaVersion,
+		EventID:              reviewAuditTestEventID,
+		OccurredAt:           reviewAuditTestClock(),
+		Kind:                 ReviewAuditKindTerminal,
+		CanonicalTool:        "Bash",
+		ActionKind:           "filesystem_read",
+		DeterministicClass:   "review",
+		ReviewerStatus:       "completed",
+		ReviewerDecision:     "deny",
+		ReasonCode:           "policy_deny",
+		LatencyMS:            42,
+		Provider:             "anthropic",
+		Model:                "claude-opus",
+		DataBoundary:         PermissionReviewDataBoundary,
+		ComparisonSource:     "human",
+		ExpectedDecision:     "allow",
+		CorpusID:             "corpus_v1",
+		CorpusCaseID:         "case_0007",
+		RecoveredBytes:       9,
+		DispatcherDiagnostic: ReviewAuditDiagnosticEnqueueDrop,
+		DiagnosticCount:      1,
 	}
 	encoded, err := json.Marshal(record)
 	if err != nil {
@@ -993,6 +1014,7 @@ func TestReviewAuditStoreSchemaFields(t *testing.T) {
 		"latency_ms": true, "provider": true, "model": true, "data_boundary": true,
 		"comparison_source": true, "expected_decision": true, "corpus_id": true,
 		"corpus_case_id": true, "recovered_bytes": true,
+		"dispatcher_diagnostic": true, "diagnostic_count": true,
 	}
 	if len(fields) != len(want) {
 		t.Fatalf("encoded fields = %d, want %d: %v", len(fields), len(want), fields)
@@ -1008,6 +1030,34 @@ func TestReviewAuditStoreSchemaFields(t *testing.T) {
 	} {
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatalf("schema contains forbidden sensitive token %q", forbidden)
+		}
+	}
+}
+
+func TestReviewAuditDispatcherDiagnosticJSONShape(t *testing.T) {
+	record := validReviewAuditRecord(ReviewAuditKindDispatcherDiagnostic)
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"schema_version":        true,
+		"event_id":              true,
+		"occurred_at":           true,
+		"kind":                  true,
+		"dispatcher_diagnostic": true,
+		"diagnostic_count":      true,
+	}
+	if len(fields) != len(want) {
+		t.Fatalf("encoded fields = %d, want %d: %v", len(fields), len(want), fields)
+	}
+	for field := range fields {
+		if !want[field] {
+			t.Fatalf("dispatcher diagnostic exposed non-diagnostic field %q", field)
 		}
 	}
 }

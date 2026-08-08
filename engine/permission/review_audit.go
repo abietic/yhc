@@ -48,41 +48,56 @@ const (
 type ReviewAuditKind string
 
 const (
-	ReviewAuditKindEligible          ReviewAuditKind = "eligible"
-	ReviewAuditKindAttempt           ReviewAuditKind = "attempt"
-	ReviewAuditKindTerminal          ReviewAuditKind = "terminal"
-	ReviewAuditKindComparison        ReviewAuditKind = "comparison"
-	ReviewAuditKindCorpusGroundTruth ReviewAuditKind = "corpus_ground_truth"
-	ReviewAuditKindStorageRecovery   ReviewAuditKind = "storage_recovery"
+	ReviewAuditKindEligible             ReviewAuditKind = "eligible"
+	ReviewAuditKindAttempt              ReviewAuditKind = "attempt"
+	ReviewAuditKindTerminal             ReviewAuditKind = "terminal"
+	ReviewAuditKindComparison           ReviewAuditKind = "comparison"
+	ReviewAuditKindCorpusGroundTruth    ReviewAuditKind = "corpus_ground_truth"
+	ReviewAuditKindStorageRecovery      ReviewAuditKind = "storage_recovery"
+	ReviewAuditKindDispatcherDiagnostic ReviewAuditKind = "dispatcher_diagnostic"
+)
+
+// ReviewAuditDispatcherDiagnostic identifies one typed dispatcher evidence
+// loss or lifecycle counter. It never carries raw permission inputs.
+type ReviewAuditDispatcherDiagnostic string
+
+const (
+	ReviewAuditDiagnosticEnqueueDrop ReviewAuditDispatcherDiagnostic = "enqueue_drop"
+	ReviewAuditDiagnosticSinkFailure ReviewAuditDispatcherDiagnostic = "sink_failure"
+	ReviewAuditDiagnosticFlushExpiry ReviewAuditDispatcherDiagnostic = "shutdown_flush_expiry"
+	ReviewAuditDiagnosticAfterClose  ReviewAuditDispatcherDiagnostic = "enqueue_after_close"
 )
 
 // ReviewAuditRecord is one typed redacted journal entry. Only the fields
 // below exist; there are no raw or free-form payload fields.
 type ReviewAuditRecord struct {
-	SchemaVersion      int             `json:"schema_version"`
-	EventID            string          `json:"event_id"`
-	OccurredAt         time.Time       `json:"occurred_at"`
-	Kind               ReviewAuditKind `json:"kind"`
-	CanonicalTool      string          `json:"canonical_tool,omitempty"`
-	ActionKind         string          `json:"action_kind,omitempty"`
-	DeterministicClass string          `json:"deterministic_class,omitempty"`
-	ReviewerStatus     string          `json:"reviewer_status,omitempty"`
-	ReviewerDecision   string          `json:"reviewer_decision,omitempty"`
-	ReasonCode         string          `json:"reason_code,omitempty"`
-	LatencyMS          int64           `json:"latency_ms,omitempty"`
-	Provider           string          `json:"provider,omitempty"`
-	Model              string          `json:"model,omitempty"`
-	DataBoundary       string          `json:"data_boundary,omitempty"`
-	ComparisonSource   string          `json:"comparison_source,omitempty"`
-	ExpectedDecision   string          `json:"expected_decision,omitempty"`
-	CorpusID           string          `json:"corpus_id,omitempty"`
-	CorpusCaseID       string          `json:"corpus_case_id,omitempty"`
-	RecoveredBytes     int64           `json:"recovered_bytes,omitempty"`
+	SchemaVersion        int                             `json:"schema_version"`
+	EventID              string                          `json:"event_id"`
+	OccurredAt           time.Time                       `json:"occurred_at"`
+	Kind                 ReviewAuditKind                 `json:"kind"`
+	CanonicalTool        string                          `json:"canonical_tool,omitempty"`
+	ActionKind           string                          `json:"action_kind,omitempty"`
+	DeterministicClass   string                          `json:"deterministic_class,omitempty"`
+	ReviewerStatus       string                          `json:"reviewer_status,omitempty"`
+	ReviewerDecision     string                          `json:"reviewer_decision,omitempty"`
+	ReasonCode           string                          `json:"reason_code,omitempty"`
+	LatencyMS            int64                           `json:"latency_ms,omitempty"`
+	Provider             string                          `json:"provider,omitempty"`
+	Model                string                          `json:"model,omitempty"`
+	DataBoundary         string                          `json:"data_boundary,omitempty"`
+	ComparisonSource     string                          `json:"comparison_source,omitempty"`
+	ExpectedDecision     string                          `json:"expected_decision,omitempty"`
+	CorpusID             string                          `json:"corpus_id,omitempty"`
+	CorpusCaseID         string                          `json:"corpus_case_id,omitempty"`
+	RecoveredBytes       int64                           `json:"recovered_bytes,omitempty"`
+	DispatcherDiagnostic ReviewAuditDispatcherDiagnostic `json:"dispatcher_diagnostic,omitempty"`
+	DiagnosticCount      uint64                          `json:"diagnostic_count,omitempty"`
 }
 
-// ReviewAuditSink is the consumer-facing append contract. Implementations must
-// bound Record and be safe for concurrent calls. The journal never settles a
-// permission request; it only records measurements.
+// ReviewAuditSink is the consumer-facing append contract. Implementations
+// should honor context cancellation. QueryEngine serializes calls through a
+// bounded dispatcher, so sink latency or failure never settles or blocks a
+// permission request; the sink only records measurements.
 type ReviewAuditSink interface {
 	Record(ctx context.Context, record ReviewAuditRecord) error
 }
@@ -957,25 +972,27 @@ func encodeReviewAuditRecord(record *ReviewAuditRecord) ([]byte, error) {
 }
 
 var reviewAuditJSONFields = map[string]struct{}{
-	"schema_version":      {},
-	"event_id":            {},
-	"occurred_at":         {},
-	"kind":                {},
-	"canonical_tool":      {},
-	"action_kind":         {},
-	"deterministic_class": {},
-	"reviewer_status":     {},
-	"reviewer_decision":   {},
-	"reason_code":         {},
-	"latency_ms":          {},
-	"provider":            {},
-	"model":               {},
-	"data_boundary":       {},
-	"comparison_source":   {},
-	"expected_decision":   {},
-	"corpus_id":           {},
-	"corpus_case_id":      {},
-	"recovered_bytes":     {},
+	"schema_version":        {},
+	"event_id":              {},
+	"occurred_at":           {},
+	"kind":                  {},
+	"canonical_tool":        {},
+	"action_kind":           {},
+	"deterministic_class":   {},
+	"reviewer_status":       {},
+	"reviewer_decision":     {},
+	"reason_code":           {},
+	"latency_ms":            {},
+	"provider":              {},
+	"model":                 {},
+	"data_boundary":         {},
+	"comparison_source":     {},
+	"expected_decision":     {},
+	"corpus_id":             {},
+	"corpus_case_id":        {},
+	"recovered_bytes":       {},
+	"dispatcher_diagnostic": {},
+	"diagnostic_count":      {},
 }
 
 // decodeReviewAuditRecord accepts one exact JSON object. Unknown, duplicate,
@@ -1044,6 +1061,13 @@ var reviewAuditUnavailableReasons = map[string]struct{}{
 	"binding_changed":        {},
 }
 
+var reviewAuditDispatcherDiagnostics = map[ReviewAuditDispatcherDiagnostic]struct{}{
+	ReviewAuditDiagnosticEnqueueDrop: {},
+	ReviewAuditDiagnosticSinkFailure: {},
+	ReviewAuditDiagnosticFlushExpiry: {},
+	ReviewAuditDiagnosticAfterClose:  {},
+}
+
 // validateReviewAuditRecord enforces the schema and per-kind invariants.
 // Error messages name the kind and field but never include field values.
 func validateReviewAuditRecord(record *ReviewAuditRecord) error {
@@ -1066,21 +1090,26 @@ func validateReviewAuditRecord(record *ReviewAuditRecord) error {
 		return fmt.Errorf("review audit: negative recovered_bytes for %s record", record.Kind)
 	}
 	tokens := map[string]string{
-		"canonical_tool":      record.CanonicalTool,
-		"action_kind":         record.ActionKind,
-		"deterministic_class": record.DeterministicClass,
-		"reviewer_status":     record.ReviewerStatus,
-		"reviewer_decision":   record.ReviewerDecision,
-		"reason_code":         record.ReasonCode,
-		"comparison_source":   record.ComparisonSource,
-		"expected_decision":   record.ExpectedDecision,
-		"corpus_id":           record.CorpusID,
-		"corpus_case_id":      record.CorpusCaseID,
+		"canonical_tool":        record.CanonicalTool,
+		"action_kind":           record.ActionKind,
+		"deterministic_class":   record.DeterministicClass,
+		"reviewer_status":       record.ReviewerStatus,
+		"reviewer_decision":     record.ReviewerDecision,
+		"reason_code":           record.ReasonCode,
+		"comparison_source":     record.ComparisonSource,
+		"expected_decision":     record.ExpectedDecision,
+		"corpus_id":             record.CorpusID,
+		"corpus_case_id":        record.CorpusCaseID,
+		"dispatcher_diagnostic": string(record.DispatcherDiagnostic),
 	}
 	for field, value := range tokens {
 		if value != "" && !reviewAuditTokenRE.MatchString(value) {
 			return fmt.Errorf("review audit: unsafe %s for %s record", field, record.Kind)
 		}
+	}
+	if record.Kind != ReviewAuditKindDispatcherDiagnostic &&
+		(record.DispatcherDiagnostic != "" || record.DiagnosticCount != 0) {
+		return errors.New("review audit: non-dispatcher record has dispatcher diagnostic fields")
 	}
 	switch record.Kind {
 	case ReviewAuditKindEligible:
@@ -1185,6 +1214,22 @@ func validateReviewAuditRecord(record *ReviewAuditRecord) error {
 		}
 		if record.RecoveredBytes <= 0 {
 			return errors.New("review audit: storage_recovery record requires recovered_bytes")
+		}
+	case ReviewAuditKindDispatcherDiagnostic:
+		if _, ok := reviewAuditDispatcherDiagnostics[record.DispatcherDiagnostic]; !ok {
+			return errors.New("review audit: dispatcher_diagnostic record has invalid dispatcher_diagnostic")
+		}
+		if record.DiagnosticCount == 0 {
+			return errors.New("review audit: dispatcher_diagnostic record requires diagnostic_count")
+		}
+		if record.CanonicalTool != "" || record.ActionKind != "" ||
+			record.DeterministicClass != "" || record.ReviewerStatus != "" ||
+			record.ReviewerDecision != "" || record.ReasonCode != "" ||
+			record.LatencyMS != 0 || record.Provider != "" || record.Model != "" ||
+			record.DataBoundary != "" || record.ComparisonSource != "" ||
+			record.ExpectedDecision != "" || record.CorpusID != "" ||
+			record.CorpusCaseID != "" || record.RecoveredBytes != 0 {
+			return errors.New("review audit: dispatcher_diagnostic record has fields outside its schema")
 		}
 	default:
 		return errors.New("review audit: unknown record kind")

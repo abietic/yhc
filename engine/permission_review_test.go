@@ -48,6 +48,30 @@ func (s *permissionReviewAuditCapture) snapshot() []permission.ReviewAuditRecord
 	return append([]permission.ReviewAuditRecord(nil), s.records...)
 }
 
+func waitPermissionReviewAuditRecords(
+	t *testing.T,
+	audit *permissionReviewAuditCapture,
+	want int,
+) []permission.ReviewAuditRecord {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		records := audit.snapshot()
+		if len(records) >= want {
+			return records
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"audit records = %d, want at least %d: %+v",
+				len(records),
+				want,
+				records,
+			)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 type permissionReviewAuditSinkFunc func(
 	context.Context,
 	permission.ReviewAuditRecord,
@@ -77,8 +101,8 @@ func TestPermissionReviewAuditClassifierCorrelation(t *testing.T) {
 		true,
 		time.Second,
 		"",
+		audit,
 	)
-	engine.config.ApprovalReviewAudit = audit
 	engine.config.ChatModel = &fixedResponseModel{response: "<block/>"}
 	events := make(chan QueryEvent, 8)
 	outcome := evaluatePermissionReviewTestAction(
@@ -98,7 +122,7 @@ func TestPermissionReviewAuditClassifierCorrelation(t *testing.T) {
 	}
 	waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
 
-	records := audit.snapshot()
+	records := waitPermissionReviewAuditRecords(t, audit, 4)
 	assertPermissionReviewAuditKinds(t, records, map[permission.ReviewAuditKind]int{
 		permission.ReviewAuditKindEligible:   1,
 		permission.ReviewAuditKindAttempt:    1,
@@ -189,8 +213,8 @@ func TestPermissionReviewAuditDirectHumanComparison(t *testing.T) {
 				true,
 				time.Second,
 				"",
+				audit,
 			)
-			engine.config.ApprovalReviewAudit = audit
 			engine.config.PermissionPrompt = func(
 				context.Context,
 				PermissionPromptRequest,
@@ -215,7 +239,11 @@ func TestPermissionReviewAuditDirectHumanComparison(t *testing.T) {
 				t.Fatalf("outcome = %#v", outcome)
 			}
 			waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
-			records := audit.snapshot()
+			wantRecords := 3
+			if tt.wantComparison {
+				wantRecords++
+			}
+			records := waitPermissionReviewAuditRecords(t, audit, wantRecords)
 			comparisons := make([]permission.ReviewAuditRecord, 0, 1)
 			for _, record := range records {
 				if record.Kind == permission.ReviewAuditKindComparison &&
@@ -272,8 +300,8 @@ func TestPermissionReviewAuditFailureNeverChangesPermissionOutcome(t *testing.T)
 				true,
 				time.Second,
 				"",
+				tt.sink,
 			)
-			engine.config.ApprovalReviewAudit = tt.sink
 			events := make(chan QueryEvent, 8)
 			outcome := evaluatePermissionReviewTestAction(
 				permissionReviewTestContext(
@@ -295,15 +323,31 @@ func TestPermissionReviewAuditFailureNeverChangesPermissionOutcome(t *testing.T)
 	}
 }
 
-func TestP503CharacterizesBlockingAuditSinkOnPermissionPath(t *testing.T) {
-	reviewer := permissionReviewImmediateReviewer()
-	engine := newPermissionReviewTestEngine(
-		t,
-		reviewer,
-		true,
-		time.Second,
-		"",
-	)
+func TestP503BlockingAuditSinkDoesNotBlockPermissionPath(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		allowed bool
+		reason  string
+	}{
+		{name: "legacy allow", allowed: true, reason: "legacy allowed"},
+		{name: "legacy deny", allowed: false, reason: "legacy denied"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testP503BlockingAuditSinkPermissionOutcome(
+				t,
+				test.allowed,
+				test.reason,
+			)
+		})
+	}
+}
+
+func testP503BlockingAuditSinkPermissionOutcome(
+	t *testing.T,
+	wantAllowed bool,
+	wantReason string,
+) {
+	t.Helper()
 	entered := make(chan permission.ReviewAuditRecord, 1)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -312,9 +356,8 @@ func TestP503CharacterizesBlockingAuditSinkOnPermissionPath(t *testing.T) {
 			close(release)
 		})
 	}
-	t.Cleanup(unblockSink)
 	var blockFirst sync.Once
-	engine.config.ApprovalReviewAudit = permissionReviewAuditSinkFunc(func(
+	sink := permissionReviewAuditSinkFunc(func(
 		_ context.Context,
 		record permission.ReviewAuditRecord,
 	) error {
@@ -324,6 +367,16 @@ func TestP503CharacterizesBlockingAuditSinkOnPermissionPath(t *testing.T) {
 		})
 		return nil
 	})
+	reviewer := permissionReviewImmediateReviewer()
+	engine := newPermissionReviewTestEngine(
+		t,
+		reviewer,
+		true,
+		time.Second,
+		"",
+		sink,
+	)
+	t.Cleanup(unblockSink)
 
 	events := make(chan QueryEvent, 8)
 	innerReached := make(chan struct{})
@@ -342,7 +395,7 @@ func TestP503CharacterizesBlockingAuditSinkOnPermissionPath(t *testing.T) {
 				*ToolUseContext,
 			) (bool, string) {
 				close(innerReached)
-				return false, "legacy denied"
+				return wantAllowed, wantReason
 			},
 			"TaskCreate",
 			map[string]any{
@@ -364,38 +417,237 @@ func TestP503CharacterizesBlockingAuditSinkOnPermissionPath(t *testing.T) {
 	}
 	select {
 	case <-innerReached:
-		t.Fatal("legacy permission path advanced while the audit sink was blocked")
-	default:
+	case <-time.After(time.Second):
+		t.Fatal("legacy permission path did not advance while audit sink was blocked")
 	}
 	select {
 	case outcome := <-outcomes:
-		t.Fatalf("permission outcome completed behind blocked audit sink: %#v", outcome)
-	default:
-	}
-	if calls := reviewer.calls.Load(); calls != 0 {
-		t.Fatalf("reviewer calls while eligible audit was blocked = %d, want 0", calls)
-	}
-	select {
-	case event := <-events:
-		t.Fatalf("review lifecycle advanced behind blocked audit sink: %#v", event)
-	default:
-	}
-
-	unblockSink()
-	select {
-	case <-innerReached:
+		if outcome.Allowed != wantAllowed || outcome.Reason != wantReason {
+			t.Fatalf("permission outcome behind blocked sink = %#v", outcome)
+		}
 	case <-time.After(time.Second):
-		t.Fatal("legacy permission path did not resume after releasing audit sink")
+		t.Fatal("permission outcome waited for blocked audit sink")
 	}
+	waitPermissionReviewEvent(t, events, PermissionReviewChecking)
+	waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+	if calls := reviewer.calls.Load(); calls != 1 {
+		t.Fatalf("reviewer calls while audit sink was blocked = %d, want 1", calls)
+	}
+	unblockSink()
+}
+
+func TestP503BlockingAuditSinkDoesNotBlockStructuredPrompt(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var blockFirst sync.Once
+	sink := permissionReviewAuditSinkFunc(func(
+		_ context.Context,
+		_ permission.ReviewAuditRecord,
+	) error {
+		blockFirst.Do(func() {
+			close(entered)
+			<-release
+		})
+		return nil
+	})
+	engine := newPermissionReviewTestEngine(
+		t,
+		permissionReviewImmediateReviewer(),
+		true,
+		time.Second,
+		"",
+		sink,
+	)
+	t.Cleanup(unblock)
+	prompted := make(chan struct{}, 1)
+	engine.config.PermissionPrompt = func(
+		context.Context,
+		PermissionPromptRequest,
+	) PermissionInteractionResult {
+		prompted <- struct{}{}
+		return PermissionInteractionResult{
+			Decision: PermissionAllowOnce,
+			Message:  "human allowed",
+		}
+	}
+	events := make(chan QueryEvent, 8)
+	outcomes := make(chan invocationPolicyOutcome, 1)
+	go func() {
+		outcomes <- evaluatePermissionReviewTestAction(
+			permissionReviewTestContext(
+				context.Background(),
+				"audit-blocked-structured-prompt",
+				events,
+			),
+			engine,
+			map[string]any{
+				"subject":     "blocked structured prompt",
+				"description": "permission must not wait for audit storage",
+			},
+		)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("audit writer did not enter blocking sink")
+	}
+	select {
+	case <-prompted:
+	case <-time.After(time.Second):
+		t.Fatal("structured prompt waited for blocked audit sink")
+	}
+	select {
+	case outcome := <-outcomes:
+		if !outcome.Allowed || outcome.Reason != "human allowed" {
+			t.Fatalf("structured prompt outcome = %#v", outcome)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("structured prompt outcome waited for blocked audit sink")
+	}
+	waitPermissionReviewEvent(t, events, PermissionReviewChecking)
+	waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+	unblock()
+}
+
+func TestP503BlockingAuditSinkDoesNotBlockCancellation(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var blockFirst sync.Once
+	sink := permissionReviewAuditSinkFunc(func(
+		_ context.Context,
+		_ permission.ReviewAuditRecord,
+	) error {
+		blockFirst.Do(func() {
+			close(entered)
+			<-release
+		})
+		return nil
+	})
+	reviewerStarted := make(chan struct{})
+	reviewer := &permissionReviewTestReviewer{
+		fn: func(
+			ctx context.Context,
+			_ permission.PermissionReviewRequest,
+		) (permission.PermissionReviewResult, error) {
+			close(reviewerStarted)
+			<-ctx.Done()
+			return permission.PermissionReviewResult{}, ctx.Err()
+		},
+	}
+	engine := newPermissionReviewTestEngine(
+		t,
+		reviewer,
+		true,
+		time.Second,
+		"",
+		sink,
+	)
+	t.Cleanup(unblock)
+	parent, cancel := context.WithCancel(context.Background())
+	events := make(chan QueryEvent, 8)
+	outcomes := make(chan invocationPolicyOutcome, 1)
+	go func() {
+		outcomes <- evaluatePermissionReviewTestAction(
+			permissionReviewTestContext(
+				parent,
+				"audit-blocked-cancel",
+				events,
+			),
+			engine,
+			map[string]any{
+				"subject":     "blocked cancellation",
+				"description": "cancellation must not wait for audit storage",
+			},
+		)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("audit writer did not enter blocking sink")
+	}
+	select {
+	case <-reviewerStarted:
+	case <-time.After(time.Second):
+		t.Fatal("reviewer did not start behind blocked audit sink")
+	}
+	cancel()
 	select {
 	case outcome := <-outcomes:
 		if outcome.Allowed || outcome.Reason != "legacy denied" {
-			t.Fatalf("permission outcome after release = %#v", outcome)
+			t.Fatalf("cancelled permission outcome = %#v", outcome)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("permission outcome did not complete after releasing audit sink")
+		t.Fatal("permission outcome did not complete while audit sink was blocked")
 	}
-	waitPermissionReviewEvent(t, events, PermissionReviewCompleted)
+	waitPermissionReviewEvent(t, events, PermissionReviewChecking)
+	waitPermissionReviewEvent(t, events, PermissionReviewUnavailable)
+	unblock()
+}
+
+func TestP503QueryEngineCloseIsBoundedByAuditFlushTimeout(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var blockFirst sync.Once
+	sink := permissionReviewAuditSinkFunc(func(
+		_ context.Context,
+		_ permission.ReviewAuditRecord,
+	) error {
+		blockFirst.Do(func() {
+			close(entered)
+			<-release
+		})
+		return nil
+	})
+	engine := newPermissionReviewTestEngine(
+		t,
+		permissionReviewImmediateReviewer(),
+		true,
+		time.Second,
+		"",
+		sink,
+	)
+	t.Cleanup(unblock)
+	_ = evaluatePermissionReviewTestAction(
+		permissionReviewTestContext(
+			context.Background(),
+			"audit-blocked-close",
+			make(chan QueryEvent, 8),
+		),
+		engine,
+		map[string]any{
+			"subject":     "blocked close",
+			"description": "engine close must bound audit flush",
+		},
+	)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("audit writer did not enter blocking sink")
+	}
+	closed := make(chan struct{})
+	started := time.Now()
+	go func() {
+		engine.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("QueryEngine.Close waited for blocked audit sink")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("QueryEngine.Close elapsed = %s", elapsed)
+	}
+	if got := engine.permissionReviewAudit.Diagnostics().FlushExpiry; got != 1 {
+		t.Fatalf("flush expiry = %d, want 1", got)
+	}
+	unblock()
 }
 
 func TestPermissionReviewAuditRequiresShadowOptIn(t *testing.T) {
@@ -406,8 +658,8 @@ func TestPermissionReviewAuditRequiresShadowOptIn(t *testing.T) {
 		false,
 		time.Second,
 		"",
+		audit,
 	)
-	engine.config.ApprovalReviewAudit = audit
 	events := make(chan QueryEvent, 4)
 	outcome := evaluatePermissionReviewTestAction(
 		permissionReviewTestContext(
@@ -1504,14 +1756,20 @@ func newPermissionReviewTestEngine(
 	shadow bool,
 	timeout time.Duration,
 	agentID string,
+	audit ...permission.ReviewAuditSink,
 ) *QueryEngine {
 	t.Helper()
-	return newPermissionReviewTestEngineAtRoot(
+	var sink permission.ReviewAuditSink
+	if len(audit) > 0 {
+		sink = audit[0]
+	}
+	return newPermissionReviewTestEngineAtRootWithAudit(
 		t,
 		t.TempDir(),
 		reviewer,
 		shadow,
 		timeout,
+		sink,
 		agentID,
 	)
 }
@@ -1522,6 +1780,27 @@ func newPermissionReviewTestEngineAtRoot(
 	reviewer *permissionReviewTestReviewer,
 	shadow bool,
 	timeout time.Duration,
+	agentID ...string,
+) *QueryEngine {
+	t.Helper()
+	return newPermissionReviewTestEngineAtRootWithAudit(
+		t,
+		root,
+		reviewer,
+		shadow,
+		timeout,
+		nil,
+		agentID...,
+	)
+}
+
+func newPermissionReviewTestEngineAtRootWithAudit(
+	t *testing.T,
+	root string,
+	reviewer *permissionReviewTestReviewer,
+	shadow bool,
+	timeout time.Duration,
+	audit permission.ReviewAuditSink,
 	agentID ...string,
 ) *QueryEngine {
 	t.Helper()
@@ -1539,6 +1818,7 @@ func newPermissionReviewTestEngineAtRoot(
 		ApprovalReviewer:      reviewer,
 		ApprovalReviewerRoute: permissionReviewTestRoute(),
 		ApprovalReviewTimeout: timeout,
+		ApprovalReviewAudit:   audit,
 	}
 	if len(agentID) > 0 {
 		config.AgentID = agentID[0]

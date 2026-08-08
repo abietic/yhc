@@ -174,7 +174,7 @@ func (e *QueryEngine) launchPermissionReview(
 	e.permissionReviewMu.Unlock()
 
 	var auditRef *permissionReviewAuditRef
-	if e.config.ApprovalReviewAudit != nil {
+	if e.permissionReviewAudit != nil {
 		eventID, auditErr := randomReviewOpaqueID(16)
 		if auditErr == nil {
 			auditRef = &permissionReviewAuditRef{
@@ -519,28 +519,21 @@ func (p pendingPermissionReview) permissionReviewEvent(
 	}
 }
 
-// recordPermissionReviewAudit is deliberately non-authoritative. Sink errors
-// and panics are contained so local measurement can never change a permission
+// recordPermissionReviewAudit is deliberately non-authoritative. Queue
+// pressure, sink latency, errors, and panics can never change a permission
 // decision, prompt, grant, or reviewer lifecycle.
 func (e *QueryEngine) recordPermissionReviewAudit(
-	ctx context.Context,
+	_ context.Context,
 	record permission.ReviewAuditRecord,
 ) {
-	if e == nil || e.config.ApprovalReviewAudit == nil {
+	if e == nil || e.permissionReviewAudit == nil {
 		return
 	}
-	defer func() {
-		_ = recover()
-	}()
 	if record.SchemaVersion == 0 {
 		record.SchemaVersion = permission.ReviewAuditSchemaVersion
 	}
 	record.OccurredAt = e.permissionReviewNow()
-	auditCtx := context.Background()
-	if ctx != nil {
-		auditCtx = context.WithoutCancel(ctx)
-	}
-	_ = e.config.ApprovalReviewAudit.Record(auditCtx, record)
+	e.permissionReviewAudit.Enqueue(record)
 }
 
 func (e *QueryEngine) recordPermissionReviewTerminal(

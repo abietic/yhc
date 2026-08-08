@@ -180,6 +180,81 @@ func TestPermissionReviewAuditReportTerminalOnlyOmitsLatencyPercentiles(t *testi
 	}
 }
 
+func TestPermissionReviewAuditReportDispatcherDiagnostics(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "audit")
+	store, err := permission.NewReviewAuditStore(
+		permission.ReviewAuditStoreOptions{Dir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []permission.ReviewAuditRecord{
+		{
+			EventID:              permissionReviewAuditCommandEventID,
+			Kind:                 permission.ReviewAuditKindDispatcherDiagnostic,
+			DispatcherDiagnostic: permission.ReviewAuditDiagnosticEnqueueDrop,
+			DiagnosticCount:      2,
+		},
+		{
+			EventID:              "fedcba9876543210fedcba9876543210",
+			Kind:                 permission.ReviewAuditKindDispatcherDiagnostic,
+			DispatcherDiagnostic: permission.ReviewAuditDiagnosticSinkFailure,
+			DiagnosticCount:      1,
+		},
+	} {
+		if err := store.Record(context.Background(), record); err != nil {
+			t.Fatalf("Record %s: %v", record.DispatcherDiagnostic, err)
+		}
+	}
+
+	stdout, stderr, err := executePermissionReviewAuditCommand(
+		t,
+		"permission-review-audit",
+		"report",
+		"--dir",
+		dir,
+		"--output-format",
+		"json",
+	)
+	if err != nil {
+		t.Fatalf("report json: %v, stderr=%s", err, stderr)
+	}
+	var report permission.ReviewAuditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v; output=%s", err, stdout.String())
+	}
+	if report.Status != permission.ReviewAuditReportPartial ||
+		report.Diagnostics.EnqueueDrops != 2 ||
+		report.Diagnostics.SinkFailures != 1 ||
+		report.Outcomes.EligibleActions != 0 ||
+		report.Outcomes.ReviewerAttempts != 0 ||
+		report.Outcomes.TerminalResults != 0 {
+		t.Fatalf("diagnostic report = %+v", report)
+	}
+
+	stdout, stderr, err = executePermissionReviewAuditCommand(
+		t,
+		"permission-review-audit",
+		"report",
+		"--dir",
+		dir,
+	)
+	if err != nil {
+		t.Fatalf("report text: %v, stderr=%s", err, stderr)
+	}
+	for _, required := range []string{
+		"Permission review audit: partial",
+		"enqueue_drop=2",
+		"sink_failure=1",
+		"shutdown_flush_expiry=0",
+		"enqueue_after_close=0",
+	} {
+		if !strings.Contains(stdout.String(), required) {
+			t.Fatalf("text report missing %q:\n%s", required, stdout.String())
+		}
+	}
+}
+
 func TestPermissionReviewAuditReportNoDataIsUnavailable(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "audit")
 	stdout, stderr, err := executePermissionReviewAuditCommand(

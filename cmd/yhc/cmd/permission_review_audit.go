@@ -225,7 +225,7 @@ func renderPermissionReviewAuditReport(
 	)
 	fmt.Fprintf(
 		&output,
-		"Diagnostics: valid=%d malformed=%d partial_tail=%d tail_repairs=%d duplicates=%d orphans=%d incomplete=%d unmatched_comparisons=%d\n",
+		"Diagnostics: valid=%d malformed=%d partial_tail=%d tail_repairs=%d duplicates=%d orphans=%d incomplete=%d unmatched_comparisons=%d enqueue_drop=%d sink_failure=%d shutdown_flush_expiry=%d enqueue_after_close=%d\n",
 		report.Diagnostics.ValidRecords,
 		report.Diagnostics.MalformedRecords,
 		report.Diagnostics.PartialTailRecords,
@@ -234,6 +234,10 @@ func renderPermissionReviewAuditReport(
 		report.Diagnostics.OrphanRecords,
 		report.Diagnostics.IncompleteActions,
 		report.Diagnostics.UnmatchedComparisons,
+		report.Diagnostics.EnqueueDrops,
+		report.Diagnostics.SinkFailures,
+		report.Diagnostics.ShutdownFlushExpiry,
+		report.Diagnostics.EnqueueAfterClose,
 	)
 	_, err := io.WriteString(writer, output.String())
 	return err

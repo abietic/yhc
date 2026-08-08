@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"math"
 	"sort"
 )
 
@@ -81,14 +82,18 @@ type ReviewAuditComparisonReport struct {
 // ReviewAuditDiagnostics describes evidence loss or lifecycle ambiguity. Any
 // nonzero value makes the overall report partial.
 type ReviewAuditDiagnostics struct {
-	ValidRecords         int `json:"valid_records"`
-	MalformedRecords     int `json:"malformed_records"`
-	PartialTailRecords   int `json:"partial_tail_records"`
-	TailRepairs          int `json:"tail_repairs"`
-	DuplicateRecords     int `json:"duplicate_records"`
-	OrphanRecords        int `json:"orphan_records"`
-	IncompleteActions    int `json:"incomplete_actions"`
-	UnmatchedComparisons int `json:"unmatched_comparisons"`
+	ValidRecords         int    `json:"valid_records"`
+	MalformedRecords     int    `json:"malformed_records"`
+	PartialTailRecords   int    `json:"partial_tail_records"`
+	TailRepairs          int    `json:"tail_repairs"`
+	DuplicateRecords     int    `json:"duplicate_records"`
+	OrphanRecords        int    `json:"orphan_records"`
+	IncompleteActions    int    `json:"incomplete_actions"`
+	UnmatchedComparisons int    `json:"unmatched_comparisons"`
+	EnqueueDrops         uint64 `json:"enqueue_drops"`
+	SinkFailures         uint64 `json:"sink_failures"`
+	ShutdownFlushExpiry  uint64 `json:"shutdown_flush_expiry"`
+	EnqueueAfterClose    uint64 `json:"enqueue_after_close"`
 }
 
 // ReviewAuditReport is the deterministic aggregate for the retained local
@@ -158,6 +163,10 @@ func BuildReviewAuditReport(
 	hasActionData := false
 	for i := range load.Records {
 		record := &load.Records[i]
+		if record.Kind == ReviewAuditKindDispatcherDiagnostic {
+			addReviewAuditDispatcherDiagnostic(&report.Diagnostics, record)
+			continue
+		}
 		if record.Kind == ReviewAuditKindStorageRecovery {
 			continue
 		}
@@ -318,7 +327,11 @@ func BuildReviewAuditReport(
 	case !hasActionData &&
 		report.Diagnostics.MalformedRecords == 0 &&
 		report.Diagnostics.PartialTailRecords == 0 &&
-		report.Diagnostics.TailRepairs == 0:
+		report.Diagnostics.TailRepairs == 0 &&
+		report.Diagnostics.EnqueueDrops == 0 &&
+		report.Diagnostics.SinkFailures == 0 &&
+		report.Diagnostics.ShutdownFlushExpiry == 0 &&
+		report.Diagnostics.EnqueueAfterClose == 0:
 		report.Status = ReviewAuditReportNoData
 	case report.Diagnostics.MalformedRecords > 0 ||
 		report.Diagnostics.PartialTailRecords > 0 ||
@@ -326,12 +339,47 @@ func BuildReviewAuditReport(
 		report.Diagnostics.DuplicateRecords > 0 ||
 		report.Diagnostics.OrphanRecords > 0 ||
 		report.Diagnostics.IncompleteActions > 0 ||
-		report.Diagnostics.UnmatchedComparisons > 0:
+		report.Diagnostics.UnmatchedComparisons > 0 ||
+		report.Diagnostics.EnqueueDrops > 0 ||
+		report.Diagnostics.SinkFailures > 0 ||
+		report.Diagnostics.ShutdownFlushExpiry > 0 ||
+		report.Diagnostics.EnqueueAfterClose > 0:
 		report.Status = ReviewAuditReportPartial
 	default:
 		report.Status = ReviewAuditReportRetainedWindow
 	}
 	return report
+}
+
+func addReviewAuditDispatcherDiagnostic(
+	diagnostics *ReviewAuditDiagnostics,
+	record *ReviewAuditRecord,
+) {
+	switch record.DispatcherDiagnostic {
+	case ReviewAuditDiagnosticEnqueueDrop:
+		diagnostics.EnqueueDrops = saturatingReviewAuditAdd(
+			diagnostics.EnqueueDrops, record.DiagnosticCount,
+		)
+	case ReviewAuditDiagnosticSinkFailure:
+		diagnostics.SinkFailures = saturatingReviewAuditAdd(
+			diagnostics.SinkFailures, record.DiagnosticCount,
+		)
+	case ReviewAuditDiagnosticFlushExpiry:
+		diagnostics.ShutdownFlushExpiry = saturatingReviewAuditAdd(
+			diagnostics.ShutdownFlushExpiry, record.DiagnosticCount,
+		)
+	case ReviewAuditDiagnosticAfterClose:
+		diagnostics.EnqueueAfterClose = saturatingReviewAuditAdd(
+			diagnostics.EnqueueAfterClose, record.DiagnosticCount,
+		)
+	}
+}
+
+func saturatingReviewAuditAdd(current, delta uint64) uint64 {
+	if math.MaxUint64-current < delta {
+		return math.MaxUint64
+	}
+	return current + delta
 }
 
 func newReviewAuditComparisonReport() ReviewAuditComparisonReport {

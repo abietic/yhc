@@ -79,6 +79,7 @@ type QueryEngine struct {
 	permissionProjectIdentity    PermissionProjectIdentity
 	permissionEngineID           string
 	permissionRootSessionID      string
+	permissionReviewAudit        *reviewAuditDispatcher
 	resultStorage                *storage.ResultStorage
 	deprecationWarning           string
 	reasoningEffort              string
@@ -540,6 +541,14 @@ func newQueryEngineWithOptions(
 		administrationOnly:        construction.administration,
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
+	}
+	if config.ApprovalReviewAudit != nil {
+		eng.permissionReviewAudit = newReviewAuditDispatcher(
+			reviewAuditDispatcherOptions{
+				Capacity: permissionReviewAuditQueueCapacity,
+				Sink:     config.ApprovalReviewAudit,
+			},
+		)
 	}
 	if config.ModelBinding != nil {
 		eng.initializeAdmittedModelBinding(config.ModelBinding)
@@ -2534,6 +2543,14 @@ func (e *QueryEngine) closeWithPersistence(persist bool) {
 			store.destroy()
 		}
 		e.cancelPermissionReviews()
+		if e.permissionReviewAudit != nil {
+			shutdownCtx, cancel := context.WithTimeout(
+				context.Background(),
+				permissionReviewAuditCloseTimeout,
+			)
+			e.permissionReviewAudit.Close(shutdownCtx)
+			cancel()
+		}
 		if e.permissionRegistry != nil {
 			e.permissionRegistry.release(e.permissionProjectIdentity, e.permissionEngineID)
 		}
