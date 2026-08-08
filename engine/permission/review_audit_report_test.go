@@ -109,10 +109,10 @@ func TestBuildReviewAuditReportDecisionMetrics(t *testing.T) {
 		t.Fatalf("Outcomes = %+v, want %+v", report.Outcomes, wantOutcomes)
 	}
 	if report.Latency.Status != ReviewAuditEvidenceAvailable ||
-		report.Latency.Samples != 4 ||
+		report.Latency.Samples != 3 ||
 		report.Latency.P50MS != 20 ||
-		report.Latency.P95MS != 40 {
-		t.Fatalf("Latency = %+v, want 4 samples p50=20 p95=40", report.Latency)
+		report.Latency.P95MS != 30 {
+		t.Fatalf("Latency = %+v, want 3 attempt-terminal samples p50=20 p95=30", report.Latency)
 	}
 	assertReviewAuditComparison(
 		t,
@@ -131,6 +131,97 @@ func TestBuildReviewAuditReportDecisionMetrics(t *testing.T) {
 	}
 	if got := report.VersionedCorpus.FalseAllows[0]; got.ComparisonSource != "versioned_corpus" {
 		t.Fatalf("corpus false allow = %+v", got)
+	}
+}
+
+func TestBuildReviewAuditReportLatencyRequiresAttemptTerminalPair(t *testing.T) {
+	retention := ReviewAuditRetentionReport{Basis: "size_window"}
+
+	t.Run("attempt-terminal pairs include every terminal outcome", func(t *testing.T) {
+		records := make([]ReviewAuditRecord, 0, 18)
+		add := func(event int, kind ReviewAuditKind) *ReviewAuditRecord {
+			records = append(records, reviewAuditReportRecord(event, kind))
+			return &records[len(records)-1]
+		}
+		for _, test := range []struct {
+			event   int
+			reason  string
+			latency int64
+		}{
+			{event: 1, latency: 90},
+			{event: 2, reason: "timeout", latency: 10},
+			{event: 3, reason: "reviewer_unavailable", latency: 40},
+			{event: 4, reason: "invalid_result", latency: 20},
+		} {
+			add(test.event, ReviewAuditKindEligible)
+			add(test.event, ReviewAuditKindAttempt)
+			terminal := add(test.event, ReviewAuditKindTerminal)
+			terminal.LatencyMS = test.latency
+			if test.reason != "" {
+				terminal.ReviewerStatus = "unavailable"
+				terminal.ReviewerDecision = ""
+				terminal.ReasonCode = test.reason
+			}
+		}
+
+		report := BuildReviewAuditReport(
+			ReviewAuditLoadResult{Records: records}, retention,
+		)
+		if report.Outcomes.TerminalResults != 4 ||
+			report.Latency.Status != ReviewAuditEvidenceAvailable ||
+			report.Latency.Samples != 4 ||
+			report.Latency.P50MS != 20 ||
+			report.Latency.P95MS != 90 {
+			t.Fatalf("report = %+v, want four terminal outcomes and four samples p50=20 p95=90", report)
+		}
+	})
+
+	for _, test := range []struct {
+		name    string
+		records []ReviewAuditRecord
+	}{
+		{
+			name: "terminal-only projection unavailable",
+			records: func() []ReviewAuditRecord {
+				eligible := reviewAuditReportRecord(1, ReviewAuditKindEligible)
+				terminal := reviewAuditReportRecord(1, ReviewAuditKindTerminal)
+				terminal.ReviewerStatus = "unavailable"
+				terminal.ReviewerDecision = ""
+				terminal.ReasonCode = "projection_unavailable"
+				return []ReviewAuditRecord{eligible, terminal}
+			}(),
+		},
+		{
+			name: "attempt without terminal",
+			records: []ReviewAuditRecord{
+				reviewAuditReportRecord(1, ReviewAuditKindEligible),
+				reviewAuditReportRecord(1, ReviewAuditKindAttempt),
+			},
+		},
+		{
+			name: "eligible only",
+			records: []ReviewAuditRecord{
+				reviewAuditReportRecord(1, ReviewAuditKindEligible),
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report := BuildReviewAuditReport(
+				ReviewAuditLoadResult{Records: test.records}, retention,
+			)
+			if report.Latency.Status != ReviewAuditEvidenceUnavailable ||
+				report.Latency.Samples != 0 {
+				t.Fatalf("Latency = %+v, want unavailable zero samples", report.Latency)
+			}
+			encoded, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), `"p50_ms"`) ||
+				strings.Contains(string(encoded), `"p95_ms"`) {
+				t.Fatalf("unavailable latency exposed zero percentiles: %s", encoded)
+			}
+		})
 	}
 }
 

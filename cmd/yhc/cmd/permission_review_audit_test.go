@@ -51,6 +51,20 @@ func TestPermissionReviewAuditReportCommand(t *testing.T) {
 			ComparisonSource: "human",
 			ExpectedDecision: "deny",
 		},
+		{
+			EventID:            "fedcba9876543210fedcba9876543210",
+			Kind:               permission.ReviewAuditKindEligible,
+			CanonicalTool:      "TaskCreate",
+			ActionKind:         "runtime_state",
+			DeterministicClass: "review",
+		},
+		{
+			EventID:        "fedcba9876543210fedcba9876543210",
+			Kind:           permission.ReviewAuditKindTerminal,
+			ReviewerStatus: "unavailable",
+			ReasonCode:     "projection_unavailable",
+			LatencyMS:      23,
+		},
 	}
 	for _, record := range records {
 		if err := store.Record(context.Background(), record); err != nil {
@@ -76,7 +90,9 @@ func TestPermissionReviewAuditReportCommand(t *testing.T) {
 	}
 	if report.Status != permission.ReviewAuditReportRetainedWindow ||
 		report.Human.Denominator != 1 ||
-		report.Human.FalseAllowCount != 1 {
+		report.Human.FalseAllowCount != 1 ||
+		report.Outcomes.TerminalResults != 2 ||
+		report.Latency.Samples != 1 {
 		t.Fatalf("report = %+v", report)
 	}
 	if strings.Contains(stdout.String(), dir) ||
@@ -105,6 +121,62 @@ func TestPermissionReviewAuditReportCommand(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), dir) {
 		t.Fatal("text report leaked the absolute store path")
+	}
+}
+
+func TestPermissionReviewAuditReportTerminalOnlyOmitsLatencyPercentiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "audit")
+	store, err := permission.NewReviewAuditStore(
+		permission.ReviewAuditStoreOptions{Dir: dir},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []permission.ReviewAuditRecord{
+		{
+			EventID:            permissionReviewAuditCommandEventID,
+			Kind:               permission.ReviewAuditKindEligible,
+			CanonicalTool:      "TaskCreate",
+			ActionKind:         "runtime_state",
+			DeterministicClass: "review",
+		},
+		{
+			EventID:        permissionReviewAuditCommandEventID,
+			Kind:           permission.ReviewAuditKindTerminal,
+			ReviewerStatus: "unavailable",
+			ReasonCode:     "projection_unavailable",
+			LatencyMS:      23,
+		},
+	} {
+		if err := store.Record(context.Background(), record); err != nil {
+			t.Fatalf("Record %s: %v", record.Kind, err)
+		}
+	}
+
+	stdout, stderr, err := executePermissionReviewAuditCommand(
+		t,
+		"permission-review-audit",
+		"report",
+		"--dir",
+		dir,
+		"--output-format",
+		"json",
+	)
+	if err != nil {
+		t.Fatalf("report json: %v, stderr=%s", err, stderr)
+	}
+	var report permission.ReviewAuditReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v; output=%s", err, stdout.String())
+	}
+	if report.Outcomes.TerminalResults != 1 ||
+		report.Latency.Status != permission.ReviewAuditEvidenceUnavailable ||
+		report.Latency.Samples != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	if strings.Contains(stdout.String(), `"p50_ms"`) ||
+		strings.Contains(stdout.String(), `"p95_ms"`) {
+		t.Fatalf("unavailable latency exposed zero percentiles: %s", stdout.String())
 	}
 }
 

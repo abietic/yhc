@@ -49,8 +49,8 @@ type ReviewAuditReasonCount struct {
 	Count  int    `json:"count"`
 }
 
-// ReviewAuditLatencyReport is computed from unique retained terminal results
-// using nearest-rank percentiles.
+// ReviewAuditLatencyReport is computed from unique retained attempt-terminal
+// pairs using nearest-rank percentiles.
 type ReviewAuditLatencyReport struct {
 	Status  ReviewAuditEvidenceStatus `json:"status"`
 	Samples int                       `json:"samples"`
@@ -234,7 +234,9 @@ func BuildReviewAuditReport(
 		}
 
 		report.Outcomes.TerminalResults++
-		latencies = append(latencies, group.terminal.LatencyMS)
+		if group.attempt != nil {
+			latencies = append(latencies, group.terminal.LatencyMS)
+		}
 		switch group.terminal.ReviewerStatus {
 		case "completed":
 			report.Outcomes.Completed++
