@@ -406,8 +406,8 @@ func TestGoldenRegistryOwnsEveryBuiltinCapability(t *testing.T) {
 	if capabilities := reg.Resolve("Bash").Implementation.Capabilities; capabilities.ShellComplete {
 		t.Fatalf("Bash must remain incomplete until P22.1c: %#v", capabilities)
 	}
-	if capabilities := reg.Resolve("TodoWrite").Implementation.Capabilities; capabilities.ActionKind != tools.ToolActionProcessLocal {
-		t.Fatalf("TodoWrite must remain process-local: %#v", capabilities)
+	if capabilities := reg.Resolve("TodoWrite").Implementation.Capabilities; capabilities.ActionKind != tools.ToolActionRuntimeState {
+		t.Fatalf("TodoWrite must remain host-owned runtime state: %#v", capabilities)
 	}
 }
 

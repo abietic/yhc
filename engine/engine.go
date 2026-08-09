@@ -3185,7 +3185,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	if mode.ShouldAutoAllow() {
 		return allowInvocationPolicy()
 	}
-	if actionDescriptor.ProcessLocalDefaultSafe {
+	if actionDescriptor.InternalStateDefaultSafe {
 		return allowInvocationPolicy()
 	}
 

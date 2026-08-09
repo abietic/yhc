@@ -26,8 +26,10 @@ type AdapterConfig struct {
 	Failure     StoreFailureHook
 	// ProjectionSwapFailure is a test seam for the post-commit in-memory swap.
 	ProjectionSwapFailure func() error
-	SettlementSnapshot    func([]ExecutionSettlementKey) ([]ExecutionSettlement, error)
-	MutationAdmission     func() bool
+	// DirectoryPreparationAfterInspect is a test seam for the legacy root race.
+	DirectoryPreparationAfterInspect func()
+	SettlementSnapshot               func([]ExecutionSettlementKey) ([]ExecutionSettlement, error)
+	MutationAdmission                func() bool
 }
 
 // ExecutionSettlementKey identifies the durable execution attempt that must
@@ -160,8 +162,30 @@ func NewLogicalWorkAdapter(
 	if err != nil {
 		return nil, err
 	}
+	directoryObservation, err := observeTranscriptDirectory(config.Dir)
+	if err != nil {
+		return nil, err
+	}
 	state, err := store.Inspect()
 	if err != nil {
+		return nil, err
+	}
+	directoryIdentity := directoryObservation.info
+	if state.Mode == AuthorityModeLegacy {
+		if config.DirectoryPreparationAfterInspect != nil {
+			config.DirectoryPreparationAfterInspect()
+		}
+		secured, prepareErr := prepareObservedPrivateTranscriptDirectory(
+			config.Dir,
+			directoryObservation,
+			nil,
+		)
+		if prepareErr != nil {
+			return nil, prepareErr
+		}
+		directoryIdentity = secured
+	}
+	if err := store.bindDirectoryIdentity(directoryIdentity); err != nil {
 		return nil, err
 	}
 	adapter := &LogicalWorkAdapter{

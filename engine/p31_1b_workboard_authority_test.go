@@ -11,7 +11,10 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/internal/workboard"
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -73,6 +76,93 @@ func TestP311bQueryEngineBindsSingleAuthorityBeforeToolMutation(t *testing.T) {
 	}
 	if !foundTodo {
 		t.Fatalf("authoritative Todo missing: %+v", state.Record.Board.Items)
+	}
+}
+
+func TestP311bQueryEngineRepairsLegacyTranscriptDirectory(t *testing.T) {
+	tests := []struct {
+		name      string
+		mode      permission.Mode
+		sandboxed bool
+	}{
+		{name: "default ambient", mode: permission.ModeDefault},
+		{name: "auto ambient", mode: permission.ModeAuto},
+		{name: "default workspace write", mode: permission.ModeDefault, sandboxed: true},
+		{name: "auto workspace write", mode: permission.ModeAuto, sandboxed: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "transcripts")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			registry := tools.NewRegistry()
+			tools.RegisterDefaults(registry)
+			config := QueryEngineConfig{
+				SessionID:      "legacy-session",
+				ThreadID:       "legacy-session",
+				CWD:            root,
+				TranscriptDir:  dir,
+				ToolRegistry:   registry,
+				PermissionMode: test.mode,
+				CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+					return false, "inner permission callback must be bypassed"
+				},
+				CommandEntrypoint: commands.EntrypointHeadless,
+			}
+			if test.sandboxed {
+				selection, err := NewSandboxSelection(
+					containment.ProfileWorkspaceWrite,
+					containment.SelectionDefault,
+					nil,
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				config.SandboxSelection = selection
+			}
+			eng := NewQueryEngine(config)
+			input := map[string]any{"todos": []any{
+				map[string]any{
+					"content":    "persisted todo",
+					"status":     "pending",
+					"activeForm": "persisting todo",
+				},
+			}}
+			allowed, reason := eng.wrappedCanUseTool(
+				context.Background(),
+				"TodoWrite",
+				input,
+				&ToolUseContext{Options: &ToolUseOptions{PermissionMode: test.mode}},
+			)
+			if !allowed {
+				eng.Close()
+				t.Fatalf("TodoWrite permission denied: %s", reason)
+			}
+			if _, err := eng.toolExecutor(
+				context.Background(),
+				"TodoWrite",
+				`{"todos":[{"content":"persisted todo","status":"pending","activeForm":"persisting todo"}]}`,
+			); err != nil {
+				eng.Close()
+				t.Fatalf("TodoWrite after legacy repair: %v", err)
+			}
+			eng.Close()
+			info, err := os.Lstat(dir)
+			if err != nil || info.Mode().Perm() != 0o700 {
+				t.Fatalf("repaired transcript directory = %#v, %v", info, err)
+			}
+
+			reloaded := NewQueryEngine(config)
+			defer reloaded.Close()
+			todos, err := reloaded.logicalWorkAdapter.Todos(tools.TodoScope{
+				SessionID: "legacy-session",
+			})
+			if err != nil || len(todos) != 1 || todos[0].Content != "persisted todo" {
+				t.Fatalf("reloaded Todos = %+v, %v", todos, err)
+			}
+		})
 	}
 }
 

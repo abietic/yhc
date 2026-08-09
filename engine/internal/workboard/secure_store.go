@@ -11,6 +11,176 @@ import (
 	"github.com/google/uuid"
 )
 
+const privateTranscriptDirectoryMode os.FileMode = 0o700
+
+type transcriptDirectoryObservation struct {
+	info    os.FileInfo
+	missing bool
+}
+
+func preparePrivateTranscriptDirectory(dir string) error {
+	observation, err := observeTranscriptDirectory(dir)
+	if err != nil {
+		return err
+	}
+	_, err = prepareObservedPrivateTranscriptDirectory(
+		dir,
+		observation,
+		nil,
+	)
+	return err
+}
+
+func preparePrivateTranscriptDirectoryWithHook(
+	dir string,
+	afterOpen func(),
+) error {
+	observation, err := observeTranscriptDirectory(dir)
+	if err != nil {
+		return err
+	}
+	_, err = prepareObservedPrivateTranscriptDirectory(
+		dir,
+		observation,
+		afterOpen,
+	)
+	return err
+}
+
+func observeTranscriptDirectory(
+	dir string,
+) (transcriptDirectoryObservation, error) {
+	if strings.TrimSpace(dir) == "" {
+		return transcriptDirectoryObservation{}, fmt.Errorf(
+			"workboard authority: transcript directory is empty",
+		)
+	}
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return transcriptDirectoryObservation{missing: true}, nil
+	}
+	if err != nil {
+		return transcriptDirectoryObservation{}, fmt.Errorf(
+			"workboard authority: inspect transcript directory: %w",
+			err,
+		)
+	}
+	return transcriptDirectoryObservation{info: info}, nil
+}
+
+func prepareObservedPrivateTranscriptDirectory(
+	dir string,
+	observation transcriptDirectoryObservation,
+	afterOpen func(),
+) (os.FileInfo, error) {
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if observation.missing {
+		if !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return nil, fmt.Errorf(
+					"workboard authority: inspect transcript directory: %w",
+					err,
+				)
+			}
+			return nil, fmt.Errorf(
+				"workboard authority: transcript directory changed while securing",
+			)
+		}
+		if err := os.MkdirAll(
+			filepath.Dir(dir),
+			privateTranscriptDirectoryMode,
+		); err != nil {
+			return nil, fmt.Errorf(
+				"workboard authority: create transcript directory parent: %w",
+				err,
+			)
+		}
+		if err := os.Mkdir(dir, privateTranscriptDirectoryMode); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return nil, fmt.Errorf(
+					"workboard authority: transcript directory changed while securing",
+				)
+			}
+			return nil, fmt.Errorf(
+				"workboard authority: create transcript directory: %w",
+				err,
+			)
+		}
+		info, err = os.Lstat(dir)
+	} else if err == nil && !os.SameFile(observation.info, info) {
+		return nil, fmt.Errorf(
+			"workboard authority: transcript directory changed while securing",
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf(
+			"workboard authority: inspect transcript directory: %w",
+			err,
+		)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil, fmt.Errorf(
+			"workboard authority: transcript directory is not a directory",
+		)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"workboard authority: open transcript directory: %w",
+			err,
+		)
+	}
+	defer root.Close() //nolint:errcheck
+	if afterOpen != nil {
+		afterOpen()
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		return nil, fmt.Errorf(
+			"workboard authority: inspect opened transcript directory: %w",
+			err,
+		)
+	}
+	current, err := os.Lstat(dir)
+	if err != nil ||
+		!os.SameFile(info, opened) ||
+		!os.SameFile(current, opened) {
+		return nil, fmt.Errorf(
+			"workboard authority: transcript directory changed while securing",
+		)
+	}
+	if err := root.Chmod(".", privateTranscriptDirectoryMode); err != nil {
+		return nil, fmt.Errorf(
+			"workboard authority: chmod transcript directory: %w",
+			err,
+		)
+	}
+	secured, err := root.Stat(".")
+	if err != nil {
+		return nil, fmt.Errorf(
+			"workboard authority: inspect secured transcript directory: %w",
+			err,
+		)
+	}
+	current, err = os.Lstat(dir)
+	if err != nil ||
+		!os.SameFile(opened, secured) ||
+		!os.SameFile(current, secured) {
+		return nil, fmt.Errorf(
+			"workboard authority: transcript directory changed while securing",
+		)
+	}
+	if secured.Mode().Perm() != privateTranscriptDirectoryMode {
+		return nil, fmt.Errorf(
+			"workboard authority: transcript directory mode is not 0700",
+		)
+	}
+	return secured, nil
+}
+
 type ArtifactKind string
 
 const (
@@ -67,9 +237,10 @@ func IsDurabilityUncertain(err error) bool {
 // ArtifactStore provides anchored, exact-path I/O. Higher-level cutover and
 // lifecycle code decides when an artifact becomes authoritative.
 type ArtifactStore struct {
-	dir       string
-	sessionID string
-	hook      FailureHook
+	dir               string
+	sessionID         string
+	hook              FailureHook
+	directoryIdentity os.FileInfo
 }
 
 type ArtifactPaths struct {
@@ -83,6 +254,15 @@ func NewArtifactStore(
 	sessionID string,
 	hook FailureHook,
 ) (*ArtifactStore, error) {
+	return newArtifactStore(dir, sessionID, hook, nil)
+}
+
+func newArtifactStore(
+	dir string,
+	sessionID string,
+	hook FailureHook,
+	directoryIdentity os.FileInfo,
+) (*ArtifactStore, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if !validArtifactSessionID(sessionID) {
 		return nil, fmt.Errorf("workboard authority: invalid SessionID")
@@ -93,9 +273,10 @@ func NewArtifactStore(
 		)
 	}
 	store := &ArtifactStore{
-		dir:       filepath.Clean(dir),
-		sessionID: sessionID,
-		hook:      hook,
+		dir:               filepath.Clean(dir),
+		sessionID:         sessionID,
+		hook:              hook,
+		directoryIdentity: directoryIdentity,
 	}
 	if err := store.validateDirectory(); err != nil {
 		return nil, err
@@ -230,7 +411,10 @@ func (s *ArtifactStore) Write(kind ArtifactKind, data []byte) error {
 		return fmt.Errorf("workboard authority: revalidate directory: %w", err)
 	}
 	openedDirInfo, err := root.Stat(".")
-	if err != nil || !os.SameFile(dirInfo, openedDirInfo) {
+	if err != nil ||
+		!os.SameFile(dirInfo, openedDirInfo) ||
+		(s.directoryIdentity != nil &&
+			!os.SameFile(s.directoryIdentity, openedDirInfo)) {
 		return fmt.Errorf(
 			"workboard authority: transcript directory changed while opening",
 		)
@@ -627,6 +811,12 @@ func (s *ArtifactStore) validateDirectory() error {
 	if info.Mode().Perm() != 0o700 {
 		return fmt.Errorf(
 			"workboard authority: transcript directory mode is not 0700",
+		)
+	}
+	if s.directoryIdentity != nil &&
+		!os.SameFile(s.directoryIdentity, info) {
+		return fmt.Errorf(
+			"workboard authority: transcript directory changed after preparation",
 		)
 	}
 	return nil

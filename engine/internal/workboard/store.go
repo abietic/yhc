@@ -42,7 +42,8 @@ type AuthorityState struct {
 }
 
 type Store struct {
-	config StoreConfig
+	config            StoreConfig
+	directoryIdentity os.FileInfo
 }
 
 func NewStore(config StoreConfig) (*Store, error) {
@@ -447,7 +448,14 @@ func (s *Store) loadCommitted(
 }
 
 func (s *Store) artifacts(create bool) (*ArtifactStore, error) {
-	if create {
+	if s.directoryIdentity != nil {
+		info, err := os.Lstat(s.config.Dir)
+		if err != nil || !os.SameFile(s.directoryIdentity, info) {
+			return nil, fmt.Errorf(
+				"workboard authority: transcript directory changed after preparation",
+			)
+		}
+	} else if create {
 		if err := os.MkdirAll(s.config.Dir, 0o700); err != nil {
 			return nil, fmt.Errorf(
 				"workboard authority: create transcript directory: %w",
@@ -455,11 +463,35 @@ func (s *Store) artifacts(create bool) (*ArtifactStore, error) {
 			)
 		}
 	}
-	return NewArtifactStore(
+	return newArtifactStore(
 		s.config.Dir,
 		s.config.SessionID,
 		s.config.FileFailure,
+		s.directoryIdentity,
 	)
+}
+
+func (s *Store) bindDirectoryIdentity(info os.FileInfo) error {
+	if info == nil {
+		return fmt.Errorf(
+			"workboard authority: transcript directory identity is unavailable",
+		)
+	}
+	current, err := os.Lstat(s.config.Dir)
+	if err != nil || !os.SameFile(info, current) {
+		return fmt.Errorf(
+			"workboard authority: transcript directory changed after preparation",
+		)
+	}
+	if current.Mode()&os.ModeSymlink != 0 ||
+		!current.IsDir() ||
+		current.Mode().Perm() != privateTranscriptDirectoryMode {
+		return fmt.Errorf(
+			"workboard authority: prepared transcript directory is not private",
+		)
+	}
+	s.directoryIdentity = info
+	return nil
 }
 
 func (s *Store) fail(stage StoreStage) error {

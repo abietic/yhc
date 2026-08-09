@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -320,6 +321,63 @@ func TestArtifactStoreRejectsPathLikeSessionID(t *testing.T) {
 			t.Fatalf("accepted path-like SessionID %q", sessionID)
 		}
 	}
+}
+
+func TestPreparePrivateTranscriptDirectoryRejectsUnsafeObjects(t *testing.T) {
+	t.Run("regular file", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "transcripts")
+		if err := os.WriteFile(path, []byte("not a directory"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := preparePrivateTranscriptDirectory(path); err == nil ||
+			!strings.Contains(err.Error(), "is not a directory") {
+			t.Fatalf("regular-file error = %v", err)
+		}
+		assertAuthorityArtifactsAbsent(t, root, "session")
+	})
+
+	t.Run("final symlink", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires platform-specific privileges")
+		}
+		root := t.TempDir()
+		target := filepath.Join(root, "target")
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, "transcripts")
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		if err := preparePrivateTranscriptDirectory(path); err == nil ||
+			!strings.Contains(err.Error(), "is not a directory") {
+			t.Fatalf("symlink error = %v", err)
+		}
+		info, err := os.Lstat(target)
+		if err != nil || info.Mode().Perm() != 0o755 {
+			t.Fatalf("symlink target mode = %#v, %v", info, err)
+		}
+		assertAuthorityArtifactsAbsent(t, target, "session")
+	})
+}
+
+func TestPreparePrivateTranscriptDirectoryRejectsReplacement(t *testing.T) {
+	dir := authorityPrivateTempDir(t)
+	moved := dir + "-moved"
+	err := preparePrivateTranscriptDirectoryWithHook(dir, func() {
+		if err := os.Rename(dir, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "changed while securing") {
+		t.Fatalf("replacement error = %v", err)
+	}
+	assertAuthorityArtifactsAbsent(t, dir, "session")
+	assertAuthorityArtifactsAbsent(t, moved, "session")
 }
 
 func authorityPrivateTempDir(t *testing.T) string {

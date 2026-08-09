@@ -31,7 +31,7 @@ type PermissionActionDescriptor struct {
 	ReadOnly                 bool
 	Write                    bool
 	Destructive              bool
-	ProcessLocalDefaultSafe  bool
+	InternalStateDefaultSafe bool
 	Network                  bool
 	Child                    bool
 	Dynamic                  bool
@@ -302,10 +302,10 @@ func (e *QueryEngine) buildPermissionActionDescriptor(
 		ReadOnly:             impl.IsReadOnly,
 		Write:                capabilities.ActionKind == tools.ToolActionWrite,
 		Destructive:          impl.IsDestructive,
-		ProcessLocalDefaultSafe: impl.DefaultPermissionAllowed &&
-			capabilities.Declared &&
-			capabilities.Origin == tools.ToolOriginBuiltin &&
-			capabilities.ActionKind == tools.ToolActionProcessLocal,
+		InternalStateDefaultSafe: defaultSafeInternalState(
+			impl,
+			capabilities,
+		),
 		Network:                  capabilities.Network,
 		Child:                    capabilities.Child,
 		Dynamic:                  capabilities.Dynamic,
@@ -359,7 +359,7 @@ func samePermissionActionAuthorityBinding(
 		initial.ReadOnly == current.ReadOnly &&
 		initial.Write == current.Write &&
 		initial.Destructive == current.Destructive &&
-		initial.ProcessLocalDefaultSafe == current.ProcessLocalDefaultSafe &&
+		initial.InternalStateDefaultSafe == current.InternalStateDefaultSafe &&
 		initial.Network == current.Network &&
 		initial.Child == current.Child &&
 		initial.Dynamic == current.Dynamic &&
@@ -399,17 +399,27 @@ func permissionActionMatchesPreparedInput(
 		action.ReadOnly == impl.IsReadOnly &&
 		action.Write == (capabilities.ActionKind == tools.ToolActionWrite) &&
 		action.Destructive == impl.IsDestructive &&
-		action.ProcessLocalDefaultSafe ==
-			(impl.DefaultPermissionAllowed &&
-				capabilities.Declared &&
-				capabilities.Origin == tools.ToolOriginBuiltin &&
-				capabilities.ActionKind == tools.ToolActionProcessLocal) &&
+		action.InternalStateDefaultSafe ==
+			defaultSafeInternalState(impl, capabilities) &&
 		action.Network == capabilities.Network &&
 		action.Child == capabilities.Child &&
 		action.Dynamic == capabilities.Dynamic &&
 		action.RequiresUserInteraction == capabilities.RequiresUserInteraction &&
 		action.ShellComplete == capabilities.ShellComplete &&
 		action.CanonicalInput == prepared.canonicalJSON
+}
+
+func defaultSafeInternalState(
+	impl tools.ToolImpl,
+	capabilities tools.ToolCapabilities,
+) bool {
+	if !impl.DefaultPermissionAllowed ||
+		!capabilities.Declared ||
+		capabilities.Origin != tools.ToolOriginBuiltin {
+		return false
+	}
+	return capabilities.ActionKind == tools.ToolActionProcessLocal ||
+		capabilities.ActionKind == tools.ToolActionRuntimeState
 }
 
 func (d PermissionActionDescriptor) requiresHumanCapabilityInAuto() (bool, string) {

@@ -264,6 +264,7 @@ func TestP511WorkspaceGuestIncludesRuntimeRootsAndControlPlaneDenies(t *testing.
 		t.Fatal(err)
 	}
 	for _, denied := range []string{
+		filepath.Join(canonicalRoot, ".eino-agent"),
 		filepath.Join(canonicalRoot, ".claude", "settings.json"),
 		filepath.Join(canonicalRoot, ".claude", "settings.local.json"),
 		filepath.Join(canonicalRoot, ".agents", "skills"),
@@ -352,13 +353,14 @@ func TestP511DarwinGuestRunsGoAndProtectsControlPlaneWrites(t *testing.T) {
 		t.Fatalf("git init: %v: %s", err, output)
 	}
 	for path, contents := range map[string]string{
-		"Makefile":                    "test:\n\tgo test ./...\n",
-		"go.mod":                      "module example.com/p511\n\ngo 1.26\n",
-		"main.go":                     "package p511\n\nfunc answer() int { return 42 }\n",
-		"main_test.go":                "package p511\n\nimport \"testing\"\n\nfunc TestAnswer(t *testing.T) { if answer() != 42 { t.Fatal(answer()) } }\n",
-		".claude/settings.json":       "{}\n",
-		".claude/settings.local.json": "{}\n",
-		".git/hooks/pre-commit":       "#!/bin/sh\nexit 0\n",
+		"Makefile":     "test:\n\tgo test ./...\n",
+		"go.mod":       "module example.com/p511\n\ngo 1.26\n",
+		"main.go":      "package p511\n\nfunc answer() int { return 42 }\n",
+		"main_test.go": "package p511\n\nimport \"testing\"\n\nfunc TestAnswer(t *testing.T) { if answer() != 42 { t.Fatal(answer()) } }\n",
+		".eino-agent/transcripts/foreign-session.workboard.json": "workboard sentinel\n",
+		".claude/settings.json":                                  "{}\n",
+		".claude/settings.local.json":                            "{}\n",
+		".git/hooks/pre-commit":                                  "#!/bin/sh\nexit 0\n",
 	} {
 		full := filepath.Join(root, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -397,7 +399,13 @@ func TestP511DarwinGuestRunsGoAndProtectsControlPlaneWrites(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(root, "background.txt")); err != nil || string(contents) != "background" {
 		t.Fatalf("background create/rename = %q, %v", contents, err)
 	}
-	for _, path := range []string{".claude/settings.json", ".claude/settings.local.json", ".git/config", ".git/hooks/pre-commit"} {
+	for _, path := range []string{
+		".eino-agent/transcripts/foreign-session.workboard.json",
+		".claude/settings.json",
+		".claude/settings.local.json",
+		".git/config",
+		".git/hooks/pre-commit",
+	} {
 		before, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {
 			t.Fatal(err)

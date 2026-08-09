@@ -456,6 +456,11 @@ func TestTodoWriteDefaultPermissionPreservesExplicitRules(t *testing.T) {
 			wantAllowed: true,
 		},
 		{
+			name:        "auto allows trusted runtime state",
+			mode:        permission.ModeAuto,
+			wantAllowed: true,
+		},
+		{
 			name: "explicit deny wins",
 			mode: permission.ModeDefault,
 			rules: []permission.PermissionRule{{

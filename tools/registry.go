@@ -951,8 +951,8 @@ var planModeTransitionTools = map[string]bool{
 	"ExitPlanMode":  true,
 }
 
-// defaultPermissionAllowedTools mutate only process-local session state and do
-// not require an interactive prompt. Explicit deny and ask rules still win.
+// defaultPermissionAllowedTools mutate trusted host-owned internal state and
+// do not require an interactive prompt. Explicit deny and ask rules still win.
 var defaultPermissionAllowedTools = map[string]bool{
 	"TodoWrite":        true,
 	UpdateGoalToolName: true,
@@ -1018,7 +1018,7 @@ var builtInToolCapabilities = map[string]ToolCapabilities{
 	"ToolSearch":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
 	"Skill":                {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRead},
 	"SendMessage":          {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},
-	"TodoWrite":            {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionProcessLocal},
+	"TodoWrite":            {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
 	"ScheduleCron":         {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
 	"ScheduleWakeup":       {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionRuntimeState},
 	"TeamCreate":           {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionChild, Child: true},

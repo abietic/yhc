@@ -114,7 +114,7 @@ func TestLogicalWorkAdapterCutsOverBeforeFirstTaskMutation(t *testing.T) {
 	}
 }
 
-func TestLogicalWorkAdapterBareLegacyDirectoryFailsClosedOnMutation(
+func TestLogicalWorkAdapterRepairsBareLegacyDirectoryBeforeMutation(
 	t *testing.T,
 ) {
 	dir := t.TempDir()
@@ -135,19 +135,97 @@ func TestLogicalWorkAdapterBareLegacyDirectoryFailsClosedOnMutation(
 	if adapter.Mode() != AuthorityModeLegacy {
 		t.Fatalf("initial mode = %q", adapter.Mode())
 	}
+	info, err := os.Lstat(dir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("prepared transcript directory = %#v, %v", info, err)
+	}
 
 	if _, err := manager.CreateWithError(
 		"first",
 		"description",
 		"doing first",
 		nil,
-	); err == nil || !strings.Contains(err.Error(), "mode is not 0700") {
-		t.Fatalf("first mutation error = %v", err)
+	); err != nil {
+		t.Fatalf("first mutation after repair: %v", err)
 	}
-	if adapter.Mode() != AuthorityModeLegacy {
-		t.Fatalf("failed mutation mode = %q", adapter.Mode())
+	if adapter.Mode() != AuthorityModeWorkBoard {
+		t.Fatalf("mutation mode = %q", adapter.Mode())
+	}
+	for _, suffix := range []string{
+		AuthorityRecordSuffix,
+		AuthorityMarkerSuffix,
+		LegacyBackupSuffix,
+	} {
+		if _, err := os.Lstat(filepath.Join(dir, "session"+suffix)); err != nil {
+			t.Fatalf("artifact %s missing: %v", suffix, err)
+		}
+	}
+}
+
+func TestLogicalWorkAdapterPreparesMissingPrivateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "transcripts")
+	adapter, err := NewLogicalWorkAdapter(AdapterConfig{
+		SessionID: "session",
+		Dir:       dir,
+	}, tools.TaskManagerSnapshot{NextID: 1})
+	if err != nil || adapter == nil {
+		t.Fatalf("prepare missing directory: adapter=%v err=%v", adapter, err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("prepared directory = %#v, %v", info, err)
+	}
+}
+
+func TestLogicalWorkAdapterRejectsReplacementAfterInspection(t *testing.T) {
+	dir := authorityPrivateTempDir(t)
+	moved := dir + "-moved"
+	_, err := NewLogicalWorkAdapter(AdapterConfig{
+		SessionID: "session",
+		Dir:       dir,
+		DirectoryPreparationAfterInspect: func() {
+			if err := os.Rename(dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}, tools.TaskManagerSnapshot{NextID: 1})
+	if err == nil || !strings.Contains(err.Error(), "changed while securing") {
+		t.Fatalf("replacement error = %v", err)
 	}
 	assertAuthorityArtifactsAbsent(t, dir, "session")
+	assertAuthorityArtifactsAbsent(t, moved, "session")
+}
+
+func TestLogicalWorkAdapterRejectsReplacementBeforeFirstCutover(t *testing.T) {
+	dir := authorityPrivateTempDir(t)
+	moved := dir + "-moved"
+	manager := tools.NewTaskManager()
+	if _, err := BindLogicalWorkAdapter(AdapterConfig{
+		SessionID: "session",
+		Dir:       dir,
+	}, manager); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := manager.CreateWithError(
+		"first",
+		"description",
+		"doing first",
+		nil,
+	); err == nil || !strings.Contains(err.Error(), "changed after preparation") {
+		t.Fatalf("first mutation error = %v", err)
+	}
+	assertAuthorityArtifactsAbsent(t, dir, "session")
+	assertAuthorityArtifactsAbsent(t, moved, "session")
 }
 
 func TestLogicalWorkAdapterPreservesLegacyStatusAndTodoReplacement(t *testing.T) {

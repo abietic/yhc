@@ -356,6 +356,7 @@ func workspaceGuestRoots(cwd string, extraReadRoots []string) ([]string, []strin
 		filepath.Join(home, ".codex", "agents"),
 		filepath.Join(home, ".gitconfig"),
 		filepath.Join(home, ".config", "git", "config"),
+		filepath.Join(cwd, ".eino-agent"),
 		filepath.Join(cwd, ".claude", "settings.json"),
 		filepath.Join(cwd, ".claude", "settings.local.json"),
 		filepath.Join(cwd, ".claude", "skills"),

@@ -122,6 +122,103 @@ func TestP221bDescriptorUsesCanonicalRegisteredValidatedAction(t *testing.T) {
 	}
 }
 
+func TestTodoWriteRuntimeStateDescriptor(t *testing.T) {
+	registry := tools.NewRegistry()
+	tools.RegisterDefaults(registry)
+	engine := NewQueryEngine(QueryEngineConfig{
+		CWD:            t.TempDir(),
+		ToolRegistry:   registry,
+		PermissionMode: permission.ModeAuto,
+	})
+	t.Cleanup(engine.Close)
+
+	action, err := engine.buildPermissionActionDescriptor(
+		"TodoWrite",
+		map[string]any{"todos": []any{}},
+		&ToolUseContext{Options: &ToolUseOptions{
+			PermissionMode: permission.ModeAuto,
+		}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action.ActionKind != tools.ToolActionRuntimeState ||
+		!action.InternalStateDefaultSafe {
+		t.Fatalf("TodoWrite descriptor = %#v", action)
+	}
+}
+
+func TestDefaultSafeInternalStateRequiresTrustedContract(t *testing.T) {
+	trusted := tools.ToolImpl{DefaultPermissionAllowed: true}
+	for _, test := range []struct {
+		name         string
+		impl         tools.ToolImpl
+		capabilities tools.ToolCapabilities
+		want         bool
+	}{
+		{
+			name: "built-in runtime state",
+			impl: trusted,
+			capabilities: tools.ToolCapabilities{
+				Declared:   true,
+				Origin:     tools.ToolOriginBuiltin,
+				ActionKind: tools.ToolActionRuntimeState,
+			},
+			want: true,
+		},
+		{
+			name: "built-in process local",
+			impl: trusted,
+			capabilities: tools.ToolCapabilities{
+				Declared:   true,
+				Origin:     tools.ToolOriginBuiltin,
+				ActionKind: tools.ToolActionProcessLocal,
+			},
+			want: true,
+		},
+		{
+			name: "missing registry opt-in",
+			capabilities: tools.ToolCapabilities{
+				Declared:   true,
+				Origin:     tools.ToolOriginBuiltin,
+				ActionKind: tools.ToolActionRuntimeState,
+			},
+		},
+		{
+			name: "undeclared capability",
+			impl: trusted,
+			capabilities: tools.ToolCapabilities{
+				Origin:     tools.ToolOriginBuiltin,
+				ActionKind: tools.ToolActionRuntimeState,
+			},
+		},
+		{
+			name: "external runtime state",
+			impl: trusted,
+			capabilities: tools.ToolCapabilities{
+				Declared:   true,
+				Origin:     tools.ToolOriginMCP,
+				ActionKind: tools.ToolActionRuntimeState,
+			},
+		},
+		{
+			name: "built-in read",
+			impl: trusted,
+			capabilities: tools.ToolCapabilities{
+				Declared:   true,
+				Origin:     tools.ToolOriginBuiltin,
+				ActionKind: tools.ToolActionRead,
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := defaultSafeInternalState(test.impl, test.capabilities); got != test.want {
+				t.Fatalf("default safe = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestP221bInvalidUnavailableAndUnselectedActionsDenyBeforeInteraction(
 	t *testing.T,
 ) {
