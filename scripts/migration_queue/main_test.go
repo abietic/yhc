@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -136,6 +137,96 @@ func TestRunRendersPlanWithinRepositoryRoot(t *testing.T) {
 	}
 	if !strings.Contains(string(plan), "No accepted active slices") {
 		t.Fatalf("rendered plan missing queue fragment:\n%s", plan)
+	}
+}
+
+func TestRunDescribeActiveSlice(t *testing.T) {
+	work := migrationQueueRunFixture(t)
+	writeRunFixtureQueue(t, work, describeFixtureQueue)
+	t.Chdir(work)
+
+	for _, test := range []struct {
+		id    string
+		state string
+	}{
+		{"P1.0", "ready"},
+		{"P2.0", "queued"},
+		{"P3.0", "blocked"},
+	} {
+		t.Run(test.id, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"--slice-id", test.id, "describe"}, &stdout, &stderr); code != 0 {
+				t.Fatalf("run(describe) = %d, stderr = %q", code, stderr.String())
+			}
+			var got struct {
+				SchemaVersion int    `json:"schema_version"`
+				ID            string `json:"id"`
+				State         string `json:"state"`
+				Contract      string `json:"contract"`
+				Outcome       string `json:"outcome"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.SchemaVersion != 1 || got.ID != test.id || got.State != test.state ||
+				got.Contract == "" || got.Outcome == "" {
+				t.Fatalf("describe = %#v", got)
+			}
+		})
+	}
+}
+
+func TestRunDescribeRejectsDeferredAndMissingSlice(t *testing.T) {
+	work := migrationQueueRunFixture(t)
+	writeRunFixtureQueue(t, work, describeFixtureQueue)
+	t.Chdir(work)
+
+	for _, id := range []string{"P4.0", "P99.0"} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"--slice-id", id, "describe"}, &stdout, &stderr); code != 1 {
+			t.Fatalf("run(describe %q) = %d, stderr = %q", id, code, stderr.String())
+		}
+	}
+}
+
+func TestRunDescribeRequiresSliceID(t *testing.T) {
+	work := migrationQueueRunFixture(t)
+	writeRunFixtureQueue(t, work, "invalid: queue\n")
+	t.Chdir(work)
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"describe"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("run(describe) = %d, stderr = %q", code, stderr.String())
+	}
+}
+
+func TestRunCheckAndPrintOutputUnchanged(t *testing.T) {
+	work := migrationQueueRunFixture(t)
+	queue := queueFile{Version: 1, Updated: "2026-08-02", ReadyLimit: 1}
+	fragment := renderQueue(queue)
+	if err := os.WriteFile(
+		filepath.Join(work, "docs/migration/PLAN.md"),
+		[]byte("before\n"+fragment+"after\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+
+	var checkOut, checkErr bytes.Buffer
+	if code := run([]string{"check"}, &checkOut, &checkErr); code != 0 {
+		t.Fatalf("run(check) = %d, stderr = %q", code, checkErr.String())
+	}
+	if got, want := checkOut.String(), "validated 0 active slices and 0 deferred decisions\n"; got != want {
+		t.Fatalf("check stdout = %q, want %q", got, want)
+	}
+
+	var printOut, printErr bytes.Buffer
+	if code := run([]string{"print"}, &printOut, &printErr); code != 0 {
+		t.Fatalf("run(print) = %d, stderr = %q", code, printErr.String())
+	}
+	if got := printOut.String(); got != fragment {
+		t.Fatalf("print stdout = %q, want %q", got, fragment)
 	}
 }
 
@@ -275,6 +366,44 @@ func queueFixtureRoot(t *testing.T) *os.Root {
 
 const runFixtureQueue = "version: 1\nupdated: 2026-08-02\nready_limit: 1\nslices: []\ndeferred: []\n"
 
+const describeFixtureQueue = `version: 1
+updated: 2026-08-02
+ready_limit: 1
+slices:
+  - id: P1.0
+    state: ready
+    priority: 10
+    gaps: [G1]
+    depends_on: []
+    blocked_by: []
+    promotion: {id: first-gate, state: satisfied, label: first gate, link: plans/contract.md}
+    contract: plans/contract.md#p1
+    outcome: First outcome.
+  - id: P2.0
+    state: queued
+    priority: 20
+    gaps: [G2]
+    depends_on: [P1.0]
+    blocked_by: []
+    promotion: {id: second-gate, state: pending, label: second gate, link: verification/gate.md}
+    contract: plans/contract.md#p2
+    outcome: Second outcome.
+  - id: P3.0
+    state: blocked
+    priority: 30
+    gaps: [G3]
+    depends_on: [P2.0]
+    blocked_by: [third-gate]
+    promotion: {id: third-gate, state: pending, label: third gate, link: verification/gate.md}
+    contract: plans/contract.md#p3
+    outcome: Third outcome.
+deferred:
+  - id: P4.0
+    gaps: [G4]
+    gate: verification/gate.md
+    reason: Deferred outcome.
+`
+
 func openTestRoot(t *testing.T) *os.Root {
 	t.Helper()
 	root, err := os.OpenRoot(t.TempDir())
@@ -298,7 +427,7 @@ func migrationQueueRunFixtureAt(t *testing.T, root string) string {
 	}
 	files := map[string]string{
 		"queue.yaml":   runFixtureQueue,
-		"REMAINING.md": "# Remaining gaps\n\n| ID | Gap |\n|---|---|\n| G1 | one |\n",
+		"REMAINING.md": "# Remaining gaps\n\n| ID | Gap |\n|---|---|\n| G1 | one |\n| G2 | two |\n| G3 | three |\n| G4 | four |\n",
 		"PLAN.md":      "before\n" + generatedBegin + "\nstale\n" + generatedEnd + "\nafter\n",
 	}
 	for name, content := range files {
@@ -306,5 +435,21 @@ func migrationQueueRunFixtureAt(t *testing.T, root string) string {
 			t.Fatal(err)
 		}
 	}
+	for _, name := range []string{"plans/contract.md", "verification/gate.md"} {
+		path := filepath.Join(migrationDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("# Fixture\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return root
+}
+
+func writeRunFixtureQueue(t *testing.T, root, queue string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "docs/migration/queue.yaml"), []byte(queue), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

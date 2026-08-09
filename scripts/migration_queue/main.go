@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -65,6 +66,14 @@ type deferredDecision struct {
 	Reason string   `yaml:"reason"`
 }
 
+type sliceDescription struct {
+	SchemaVersion int    `json:"schema_version"`
+	ID            string `json:"id"`
+	State         string `json:"state"`
+	Contract      string `json:"contract"`
+	Outcome       string `json:"outcome"`
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -74,11 +83,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	queuePath := flags.String("queue", "docs/migration/queue.yaml", "queue data path")
 	planPath := flags.String("plan", "docs/migration/PLAN.md", "rendered plan path")
+	sliceID := flags.String("slice-id", "", "active slice identifier for describe")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: migration_queue [flags] check|render|print")
+		fmt.Fprintln(stderr, "usage: migration_queue [flags] check|render|print|describe")
+		return 2
+	}
+	if flags.Arg(0) == "describe" && strings.TrimSpace(*sliceID) == "" {
+		fmt.Fprintln(stderr, "usage: migration_queue --slice-id <ID> describe")
 		return 2
 	}
 
@@ -141,11 +155,36 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "rendered %s from %s\n", *planPath, *queuePath)
 	case "print":
 		fmt.Fprint(stdout, fragment)
+	case "describe":
+		slice, ok := findActiveSlice(queue, *sliceID)
+		if !ok {
+			fmt.Fprintf(stderr, "active executable slice %q not found\n", *sliceID)
+			return 1
+		}
+		if err := json.NewEncoder(stdout).Encode(sliceDescription{
+			SchemaVersion: 1,
+			ID:            slice.ID,
+			State:         slice.State,
+			Contract:      slice.Contract,
+			Outcome:       slice.Outcome,
+		}); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", flags.Arg(0))
 		return 2
 	}
 	return 0
+}
+
+func findActiveSlice(queue queueFile, id string) (queueSlice, bool) {
+	for _, slice := range queue.Slices {
+		if slice.ID == id {
+			return slice, true
+		}
+	}
+	return queueSlice{}, false
 }
 
 func loadQueue(root *os.Root, path string) (queueFile, error) {
