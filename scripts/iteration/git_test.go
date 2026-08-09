@@ -326,6 +326,82 @@ func TestCommandGitSourceAllowsUntrackedExplicitComparison(t *testing.T) {
 	}
 }
 
+func TestCommandGitSourceTreeSourceReadsCommittedAndCurrentTrackedTrees(t *testing.T) {
+	repository := t.TempDir()
+	runTestGit(t, repository, "init")
+	runTestGit(t, repository, "config", "user.name", "Iteration Test")
+	runTestGit(t, repository, "config", "user.email", "iteration@example.invalid")
+	writeTestFile(t, repository, "engine/a.go", "package engine\nconst version = \"base\"\n")
+	writeTestFile(t, repository, "engine/deleted.go", "package engine\n")
+	runTestGit(t, repository, "add", "engine/a.go", "engine/deleted.go")
+	runTestGit(t, repository, "commit", "-m", "base")
+	base := strings.TrimSpace(runTestGit(t, repository, "rev-parse", "HEAD"))
+
+	writeTestFile(t, repository, "engine/a.go", "package engine\nconst version = \"worktree\"\n")
+	if err := os.Remove(filepath.Join(repository, "engine", "deleted.go")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, repository, "engine/new.go", "package engine\n")
+	runTestGit(t, repository, "add", "engine/new.go")
+
+	source := commandGitSource{root: repository}
+	committed, err := source.ListFiles(context.Background(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(committed, []string{"engine/a.go", "engine/deleted.go"}) {
+		t.Fatalf("committed files = %#v", committed)
+	}
+	baseData, err := source.ReadFile(context.Background(), base, "engine/a.go")
+	if err != nil || !strings.Contains(string(baseData), "base") {
+		t.Fatalf("committed data = %q, err = %v", baseData, err)
+	}
+
+	current, err := source.ListFiles(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(current, []string{"engine/a.go", "engine/new.go"}) {
+		t.Fatalf("current files = %#v", current)
+	}
+	worktreeData, err := source.ReadFile(context.Background(), "", "engine/a.go")
+	if err != nil || !strings.Contains(string(worktreeData), "worktree") {
+		t.Fatalf("worktree data = %q, err = %v", worktreeData, err)
+	}
+}
+
+func TestWorktreeHeadTreeSourceUsesWorktreeOnlyForChangedFiles(t *testing.T) {
+	underlying := memoryTreeSource{
+		"head": {
+			"engine/changed.go":   {Data: []byte("committed changed")},
+			"engine/unchanged.go": {Data: []byte("committed unchanged")},
+		},
+		"": {
+			"engine/changed.go":   {Data: []byte("worktree changed")},
+			"engine/unchanged.go": {Data: []byte("worktree should not be read")},
+		},
+	}
+	source := worktreeHeadTreeSource{
+		source: underlying,
+		head:   "head",
+		changed: map[string]struct{}{
+			"engine/changed.go": {},
+		},
+	}
+	files, err := source.ListFiles(context.Background(), "head")
+	if err != nil || !reflect.DeepEqual(files, []string{"engine/changed.go", "engine/unchanged.go"}) {
+		t.Fatalf("ListFiles() = %#v, %v", files, err)
+	}
+	changed, err := source.ReadFile(context.Background(), "head", "engine/changed.go")
+	if err != nil || string(changed) != "worktree changed" {
+		t.Fatalf("changed read = %q, %v", changed, err)
+	}
+	unchanged, err := source.ReadFile(context.Background(), "head", "engine/unchanged.go")
+	if err != nil || string(unchanged) != "committed unchanged" {
+		t.Fatalf("unchanged read = %q, %v", unchanged, err)
+	}
+}
+
 func runTestGit(t *testing.T, directory string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", args...)

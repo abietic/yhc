@@ -63,7 +63,23 @@ change_classes:
 boundaries: {}`, "modules must not be empty"},
 		{"duplicate paths", strings.Replace(validPolicyYAML, "paths: [Makefile]", "paths: [Makefile, Makefile]", 1), "contains duplicate"},
 		{"invalid platform", strings.Replace(validPolicyYAML, "platforms: [all]", "platforms: [other]", 1), "invalid platform"},
+		{"unsupported deep target", strings.Replace(validPolicyYAML, "deep_targets: []", "deep_targets: [test]", 1), "unsupported deep target"},
 		{"malformed pattern", strings.Replace(validPolicyYAML, "include: scripts/**", "include: scripts/[", 1), "invalid repository path pattern"},
+		{
+			"unknown boundary module",
+			strings.Replace(
+				validPolicyYAML,
+				"forbidden_production_edges: []",
+				"forbidden_production_edges:\n    - from: [tooling]\n      to: [missing]",
+				1,
+			),
+			"references unknown module",
+		},
+		{
+			"invalid flat root",
+			strings.Replace(validPolicyYAML, "flat_package_roots: []", "flat_package_roots: [../tools]", 1),
+			"flat package root",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

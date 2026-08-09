@@ -17,6 +17,7 @@ func TestTargetMapping(t *testing.T) {
 		"fmt":                    {"make", "fmt"},
 		"focused/engine-runtime": {"go", "test", "./engine/...", "-count=1"},
 		"git-diff-check":         {"git", "diff", "--check", "abc..HEAD", "--"},
+		"check-boundaries":       {"make", "check-boundaries", "ITERATION_BASE=abc"},
 	} {
 		got, _, ok := r.command(target)
 		if !ok || strings.Join(got, "\x00") != strings.Join(want, "\x00") {

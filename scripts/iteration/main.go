@@ -15,6 +15,7 @@ import (
 
 type dependencies struct {
 	git              GitSource
+	tree             TreeSource
 	slices           SliceResolver
 	openRoot         func(string) (*os.Root, error)
 	goos             string
@@ -25,6 +26,7 @@ type dependencies struct {
 	trackedFiles     func(context.Context) ([]string, error)
 	runnerFactory    func(Plan) TargetRunner
 	storeFactory     func(string) EvidenceStore
+	deepStoreFactory func(string) DeepIntakeStore
 }
 
 func main() {
@@ -43,11 +45,11 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		return 2
 	}
 	if flags.NArg() < 1 {
-		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|verify --level focused|merge|hook <event>")
+		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|boundaries|deep|verify --level focused|merge|hook <event>")
 		return 2
 	}
 	command := flags.Arg(0)
-	if !oneOf(command, "plan", "evidence", "policy-check", "verify", "hook") {
+	if !oneOf(command, "plan", "evidence", "policy-check", "boundaries", "deep", "verify", "hook") {
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
 		return 2
 	}
@@ -57,6 +59,7 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 	}
 	var verifyLevel VerifyLevel
 	var hookEvent HookEventName
+	boundaryAll := false
 	requireReady := false
 	if command == "verify" {
 		verifyFlags := flag.NewFlagSet("verify", flag.ContinueOnError)
@@ -77,6 +80,25 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		}
 		if requireReady && strings.TrimSpace(*head) == "" {
 			fmt.Fprintln(stderr, "evidence --require-ready requires explicit --head")
+			return 2
+		}
+	} else if command == "boundaries" {
+		boundaryFlags := flag.NewFlagSet("boundaries", flag.ContinueOnError)
+		boundaryFlags.SetOutput(stderr)
+		boundaryFlags.BoolVar(&boundaryAll, "all", false, "include current baseline diagnostics")
+		boundaryFlags.StringVar(format, "format", *format, "output format: json or markdown")
+		if err := boundaryFlags.Parse(flags.Args()[1:]); err != nil || boundaryFlags.NArg() != 0 ||
+			!oneOf(*format, "json", "markdown") {
+			fmt.Fprintln(stderr, "usage: iteration [flags] boundaries [--all] [--format json|markdown]")
+			return 2
+		}
+	} else if command == "deep" {
+		deepFlags := flag.NewFlagSet("deep", flag.ContinueOnError)
+		deepFlags.SetOutput(stderr)
+		deepFlags.StringVar(format, "format", *format, "output format: json or markdown")
+		if err := deepFlags.Parse(flags.Args()[1:]); err != nil || deepFlags.NArg() != 0 ||
+			!oneOf(*format, "json", "markdown") {
+			fmt.Fprintln(stderr, "usage: iteration [flags] deep [--format json|markdown]")
 			return 2
 		}
 	} else if command == "hook" {
@@ -169,6 +191,7 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 	}
 
 	var output bytes.Buffer
+	exitCode := 0
 	switch command {
 	case "plan":
 		if *format == "json" {
@@ -228,6 +251,61 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		} else {
 			err = renderEvidenceMarkdown(evidence, &output)
 		}
+		if err == nil {
+			exitCode = verificationExitCode(evidence, verifyLevel)
+		}
+	case "boundaries":
+		if deps.tree == nil {
+			err = errors.New("tree source is unavailable")
+			break
+		}
+		tree := deps.tree
+		if strings.TrimSpace(*head) == "" {
+			changed := make(map[string]struct{}, len(snapshot.Changed))
+			for _, change := range snapshot.Changed {
+				changed[change.Path] = struct{}{}
+			}
+			tree = worktreeHeadTreeSource{source: tree, head: plan.Head, changed: changed}
+		}
+		analysis, boundaryErr := buildBoundaryAnalysis(ctx, plan, policy, tree)
+		if boundaryErr != nil {
+			err = boundaryErr
+			break
+		}
+		if *format == "json" {
+			err = renderBoundaryJSON(analysis, boundaryAll, &output)
+		} else {
+			err = renderBoundaryMarkdown(analysis, boundaryAll, &output)
+		}
+		if err == nil && boundaryFailed(analysis.report) {
+			exitCode = 1
+		}
+	case "deep":
+		if deps.runnerFactory == nil || deps.deepStoreFactory == nil {
+			err = errors.New("deep verification factories are unavailable")
+			break
+		}
+		result, deepErr := runDeep(
+			ctx,
+			repositoryPath,
+			plan,
+			policy,
+			deps.goos,
+			deps.runnerFactory(plan),
+			deps.deepStoreFactory(repositoryPath),
+		)
+		if deepErr != nil {
+			err = deepErr
+			break
+		}
+		if *format == "json" {
+			err = renderJSON(result, &output)
+		} else {
+			err = renderDeepMarkdown(result, &output)
+		}
+		if err == nil && result.Intake != nil {
+			exitCode = 1
+		}
 	case "hook":
 		if deps.hookInput == nil || deps.branchName == nil || deps.hookStoreFactory == nil || deps.storeFactory == nil {
 			err = errors.New("hook adapter dependencies are unavailable")
@@ -255,13 +333,22 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		reportRunError(stderr, err)
 		return 1
 	}
-	return 0
+	return exitCode
+}
+
+func verificationExitCode(evidence Evidence, level VerifyLevel) int {
+	if targetsSatisfied(evidence, string(level), expectedTargets(evidence.Plan, level)) {
+		return 0
+	}
+	return 1
 }
 
 func defaultDependencies() dependencies {
 	const root = "."
+	git := commandGitSource{root: root}
 	return dependencies{
-		git:              commandGitSource{root: root},
+		git:              git,
+		tree:             git,
 		slices:           commandSliceResolver{root: root},
 		openRoot:         os.OpenRoot,
 		goos:             runtime.GOOS,
@@ -271,6 +358,7 @@ func defaultDependencies() dependencies {
 		hookStoreFactory: func(root string) HookStateStore { return newFileHookStateStore(root) },
 		runnerFactory:    func(plan Plan) TargetRunner { return newCommandTargetRunner(plan) },
 		storeFactory:     func(root string) EvidenceStore { return newFileEvidenceStore(root) },
+		deepStoreFactory: func(root string) DeepIntakeStore { return newFileDeepIntakeStore(root) },
 		trackedFiles: func(ctx context.Context) ([]string, error) {
 			return commandTrackedFiles(ctx, root)
 		},

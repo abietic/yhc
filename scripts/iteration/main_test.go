@@ -256,6 +256,85 @@ func TestRunPolicyCheckUsesInjectedTrackedFiles(t *testing.T) {
 	}
 }
 
+func TestRunBoundariesReportsBeforeFailingAndAllShowsBaseline(t *testing.T) {
+	deps, git, _ := testRunDependencies(t)
+	policy := strings.Replace(
+		validPolicyYAML,
+		"forbidden_production_edges: []",
+		"forbidden_production_edges:\n    - from: [tooling]\n      to: [tooling]",
+		1,
+	)
+	if err := os.WriteFile(filepath.Join(deps.root, "quality", "iteration.yaml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`package iteration
+import _ "example/repository/scripts/sub"
+`)
+	base := git.mergeBase
+	head := git.resolved["HEAD"]
+	git.nameStatus = []byte("A\x00scripts/new.go\x00")
+	trees := memoryTreeSource{
+		base: {},
+		head: {},
+		"":   {"scripts/new.go": {Data: data}},
+	}
+	deps.tree = trees
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--format", "json", "boundaries"}, &stdout, &stderr, deps); code != 1 {
+		t.Fatalf("run(boundaries) = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	var report BoundaryReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.ForbiddenNewEdges) != 1 || stderr.Len() != 0 {
+		t.Fatalf("boundary report = %#v, stderr = %q", report, stderr.String())
+	}
+	if strings.Contains(stdout.String(), `"new_test_edges": null`) ||
+		strings.Contains(stdout.String(), `"new_flat_package_violations": null`) {
+		t.Fatalf("boundary report used null collections: %q", stdout.String())
+	}
+
+	trees[base] = trees[""]
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"boundaries", "--all", "--format", "json"}, &stdout, &stderr, deps); code != 0 {
+		t.Fatalf("run(boundaries --all) = %d, stderr = %q", code, stderr.String())
+	}
+	var diagnostic map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &diagnostic); err != nil {
+		t.Fatal(err)
+	}
+	current, ok := diagnostic["current_production_edges"].([]any)
+	if !ok || len(current) != 1 {
+		t.Fatalf("boundary diagnostics = %#v", diagnostic)
+	}
+}
+
+func TestRunDeepRendersFirstFailureAndReturnsOne(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	runner := &recordingTargetRunner{results: map[string]RunResult{
+		"check-boundaries": {Status: GateBlocked, DurationMillis: 1},
+	}}
+	store := newMemoryDeepIntakeStore()
+	deps.runnerFactory = func(Plan) TargetRunner { return runner }
+	deps.deepStoreFactory = func(string) DeepIntakeStore { return store }
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"deep", "--format", "json"}, &stdout, &stderr, deps); code != 1 {
+		t.Fatalf("run(deep) = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	var result DeepResult
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Intake == nil || result.Intake.Target != "check-boundaries" ||
+		result.Intake.Status != GateBlocked || stderr.Len() != 0 {
+		t.Fatalf("deep result = %#v, stderr = %q", result, stderr.String())
+	}
+}
+
 func TestRunUsageErrorsReturnTwo(t *testing.T) {
 	for _, args := range [][]string{
 		{"unknown"},
@@ -267,6 +346,8 @@ func TestRunUsageErrorsReturnTwo(t *testing.T) {
 		{"hook"},
 		{"hook", "SessionStart"},
 		{"hook", "unknown"},
+		{"boundaries", "--unknown"},
+		{"deep", "--unknown"},
 	} {
 		deps, _, _ := testRunDependencies(t)
 		var stdout, stderr bytes.Buffer
@@ -334,6 +415,62 @@ func TestRunVerifyFocusedPersistsAndRendersEvidence(t *testing.T) {
 	}
 	if !reflectStrings(runner.calls, []string{"focused/tooling"}) {
 		t.Fatalf("runner calls = %v", runner.calls)
+	}
+}
+
+func TestRunVerifyFailureRendersEvidenceAndReturnsOne(t *testing.T) {
+	deps, git, _ := testRunDependencies(t)
+	git.nameStatus = []byte("M\x00scripts/tool.go\x00")
+	runner := &recordingTargetRunner{results: map[string]RunResult{
+		"focused/tooling": {Status: GateFail, DurationMillis: 1},
+	}}
+	deps.runnerFactory = func(Plan) TargetRunner { return runner }
+	deps.storeFactory = func(root string) EvidenceStore { return newFileEvidenceStore(root) }
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--format", "json", "verify", "--level", "focused"}, &stdout, &stderr, deps)
+	if code != 1 || stderr.Len() != 0 {
+		t.Fatalf("run(verify focused failure) = %d, stderr = %q", code, stderr.String())
+	}
+	evidence, err := decodeEvidence(bytes.NewReader(stdout.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.State == "focused_verified" || len(evidence.Gates) != 1 ||
+		evidence.Gates[0].Status != GateFail {
+		t.Fatalf("failed evidence = %#v", evidence)
+	}
+}
+
+func TestVerificationExitCodeRequiresEveryExpectedMergeTarget(t *testing.T) {
+	plan := verificationPlan("f")
+	complete := Evidence{Plan: plan, Gates: make([]GateEvidence, 0)}
+	for _, target := range expectedTargets(plan, VerifyMerge) {
+		complete.Gates = append(complete.Gates, GateEvidence{
+			Target: target,
+			Level:  string(VerifyMerge),
+			Status: GatePass,
+		})
+	}
+	if code := verificationExitCode(complete, VerifyMerge); code != 0 {
+		t.Fatalf("complete merge exit = %d", code)
+	}
+
+	for _, status := range []GateStatus{GateFail, GateBlocked} {
+		incomplete := complete
+		incomplete.Gates = append([]GateEvidence(nil), complete.Gates...)
+		gate := gateFor(incomplete, "lint", string(VerifyMerge))
+		if gate == nil {
+			t.Fatal("complete merge evidence has no lint gate")
+		}
+		gate.Status = status
+		if code := verificationExitCode(incomplete, VerifyMerge); code != 1 {
+			t.Fatalf("merge %s exit = %d", status, code)
+		}
+	}
+
+	if code := verificationExitCode(Evidence{Plan: Plan{}}, VerifyFocused); code != 0 {
+		t.Fatalf("empty focused plan exit = %d", code)
 	}
 }
 

@@ -24,6 +24,8 @@ var targetDeadlines = map[string]time.Duration{
 	"fmt": 3 * time.Minute, "lint": 10 * time.Minute, "test": 15 * time.Minute, "build": 15 * time.Minute,
 	"docs-check": 5 * time.Minute, "docs-check-ci": 5 * time.Minute, "test-contract": 5 * time.Minute,
 	"test-race": 10 * time.Minute, "test-pty": 5 * time.Minute, "test-fuzz-smoke": 5 * time.Minute, "test-e2e": 10 * time.Minute,
+	"check-boundaries": 5 * time.Minute, "test-fault-injection": 10 * time.Minute,
+	"test-fuzz-deep": 10 * time.Minute, "test-e2e-deep": 10 * time.Minute, "test-pty-deep": 10 * time.Minute,
 }
 
 // targetProcess is deliberately narrower than exec.Cmd so tests can control
@@ -150,6 +152,9 @@ func (r *commandTargetRunner) result(parent, ctx context.Context, startedAt time
 func (r *commandTargetRunner) command(target string) ([]string, time.Duration, bool) {
 	if target == "git-diff-check" && r.base != "" {
 		return []string{"git", "diff", "--check", r.base + "..HEAD", "--"}, 5 * time.Minute, true
+	}
+	if target == "check-boundaries" && r.base != "" {
+		return []string{"make", target, "ITERATION_BASE=" + r.base}, targetDeadlines[target], true
 	}
 	if timeout, ok := targetDeadlines[target]; ok {
 		return []string{"make", target}, timeout, true

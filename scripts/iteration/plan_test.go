@@ -22,6 +22,27 @@ func TestBuildPlanClassifiesDocumentation(t *testing.T) {
 	})
 }
 
+func TestBuildPlanRequiresBoundaryCheckOnlyForNonDocumentation(t *testing.T) {
+	documentation, err := buildPlan(testPlanningPolicy(), testSnapshot(
+		GitChange{Status: "M", Path: "docs/contributing/verification.md"},
+	), "linux", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(documentation.RequiredTargets, "check-boundaries") {
+		t.Fatalf("documentation targets = %#v", documentation.RequiredTargets)
+	}
+	production, err := buildPlan(testPlanningPolicy(), testSnapshot(
+		GitChange{Status: "M", Path: "engine/query.go"},
+	), "linux", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(production.RequiredTargets, "check-boundaries") {
+		t.Fatalf("production targets = %#v", production.RequiredTargets)
+	}
+}
+
 func TestBuildPlanClassifiesProductionAndTestPaths(t *testing.T) {
 	tests := []struct {
 		name string
@@ -45,7 +66,7 @@ func TestBuildPlanClassifiesProductionAndTestPaths(t *testing.T) {
 				risks:   []string{"concurrency", "contract"},
 				docs:    []string{"docs/architecture/runtime/query-engine.md"},
 				focused: []FocusedCheck{{Owner: "engine-runtime", Packages: []string{"./engine/..."}}},
-				targets: []string{"build", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test", "test-contract", "test-race"},
+				targets: []string{"build", "check-boundaries", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test", "test-contract", "test-race"},
 			})
 		})
 	}
@@ -74,7 +95,7 @@ func TestBuildPlanUnionsOwnersRisksAndTargets(t *testing.T) {
 			{Owner: "acp-adapter", Packages: []string{"./server/acp"}},
 			{Owner: "engine-runtime", Packages: []string{"./engine/..."}},
 		},
-		targets: []string{"build", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test", "test-contract", "test-race"},
+		targets: []string{"build", "check-boundaries", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test", "test-contract", "test-race"},
 	})
 }
 
@@ -91,7 +112,7 @@ func TestBuildPlanHigherPriorityClassWins(t *testing.T) {
 		}},
 		classes: []string{"governance"},
 		focused: []FocusedCheck{{Owner: "governance", Packages: []string{"./scripts/iteration"}}},
-		targets: []string{"build", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test"},
+		targets: []string{"build", "check-boundaries", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test"},
 	})
 }
 
@@ -136,7 +157,7 @@ func TestBuildPlanMarksPlatformExclusionNotApplicable(t *testing.T) {
 		risks:         []string{"contract", "terminal"},
 		docs:          []string{"docs/architecture/platform/entrypoints-and-transports.md"},
 		focused:       []FocusedCheck{{Owner: "cli-entrypoint", Packages: []string{"./cmd/eino-agent/..."}}},
-		targets:       []string{"build", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test", "test-contract", "test-pty"},
+		targets:       []string{"build", "check-boundaries", "docs-check", "docs-check-ci", "fmt", "git-diff-check", "lint", "test", "test-contract", "test-pty"},
 		notApplicable: []string{"test-pty"},
 	})
 }

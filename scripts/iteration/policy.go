@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -129,6 +130,11 @@ func validatePolicy(policy Policy, root *os.Root) error {
 		}
 		problems = append(problems, validateTargets(prefix, append([]string{pack.Target}, pack.DeepTargets...), targets)...)
 		problems = append(problems, duplicateProblems(prefix+" deep_targets", pack.DeepTargets)...)
+		for _, target := range pack.DeepTargets {
+			if !slices.Contains(deepTargetOrder, target) || target == "check-boundaries" {
+				problems = append(problems, fmt.Sprintf("%s has unsupported deep target %q", prefix, target))
+			}
+		}
 		problems = append(problems, duplicateProblems(prefix+" platforms", pack.Platforms)...)
 		for _, platform := range pack.Platforms {
 			if platform != "all" && platform != "unix" {
@@ -137,9 +143,23 @@ func validatePolicy(policy Policy, root *os.Root) error {
 		}
 	}
 	problems = append(problems, duplicateProblems("flat_package_roots", policy.Boundaries.FlatPackageRoots)...)
-	for _, edge := range policy.Boundaries.ForbiddenProductionEdges {
-		problems = append(problems, validatePatterns("forbidden production edge from", edge.From)...)
-		problems = append(problems, validatePatterns("forbidden production edge to", edge.To)...)
+	for _, root := range policy.Boundaries.FlatPackageRoots {
+		if err := validateRepositoryPath(root); err != nil {
+			problems = append(problems, "flat package root: "+err.Error())
+		}
+	}
+	for index, edge := range policy.Boundaries.ForbiddenProductionEdges {
+		prefix := fmt.Sprintf("forbidden production edge %d", index)
+		if len(edge.From) == 0 || len(edge.To) == 0 {
+			problems = append(problems, prefix+" must name from and to modules")
+		}
+		problems = append(problems, duplicateProblems(prefix+" from", edge.From)...)
+		problems = append(problems, duplicateProblems(prefix+" to", edge.To)...)
+		for _, owner := range append(append([]string(nil), edge.From...), edge.To...) {
+			if _, ok := policy.Modules[owner]; !ok {
+				problems = append(problems, fmt.Sprintf("%s references unknown module %q", prefix, owner))
+			}
+		}
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)

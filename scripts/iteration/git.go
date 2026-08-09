@@ -7,15 +7,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 const defaultGitOutputLimit = 16 << 20
+
+var gitObjectPattern = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 type GitSource interface {
 	Resolve(ctx context.Context, rev string) (string, error)
@@ -27,6 +32,32 @@ type GitSource interface {
 
 type trackedWorktreeSource interface {
 	TrackedWorktreeClean(ctx context.Context) (bool, error)
+}
+
+type worktreeHeadTreeSource struct {
+	source  TreeSource
+	head    string
+	changed map[string]struct{}
+}
+
+func (source worktreeHeadTreeSource) ListFiles(ctx context.Context, revision string) ([]string, error) {
+	if revision == source.head {
+		return source.source.ListFiles(ctx, "")
+	}
+	return source.source.ListFiles(ctx, revision)
+}
+
+func (source worktreeHeadTreeSource) ReadFile(
+	ctx context.Context,
+	revision string,
+	name string,
+) ([]byte, error) {
+	if revision == source.head {
+		if _, changed := source.changed[name]; changed {
+			return source.source.ReadFile(ctx, "", name)
+		}
+	}
+	return source.source.ReadFile(ctx, revision, name)
 }
 
 type GitChange struct {
@@ -325,6 +356,127 @@ func (source commandGitSource) TrackedWorktreeClean(ctx context.Context) (bool, 
 		}
 	}
 	return true, nil
+}
+
+func (source commandGitSource) ListFiles(ctx context.Context, revision string) ([]string, error) {
+	if err := source.ensureReady(ctx); err != nil {
+		return nil, err
+	}
+	var (
+		output []byte
+		err    error
+	)
+	if revision == "" {
+		output, err = source.run(ctx, "ls-files", "-z")
+	} else {
+		if !gitObjectPattern.MatchString(revision) {
+			return nil, errors.New("tree revision must be a resolved commit")
+		}
+		output, err = source.run(ctx, "ls-tree", "-r", "-z", "--name-only", revision, "--")
+	}
+	if err != nil {
+		return nil, err
+	}
+	names, err := parseTreePaths(output)
+	if err != nil {
+		return nil, err
+	}
+	if revision != "" {
+		return names, nil
+	}
+
+	root, err := os.OpenRoot(source.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	current := names[:0]
+	for _, name := range names {
+		_, statErr := root.Lstat(name)
+		switch {
+		case statErr == nil:
+			current = append(current, name)
+		case errors.Is(statErr, os.ErrNotExist):
+			continue
+		default:
+			return nil, fmt.Errorf("inspect tracked path %q: %w", name, statErr)
+		}
+	}
+	return current, nil
+}
+
+func (source commandGitSource) ReadFile(
+	ctx context.Context,
+	revision string,
+	name string,
+) ([]byte, error) {
+	if err := validateRepositoryPath(name); err != nil {
+		return nil, err
+	}
+	if revision != "" {
+		if !gitObjectPattern.MatchString(revision) {
+			return nil, errors.New("tree revision must be a resolved commit")
+		}
+		return source.run(ctx, "show", revision+":"+name)
+	}
+
+	root, err := os.OpenRoot(source.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, errors.New("tracked Go source is not a regular file")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	after, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		return nil, errors.New("tracked Go source changed during open")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxGoSourceFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxGoSourceFileBytes {
+		return nil, fmt.Errorf("tracked Go source exceeds %d bytes", maxGoSourceFileBytes)
+	}
+	return data, nil
+}
+
+func parseTreePaths(output []byte) ([]string, error) {
+	if len(output) == 0 {
+		return nil, nil
+	}
+	if output[len(output)-1] != 0 {
+		return nil, errors.New("truncated NUL-delimited tree output")
+	}
+	fields := bytes.Split(output[:len(output)-1], []byte{0})
+	names := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		name, err := normalizeGitPath(string(field))
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := seen[name]; exists {
+			return nil, fmt.Errorf("duplicate tree path %q", name)
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func (source commandGitSource) ensureReady(ctx context.Context) error {

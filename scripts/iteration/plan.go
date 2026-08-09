@@ -140,7 +140,17 @@ func buildPlan(
 		if documentationOnly {
 			addStrings(targets, "docs-check-ci", "docs-check", "git-diff-check")
 		} else {
-			addStrings(targets, "fmt", "lint", "test", "build", "docs-check-ci", "docs-check", "git-diff-check")
+			addStrings(
+				targets,
+				"fmt",
+				"lint",
+				"test",
+				"build",
+				"docs-check-ci",
+				"docs-check",
+				"git-diff-check",
+				"check-boundaries",
+			)
 		}
 	}
 	for risk := range risks {
