@@ -67,7 +67,17 @@ func verifyMerge(
 ) (Evidence, error) {
 	current, err := store.Load(plan)
 	if err != nil {
-		return Evidence{}, err
+		promoter, ok := store.(focusedEvidencePromoter)
+		if !ok {
+			return Evidence{}, err
+		}
+		if inspectErr := inspectMergeTree(ctx, root, plan); inspectErr != nil {
+			return Evidence{}, inspectErr
+		}
+		current, err = promoter.promoteFocused(plan)
+		if err != nil {
+			return Evidence{}, err
+		}
 	}
 	if !targetsSatisfied(current, string(VerifyFocused), focusedTargets(plan)) {
 		return current, errors.New("merge verification requires current focused evidence")

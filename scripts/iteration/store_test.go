@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -68,6 +69,236 @@ func TestEvidenceStoreExecutedAndNotApplicableGatesAreImmutable(t *testing.T) {
 	}
 	if got := gateFor(evidence, "fmt", string(VerifyMerge)); got == nil || got.Status != GateNotApplicable {
 		t.Fatalf("N/A gate = %#v", got)
+	}
+}
+
+func TestEvidenceStorePromotesEquivalentSuccessfulFocusedPlanToCommittedHead(t *testing.T) {
+	plan := storePlan()
+	plan.Head = plan.Base
+	store := newFileEvidenceStore(t.TempDir())
+	for _, target := range focusedTargets(plan) {
+		if _, err := store.Record(plan, GateEvidence{
+			Target: target, Level: string(VerifyFocused), Status: GatePass,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	committed := plan
+	committed.Head = strings.Repeat("d", 40)
+	if _, err := store.Load(committed); err == nil {
+		t.Fatal("ordinary Load rebound focused evidence to a new head")
+	}
+	promoted, err := store.promoteFocused(committed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if promoted.State != "focused_verified" || promoted.Plan.Head != committed.Head {
+		t.Fatalf("promoted evidence = %#v", promoted)
+	}
+	if _, err := store.Load(committed); err != nil {
+		t.Fatalf("Load committed plan after promotion: %v", err)
+	}
+	if _, err := store.Load(plan); err == nil {
+		t.Fatal("promotion left the pre-commit plan active")
+	}
+}
+
+func TestEvidenceStorePromotionRejectsNonEquivalentOrUnsafeCandidates(t *testing.T) {
+	tests := []struct {
+		name   string
+		seed   func(*testing.T, EvidenceStore, Plan)
+		mutate func(*Plan)
+	}{
+		{
+			name: "different policy",
+			seed: seedFocusedEvidence,
+			mutate: func(plan *Plan) {
+				plan.PolicyVersion++
+			},
+		},
+		{
+			name: "incomplete focused evidence",
+			seed: func(t *testing.T, store EvidenceStore, plan Plan) {
+				t.Helper()
+				if _, err := store.Record(plan, GateEvidence{
+					Target: focusedTargets(plan)[0], Level: string(VerifyFocused), Status: GatePass,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "failed focused evidence",
+			seed: func(t *testing.T, store EvidenceStore, plan Plan) {
+				t.Helper()
+				if _, err := store.Record(plan, GateEvidence{
+					Target: focusedTargets(plan)[0], Level: string(VerifyFocused), Status: GateFail,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "executed blocked focused evidence",
+			seed: func(t *testing.T, store EvidenceStore, plan Plan) {
+				t.Helper()
+				if _, err := store.Record(plan, GateEvidence{
+					Target: focusedTargets(plan)[0], Level: string(VerifyFocused), Status: GateBlocked, DurationMillis: 1,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "merge evidence present",
+			seed: func(t *testing.T, store EvidenceStore, plan Plan) {
+				t.Helper()
+				seedFocusedEvidence(t, store, plan)
+				if _, err := store.Record(plan, GateEvidence{
+					Target: "fmt", Level: string(VerifyMerge), Status: GatePass,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			plan := storePlan()
+			plan.Head = plan.Base
+			store := newFileEvidenceStore(root)
+			test.seed(t, store, plan)
+			base := filepath.Join(root, "build", "iteration", plan.DiffDigest)
+			beforePlan, err := os.ReadFile(filepath.Join(base, "plan.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeEvidence, err := os.ReadFile(filepath.Join(base, "evidence.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			committed := plan
+			committed.Head = strings.Repeat("d", 40)
+			if test.mutate != nil {
+				test.mutate(&committed)
+			}
+			if _, err := store.promoteFocused(committed); err == nil {
+				t.Fatal("unsafe focused promotion succeeded")
+			}
+			afterPlan, planErr := os.ReadFile(filepath.Join(base, "plan.json"))
+			afterEvidence, evidenceErr := os.ReadFile(filepath.Join(base, "evidence.json"))
+			if planErr != nil || evidenceErr != nil ||
+				!bytes.Equal(beforePlan, afterPlan) || !bytes.Equal(beforeEvidence, afterEvidence) {
+				t.Fatalf("rejected promotion changed source: planErr=%v evidenceErr=%v", planErr, evidenceErr)
+			}
+		})
+	}
+}
+
+func TestEvidenceStorePromotionWriteFailureRestoresSourcePlan(t *testing.T) {
+	root := t.TempDir()
+	plan := storePlan()
+	plan.Head = plan.Base
+	store := newFileEvidenceStore(root)
+	seedFocusedEvidence(t, store, plan)
+	committed := plan
+	committed.Head = strings.Repeat("d", 40)
+
+	calls := 0
+	store.rename = func(root *os.Root, old, new string) error {
+		calls++
+		if calls == 3 {
+			return errors.New("promoted evidence rename fault")
+		}
+		return root.Rename(old, new)
+	}
+	if _, err := store.promoteFocused(committed); err == nil {
+		t.Fatal("promotion succeeded when evidence write failed")
+	}
+	store.rename = nil
+	if _, err := store.Load(plan); err != nil {
+		t.Fatalf("source plan was not restored: %v", err)
+	}
+	if _, err := store.Load(committed); err == nil {
+		t.Fatal("failed promotion activated committed plan")
+	}
+}
+
+func TestEvidenceStorePromotionJournalRecoversInterruptedReplacement(t *testing.T) {
+	root := t.TempDir()
+	plan := storePlan()
+	plan.Head = plan.Base
+	store := newFileEvidenceStore(root)
+	seedFocusedEvidence(t, store, plan)
+	committed := plan
+	committed.Head = strings.Repeat("d", 40)
+
+	store.rename = func(root *os.Root, old, new string) error {
+		if err := root.Rename(old, new); err != nil {
+			return err
+		}
+		if new == "plan.json" {
+			panic("simulated process interruption")
+		}
+		return nil
+	}
+	interrupted := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				interrupted = true
+			}
+		}()
+		_, _ = store.promoteFocused(committed)
+	}()
+	if !interrupted {
+		t.Fatal("promotion did not reach the simulated interruption")
+	}
+	if _, err := store.Load(plan); err == nil {
+		t.Fatal("interrupted promotion exposed the source plan as complete")
+	}
+	if _, err := store.Load(committed); err == nil {
+		t.Fatal("interrupted promotion exposed the target plan as complete")
+	}
+
+	recovered, err := newFileEvidenceStore(root).promoteFocused(committed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != "focused_verified" || recovered.Plan.Head != committed.Head {
+		t.Fatalf("recovered promotion = %#v", recovered)
+	}
+	journal := filepath.Join(root, "build", "iteration", plan.DiffDigest, "promotion.json")
+	if _, err := os.Lstat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("promotion journal remains after recovery: %v", err)
+	}
+}
+
+func TestEvidenceStorePromotionJournalRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	plan := storePlan()
+	plan.Head = plan.Base
+	store := newFileEvidenceStore(root)
+	seedFocusedEvidence(t, store, plan)
+	committed := plan
+	committed.Head = strings.Repeat("d", 40)
+	base := filepath.Join(root, "build", "iteration", plan.DiffDigest)
+	sentinel := filepath.Join(t.TempDir(), "promotion.json")
+	if err := os.WriteFile(sentinel, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sentinel, filepath.Join(base, "promotion.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.promoteFocused(committed); err == nil {
+		t.Fatal("promotion followed a journal symlink")
+	}
+	contents, err := os.ReadFile(sentinel)
+	if err != nil || string(contents) != "{}" {
+		t.Fatalf("journal sentinel changed: contents=%q err=%v", contents, err)
 	}
 }
 

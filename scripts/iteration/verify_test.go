@@ -198,6 +198,64 @@ func TestVerifyMergeOrderAndOptionalReference(t *testing.T) {
 	}
 }
 
+func TestVerifyMergePromotesEquivalentFocusedCandidateAfterCommit(t *testing.T) {
+	root := t.TempDir()
+	working := verificationPlan("a")
+	working.Head = working.Base
+	committed := working
+	committed.Head = strings.Repeat("d", 40)
+	store := newFileEvidenceStore(root)
+	seedFocusedEvidence(t, store, working)
+	runner := &recordingTargetRunner{}
+	withMergeTreeInspector(t, func(context.Context, string, Plan) error { return nil })
+
+	evidence, err := verify(
+		context.Background(), root,
+		VerifyOptions{Level: VerifyMerge, Plan: committed}, runner, store,
+		func(context.Context) (Plan, error) { return committed, nil },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.State != "evidence_ready" || evidence.Plan.Head != committed.Head {
+		t.Fatalf("committed evidence = %#v", evidence)
+	}
+	if len(runner.calls) == 0 || runner.calls[0] != "fmt" {
+		t.Fatalf("merge gates were not executed after promotion: %#v", runner.calls)
+	}
+}
+
+func TestVerifyMergeDoesNotPromoteFocusedCandidateBeforeCleanTreeCheck(t *testing.T) {
+	root := t.TempDir()
+	working := verificationPlan("b")
+	working.Head = working.Base
+	committed := working
+	committed.Head = strings.Repeat("d", 40)
+	store := newFileEvidenceStore(root)
+	seedFocusedEvidence(t, store, working)
+	runner := &recordingTargetRunner{}
+	withMergeTreeInspector(t, func(context.Context, string, Plan) error {
+		return errors.New("candidate tree is not clean")
+	})
+
+	if _, err := verify(
+		context.Background(), root,
+		VerifyOptions{Level: VerifyMerge, Plan: committed}, runner, store,
+		func(context.Context) (Plan, error) { return committed, nil },
+	); err == nil {
+		t.Fatal("merge verification promoted a candidate before the clean-tree check")
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("dirty promotion path dispatched gates: %#v", runner.calls)
+	}
+	if _, err := store.Load(working); err != nil {
+		t.Fatalf("dirty promotion path changed source evidence: %v", err)
+	}
+	if _, err := store.Load(committed); err == nil {
+		t.Fatal("dirty promotion path activated committed evidence")
+	}
+}
+
 func TestVerifyMergeReferenceApplicability(t *testing.T) {
 	plan := verificationPlan("3")
 	t.Run("absent is not applicable without dispatch", func(t *testing.T) {

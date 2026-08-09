@@ -37,6 +37,18 @@ type EvidenceStore interface {
 	Record(Plan, GateEvidence) (Evidence, error)
 }
 
+type focusedEvidencePromoter interface {
+	promoteFocused(Plan) (Evidence, error)
+}
+
+type focusedPromotion struct {
+	SchemaVersion  int      `json:"schema_version"`
+	SourcePlan     Plan     `json:"source_plan"`
+	SourceEvidence Evidence `json:"source_evidence"`
+	TargetPlan     Plan     `json:"target_plan"`
+	TargetEvidence Evidence `json:"target_evidence"`
+}
+
 type fileEvidenceStore struct {
 	root   string
 	rename func(*os.Root, string, string) error
@@ -97,6 +109,130 @@ func (s *fileEvidenceStore) Record(plan Plan, gate GateEvidence) (Evidence, erro
 	evidence.Gates = append(evidence.Gates, gate)
 	persisted, persistErr := s.persistTransition(dir, plan, evidence)
 	return s.finishFirstRecord(dir, exists, persisted, persistErr)
+}
+
+func (s *fileEvidenceStore) promoteFocused(plan Plan) (Evidence, error) {
+	root, dir, err := s.openEvidenceDir(plan, false)
+	if err != nil {
+		return Evidence{}, err
+	}
+	defer root.Close()
+	defer dir.Close()
+
+	if promotion, exists, readErr := readFocusedPromotion(dir); readErr != nil {
+		return Evidence{}, readErr
+	} else if exists {
+		return s.applyFocusedPromotion(dir, plan, promotion)
+	}
+
+	storedPlan, err := readPlan(dir)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if samePlan(storedPlan, plan) {
+		return s.readStored(plan, dir)
+	}
+	if !samePlanExceptHead(storedPlan, plan) {
+		return Evidence{}, errors.New("stored plan is not an equivalent focused candidate")
+	}
+	stored, err := s.readStored(storedPlan, dir)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if stored.State != "focused_verified" {
+		return Evidence{}, errors.New("only successful focused evidence may move to a committed head")
+	}
+	for _, gate := range stored.Gates {
+		if gate.Level != string(VerifyFocused) ||
+			(gate.Status != GatePass && gate.Status != GateNotApplicable) {
+			return Evidence{}, errors.New("focused promotion cannot carry failed, blocked, or merge evidence")
+		}
+	}
+
+	promoted := stored
+	promoted.Plan = plan
+	promoted.State = derivedEvidenceState(promoted, plan)
+	if promoted.State != "focused_verified" {
+		return Evidence{}, errors.New("promoted evidence is not focused complete")
+	}
+	if err := validateStoredEvidence(promoted, plan); err != nil {
+		return Evidence{}, err
+	}
+	promotion := focusedPromotion{
+		SchemaVersion:  1,
+		SourcePlan:     storedPlan,
+		SourceEvidence: stored,
+		TargetPlan:     plan,
+		TargetEvidence: promoted,
+	}
+	if err := validateFocusedPromotion(promotion); err != nil {
+		return Evidence{}, err
+	}
+	if err := writeJSONAtomically(dir, "promotion.json", promotion, s.rename); err != nil {
+		return Evidence{}, fmt.Errorf("write focused promotion journal: %w", err)
+	}
+	promoted, err = s.applyFocusedPromotion(dir, plan, promotion)
+	if err != nil {
+		rollbackErr := rollbackFocusedPromotion(dir, promotion)
+		if rollbackErr != nil {
+			return Evidence{}, fmt.Errorf(
+				"apply focused promotion: %w; restore source evidence: %w",
+				err,
+				rollbackErr,
+			)
+		}
+		return Evidence{}, fmt.Errorf("apply focused promotion: %w", err)
+	}
+	return promoted, nil
+}
+
+func (s *fileEvidenceStore) applyFocusedPromotion(
+	dir *os.Root,
+	requested Plan,
+	promotion focusedPromotion,
+) (Evidence, error) {
+	if err := validateFocusedPromotion(promotion); err != nil {
+		return Evidence{}, err
+	}
+	if !samePlan(requested, promotion.TargetPlan) {
+		return Evidence{}, errors.New("focused promotion journal targets another plan")
+	}
+	currentPlan, err := readPlan(dir)
+	if err != nil {
+		return Evidence{}, err
+	}
+	currentEvidence, err := readEvidence(dir)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if !samePlan(currentPlan, promotion.SourcePlan) &&
+		!samePlan(currentPlan, promotion.TargetPlan) {
+		return Evidence{}, errors.New("focused promotion journal does not own current plan")
+	}
+	if !sameEvidence(currentEvidence, promotion.SourceEvidence) &&
+		!sameEvidence(currentEvidence, promotion.TargetEvidence) {
+		return Evidence{}, errors.New("focused promotion journal does not own current evidence")
+	}
+	if err := writeJSONAtomically(dir, "plan.json", promotion.TargetPlan, s.rename); err != nil {
+		return Evidence{}, fmt.Errorf("write promoted plan: %w", err)
+	}
+	if err := writeJSONAtomically(dir, "evidence.json", promotion.TargetEvidence, s.rename); err != nil {
+		return Evidence{}, fmt.Errorf("write promoted evidence: %w", err)
+	}
+	if err := removeRegularFile(dir, "promotion.json"); err != nil {
+		return Evidence{}, fmt.Errorf("remove focused promotion journal: %w", err)
+	}
+	return promotion.TargetEvidence, nil
+}
+
+func rollbackFocusedPromotion(dir *os.Root, promotion focusedPromotion) error {
+	if err := writeJSONAtomically(dir, "evidence.json", promotion.SourceEvidence, nil); err != nil {
+		return err
+	}
+	if err := writeJSONAtomically(dir, "plan.json", promotion.SourcePlan, nil); err != nil {
+		return err
+	}
+	return removeRegularFile(dir, "promotion.json")
 }
 
 func (s *fileEvidenceStore) finishFirstRecord(
@@ -194,12 +330,7 @@ func (s *fileEvidenceStore) readStored(plan Plan, dir *os.Root) (Evidence, error
 	if !samePlan(storedPlan, plan) {
 		return Evidence{}, errors.New("stored plan does not match requested plan")
 	}
-	f, err := strictRegularFile(dir, "evidence.json")
-	if err != nil {
-		return Evidence{}, err
-	}
-	defer f.Close()
-	evidence, err := decodeEvidence(f)
+	evidence, err := readEvidence(dir)
 	if err != nil {
 		return Evidence{}, err
 	}
@@ -210,6 +341,79 @@ func (s *fileEvidenceStore) readStored(plan Plan, dir *os.Root) (Evidence, error
 		return Evidence{}, err
 	}
 	return evidence, nil
+}
+
+func readEvidence(dir *os.Root) (Evidence, error) {
+	f, err := strictRegularFile(dir, "evidence.json")
+	if err != nil {
+		return Evidence{}, err
+	}
+	defer f.Close()
+	return decodeEvidence(f)
+}
+
+func readFocusedPromotion(dir *os.Root) (focusedPromotion, bool, error) {
+	f, err := strictRegularFile(dir, "promotion.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return focusedPromotion{}, false, nil
+	}
+	if err != nil {
+		return focusedPromotion{}, false, err
+	}
+	defer f.Close()
+	decoder := json.NewDecoder(f)
+	decoder.DisallowUnknownFields()
+	var promotion focusedPromotion
+	if err := decoder.Decode(&promotion); err != nil {
+		return focusedPromotion{}, false, fmt.Errorf("decode focused promotion: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return focusedPromotion{}, false, fmt.Errorf("decode trailing focused promotion: %w", err)
+		}
+		return focusedPromotion{}, false, errors.New("decode focused promotion: multiple JSON values are not allowed")
+	}
+	if err := validateFocusedPromotion(promotion); err != nil {
+		return focusedPromotion{}, false, err
+	}
+	return promotion, true, nil
+}
+
+func validateFocusedPromotion(promotion focusedPromotion) error {
+	if promotion.SchemaVersion != 1 ||
+		samePlan(promotion.SourcePlan, promotion.TargetPlan) ||
+		!samePlanExceptHead(promotion.SourcePlan, promotion.TargetPlan) {
+		return errors.New("invalid focused promotion plans")
+	}
+	if !samePlan(promotion.SourceEvidence.Plan, promotion.SourcePlan) ||
+		!samePlan(promotion.TargetEvidence.Plan, promotion.TargetPlan) {
+		return errors.New("focused promotion evidence has the wrong plan")
+	}
+	if err := validateStoredEvidence(promotion.SourceEvidence, promotion.SourcePlan); err != nil {
+		return err
+	}
+	if err := validateStoredEvidence(promotion.TargetEvidence, promotion.TargetPlan); err != nil {
+		return err
+	}
+	if promotion.SourceEvidence.State != "focused_verified" ||
+		promotion.TargetEvidence.State != "focused_verified" {
+		return errors.New("focused promotion evidence is not focused complete")
+	}
+	for _, evidence := range []Evidence{promotion.SourceEvidence, promotion.TargetEvidence} {
+		for _, gate := range evidence.Gates {
+			if gate.Level != string(VerifyFocused) ||
+				(gate.Status != GatePass && gate.Status != GateNotApplicable) {
+				return errors.New("focused promotion contains unsafe gate evidence")
+			}
+		}
+	}
+	normalized := promotion.TargetEvidence
+	normalized.Plan = promotion.SourcePlan
+	if !sameEvidence(normalized, promotion.SourceEvidence) {
+		return errors.New("focused promotion changes more than plan head")
+	}
+	return nil
 }
 
 func readPlan(dir *os.Root) (Plan, error) {
@@ -252,10 +456,32 @@ func strictRegularFile(root *os.Root, name string) (*os.File, error) {
 	return root.Open(name)
 }
 
+func removeRegularFile(root *os.Root, name string) error {
+	f, err := strictRegularFile(root, name)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Remove(name)
+}
+
 func samePlan(left, right Plan) bool {
 	leftJSON, leftErr := canonicalJSON(left)
 	rightJSON, rightErr := canonicalJSON(right)
 	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
+}
+
+func sameEvidence(left, right Evidence) bool {
+	leftJSON, leftErr := canonicalJSON(left)
+	rightJSON, rightErr := canonicalJSON(right)
+	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
+}
+
+func samePlanExceptHead(left, right Plan) bool {
+	left.Head = right.Head
+	return samePlan(left, right)
 }
 
 func canonicalJSON(value any) ([]byte, error) { return json.Marshal(value) }
