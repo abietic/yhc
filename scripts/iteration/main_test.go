@@ -83,6 +83,134 @@ func TestRunEvidenceLoadsPersistedStateWithoutExecutingGates(t *testing.T) {
 	}
 }
 
+func TestRunEvidenceRequireReadyAcceptsOnlyExactCommittedEvidence(t *testing.T) {
+	deps, git, _ := testRunDependencies(t)
+	git.resolved["feature"] = strings.Repeat("d", 40)
+	plan := committedTestPlan(t, deps, "origin/master", "feature")
+	store := newFileEvidenceStore(deps.root)
+	seedReadyEvidence(t, store, plan)
+	deps.storeFactory = func(string) EvidenceStore { return store }
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--head", "feature", "evidence", "--require-ready"}, &stdout, &stderr, deps); code != 0 {
+		t.Fatalf("require-ready exact evidence = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("require-ready success output = %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--base", "other/master", "--head", "feature", "evidence", "--require-ready"}, &stdout, &stderr, deps); code != 1 {
+		t.Fatalf("require-ready stale base = %d, stderr = %q", code, stderr.String())
+	}
+
+	git.resolved["feature"] = strings.Repeat("e", 40)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--head", "feature", "evidence", "--require-ready"}, &stdout, &stderr, deps); code != 1 {
+		t.Fatalf("require-ready stale head = %d, stderr = %q", code, stderr.String())
+	}
+	git.resolved["feature"] = strings.Repeat("d", 40)
+	git.binaryDiff = []byte("different patch")
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--head", "feature", "evidence", "--require-ready"}, &stdout, &stderr, deps); code != 1 {
+		t.Fatalf("require-ready stale digest = %d, stderr = %q", code, stderr.String())
+	}
+}
+
+func TestRunEvidenceRequireReadyRejectsMissingBlockedMalformedAndDirty(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		deps, git, _ := testRunDependencies(t)
+		git.resolved["feature"] = strings.Repeat("d", 40)
+		assertRunFailure(t, []string{"--head", "feature", "evidence", "--require-ready"}, deps)
+	})
+
+	t.Run("blocked", func(t *testing.T) {
+		deps, git, _ := testRunDependencies(t)
+		git.resolved["feature"] = strings.Repeat("d", 40)
+		plan := committedTestPlan(t, deps, "origin/master", "feature")
+		store := newFileEvidenceStore(deps.root)
+		seedFocusedEvidence(t, store, plan)
+		deps.storeFactory = func(string) EvidenceStore { return store }
+		assertRunFailure(t, []string{"--head", "feature", "evidence", "--require-ready"}, deps)
+	})
+
+	t.Run("malformed", func(t *testing.T) {
+		deps, git, _ := testRunDependencies(t)
+		git.resolved["feature"] = strings.Repeat("d", 40)
+		plan := committedTestPlan(t, deps, "origin/master", "feature")
+		store := newFileEvidenceStore(deps.root)
+		seedReadyEvidence(t, store, plan)
+		dataPath := filepath.Join(deps.root, "build", "iteration", plan.DiffDigest, "evidence.json")
+		data, err := os.ReadFile(dataPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = bytes.Replace(data, []byte(`"state":"evidence_ready"`), []byte(`"state":"malformed"`), 1)
+		if err := os.WriteFile(dataPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deps.storeFactory = func(string) EvidenceStore { return store }
+		assertRunFailure(t, []string{"--head", "feature", "evidence", "--require-ready"}, deps)
+	})
+
+	t.Run("dirty", func(t *testing.T) {
+		deps, git, _ := testRunDependencies(t)
+		git.resolved["feature"] = strings.Repeat("d", 40)
+		git.trackedClean = false
+		assertRunFailure(t, []string{"--head", "feature", "evidence", "--require-ready"}, deps)
+	})
+}
+
+func TestRunEvidenceRequireReadyRequiresExplicitHead(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"evidence", "--require-ready"}, &stdout, &stderr, deps); code != 2 {
+		t.Fatalf("require-ready without head = %d, stderr = %q", code, stderr.String())
+	}
+}
+
+func committedTestPlan(t *testing.T, deps dependencies, baseRef, head string) Plan {
+	t.Helper()
+	repository, err := deps.openRoot(deps.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	policy, err := loadPolicy(repository, "quality/iteration.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := resolveSnapshot(context.Background(), deps.root, baseRef, head, deps.git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := buildPlan(policy, snapshot, deps.goos, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+func seedReadyEvidence(t *testing.T, store EvidenceStore, plan Plan) {
+	t.Helper()
+	seedFocusedEvidence(t, store, plan)
+	for _, target := range expectedTargets(plan, VerifyMerge) {
+		if _, err := store.Record(plan, GateEvidence{Target: target, Level: string(VerifyMerge), Status: GatePass, DurationMillis: 1}); err != nil {
+			t.Fatalf("record merge target %q: %v", target, err)
+		}
+	}
+	evidence, err := store.Load(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.State != "evidence_ready" {
+		t.Fatalf("seeded evidence state = %q", evidence.State)
+	}
+}
+
 func TestRunExplicitHeadUsesCommittedComparison(t *testing.T) {
 	deps, git, _ := testRunDependencies(t)
 	git.resolved["feature"] = strings.Repeat("d", 40)
@@ -136,6 +264,9 @@ func TestRunUsageErrorsReturnTwo(t *testing.T) {
 		{"policy-check", "extra"},
 		{"verify"},
 		{"verify", "--level", "deep"},
+		{"hook"},
+		{"hook", "SessionStart"},
+		{"hook", "unknown"},
 	} {
 		deps, _, _ := testRunDependencies(t)
 		var stdout, stderr bytes.Buffer
@@ -145,6 +276,40 @@ func TestRunUsageErrorsReturnTwo(t *testing.T) {
 		if stdout.Len() != 0 {
 			t.Errorf("run(%v) wrote partial stdout %q", args, stdout.String())
 		}
+	}
+}
+
+func TestRunHookGrammarDelegatesToBoundedHandler(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	store := &recordingHookStore{}
+	deps.hookInput = strings.NewReader(`{"session_id":"cli-session","cwd":"` + deps.root + `","hook_event_name":"SessionStart"}`)
+	deps.hookStoreFactory = func(string) HookStateStore { return store }
+	deps.branchName = func(context.Context, string) (string, error) { return "codex/feat/hook-cli", nil }
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"hook", "session-start"}, &stdout, &stderr, deps); code != 0 {
+		t.Fatalf("run(hook session-start) = %d, stderr = %q", code, stderr.String())
+	}
+	state := store.state("cli-session")
+	if state.Branch != "codex/feat/hook-cli" || !state.Open {
+		t.Fatalf("hook state = %#v", state)
+	}
+}
+
+func TestRunHookRejectsMismatchedEventWithoutReflectingInput(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	deps.hookInput = strings.NewReader(`{"session_id":"session","cwd":"` + deps.root + `","hook_event_name":"Stop","prompt":"PROMPT_SECRET_MARKER"}`)
+	deps.hookStoreFactory = func(root string) HookStateStore {
+		return newFileHookStateStore(root)
+	}
+	deps.branchName = func(context.Context, string) (string, error) { return "feature", nil }
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"hook", "session-start"}, &stdout, &stderr, deps); code != 1 {
+		t.Fatalf("run(hook mismatched) = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.Len() != 0 || strings.Contains(stderr.String(), "PROMPT_SECRET_MARKER") {
+		t.Fatalf("run(hook mismatched) stdout = %q, stderr = %q", stdout.String(), stderr.String())
 	}
 }
 

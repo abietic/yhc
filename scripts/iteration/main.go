@@ -14,14 +14,17 @@ import (
 )
 
 type dependencies struct {
-	git           GitSource
-	slices        SliceResolver
-	openRoot      func(string) (*os.Root, error)
-	goos          string
-	root          string
-	trackedFiles  func(context.Context) ([]string, error)
-	runnerFactory func(Plan) TargetRunner
-	storeFactory  func(string) EvidenceStore
+	git              GitSource
+	slices           SliceResolver
+	openRoot         func(string) (*os.Root, error)
+	goos             string
+	root             string
+	hookInput        io.Reader
+	branchName       func(context.Context, string) (string, error)
+	hookStoreFactory func(string) HookStateStore
+	trackedFiles     func(context.Context) ([]string, error)
+	runnerFactory    func(Plan) TargetRunner
+	storeFactory     func(string) EvidenceStore
 }
 
 func main() {
@@ -40,11 +43,11 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		return 2
 	}
 	if flags.NArg() < 1 {
-		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|verify --level focused|merge")
+		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|verify --level focused|merge|hook <event>")
 		return 2
 	}
 	command := flags.Arg(0)
-	if !oneOf(command, "plan", "evidence", "policy-check", "verify") {
+	if !oneOf(command, "plan", "evidence", "policy-check", "verify", "hook") {
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
 		return 2
 	}
@@ -53,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		return 2
 	}
 	var verifyLevel VerifyLevel
+	var hookEvent HookEventName
+	requireReady := false
 	if command == "verify" {
 		verifyFlags := flag.NewFlagSet("verify", flag.ContinueOnError)
 		verifyFlags.SetOutput(stderr)
@@ -62,6 +67,29 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 			return 2
 		}
 		verifyLevel = VerifyLevel(*level)
+	} else if command == "evidence" {
+		evidenceFlags := flag.NewFlagSet("evidence", flag.ContinueOnError)
+		evidenceFlags.SetOutput(stderr)
+		evidenceFlags.BoolVar(&requireReady, "require-ready", false, "require current evidence_ready state")
+		if err := evidenceFlags.Parse(flags.Args()[1:]); err != nil || evidenceFlags.NArg() != 0 {
+			fmt.Fprintln(stderr, "usage: iteration [flags] evidence [--require-ready]")
+			return 2
+		}
+		if requireReady && strings.TrimSpace(*head) == "" {
+			fmt.Fprintln(stderr, "evidence --require-ready requires explicit --head")
+			return 2
+		}
+	} else if command == "hook" {
+		if flags.NArg() != 2 {
+			fmt.Fprintln(stderr, "usage: iteration [flags] hook session-start|post-tool-use|subagent-start|subagent-stop|stop|session-end")
+			return 2
+		}
+		var ok bool
+		hookEvent, ok = parseHookEvent(flags.Arg(1))
+		if !ok {
+			fmt.Fprintln(stderr, "unknown hook event")
+			return 2
+		}
 	} else if flags.NArg() != 1 {
 		fmt.Fprintln(stderr, "unexpected command arguments")
 		return 2
@@ -161,6 +189,12 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		if len(evidence.Gates) == 0 {
 			evidence = initialEvidence(plan)
 		}
+		if requireReady {
+			if evidence.State != "evidence_ready" {
+				err = errors.New("committed iteration evidence is not ready")
+			}
+			break
+		}
 		if *format == "json" {
 			err = renderJSON(evidence, &output)
 		} else {
@@ -194,6 +228,24 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		} else {
 			err = renderEvidenceMarkdown(evidence, &output)
 		}
+	case "hook":
+		if deps.hookInput == nil || deps.branchName == nil || deps.hookStoreFactory == nil || deps.storeFactory == nil {
+			err = errors.New("hook adapter dependencies are unavailable")
+			break
+		}
+		evidence, loadErr := deps.storeFactory(repositoryPath).Load(plan)
+		if loadErr != nil {
+			err = loadErr
+			break
+		}
+		branch, branchErr := deps.branchName(ctx, repositoryPath)
+		if branchErr != nil {
+			err = branchErr
+			break
+		}
+		err = runHook(hookEvent, deps.hookInput, &output, repositoryPath, HookSnapshot{
+			Plan: plan, Evidence: evidence, Branch: branch,
+		}, deps.hookStoreFactory(repositoryPath))
 	}
 	if err != nil {
 		reportRunError(stderr, err)
@@ -209,13 +261,16 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 func defaultDependencies() dependencies {
 	const root = "."
 	return dependencies{
-		git:           commandGitSource{root: root},
-		slices:        commandSliceResolver{root: root},
-		openRoot:      os.OpenRoot,
-		goos:          runtime.GOOS,
-		root:          root,
-		runnerFactory: func(plan Plan) TargetRunner { return newCommandTargetRunner(plan) },
-		storeFactory:  func(root string) EvidenceStore { return newFileEvidenceStore(root) },
+		git:              commandGitSource{root: root},
+		slices:           commandSliceResolver{root: root},
+		openRoot:         os.OpenRoot,
+		goos:             runtime.GOOS,
+		root:             root,
+		hookInput:        os.Stdin,
+		branchName:       commandBranchName,
+		hookStoreFactory: func(root string) HookStateStore { return newFileHookStateStore(root) },
+		runnerFactory:    func(plan Plan) TargetRunner { return newCommandTargetRunner(plan) },
+		storeFactory:     func(root string) EvidenceStore { return newFileEvidenceStore(root) },
 		trackedFiles: func(ctx context.Context) ([]string, error) {
 			return commandTrackedFiles(ctx, root)
 		},

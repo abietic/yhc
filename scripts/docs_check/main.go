@@ -396,6 +396,30 @@ func validateAgentRuntimeOwnership(root, path string, data []byte) []error {
 		errs = append(errs, fmt.Errorf("%s: missing required runtime architecture link %q",
 			displayPath(root, path), architecturePath))
 	}
+	for _, command := range []string{
+		"make change-plan",
+		"make verify-focused",
+		"make verify-merge",
+		"make change-evidence",
+	} {
+		if !strings.Contains(text, command) {
+			errs = append(errs, fmt.Errorf("%s: missing public iteration command %q",
+				displayPath(root, path), command))
+		}
+	}
+	for _, detail := range []string{
+		"retention_keep",
+		"test-contract",
+		"test-race",
+		"test-pty",
+		"test-fuzz-smoke",
+		"test-e2e",
+	} {
+		if strings.Contains(text, detail) {
+			errs = append(errs, fmt.Errorf("%s: contains iteration implementation detail %q",
+				displayPath(root, path), detail))
+		}
+	}
 
 	normalized := strings.Join(strings.Fields(text), " ")
 	for _, retired := range []string{

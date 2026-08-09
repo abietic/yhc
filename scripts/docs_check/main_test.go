@@ -317,6 +317,45 @@ func TestCheckRepositoryRejectsRetiredAgentRuntimeOwnershipClaims(t *testing.T) 
 	}
 }
 
+func TestCheckRepositoryRequiresPublicIterationCommands(t *testing.T) {
+	for _, command := range []string{
+		"make change-plan",
+		"make verify-focused",
+		"make verify-merge",
+		"make change-evidence",
+	} {
+		t.Run(command, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[query-engine.md](architecture/runtime/query-engine.md)\n")
+			writeFixture(t, root, "docs/architecture/runtime/query-engine.md", "# Query Engine\n\n**Status:** current\n\n> **Ownership:** runtime\n")
+			writeFixture(t, root, "AGENTS.md", strings.Replace(validAgentInstructions(), command, "", 1))
+
+			result := checkRepository(root)
+			want := `AGENTS.md: missing public iteration command "` + command + `"`
+			if got := errorsText(result.errs); !strings.Contains(got, want) {
+				t.Fatalf("errors %q do not contain %q", got, want)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRejectsIterationImplementationDetailsInAgentInstructions(t *testing.T) {
+	for _, detail := range []string{"retention_keep", "test-contract", "test-race", "test-pty", "test-fuzz-smoke", "test-e2e"} {
+		t.Run(detail, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[query-engine.md](architecture/runtime/query-engine.md)\n")
+			writeFixture(t, root, "docs/architecture/runtime/query-engine.md", "# Query Engine\n\n**Status:** current\n\n> **Ownership:** runtime\n")
+			writeFixture(t, root, "AGENTS.md", validAgentInstructions()+detail+"\n")
+
+			result := checkRepository(root)
+			want := `AGENTS.md: contains iteration implementation detail "` + detail + `"`
+			if got := errorsText(result.errs); !strings.Contains(got, want) {
+				t.Fatalf("errors %q do not contain %q", got, want)
+			}
+		})
+	}
+}
+
 func TestMarkdownHeadingsMatchGitHubStyleAndDuplicates(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "doc.md", "# API: Query / Tool\n\n## 重复 标题\n## 重复 标题\n")
@@ -418,6 +457,7 @@ func validAgentInstructions() string {
 		"QueryEngine owns conversation and session composition.",
 		"projectGraphQueryKernel owns the production traversal shared by direct Query calls.",
 		"See [Query Engine architecture](docs/architecture/runtime/query-engine.md).",
+		"Run make change-plan, make verify-focused, make verify-merge, and make change-evidence.",
 		"",
 	}, "\n")
 }
