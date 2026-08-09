@@ -94,10 +94,11 @@ func validateEvidence(evidence Evidence) error {
 		if strings.TrimSpace(gate.Target) == "" {
 			return errors.New("evidence gate target must not be empty")
 		}
-		if _, ok := seen[gate.Target]; ok {
-			return fmt.Errorf("duplicate evidence target %q", gate.Target)
+		key := gate.Level + "\x00" + gate.Target
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("duplicate evidence target %q at level %q", gate.Target, gate.Level)
 		}
-		seen[gate.Target] = struct{}{}
+		seen[key] = struct{}{}
 		if !oneOf(gate.Level, "focused", "merge", "deep", "remote", "live") {
 			return fmt.Errorf("invalid evidence level %q", gate.Level)
 		}

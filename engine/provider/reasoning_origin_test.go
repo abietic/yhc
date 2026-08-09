@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
+	engineconfig "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
 )
 
@@ -747,6 +748,73 @@ func TestAgenticOpenAILeafRequestsIncludeReasoningOnlyForExactOrigin(t *testing.
 		if !reflect.DeepEqual(exactPublic, rejectedPublic) {
 			t.Fatalf("%s public leaf input changed: exact=%#v rejected=%#v", path, exactPublic, rejectedPublic)
 		}
+	}
+}
+
+func TestConfiguredLegacyFallbackSelectorReachesOpenAITransport(t *testing.T) {
+	t.Parallel()
+	var (
+		requestMu sync.Mutex
+		models    []string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(
+		writer http.ResponseWriter,
+		request *http.Request,
+	) {
+		var payload struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(io.LimitReader(request.Body, 64<<10)).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requestMu.Lock()
+		models = append(models, payload.Model)
+		requestMu.Unlock()
+		writer.Header().Set("Content-Type", "text/event-stream")
+		_, _ = writer.Write([]byte("event: response.completed\n" +
+			`data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_fallback","object":"response","created_at":1,"status":"completed","model":"gpt-4o-mini","output":[],"parallel_tool_calls":false,"tool_choice":"auto","tools":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}` + "\n\n"))
+	}))
+	defer server.Close()
+
+	runtime, err := NewConfiguredRuntime(context.Background(), ConfiguredRuntimeOptions{
+		Sources: &engineconfig.ConfigSources{
+			User:    &engineconfig.Config{},
+			Project: &engineconfig.Config{},
+		},
+		LegacyFallbackModel: "gpt-4o-mini",
+		Resolution: ResolveInput{Explicit: Config{
+			Provider: ProviderAgenticOpenAI,
+			Model:    "gpt-4o",
+			APIKey:   "fixture-secret",
+			BaseURL:  server.URL,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolModel, ok := runtime.ChatModel.(model.ToolCallingChatModel)
+	if !ok {
+		t.Fatal("configured runtime does not support tool binding")
+	}
+	bound, err := toolModel.WithTools([]*schema.ToolInfo{{Name: "Write", Desc: "write a file"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := bound.Stream(
+		context.Background(),
+		[]*schema.Message{schema.UserMessage("probe")},
+		model.WithModel("legacy:gpt-4o-mini"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainMessageStream(t, stream)
+	requestMu.Lock()
+	defer requestMu.Unlock()
+	if !reflect.DeepEqual(models, []string{"gpt-4o-mini"}) {
+		t.Fatalf("transport models = %v, want fallback model", models)
 	}
 }
 

@@ -51,8 +51,17 @@ func TestRunPlanJSONUsesLockedSchema(t *testing.T) {
 	}
 }
 
-func TestRunEvidenceDoesNotExecuteGates(t *testing.T) {
-	deps, _, _ := testRunDependencies(t)
+func TestRunEvidenceLoadsPersistedStateWithoutExecutingGates(t *testing.T) {
+	deps, git, _ := testRunDependencies(t)
+	git.nameStatus = []byte("M\x00scripts/tool.go\x00")
+	runner := &recordingTargetRunner{}
+	deps.runnerFactory = func(Plan) TargetRunner { return runner }
+	var verifyOutput, verifyError bytes.Buffer
+	if code := run([]string{"--format", "json", "verify", "--level", "focused"}, &verifyOutput, &verifyError, deps); code != 0 {
+		t.Fatalf("run(verify focused) = %d, stderr = %q", code, verifyError.String())
+	}
+	executed := len(runner.calls)
+
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--format", "json", "evidence"}, &stdout, &stderr, deps); code != 0 {
 		t.Fatalf("run(evidence) = %d, stderr = %q", code, stderr.String())
@@ -61,13 +70,16 @@ func TestRunEvidenceDoesNotExecuteGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if evidence.State != "changed" || len(evidence.Gates) == 0 {
+	if evidence.State != "focused_verified" || len(evidence.Gates) == 0 {
 		t.Fatalf("evidence = %#v", evidence)
 	}
 	for _, gate := range evidence.Gates {
-		if gate.Status != GateBlocked && gate.Status != GateNotApplicable {
-			t.Fatalf("S1 emitted executed gate evidence: %#v", gate)
+		if gate.Status != GatePass {
+			t.Fatalf("persisted evidence gate = %#v", gate)
 		}
+	}
+	if len(runner.calls) != executed {
+		t.Fatalf("evidence executed gates: before %d, after %d", executed, len(runner.calls))
 	}
 }
 
@@ -121,6 +133,9 @@ func TestRunUsageErrorsReturnTwo(t *testing.T) {
 		{"unknown"},
 		{"--format", "yaml", "plan"},
 		{"plan", "extra"},
+		{"policy-check", "extra"},
+		{"verify"},
+		{"verify", "--level", "deep"},
 	} {
 		deps, _, _ := testRunDependencies(t)
 		var stdout, stderr bytes.Buffer
@@ -131,6 +146,43 @@ func TestRunUsageErrorsReturnTwo(t *testing.T) {
 			t.Errorf("run(%v) wrote partial stdout %q", args, stdout.String())
 		}
 	}
+}
+
+func TestRunVerifyFocusedPersistsAndRendersEvidence(t *testing.T) {
+	deps, git, _ := testRunDependencies(t)
+	git.nameStatus = []byte("M\x00scripts/tool.go\x00")
+	runner := &recordingTargetRunner{}
+	deps.runnerFactory = func(Plan) TargetRunner { return runner }
+	deps.storeFactory = func(root string) EvidenceStore { return newFileEvidenceStore(root) }
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--format", "json", "verify", "--level", "focused"}, &stdout, &stderr, deps)
+	if code != 0 {
+		t.Fatalf("run(verify focused) = %d, stderr = %q", code, stderr.String())
+	}
+	evidence, err := decodeEvidence(bytes.NewReader(stdout.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.State != "focused_verified" {
+		t.Fatalf("evidence state = %q, want focused_verified", evidence.State)
+	}
+	if !reflectStrings(runner.calls, []string{"focused/tooling"}) {
+		t.Fatalf("runner calls = %v", runner.calls)
+	}
+}
+
+func TestRunVerifyRequiresFactories(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	deps.runnerFactory = nil
+	deps.storeFactory = nil
+	assertRunFailure(t, []string{"verify", "--level", "focused"}, deps)
+}
+
+func TestRunEvidenceRequiresStoreFactory(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	deps.storeFactory = nil
+	assertRunFailure(t, []string{"evidence"}, deps)
 }
 
 func TestRunOperationalFailuresReturnOneWithoutPartialOutput(t *testing.T) {
@@ -196,8 +248,10 @@ func testRunDependencies(t *testing.T) (dependencies, *fakeGitSource, *fakeSlice
 		ID: "P1.0", State: "ready", Contract: "plans/p1.md", Outcome: "Ship P1.",
 	}}
 	return dependencies{
-		git:    git,
-		slices: slices,
+		git:          git,
+		slices:       slices,
+		root:         root,
+		storeFactory: func(string) EvidenceStore { return newFileEvidenceStore(root) },
 		openRoot: func(string) (*os.Root, error) {
 			return os.OpenRoot(root)
 		},

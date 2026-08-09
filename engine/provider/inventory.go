@@ -57,8 +57,7 @@ func (r *Runtime) ResolveInventorySelector(
 	normalized := strings.ToLower(trimmed)
 	for _, entry := range r.inventory.Entries {
 		if entry.ProfileID != "" &&
-			strings.EqualFold(entry.ProfileID, normalized) &&
-			!strings.HasPrefix(strings.ToLower(entry.Selector), "legacy:") {
+			strings.EqualFold(entry.ProfileID, normalized) {
 			return cloneRuntimeInventoryEntry(entry), nil
 		}
 	}

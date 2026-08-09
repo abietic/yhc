@@ -152,10 +152,15 @@ func newAgenticOpenAI(ctx context.Context, cfg Config) (model.AgenticModel, erro
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = os.Getenv("OPENAI_BASE_URL")
 	}
+	// The canonical engine attempt coordinator owns retries and provider-call
+	// budgets. Disable the leaf SDK's default retries so one admitted call maps
+	// to exactly one transport request before retry or failover is decided.
+	maxRetries := 0
 	return agenticopenai.NewResponsesModel(ctx, &agenticopenai.ResponsesConfig{
-		BaseURL: cfg.BaseURL,
-		APIKey:  cfg.APIKey,
-		Model:   cfg.Model,
+		BaseURL:    cfg.BaseURL,
+		APIKey:     cfg.APIKey,
+		MaxRetries: &maxRetries,
+		Model:      cfg.Model,
 	})
 }
 

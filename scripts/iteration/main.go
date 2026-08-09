@@ -14,11 +14,14 @@ import (
 )
 
 type dependencies struct {
-	git          GitSource
-	slices       SliceResolver
-	openRoot     func(string) (*os.Root, error)
-	goos         string
-	trackedFiles func(context.Context) ([]string, error)
+	git           GitSource
+	slices        SliceResolver
+	openRoot      func(string) (*os.Root, error)
+	goos          string
+	root          string
+	trackedFiles  func(context.Context) ([]string, error)
+	runnerFactory func(Plan) TargetRunner
+	storeFactory  func(string) EvidenceStore
 }
 
 func main() {
@@ -36,12 +39,12 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if flags.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check")
+	if flags.NArg() < 1 {
+		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|verify --level focused|merge")
 		return 2
 	}
 	command := flags.Arg(0)
-	if !oneOf(command, "plan", "evidence", "policy-check") {
+	if !oneOf(command, "plan", "evidence", "policy-check", "verify") {
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
 		return 2
 	}
@@ -49,15 +52,33 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		fmt.Fprintf(stderr, "unknown format %q\n", *format)
 		return 2
 	}
+	var verifyLevel VerifyLevel
+	if command == "verify" {
+		verifyFlags := flag.NewFlagSet("verify", flag.ContinueOnError)
+		verifyFlags.SetOutput(stderr)
+		level := verifyFlags.String("level", "", "verification level: focused or merge")
+		if err := verifyFlags.Parse(flags.Args()[1:]); err != nil || verifyFlags.NArg() != 0 || !oneOf(*level, string(VerifyFocused), string(VerifyMerge)) {
+			fmt.Fprintln(stderr, "usage: iteration [flags] verify --level focused|merge")
+			return 2
+		}
+		verifyLevel = VerifyLevel(*level)
+	} else if flags.NArg() != 1 {
+		fmt.Fprintln(stderr, "unexpected command arguments")
+		return 2
+	}
 	if err := validateRepositoryPath(*policyPath); err != nil {
 		reportRunError(stderr, err)
 		return 1
+	}
+	repositoryPath := deps.root
+	if strings.TrimSpace(repositoryPath) == "" {
+		repositoryPath = "."
 	}
 	if deps.openRoot == nil {
 		reportRunError(stderr, errors.New("repository root opener is unavailable"))
 		return 1
 	}
-	repositoryRoot, err := deps.openRoot(".")
+	repositoryRoot, err := deps.openRoot(repositoryPath)
 	if err != nil {
 		reportRunError(stderr, err)
 		return 1
@@ -108,7 +129,7 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		reportRunError(stderr, errors.New("git source is unavailable"))
 		return 1
 	}
-	snapshot, err := resolveSnapshot(ctx, ".", *baseRef, *head, deps.git)
+	snapshot, err := resolveSnapshot(ctx, repositoryPath, *baseRef, *head, deps.git)
 	if err != nil {
 		reportRunError(stderr, err)
 		return 1
@@ -128,7 +149,46 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 			err = renderPlanMarkdown(plan, &output)
 		}
 	case "evidence":
-		evidence := initialEvidence(plan)
+		if deps.storeFactory == nil {
+			err = errors.New("evidence store factory is unavailable")
+			break
+		}
+		evidence, loadErr := deps.storeFactory(repositoryPath).Load(plan)
+		if loadErr != nil {
+			err = loadErr
+			break
+		}
+		if len(evidence.Gates) == 0 {
+			evidence = initialEvidence(plan)
+		}
+		if *format == "json" {
+			err = renderJSON(evidence, &output)
+		} else {
+			err = renderEvidenceMarkdown(evidence, &output)
+		}
+	case "verify":
+		if deps.runnerFactory == nil || deps.storeFactory == nil {
+			err = errors.New("verification factories are unavailable")
+			break
+		}
+		store := deps.storeFactory(repositoryPath)
+		replan := func(replanCtx context.Context) (Plan, error) {
+			snapshot, snapshotErr := resolveSnapshot(replanCtx, repositoryPath, *baseRef, *head, deps.git)
+			if snapshotErr != nil {
+				return Plan{}, snapshotErr
+			}
+			return buildPlan(policy, snapshot, deps.goos, acceptedSlice)
+		}
+		evidence, verifyErr := verify(ctx, repositoryPath, VerifyOptions{Level: verifyLevel, Plan: plan}, deps.runnerFactory(plan), store, replan)
+		if verifyErr != nil {
+			err = verifyErr
+			break
+		}
+		if verifyLevel == VerifyMerge {
+			if _, coverageErr := writeCoverageAdvisory(repositoryPath, evidence.Plan); coverageErr != nil {
+				fmt.Fprintf(stderr, "coverage advisory: %v\n", coverageErr)
+			}
+		}
 		if *format == "json" {
 			err = renderJSON(evidence, &output)
 		} else {
@@ -149,10 +209,13 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 func defaultDependencies() dependencies {
 	const root = "."
 	return dependencies{
-		git:      commandGitSource{root: root},
-		slices:   commandSliceResolver{root: root},
-		openRoot: os.OpenRoot,
-		goos:     runtime.GOOS,
+		git:           commandGitSource{root: root},
+		slices:        commandSliceResolver{root: root},
+		openRoot:      os.OpenRoot,
+		goos:          runtime.GOOS,
+		root:          root,
+		runnerFactory: func(plan Plan) TargetRunner { return newCommandTargetRunner(plan) },
+		storeFactory:  func(root string) EvidenceStore { return newFileEvidenceStore(root) },
 		trackedFiles: func(ctx context.Context) ([]string, error) {
 			return commandTrackedFiles(ctx, root)
 		},

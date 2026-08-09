@@ -191,6 +191,47 @@ func TestP294LegacyFallbackCompilesCanonicalCompatibilityBudget(t *testing.T) {
 	}
 }
 
+func TestP294LegacyFallbackChainPreservesAlternateSelector(t *testing.T) {
+	runtime, err := NewConfiguredRuntime(t.Context(), ConfiguredRuntimeOptions{
+		Sources: &engineconfig.ConfigSources{
+			User:    &engineconfig.Config{},
+			Project: &engineconfig.Config{},
+		},
+		LegacyFallbackModel: "gpt-4o-mini",
+		Resolution: ResolveInput{
+			Explicit: Config{
+				Provider: ProviderAgenticOpenAI,
+				Model:    "gpt-4o",
+				APIKey:   "test-key",
+			},
+			Getenv: func(string) string { return "" },
+		},
+		factory: func(_ context.Context, config Config) (model.BaseChatModel, error) {
+			return &routeModel{provider: config.Provider, recorder: &routeRecorder{}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := runtime.ResolveFailoverChain(RoleResolutionInput{
+		Role:         engineconfig.RoleMain,
+		MainSelector: "gpt-4o",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain.Alternates) != 1 {
+		t.Fatalf("alternates = %#v", chain.Alternates)
+	}
+	alternate := chain.Alternates[0]
+	if alternate.AdmissionCode != "" ||
+		alternate.Call.ProfileID != "legacy.fallback" ||
+		alternate.Call.Selector != "legacy:gpt-4o-mini" ||
+		alternate.Call.APIModel != "gpt-4o-mini" {
+		t.Fatalf("legacy fallback call = %#v", alternate)
+	}
+}
+
 func TestConfiguredRuntimeConstructsNamedRouteOnceConcurrently(t *testing.T) {
 	ctx := context.Background()
 	sources := namedRuntimeSources()

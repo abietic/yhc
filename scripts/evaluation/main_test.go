@@ -256,9 +256,12 @@ func TestHarnessHasNoProductionRuntimeDependency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list harness dependencies: %v: %s", err, output)
 	}
-	const harnessImport = "github.com/abietic/yhc/scripts/evaluation"
+	const (
+		harnessImport      = "github.com/abietic/yhc/scripts/evaluation"
+		ownedProcessImport = "github.com/abietic/yhc/scripts/internal/ownedprocess"
+	)
 	for _, dependency := range strings.Fields(string(output)) {
-		if strings.HasPrefix(dependency, "github.com/abietic/yhc/") && dependency != harnessImport {
+		if strings.HasPrefix(dependency, "github.com/abietic/yhc/") && dependency != harnessImport && dependency != ownedProcessImport {
 			t.Fatalf("harness imported production package %q; the evaluated subject must remain an external binary", dependency)
 		}
 	}
