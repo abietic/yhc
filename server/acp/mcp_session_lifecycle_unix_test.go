@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -37,6 +38,38 @@ type acpMCPHelperRecord struct {
 	CWD    string   `json:"cwd"`
 	Secret string   `json:"secret"`
 	Args   []string `json:"args"`
+}
+
+type acpManualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newACPManualDeadlineContext() *acpManualDeadlineContext {
+	return &acpManualDeadlineContext{
+		Context: context.Background(),
+		done:    make(chan struct{}),
+	}
+}
+
+func (c *acpManualDeadlineContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *acpManualDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *acpManualDeadlineContext) trigger() {
+	c.once.Do(func() {
+		close(c.done)
+	})
 }
 
 func TestP235ACPStdioNewInvokeCloseAndPrivacy(t *testing.T) {
@@ -232,14 +265,39 @@ func TestP235ACPStdioSetupCancellationAndTimeoutCleanChildren(t *testing.T) {
 		descriptor.Stdio.Env = append(descriptor.Stdio.Env, acpsdk.EnvVariable{
 			Name: acpMCPHelperDelayEnv, Value: "2s",
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-		_, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{
-			Cwd:        t.TempDir(),
-			McpServers: []acpsdk.McpServer{descriptor},
+		ctx := newACPManualDeadlineContext()
+		cwd := t.TempDir()
+		result := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{
+				Cwd:        cwd,
+				McpServers: []acpsdk.McpServer{descriptor},
+			})
+			result <- err
+		}()
+		t.Cleanup(func() {
+			ctx.trigger()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Error("NewSession did not return after deadline trigger")
+			}
 		})
-		requireACPMCPSetupError(t, err, "setup_timeout", 0)
+
 		record := waitForACPMCPHelperRecord(t, recordPath, 0)
+		if err := syscall.Kill(record.PID, 0); err != nil {
+			t.Fatalf("MCP helper process %d is not alive: %v", record.PID, err)
+		}
+		ctx.trigger()
+		var err error
+		select {
+		case err = <-result:
+		case <-time.After(5 * time.Second):
+			t.Fatal("NewSession did not return after deadline trigger")
+		}
+		requireACPMCPSetupError(t, err, "setup_timeout", 0)
 		waitForACPProcessGone(t, record.PID)
 	})
 
