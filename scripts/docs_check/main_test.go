@@ -101,6 +101,254 @@ func TestCheckRepositoryAllowsMissingAgentInstructions(t *testing.T) {
 	}
 }
 
+func TestCheckRepositoryRejectsPlanIndexLifecycleMismatch(t *testing.T) {
+	root := t.TempDir()
+	writePlanLifecycleFixture(t, root, "Executed and retained as closeout evidence", "active-plan", "", "")
+
+	joined := errorsText(checkRepository(root).errs)
+	if !strings.Contains(joined, "executed plan index entry requires Status historical") {
+		t.Fatalf("errors %q do not contain lifecycle mismatch", joined)
+	}
+}
+
+func TestCheckRepositoryRejectsUnknownPlanIndexState(t *testing.T) {
+	root := t.TempDir()
+	writePlanLifecycleFixture(t, root, "Deferred pending discussion", "active-plan", "", "")
+
+	joined := errorsText(checkRepository(root).errs)
+	if !strings.Contains(joined, `unknown Implementation Plan Index state "Deferred pending discussion"`) {
+		t.Fatalf("errors %q do not contain unknown state", joined)
+	}
+}
+
+func TestCheckRepositoryRejectsMissingOrDuplicatePlanIndexEntry(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		indexState string
+		index      string
+		want       string
+	}{
+		{
+			name:  "missing",
+			index: "| Plan | Owning accepted contract | State |\n|---|---|---|\n",
+			want:  "has no Implementation Plan Index entry",
+		},
+		{
+			name:       "duplicate",
+			indexState: "Active; accepted work",
+			index:      "| [`plan.md`](plan.md) | contract | Active; accepted work |\n",
+			want:       "has multiple Implementation Plan Index entries",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePlanLifecycleFixture(t, root, tt.indexState, "active-plan", "", tt.index)
+
+			joined := errorsText(checkRepository(root).errs)
+			if !strings.Contains(joined, tt.want) {
+				t.Fatalf("errors %q do not contain %q", joined, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRejectsUnknownRequiredProjectSkill(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		status      string
+		instruction string
+		want        string
+	}{
+		{
+			name:        "missing local skill",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$missing-skill`.\n\n",
+			want:        "required project skill $missing-skill does not exist",
+		},
+		{
+			name:        "legacy superpowers skill",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$superpowers:legacy`.\n\n",
+			want:        "legacy required project skill is not allowed",
+		},
+		{
+			name:        "bare legacy superpowers skill",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:legacy`.\n\n",
+			want:        "legacy required project skill is not allowed",
+		},
+		{
+			name:        "historical live instruction",
+			status:      "historical",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill`.\n\n",
+			want:        "historical plan must not contain a live REQUIRED SUB-SKILL instruction",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			state := "Active; accepted work"
+			if tt.status == "historical" {
+				state = "Executed and retained as closeout evidence"
+			}
+			writePlanLifecycleFixture(t, root, state, tt.status, tt.instruction, "")
+
+			joined := errorsText(checkRepository(root).errs)
+			if !strings.Contains(joined, tt.want) {
+				t.Fatalf("errors %q do not contain %q", joined, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryAcceptsPlanLifecycleAndSkillContract(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		indexState  string
+		status      string
+		instruction string
+		skill       bool
+	}{
+		{
+			name:       "historical without live instruction",
+			indexState: "Executed and retained as closeout evidence",
+			status:     "historical",
+		},
+		{
+			name:        "active local skill",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill`.\n\n",
+			skill:       true,
+		},
+		{
+			name:        "fenced example",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "```markdown\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `$missing-skill`.\n```\n\n",
+		},
+		{
+			name:        "mixed marker fenced example",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "~~~~markdown\n```\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `$missing-skill`.\n~~~~\n\n",
+		},
+		{
+			name:        "ordinary prose",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "Ordinary prose may mention REQUIRED SUB-SKILL: `$missing-skill` without creating a live instruction.\n\n",
+		},
+		{
+			name:        "nested blockquote",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "> > **For agentic workers:** REQUIRED SUB-SKILL: Use `$missing-skill`.\n\n",
+		},
+		{
+			name:        "only first top-level block",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill`.\n\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `$missing-skill`.\n\n",
+			skill:       true,
+		},
+		{
+			name:        "accepted-design lifecycle",
+			indexState:  "Accepted-design; queue admission pending",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill`.\n\n",
+			skill:       true,
+		},
+		{
+			name:       "draft lifecycle",
+			indexState: "Draft; accepted design is not yet scheduled",
+			status:     "active-plan",
+		},
+		{
+			name:        "canonical token with ordinary code and prose",
+			indexState:  "Active; accepted work",
+			status:      "active-plan",
+			instruction: "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill` to inspect `docs-check`, then use the documented flow.\n\n",
+			skill:       true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePlanLifecycleFixture(t, root, tt.indexState, tt.status, tt.instruction, "")
+			if tt.skill {
+				writeFixture(t, root, ".agents/skills/local-skill/SKILL.md", "# Local Skill\n")
+			}
+
+			result := checkRepository(root)
+			if len(result.errs) != 0 {
+				t.Fatalf("checkRepository() errors = %v", result.errs)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRequiresAcceptedPlanRequiredSkillBlock(t *testing.T) {
+	for _, state := range []string{"Accepted; ready for execution", "Accepted-design; queue admission pending"} {
+		t.Run(state, func(t *testing.T) {
+			root := t.TempDir()
+			writePlanLifecycleFixture(t, root, state, "active-plan", "", "")
+
+			joined := errorsText(checkRepository(root).errs)
+			if !strings.Contains(joined, "accepted plan requires REQUIRED SUB-SKILL in its first top-level blockquote") {
+				t.Fatalf("errors %q do not contain accepted-plan skill requirement", joined)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRejectsRequiredSkillLookalikes(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		instruction string
+	}{
+		{"bare", "> **For agentic workers:** REQUIRED SUB-SKILL: Use local-skill.\n\n"},
+		{"bare code span", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `local-skill`.\n\n"},
+		{"double dollar", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$$local-skill`.\n\n"},
+		{"embedded token", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `x$local-skill`.\n\n"},
+		{"escaped token", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `\\$local-skill`.\n\n"},
+		{"uppercase", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$Local-skill`.\n\n"},
+		{"underscore", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local_skill`.\n\n"},
+		{"slash", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill/extra`.\n\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePlanLifecycleFixture(t, root, "Active; accepted work", "active-plan", tt.instruction, "")
+			writeFixture(t, root, ".agents/skills/local-skill/SKILL.md", "# Local Skill\n")
+
+			joined := errorsText(checkRepository(root).errs)
+			if !strings.Contains(joined, "invalid required project skill token") {
+				t.Fatalf("errors %q do not contain token grammar rejection", joined)
+			}
+		})
+	}
+}
+
+func TestCheckRepositoryRejectsBareKnownSkillAlongsideCanonicalToken(t *testing.T) {
+	root := t.TempDir()
+	writePlanLifecycleFixture(t, root, "Active; accepted work", "active-plan", "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$write-docs`; then iteration-workflow closes evidence.\n\n", "")
+	writeFixture(t, root, ".agents/skills/write-docs/SKILL.md", "# Write Docs\n")
+	writeFixture(t, root, ".agents/skills/iteration-workflow/SKILL.md", "# Iteration Workflow\n")
+
+	joined := errorsText(checkRepository(root).errs)
+	if !strings.Contains(joined, "invalid required project skill token") {
+		t.Fatalf("errors %q do not contain bare known skill rejection", joined)
+	}
+}
+
+func TestCheckRepositoryIgnoresRequiredSkillBlockAfterFirstTopLevelBlockquote(t *testing.T) {
+	root := t.TempDir()
+	writePlanLifecycleFixture(t, root, "Active; accepted work", "active-plan", "> **Note:** this first top-level blockquote is not an instruction.\n\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `$missing-skill`.\n\n", "")
+
+	result := checkRepository(root)
+	if len(result.errs) != 0 {
+		t.Fatalf("checkRepository() errors = %v", result.errs)
+	}
+}
+
 func TestCheckRepositoryAcceptsCanonicalClosedGapMetadata(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -462,6 +710,17 @@ func validAgentInstructions() string {
 		"Use make change-evidence for status and make change-evidence-ready for completion.",
 		"",
 	}, "\n")
+}
+
+func writePlanLifecycleFixture(t *testing.T, root, indexState, status, instruction, extraIndex string) {
+	t.Helper()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plans](superpowers/plans/README.md)\n")
+	indexRow := ""
+	if indexState != "" {
+		indexRow = "| [`plan.md`](plan.md) | contract | " + indexState + " |\n"
+	}
+	writeFixture(t, root, "docs/superpowers/plans/README.md", "# Implementation Plan Index\n\n**Status:** active-plan\n\n> **Ownership:** plan index\n\n| Plan | Owning accepted contract | State |\n|---|---|---|\n"+indexRow+extraIndex)
+	writeFixture(t, root, "docs/superpowers/plans/plan.md", "# Plan\n\n"+instruction+"**Status:** "+status+"\n\n> **Ownership:** fixture plan\n")
 }
 
 func writeFixture(t *testing.T, root, relative, content string) {

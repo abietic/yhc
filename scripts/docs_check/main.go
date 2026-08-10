@@ -30,7 +30,11 @@ var (
 	lowerKebabNameRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	lineAnchorRE     = regexp.MustCompile(`^L([0-9]+)(?:-L?([0-9]+))?$`)
 	htmlTagRE        = regexp.MustCompile(`<[^>]+>`)
+	planLinkRE       = regexp.MustCompile(`\[[^]\n]+\]\(([^)\n]+)\)`)
+	skillNameRE      = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 )
+
+const requiredSubSkillMarker = "**For agentic workers:** REQUIRED SUB-SKILL:"
 
 var allowedStatuses = map[string]struct{}{
 	"current":            {},
@@ -51,6 +55,19 @@ type checkResult struct {
 type closedGapOwner struct {
 	id   string
 	path string
+}
+
+type planLifecycle string
+
+const (
+	planLifecycleHistorical planLifecycle = "historical"
+	planLifecycleActive     planLifecycle = "active"
+)
+
+type planIndexEntry struct {
+	path                  string
+	lifecycle             planLifecycle
+	requiresRequiredSkill bool
 }
 
 func main() {
@@ -139,6 +156,8 @@ func checkRepository(root string) checkResult {
 		result.errs = append(result.errs, validateLocalLinkLabels(root, source, data)...)
 	}
 	result.errs = append(result.errs, validateClosedGapTraceability(root, docFiles, contentCache)...)
+	result.errs = append(result.errs, validatePlanLifecycle(root, docFiles, contentCache)...)
+	result.errs = append(result.errs, validateRequiredProjectSkills(root, docFiles, contentCache)...)
 
 	home := filepath.Join(root, "docs", "README.md")
 	if _, ok := graph[home]; !ok {
@@ -155,10 +174,317 @@ func checkRepository(root string) checkResult {
 	return result
 }
 
+func validatePlanLifecycle(root string, docFiles []string, contentCache map[string][]byte) []error {
+	indexPath := filepath.Join(root, "docs", "superpowers", "plans", "README.md")
+	plansRoot := filepath.Join(root, "docs", "superpowers", "plans") + string(filepath.Separator)
+	var planFiles []string
+	for _, path := range docFiles {
+		if !strings.HasPrefix(path, plansRoot) || filepath.Base(path) == "README.md" {
+			continue
+		}
+		planFiles = append(planFiles, path)
+	}
+	if len(planFiles) == 0 {
+		return nil
+	}
+	indexData, ok := contentCache[indexPath]
+	if !ok {
+		return []error{fmt.Errorf("docs/superpowers/plans/README.md: missing Implementation Plan Index")}
+	}
+	entries, errs := parsePlanIndex(root, indexPath, indexData)
+	for _, path := range planFiles {
+		matches := entries[path]
+		switch len(matches) {
+		case 0:
+			errs = append(errs, fmt.Errorf("%s: has no Implementation Plan Index entry", displayPath(root, path)))
+			continue
+		case 1:
+		default:
+			errs = append(errs, fmt.Errorf("%s: has multiple Implementation Plan Index entries", displayPath(root, path)))
+			continue
+		}
+
+		status := statusRE.FindStringSubmatch(firstDocumentLines(contentCache[path]))
+		if status == nil {
+			errs = append(errs, fmt.Errorf("%s: linked plan is missing Status metadata", displayPath(root, path)))
+			continue
+		}
+		switch matches[0].lifecycle {
+		case planLifecycleHistorical:
+			if strings.TrimSpace(status[1]) != "historical" {
+				errs = append(errs, fmt.Errorf("%s: executed plan index entry requires Status historical", displayPath(root, path)))
+			}
+		case planLifecycleActive:
+			if strings.TrimSpace(status[1]) != "active-plan" {
+				errs = append(errs, fmt.Errorf("%s: active plan index entry requires Status active-plan", displayPath(root, path)))
+			}
+		}
+	}
+	return errs
+}
+
+func parsePlanIndex(root, indexPath string, data []byte) (map[string][]planIndexEntry, []error) {
+	entries := make(map[string][]planIndexEntry)
+	var errs []error
+	inIndex := false
+	for lineNumber, line := range strings.Split(string(markdownOutsideFences(data)), "\n") {
+		cells := markdownTableCells(line)
+		if !inIndex {
+			inIndex = isPlanIndexHeader(cells)
+			continue
+		}
+		if len(cells) != 3 {
+			inIndex = false
+			continue
+		}
+		if !strings.HasPrefix(cells[0], "[") {
+			continue
+		}
+		match := planLinkRE.FindStringSubmatch(cells[0])
+		if match == nil {
+			continue
+		}
+		target, err := resolveTarget(root, indexPath, match[1])
+		if err != nil {
+			errs = append(errs, fmt.Errorf("docs/superpowers/plans/README.md:%d: %w", lineNumber+1, err))
+			continue
+		}
+		lifecycle, ok := normalizePlanLifecycle(cells[2])
+		if !ok {
+			errs = append(errs, fmt.Errorf("docs/superpowers/plans/README.md:%d: unknown Implementation Plan Index state %q", lineNumber+1, cells[2]))
+			continue
+		}
+		entries[target] = append(entries[target], planIndexEntry{
+			path:                  target,
+			lifecycle:             lifecycle,
+			requiresRequiredSkill: isAcceptedPlanIndexState(cells[2]),
+		})
+	}
+	return entries, errs
+}
+
+func isAcceptedPlanIndexState(state string) bool {
+	fields := strings.Fields(strings.TrimSpace(state))
+	if len(fields) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimRight(fields[0], ";:,")) {
+	case "accepted", "accepted-design":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPlanIndexHeader(cells []string) bool {
+	return len(cells) == 3 &&
+		cells[0] == "Plan" &&
+		cells[1] == "Owning accepted contract" &&
+		cells[2] == "State"
+}
+
+func markdownTableCells(line string) []string {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") {
+		return nil
+	}
+	parts := strings.Split(line[1:len(line)-1], "|")
+	for index := range parts {
+		parts[index] = strings.TrimSpace(parts[index])
+	}
+	return parts
+}
+
+func normalizePlanLifecycle(state string) (planLifecycle, bool) {
+	fields := strings.Fields(strings.TrimSpace(state))
+	if len(fields) == 0 {
+		return "", false
+	}
+	prefix := strings.ToLower(strings.TrimRight(fields[0], ";:,"))
+	switch prefix {
+	case "executed", "historical":
+		return planLifecycleHistorical, true
+	case "active", "ready", "queued", "draft", "accepted", "accepted-design":
+		return planLifecycleActive, true
+	default:
+		return "", false
+	}
+}
+
+func validateRequiredProjectSkills(root string, docFiles []string, contentCache map[string][]byte) []error {
+	plansRoot := filepath.Join(root, "docs", "superpowers", "plans") + string(filepath.Separator)
+	indexPath := filepath.Join(root, "docs", "superpowers", "plans", "README.md")
+	entries, _ := parsePlanIndex(root, indexPath, contentCache[indexPath])
+	var errs []error
+	for _, path := range docFiles {
+		if !strings.HasPrefix(path, plansRoot) || filepath.Base(path) == "README.md" {
+			continue
+		}
+		instruction := firstRequiredSubSkillBlock(contentCache[path])
+		status := statusRE.FindStringSubmatch(firstDocumentLines(contentCache[path]))
+		requiresInstruction := len(entries[path]) == 1 &&
+			entries[path][0].requiresRequiredSkill &&
+			status != nil && strings.TrimSpace(status[1]) == "active-plan"
+		if instruction == "" {
+			if requiresInstruction {
+				errs = append(errs, fmt.Errorf("%s: accepted plan requires REQUIRED SUB-SKILL in its first top-level blockquote", displayPath(root, path)))
+			}
+			continue
+		}
+		if status != nil && strings.TrimSpace(status[1]) == "historical" {
+			errs = append(errs, fmt.Errorf("%s: historical plan must not contain a live REQUIRED SUB-SKILL instruction", displayPath(root, path)))
+			continue
+		}
+		names, valid, legacy := requiredSkillNames(root, instruction)
+		if legacy {
+			errs = append(errs, fmt.Errorf("%s: legacy required project skill is not allowed", displayPath(root, path)))
+			continue
+		}
+		if !valid {
+			errs = append(errs, fmt.Errorf("%s: invalid required project skill token", displayPath(root, path)))
+			continue
+		}
+		for _, name := range names {
+			skillPath := filepath.Join(root, ".agents", "skills", name, "SKILL.md")
+			if _, err := readFileConfined(root, skillPath); err != nil {
+				errs = append(errs, fmt.Errorf("%s: required project skill $%s does not exist", displayPath(root, path), name))
+			}
+		}
+	}
+	return errs
+}
+
+func firstRequiredSubSkillBlock(data []byte) string {
+	lines := strings.Split(string(markdownOutsideFences(data)), "\n")
+	var block []string
+	for _, line := range lines {
+		content, topLevel := topLevelBlockquoteLine(line)
+		if topLevel {
+			block = append(block, content)
+			continue
+		}
+		if len(block) != 0 {
+			break
+		}
+	}
+	joined := strings.Join(block, " ")
+	if strings.Contains(joined, requiredSubSkillMarker) {
+		return joined
+	}
+	return ""
+}
+
+func requiredSkillNames(root, instruction string) ([]string, bool, bool) {
+	payload := strings.TrimSpace(strings.TrimPrefix(instruction[strings.Index(instruction, requiredSubSkillMarker):], requiredSubSkillMarker))
+	if strings.Contains(payload, "superpowers:") {
+		return nil, false, true
+	}
+
+	names := make([]string, 0, 1)
+	for index := 0; index < len(payload); index++ {
+		if payload[index] != '$' {
+			continue
+		}
+		if !hasSkillTokenBoundary(payload, index-1) {
+			return nil, false, false
+		}
+		end := index + 1
+		if end == len(payload) || payload[end] < 'a' || payload[end] > 'z' {
+			return nil, false, false
+		}
+		for end < len(payload) && isSkillNameByte(payload[end]) {
+			end++
+		}
+		if !hasSkillTokenBoundary(payload, end) {
+			return nil, false, false
+		}
+		names = append(names, payload[index+1:end])
+		index = end - 1
+	}
+	if len(names) == 0 {
+		return nil, false, false
+	}
+	if hasBareLocalSkillReference(payload, localSkillNames(root)) {
+		return nil, false, false
+	}
+	return names, true, false
+}
+
+func hasSkillTokenBoundary(text string, index int) bool {
+	if index < 0 || index >= len(text) {
+		return true
+	}
+	return !isSkillNameByte(text[index]) && text[index] != '$' && text[index] != '\\' &&
+		text[index] != '_' && text[index] != '/'
+}
+
+func isSkillNameByte(value byte) bool {
+	return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' ||
+		value >= '0' && value <= '9' || value == '-'
+}
+
+func localSkillNames(root string) []string {
+	entries, err := os.ReadDir(filepath.Join(root, ".agents", "skills"))
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || !skillNameRE.MatchString(name) {
+			continue
+		}
+		if _, err := readFileConfined(root, filepath.Join(root, ".agents", "skills", name, "SKILL.md")); err == nil {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func hasBareLocalSkillReference(payload string, names []string) bool {
+	for _, name := range names {
+		for start := 0; ; {
+			index := strings.Index(payload[start:], name)
+			if index < 0 {
+				break
+			}
+			index += start
+			end := index + len(name)
+			if hasSkillNameBoundary(payload, index-1) && hasSkillNameBoundary(payload, end) &&
+				!isCanonicalSkillOccurrence(payload, index, end) {
+				return true
+			}
+			start = index + len(name)
+		}
+	}
+	return false
+}
+
+func isCanonicalSkillOccurrence(payload string, start, end int) bool {
+	return start > 0 && payload[start-1] == '$' &&
+		hasSkillTokenBoundary(payload, start-2) && hasSkillTokenBoundary(payload, end)
+}
+
+func hasSkillNameBoundary(text string, index int) bool {
+	if index < 0 || index >= len(text) {
+		return true
+	}
+	return !isSkillNameByte(text[index]) && text[index] != '_' && text[index] != '/'
+}
+
+func topLevelBlockquoteLine(line string) (string, bool) {
+	if !strings.HasPrefix(line, ">") {
+		return "", false
+	}
+	content := strings.TrimSpace(strings.TrimPrefix(line, ">"))
+	return content, !strings.HasPrefix(content, ">")
+}
+
 func validateDocumentMetadata(root, path string, data []byte) []error {
 	var errs []error
 	text := string(data)
-	prefix := firstDocumentLines(data, 30)
+	prefix := firstDocumentLines(data)
 	if !levelOneRE.MatchString(text) {
 		errs = append(errs, fmt.Errorf("%s: missing level-one title", displayPath(root, path)))
 	}
@@ -183,7 +509,8 @@ func validateDocumentMetadata(root, path string, data []byte) []error {
 	return errs
 }
 
-func firstDocumentLines(data []byte, limit int) string {
+func firstDocumentLines(data []byte) string {
+	const limit = 30
 	lines := strings.Split(string(data), "\n")
 	if len(lines) > limit {
 		lines = lines[:limit]
@@ -248,7 +575,7 @@ func isHistoryMarkdown(root, path string) bool {
 
 func parseClosedGapMetadata(root, path string, data []byte) ([]closedGapOwner, error) {
 	metadataText := markdownOutsideFences(data)
-	prefix := firstDocumentLines(metadataText, 30)
+	prefix := firstDocumentLines(metadataText)
 	allFields := closedGapAnyRE.FindAllIndex(metadataText, -1)
 	if len(allFields) == 0 {
 		return nil, nil
