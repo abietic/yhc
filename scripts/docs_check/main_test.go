@@ -323,6 +323,7 @@ func TestCheckRepositoryRequiresPublicIterationCommands(t *testing.T) {
 		"make verify-focused",
 		"make verify-merge",
 		"make change-evidence",
+		"make change-evidence-ready",
 	} {
 		t.Run(command, func(t *testing.T) {
 			root := t.TempDir()
@@ -457,7 +458,8 @@ func validAgentInstructions() string {
 		"QueryEngine owns conversation and session composition.",
 		"projectGraphQueryKernel owns the production traversal shared by direct Query calls.",
 		"See [Query Engine architecture](docs/architecture/runtime/query-engine.md).",
-		"Run make change-plan, make verify-focused, make verify-merge, and make change-evidence.",
+		"Run make change-plan, make verify-focused, and make verify-merge.",
+		"Use make change-evidence for status and make change-evidence-ready for completion.",
 		"",
 	}, "\n")
 }

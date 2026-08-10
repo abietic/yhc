@@ -401,8 +401,9 @@ func validateAgentRuntimeOwnership(root, path string, data []byte) []error {
 		"make verify-focused",
 		"make verify-merge",
 		"make change-evidence",
+		"make change-evidence-ready",
 	} {
-		if !strings.Contains(text, command) {
+		if !containsStandaloneCommand(text, command) {
 			errs = append(errs, fmt.Errorf("%s: missing public iteration command %q",
 				displayPath(root, path), command))
 		}
@@ -432,6 +433,12 @@ func validateAgentRuntimeOwnership(root, path string, data []byte) []error {
 		}
 	}
 	return errs
+}
+
+func containsStandaloneCommand(text, command string) bool {
+	boundary := `[^[:alnum:]_-]`
+	pattern := `(?:^|` + boundary + `)` + regexp.QuoteMeta(command) + `(?:$|` + boundary + `)`
+	return regexp.MustCompile(pattern).FindStringIndex(text) != nil
 }
 
 func validateLocalLinkLabels(root, source string, data []byte) []error {

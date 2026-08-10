@@ -104,6 +104,91 @@ func TestEvaluationBaselineRemainsOptIn(t *testing.T) {
 	}
 }
 
+func TestChangeEvidenceReadyMakeContract(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Makefile uses a POSIX shell")
+	}
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Fatalf("make is required to validate iteration evidence: %v", err)
+	}
+
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get working directory: %v", err)
+	}
+	repositoryRoot := filepath.Clean(filepath.Join(workingDir, ".."))
+	makefile := filepath.Join(repositoryRoot, "Makefile")
+	fixtureRoot := t.TempDir()
+	journal := filepath.Join(fixtureRoot, "go-argv.log")
+	fakeGo := filepath.Join(fixtureRoot, "go")
+	const fakeGoScript = `#!/bin/sh
+set -eu
+if [ "$#" -eq 2 ] && [ "$1" = "env" ]; then
+	case "$2" in
+		GOPATH) printf '%s\n' "${EINO_TEST_GOPATH:?}" ;;
+		GOHOSTOS) printf '%s\n' "darwin" ;;
+		*) exit 2 ;;
+	esac
+	exit 0
+fi
+printf '%s\n' "$*" >>"${EINO_TEST_JOURNAL:?}"
+exit "${EINO_TEST_GO_EXIT:-0}"
+`
+	if err := os.WriteFile(fakeGo, []byte(fakeGoScript), 0o700); err != nil {
+		t.Fatalf("write fake go: %v", err)
+	}
+
+	runTarget := func(exitCode, sliceID string) ([]byte, error) {
+		t.Helper()
+		if err := os.WriteFile(journal, nil, 0o600); err != nil {
+			t.Fatalf("reset journal: %v", err)
+		}
+		cmd := exec.Command(
+			"make", "--no-print-directory", "--file", makefile,
+			"GO="+fakeGo,
+			"ITERATION_BASE=upstream/main",
+			"ITERATION_FORMAT=json",
+			"ITERATION_SLICE_ID="+sliceID,
+			"change-evidence-ready",
+		)
+		cmd.Dir = repositoryRoot
+		cmd.Env = append(os.Environ(),
+			"EINO_TEST_GOPATH="+fixtureRoot,
+			"EINO_TEST_JOURNAL="+journal,
+			"EINO_TEST_GO_EXIT="+exitCode,
+		)
+		return cmd.CombinedOutput()
+	}
+
+	if out, err := runTarget("0", "s5-f0"); err != nil {
+		t.Fatalf("ready evidence target failed: %v: %s", err, out)
+	}
+	argv, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatalf("read fake go journal: %v", err)
+	}
+	want := "run ./scripts/iteration --base upstream/main --head HEAD --format json --slice-id s5-f0 evidence --require-ready\n"
+	if got := string(argv); got != want {
+		t.Fatalf("change-evidence-ready argv = %q, want %q", got, want)
+	}
+
+	if out, err := runTarget("0", ""); err != nil {
+		t.Fatalf("ready evidence target without slice failed: %v: %s", err, out)
+	}
+	argv, err = os.ReadFile(journal)
+	if err != nil {
+		t.Fatalf("read fake go journal without slice: %v", err)
+	}
+	want = "run ./scripts/iteration --base upstream/main --head HEAD --format json evidence --require-ready\n"
+	if got := string(argv); got != want {
+		t.Fatalf("change-evidence-ready argv without slice = %q, want %q", got, want)
+	}
+
+	if out, err := runTarget("19", "s5-f0"); err == nil {
+		t.Fatalf("non-ready evidence target succeeded: %s", out)
+	}
+}
+
 func createSourceFixture(t *testing.T, dir, sourceRoot string, dependencyTime time.Time) string {
 	t.Helper()
 
