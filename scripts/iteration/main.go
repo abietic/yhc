@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 type dependencies struct {
@@ -27,6 +28,8 @@ type dependencies struct {
 	runnerFactory    func(Plan) TargetRunner
 	storeFactory     func(string) EvidenceStore
 	deepStoreFactory func(string) DeepIntakeStore
+	benchmarkRunner  BenchmarkProcessRunner
+	benchmarkClock   func() time.Time
 }
 
 func main() {
@@ -45,11 +48,11 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		return 2
 	}
 	if flags.NArg() < 1 {
-		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|boundaries|deep|metrics|verify --level focused|merge|hook <event>")
+		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|boundaries|deep|metrics|hook-benchmark|verify --level focused|merge|hook <event>")
 		return 2
 	}
 	command := flags.Arg(0)
-	if !oneOf(command, "plan", "evidence", "policy-check", "boundaries", "deep", "verify", "hook", "metrics") {
+	if !oneOf(command, "plan", "evidence", "policy-check", "boundaries", "deep", "verify", "hook", "metrics", "hook-benchmark") {
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
 		return 2
 	}
@@ -123,6 +126,29 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 			fmt.Fprintln(stderr, "usage: iteration metrics [--root build/iteration] [--format json|markdown]")
 			return 2
 		}
+	} else if command == "hook-benchmark" {
+		benchmarkFlags := flag.NewFlagSet("hook-benchmark", flag.ContinueOnError)
+		benchmarkFlags.SetOutput(io.Discard)
+		runs := benchmarkFlags.Int("runs", 0, "benchmark runs (5..100)")
+		benchmarkFormat := benchmarkFlags.String("format", "", "output format: json")
+		if err := benchmarkFlags.Parse(flags.Args()[1:]); err != nil || benchmarkFlags.NArg() != 0 || *benchmarkFormat != "json" || *runs < 5 || *runs > 100 {
+			fmt.Fprintln(stderr, "usage: iteration hook-benchmark --runs 5..100 --format json")
+			return 2
+		}
+		root := deps.root
+		if strings.TrimSpace(root) == "" {
+			root = "."
+		}
+		report, benchmarkErr := runHookBenchmark(context.Background(), root, *runs, deps.benchmarkRunner, deps.benchmarkClock)
+		if benchmarkErr != nil {
+			reportRunError(stderr, benchmarkErr)
+			return 1
+		}
+		if benchmarkErr = renderJSON(report, stdout); benchmarkErr != nil {
+			reportRunError(stderr, benchmarkErr)
+			return 1
+		}
+		return 0
 	} else if flags.NArg() != 1 {
 		fmt.Fprintln(stderr, "unexpected command arguments")
 		return 2
@@ -399,6 +425,8 @@ func defaultDependencies() dependencies {
 		runnerFactory:    func(plan Plan) TargetRunner { return newCommandTargetRunner(plan) },
 		storeFactory:     func(root string) EvidenceStore { return newFileEvidenceStore(root) },
 		deepStoreFactory: func(root string) DeepIntakeStore { return newFileDeepIntakeStore(root) },
+		benchmarkRunner:  commandBenchmarkProcessRunner{},
+		benchmarkClock:   time.Now,
 		trackedFiles: func(ctx context.Context) ([]string, error) {
 			return commandTrackedFiles(ctx, root)
 		},
