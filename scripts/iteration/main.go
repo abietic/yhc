@@ -45,11 +45,11 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		return 2
 	}
 	if flags.NArg() < 1 {
-		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|boundaries|deep|verify --level focused|merge|hook <event>")
+		fmt.Fprintln(stderr, "usage: iteration [flags] plan|evidence|policy-check|boundaries|deep|metrics|verify --level focused|merge|hook <event>")
 		return 2
 	}
 	command := flags.Arg(0)
-	if !oneOf(command, "plan", "evidence", "policy-check", "boundaries", "deep", "verify", "hook") {
+	if !oneOf(command, "plan", "evidence", "policy-check", "boundaries", "deep", "verify", "hook", "metrics") {
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
 		return 2
 	}
@@ -61,6 +61,7 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 	var hookEvent HookEventName
 	boundaryAll := false
 	requireReady := false
+	metricsRoot := ""
 	if command == "verify" {
 		verifyFlags := flag.NewFlagSet("verify", flag.ContinueOnError)
 		verifyFlags.SetOutput(stderr)
@@ -112,9 +113,48 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 			fmt.Fprintln(stderr, "unknown hook event")
 			return 2
 		}
+	} else if command == "metrics" {
+		metricsFlags := flag.NewFlagSet("metrics", flag.ContinueOnError)
+		metricsFlags.SetOutput(stderr)
+		metricsFlags.StringVar(&metricsRoot, "root", "build/iteration", "local iteration evidence root")
+		metricsFlags.StringVar(format, "format", *format, "output format: json or markdown")
+		if err := metricsFlags.Parse(flags.Args()[1:]); err != nil || metricsFlags.NArg() != 0 ||
+			!oneOf(*format, "json", "markdown") {
+			fmt.Fprintln(stderr, "usage: iteration metrics [--root build/iteration] [--format json|markdown]")
+			return 2
+		}
 	} else if flags.NArg() != 1 {
 		fmt.Fprintln(stderr, "unexpected command arguments")
 		return 2
+	}
+	if command == "metrics" {
+		repositoryPath := deps.root
+		if strings.TrimSpace(repositoryPath) == "" {
+			repositoryPath = "."
+		}
+		report, diagnostic, metricsErr := collectMetrics(repositoryPath, metricsRoot)
+		if metricsErr != nil {
+			reportRunError(stderr, metricsErr)
+			return 1
+		}
+		var output bytes.Buffer
+		if *format == "json" {
+			metricsErr = renderJSON(report, &output)
+		} else {
+			metricsErr = renderMetricsMarkdown(report, &output)
+		}
+		if metricsErr != nil {
+			reportRunError(stderr, metricsErr)
+			return 1
+		}
+		if _, metricsErr = stdout.Write(output.Bytes()); metricsErr != nil {
+			reportRunError(stderr, metricsErr)
+			return 1
+		}
+		if diagnostic != "" {
+			fmt.Fprintln(stderr, diagnostic)
+		}
+		return 0
 	}
 	if err := validateRepositoryPath(*policyPath); err != nil {
 		reportRunError(stderr, err)

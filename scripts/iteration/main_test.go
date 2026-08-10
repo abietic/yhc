@@ -51,6 +51,62 @@ func TestRunPlanJSONUsesLockedSchema(t *testing.T) {
 	}
 }
 
+func TestRunMetricsUsesExplicitReadOnlyRoot(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	plan := verificationPlan("a")
+	writeMetricsArtifact(t, deps.root, plan, Evidence{SchemaVersion: 1, Plan: plan, State: "changed", Gates: []GateEvidence{{
+		Target: "test-contract", Level: string(VerifyFocused), Status: GatePass, DurationMillis: 1,
+	}}})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"metrics", "--root", "build/iteration", "--format", "json"}, &stdout, &stderr, deps); code != 0 {
+		t.Fatalf("run(metrics) = %d, stderr = %q", code, stderr.String())
+	}
+	var report MetricsReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || report.State != "insufficient_samples" {
+		t.Fatalf("metrics report = %#v, err = %v", report, err)
+	}
+}
+
+func TestRunMetricsRootErrorsAreGenericAndPrivate(t *testing.T) {
+	const marker = "METRICS_ROOT_SECRET_MARKER"
+	for _, test := range []struct {
+		name  string
+		setup func(*testing.T, *dependencies)
+		args  []string
+	}{
+		{"invalid root", func(_ *testing.T, _ *dependencies) {}, []string{"metrics", "--root", "../" + marker}},
+		{"symlink root", func(t *testing.T, deps *dependencies) {
+			if err := os.MkdirAll(filepath.Join(deps.root, "build"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("iteration", filepath.Join(deps.root, "build", marker)); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"metrics", "--root", "build/" + marker}},
+		{"unavailable root", func(_ *testing.T, deps *dependencies) { deps.root = filepath.Join(deps.root, marker) }, []string{"metrics"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			deps, _, _ := testRunDependencies(t)
+			test.setup(t, &deps)
+			var stdout, stderr bytes.Buffer
+			if code := run(test.args, &stdout, &stderr, deps); code != 1 || stdout.Len() != 0 {
+				t.Fatalf("run(%v) = %d, stdout = %q, stderr = %q", test.args, code, stdout.String(), stderr.String())
+			}
+			if strings.Contains(stderr.String(), marker) || strings.Count(strings.TrimSpace(stderr.String()), "\n") != 0 {
+				t.Fatalf("private metrics diagnostic = %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunUsageListsMetrics(t *testing.T) {
+	deps, _, _ := testRunDependencies(t)
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, &stdout, &stderr, deps); code != 2 || !strings.Contains(stderr.String(), "metrics") {
+		t.Fatalf("usage code = %d, stderr = %q", code, stderr.String())
+	}
+}
+
 func TestRunEvidenceLoadsPersistedStateWithoutExecutingGates(t *testing.T) {
 	deps, git, _ := testRunDependencies(t)
 	git.nameStatus = []byte("M\x00scripts/tool.go\x00")
