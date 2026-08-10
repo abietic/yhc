@@ -293,6 +293,15 @@ func TestBuiltInAgentDefinitionsDefaultUnlimited(t *testing.T) {
 	}
 }
 
+func TestBuiltInReadOnlyAgentDefinitionsMatchRegisteredToolContract(t *testing.T) {
+	want := []string{"Read", "Glob", "Grep", "Bash"}
+	for _, name := range []string{"Explore", "Plan"} {
+		if got := BuiltInAgentDefs[name].Tools; !slices.Equal(got, want) {
+			t.Fatalf("%s tools = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestSubAgentPermissionModePrecedence(t *testing.T) {
 	exec := &SubAgentExecutor{
 		PermissionMode: permission.ModeDefault,

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/scripts/internal/ownedprocess"
 )
 
@@ -71,6 +72,13 @@ type priorToolResult struct {
 type providerScript struct {
 	SchemaVersion int            `json:"schema_version"`
 	Steps         []providerStep `json:"steps"`
+	Parent        *providerLane  `json:"parent,omitempty"`
+	Child         *providerLane  `json:"child,omitempty"`
+}
+type providerLane struct {
+	Name        string         `json:"name"`
+	ExpectTools []string       `json:"expect_tools"`
+	Steps       []providerStep `json:"steps"`
 }
 type envelope struct {
 	SchemaVersion  int    `json:"schema_version"`
@@ -127,7 +135,7 @@ func validateScenario(s scenario) error {
 	}
 	seen := map[string]bool{}
 	for _, v := range s.Tools {
-		if seen[v] || !map[string]bool{"Read": true, "Edit": true, "Bash": true, "Write": true}[v] {
+		if seen[v] || !map[string]bool{"Agent": true, "Bash": true, "Glob": true, "Grep": true, "Read": true, "Edit": true, "Write": true}[v] {
 			return errors.New("invalid tools")
 		}
 		seen[v] = true
@@ -162,11 +170,62 @@ func loadScript(data []byte) (providerScript, error) {
 }
 
 func validateScript(p providerScript) error {
-	if p.SchemaVersion != 1 || len(p.Steps) == 0 {
-		return errors.New("invalid script")
+	switch p.SchemaVersion {
+	case 1:
+		if len(p.Steps) == 0 || p.Parent != nil || p.Child != nil {
+			return errors.New("invalid v1 script")
+		}
+		// A v1 script can span an initial invocation and one or more resumed
+		// invocations, so a terminal response in one invocation is not terminal
+		// for the whole fixture.
+		return validateSteps(p.Steps, false)
+	case 2:
+		if len(p.Steps) != 0 || p.Parent == nil || p.Child == nil {
+			return errors.New("invalid v2 script")
+		}
+		if err := validateLane(*p.Parent, "parent"); err != nil {
+			return err
+		}
+		if err := validateLane(*p.Child, "child"); err != nil {
+			return err
+		}
+		if sameTools(p.Parent.ExpectTools, p.Child.ExpectTools) {
+			return errors.New("ambiguous v2 lanes")
+		}
+		return nil
+	default:
+		return errors.New("invalid script version")
+	}
+}
+
+func validateLane(lane providerLane, wantName string) error {
+	if lane.Name != wantName || len(lane.ExpectTools) == 0 || !sortedUniqueTools(lane.ExpectTools) {
+		return errors.New("invalid lane")
+	}
+	return validateSteps(lane.Steps, false)
+}
+
+func sortedUniqueTools(tools []string) bool {
+	for i, tool := range tools {
+		if !map[string]bool{"Agent": true, "Bash": true, "Glob": true, "Grep": true, "Read": true}[tool] || (i > 0 && tools[i-1] >= tool) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameTools(left, right []string) bool { return strings.Join(left, ",") == strings.Join(right, ",") }
+
+func validateSteps(steps []providerStep, terminalMustBeLast bool) error {
+	if len(steps) == 0 {
+		return errors.New("empty lane")
 	}
 	calls := map[string]bool{}
-	for _, s := range p.Steps {
+	terminalSeen := false
+	for _, s := range steps {
+		if terminalMustBeLast && terminalSeen {
+			return errors.New("step after terminal")
+		}
 		if !map[string]bool{"tool_call": true, "final": true, "overload": true, "block_until_cancel": true, "assert_prior_tool_result": true}[s.Kind] {
 			return errors.New("invalid step kind")
 		}
@@ -195,6 +254,9 @@ func validateScript(p providerScript) error {
 		}
 		if (s.Kind == "overload" || s.Kind == "block_until_cancel") && s.Text != "" {
 			return errors.New("invalid overload")
+		}
+		if s.Kind == "final" {
+			terminalSeen = true
 		}
 	}
 	return nil
@@ -320,26 +382,36 @@ func credentialShaped(data []byte) bool {
 }
 
 type journal struct {
-	Model       string
-	Tools       []string
-	Prior       []string
-	PriorValues map[string]string
-	Kind        string
+	Request int
+	Lane    string
+	Model   string
+	Tools   []string
+	Prior   []string
+	Kind    string
 }
+
+type priorObservation struct {
+	digest     [sha256.Size]byte
+	count      int
+	consistent bool
+}
+
 type provider struct {
 	t         *testing.T
 	mu        sync.Mutex
 	script    providerScript
 	wantTools []string
 	n         int
+	laneN     map[string]int
 	journal   []journal
+	prior     map[string]priorObservation
 	server    *httptest.Server
 	started   chan struct{}
 	startOnce sync.Once
 }
 
 func newProvider(t *testing.T, p providerScript, tools []string) *provider {
-	x := &provider{t: t, script: p, wantTools: append([]string(nil), tools...), started: make(chan struct{})}
+	x := &provider{t: t, script: p, wantTools: append([]string(nil), tools...), laneN: make(map[string]int), prior: make(map[string]priorObservation), started: make(chan struct{})}
 	sort.Strings(x.wantTools)
 	x.server = httptest.NewServer(http.HandlerFunc(x.serve))
 	return x
@@ -376,16 +448,16 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		got = append(got, x.Name)
 	}
 	sort.Strings(got)
-	if strings.Join(got, ",") != strings.Join(p.wantTools, ",") {
-		http.Error(w, "contract", 400)
-		return
-	}
-	step, ok := p.takeStep()
+	lane, step, request, ok := p.takeStep(got)
 	if !ok {
 		http.Error(w, "contract", 400)
 		return
 	}
-	prior := priorOutputs(q.Input)
+	prior, consistent := p.observePriorOutputs(q.Input)
+	if !consistent {
+		http.Error(w, "prior", http.StatusBadRequest)
+		return
+	}
 	for _, e := range step.ExpectPrior {
 		v, ok := prior[e.CallID]
 		if !ok || (e.Exact != "" && v != e.Exact) || (e.Contains != "" && !strings.Contains(v, e.Contains)) {
@@ -398,11 +470,10 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	priorValues := make(map[string]string, len(prior))
-	for callID, value := range prior {
-		priorValues[callID] = value
-	}
-	p.appendJournal(journal{q.Model, got, keys, priorValues, step.Kind})
+	// The journal is an oracle for routing, not a transcript cache. Keep only
+	// bounded structural metadata; model input and tool-result bodies can carry
+	// fixture content and must never be retained here.
+	p.appendJournal(journal{Request: request, Lane: lane, Model: q.Model, Tools: got, Prior: keys, Kind: step.Kind})
 	if step.ExpectModel != "" && q.Model != step.ExpectModel {
 		http.Error(w, "model", 400)
 		return
@@ -438,17 +509,36 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 	p.event(w, "response.completed", map[string]any{"type": "response.completed", "response": map[string]any{"id": fmt.Sprintf("resp-%d", id), "object": "response", "status": "completed", "model": q.Model, "output": []any{}, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}})
 }
 
-func (p *provider) takeStep() (providerStep, bool) {
+func (p *provider) takeStep(got []string) (string, providerStep, int, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.n >= len(p.script.Steps) {
-		return providerStep{}, false
+	lane := "v1"
+	steps := p.script.Steps
+	if p.script.SchemaVersion == 1 && !sameTools(got, p.wantTools) {
+		return "", providerStep{}, 0, false
 	}
-	step := p.script.Steps[p.n]
+	if p.script.SchemaVersion == 2 {
+		matches := make([]providerLane, 0, 2)
+		for _, candidate := range []providerLane{*p.script.Parent, *p.script.Child} {
+			if sameTools(got, candidate.ExpectTools) {
+				matches = append(matches, candidate)
+			}
+		}
+		if len(matches) != 1 {
+			return "", providerStep{}, 0, false
+		}
+		lane, steps = matches[0].Name, matches[0].Steps
+	}
+	index := p.laneN[lane]
+	if index >= len(steps) {
+		return "", providerStep{}, 0, false
+	}
+	step := steps[index]
+	p.laneN[lane]++
 	p.n++
 	step.Arguments = append(json.RawMessage(nil), step.Arguments...)
 	step.ExpectPrior = append([]priorToolResult(nil), step.ExpectPrior...)
-	return step, true
+	return lane, step, p.n, true
 }
 
 func (p *provider) appendJournal(entry journal) {
@@ -471,22 +561,40 @@ func (p *provider) journalSnapshot() []journal {
 		result[index] = entry
 		result[index].Tools = append([]string(nil), entry.Tools...)
 		result[index].Prior = append([]string(nil), entry.Prior...)
-		result[index].PriorValues = make(map[string]string, len(entry.PriorValues))
-		for callID, value := range entry.PriorValues {
-			result[index].PriorValues[callID] = value
-		}
 	}
 	return result
 }
 
-func (p *provider) setExpectedPrior(index int, expected priorToolResult) bool {
+func (p *provider) observePriorOutputs(raw json.RawMessage) (map[string]string, bool) {
+	prior, unique := priorOutputs(raw)
+	if !unique {
+		return prior, false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if index < 0 || index >= len(p.script.Steps) || len(p.script.Steps[index].ExpectPrior) != 1 {
-		return false
+	for callID, value := range prior {
+		digest := sha256.Sum256([]byte(value))
+		observation, seen := p.prior[callID]
+		if !seen {
+			p.prior[callID] = priorObservation{digest: digest, count: 1, consistent: true}
+			continue
+		}
+		observation.count++
+		if observation.digest != digest {
+			observation.consistent = false
+			p.prior[callID] = observation
+			return prior, false
+		}
+		p.prior[callID] = observation
 	}
-	p.script.Steps[index].ExpectPrior[0] = expected
-	return true
+	return prior, true
+}
+
+func (p *provider) priorObservationSnapshot(callID string) (int, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	observation, ok := p.prior[callID]
+	return observation.count, ok && observation.consistent
 }
 
 func (p *provider) event(w http.ResponseWriter, n string, v any) {
@@ -494,7 +602,7 @@ func (p *provider) event(w http.ResponseWriter, n string, v any) {
 	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", n, b)
 }
 
-func priorOutputs(raw json.RawMessage) map[string]string {
+func priorOutputs(raw json.RawMessage) (map[string]string, bool) {
 	var a []struct {
 		Type   string          `json:"type"`
 		CallID string          `json:"call_id"`
@@ -505,6 +613,9 @@ func priorOutputs(raw json.RawMessage) map[string]string {
 	for _, x := range a {
 		if x.Type != "function_call_output" {
 			continue
+		}
+		if _, duplicate := out[x.CallID]; duplicate {
+			return out, false
 		}
 		var s string
 		if json.Unmarshal(x.Output, &s) == nil {
@@ -523,15 +634,35 @@ func priorOutputs(raw json.RawMessage) map[string]string {
 			}
 		}
 	}
-	return out
+	return out, true
 }
 
 func TestStrictManifests(t *testing.T) {
 	if _, err := loadScenario([]byte(`{"schema_version":1,"id":"x","prompt":"p","tools":["Read","Read"],"permission_mode":"plan","max_turns":1,"timeout_milliseconds":1,"expected":{"exit_code":0,"status":"completed","terminal_reason":"completed"}}`)); err == nil {
 		t.Fatal("duplicate tools accepted")
 	}
+	if _, err := loadScenario([]byte(`{"schema_version":1,"id":"x","prompt":"p","tools":["LS"],"permission_mode":"plan","max_turns":1,"timeout_milliseconds":1,"expected":{"exit_code":0,"status":"completed","terminal_reason":"completed"}}`)); err == nil {
+		t.Fatal("scenario LS accepted")
+	}
 	if _, err := loadScript([]byte(`{"schema_version":1,"steps":[{"kind":"tool_call","call_id":"x","tool":"Read","arguments":{}},{"kind":"final","text":"ok"}]} {}`)); err == nil {
 		t.Fatal("second document accepted")
+	}
+	if _, unique := priorOutputs(json.RawMessage(`[{"type":"function_call_output","call_id":"x","output":"one"},{"type":"function_call_output","call_id":"x","output":"two"}]`)); unique {
+		t.Fatal("duplicate prior call ID accepted")
+	}
+	for name, raw := range map[string]string{
+		"missing_child":   `{"schema_version":2,"parent":{"name":"parent","expect_tools":["Agent","Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"duplicate_tools": `{"schema_version":2,"parent":{"name":"parent","expect_tools":["Agent","Agent"],"steps":[{"kind":"final","text":"ok"}]},"child":{"name":"child","expect_tools":["Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"unknown_tool":    `{"schema_version":2,"parent":{"name":"parent","expect_tools":["Agent","Nope"],"steps":[{"kind":"final","text":"ok"}]},"child":{"name":"child","expect_tools":["Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"invalid_name":    `{"schema_version":2,"parent":{"name":"root","expect_tools":["Agent"],"steps":[{"kind":"final","text":"ok"}]},"child":{"name":"child","expect_tools":["Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"ambiguous":       `{"schema_version":2,"parent":{"name":"parent","expect_tools":["Agent"],"steps":[{"kind":"final","text":"ok"}]},"child":{"name":"child","expect_tools":["Agent"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"mixed":           `{"schema_version":2,"steps":[{"kind":"final","text":"ok"}],"parent":{"name":"parent","expect_tools":["Agent"],"steps":[{"kind":"final","text":"ok"}]},"child":{"name":"child","expect_tools":["Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"out_of_order":    `{"schema_version":2,"parent":{"name":"parent","expect_tools":["Agent","Bash"],"steps":[{"kind":"final","text":"ok","expect_prior":[{"call_id":"late","contains":"x"}]},{"kind":"tool_call","call_id":"late","tool":"Agent","arguments":{}}]},"child":{"name":"child","expect_tools":["Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+		"phantom_ls":      `{"schema_version":2,"parent":{"name":"parent","expect_tools":["Agent","LS"],"steps":[{"kind":"final","text":"ok"}]},"child":{"name":"child","expect_tools":["Bash"],"steps":[{"kind":"final","text":"ok"}]}}`,
+	} {
+		if _, err := loadScript([]byte(raw)); err == nil {
+			t.Fatalf("accepted v2 %s", name)
+		}
 	}
 }
 
@@ -716,7 +847,7 @@ func TestSessionResumePreservesExactToolResult(t *testing.T) {
 		t.Fatal("first invocation failed")
 	}
 	journal := provider.journalSnapshot()
-	if len(journal) != 2 || !provider.setExpectedPrior(2, priorToolResult{CallID: "write", Exact: journal[1].PriorValues["write"]}) {
+	if len(journal) != 2 {
 		t.Fatal("first invocation did not retain one exact write result")
 	}
 	marker := filepath.Join(repo, "marker.txt")
@@ -735,6 +866,9 @@ func TestSessionResumePreservesExactToolResult(t *testing.T) {
 	journal = provider.journalSnapshot()
 	if provider.requestCount() != len(p.Steps) || len(journal) != len(p.Steps) || len(journal[2].Prior) != 1 || journal[2].Prior[0] != "write" {
 		t.Fatal("resume did not preserve prior tool result")
+	}
+	if count, consistent := provider.priorObservationSnapshot("write"); count != 2 || !consistent {
+		t.Fatalf("exact write result observations = count:%d consistent:%v, want count:2 consistent:true", count, consistent)
 	}
 	if hash(t, marker) != before {
 		t.Fatal("resume rewrote marker")
@@ -762,6 +896,65 @@ func TestFailoverDisposition(t *testing.T) {
 	}
 }
 
+func TestAgentCompletionRealBinaryDeliversOnceAcrossRestart(t *testing.T) {
+	s, p, files := loadFixture(t, "agent-completion")
+	root, repo := scenarioRepo(t, files)
+	provider := newProvider(t, p, s.Tools)
+	defer provider.server.Close()
+	first, err := runInvocation(context.Background(), t, e2eBinary(t), root, repo, s, provider.server.URL)
+	if err != nil || first.Status != "completed" || first.SessionID == "" || first.Output != "parent-done" {
+		t.Fatalf("foreground Explore completion did not reach parent: err=%v journal=%#v", err, provider.journalSnapshot())
+	}
+	transcriptDir := durableTranscriptDir(t, root, first.SessionID)
+	assertDurableForegroundAgentCompletion(t, first.SessionID, transcriptDir)
+	second, err := runInvocation(context.Background(), t, e2eBinary(t), root, repo, s, provider.server.URL, "--resume", first.SessionID)
+	if err != nil || second.Status != "completed" || second.Output != "resumed" {
+		t.Fatal("first restart did not consume completion")
+	}
+	third, err := runInvocation(context.Background(), t, e2eBinary(t), root, repo, s, provider.server.URL, "--resume", first.SessionID)
+	if err != nil || third.Status != "completed" || third.Output != "no-redelivery" {
+		t.Fatal("second restart redelivered completion")
+	}
+	journal := provider.journalSnapshot()
+	if len(journal) != 5 {
+		t.Fatalf("journal request count = %d", len(journal))
+	}
+	for index, want := range []string{"parent", "child", "parent", "parent", "parent"} {
+		if journal[index].Lane != want || journal[index].Request != index+1 {
+			t.Fatalf("journal transition %d = %#v", index, journal[index])
+		}
+	}
+	for _, index := range []int{2, 3, 4} {
+		if len(journal[index].Prior) != 1 || journal[index].Prior[0] != "agent" {
+			t.Fatalf("parent request %d historical Agent result IDs = %q, want exactly [agent]", index+1, journal[index].Prior)
+		}
+	}
+	assertDurableForegroundAgentCompletion(t, first.SessionID, transcriptDir)
+	if strings.Join(journal[0].Tools, ",") != "Agent,Bash,Glob,Grep,Read" || strings.Join(journal[1].Tools, ",") != "Bash,Glob,Grep,Read" || len(journal[2].Prior) != 1 || journal[2].Prior[0] != "agent" {
+		t.Fatal("lane tool-set or one-time parent consumption mismatch")
+	}
+}
+
+func assertDurableForegroundAgentCompletion(t *testing.T, sessionID, transcriptDir string) {
+	t.Helper()
+	loaded, err := transcript.NewRecorder(sessionID, transcriptDir).LoadFull()
+	if err != nil {
+		t.Fatalf("load durable parent transcript: %v", err)
+	}
+	if len(loaded.AgentCompletionReceipts) != 1 {
+		t.Fatalf("foreground Agent completion receipts = %d, want 1", len(loaded.AgentCompletionReceipts))
+	}
+	parentVisible := 0
+	for _, message := range loaded.Messages {
+		if message != nil && strings.Contains(message.Content, "Sub-agent completed task: explore") {
+			parentVisible++
+		}
+	}
+	if parentVisible != 1 {
+		t.Fatalf("durable parent-visible foreground Agent result count = %d, want 1", parentVisible)
+	}
+}
+
 func runScenarioData(t *testing.T, s scenario, p providerScript, files map[string]string) {
 	t.Helper()
 	rawScenario, _ := json.Marshal(s)
@@ -783,8 +976,10 @@ func loadFixture(t *testing.T, id string) (scenario, providerScript, map[string]
 		t.Fatal("invalid scenario fixture")
 	}
 	var p providerScript
-	if err := loadManifest(root, "provider/steps.json", &p); err != nil || validateScript(p) != nil {
-		t.Fatal("invalid provider fixture")
+	if err := loadManifest(root, "provider/steps.json", &p); err != nil {
+		t.Fatalf("load provider fixture: %v", err)
+	} else if err := validateScript(p); err != nil {
+		t.Fatalf("validate provider fixture: %v", err)
 	}
 	var fixtures fixtureManifest
 	if err := loadManifest(root, "fixtures.json", &fixtures); err != nil || fixtures.SchemaVersion != 1 {
@@ -917,6 +1112,24 @@ func scenarioRepo(t *testing.T, files map[string]string) (string, string) {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "fixture")
 	return root, repo
+}
+
+func durableTranscriptDir(t *testing.T, root, sessionID string) string {
+	t.Helper()
+	var matches []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && entry.Name() == sessionID+".jsonl" {
+			matches = append(matches, filepath.Dir(path))
+		}
+		return nil
+	})
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("durable parent transcript paths = %q, err=%v", matches, err)
+	}
+	return matches[0]
 }
 
 func runInvocation(ctx context.Context, t *testing.T, binary, root, repo string, s scenario, providerURL string, extra ...string) (envelope, error) {

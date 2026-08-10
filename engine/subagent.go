@@ -802,7 +802,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 			"or answer questions about the codebase. When calling, specify thoroughness: " +
 			"\"quick\" for basic searches, \"medium\" for moderate exploration, " +
 			"or \"very thorough\" for comprehensive analysis across multiple locations and naming conventions.",
-		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
+		Tools:           []string{"Read", "Glob", "Grep", "Bash"},
 		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    true,
 		MaxTurns:        0,
@@ -815,7 +815,7 @@ var BuiltInAgentDefs = map[string]BuiltInAgentDef{
 		WhenToUse: "Software architect agent for designing implementation plans. Use this when you need to plan " +
 			"the implementation strategy for a task. Returns step-by-step plans, identifies critical files, " +
 			"and considers architectural trade-offs.",
-		Tools:           []string{"Read", "Glob", "Grep", "LS", "Bash"},
+		Tools:           []string{"Read", "Glob", "Grep", "Bash"},
 		DisallowedTools: []string{"Agent", "ExitPlanMode", "Edit", "Write", "NotebookEdit"},
 		OmitClaudeMd:    true,
 		MaxTurns:        0,
@@ -1299,7 +1299,7 @@ func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType str
 
 	// Read-only agent types only get non-mutating tools.
 	if e.isReadOnlyAgentType(agentType) {
-		readOnlyTools := []string{"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch"}
+		readOnlyTools := []string{"Read", "Glob", "Grep", "WebFetch", "WebSearch"}
 		// If the definition has a specific tools list, use that instead.
 		if hasDef && len(def.Tools) > 0 {
 			readOnlyTools = def.Tools
