@@ -156,6 +156,53 @@ func TestP511AmbientGuestBindingPreservesCompatibility(t *testing.T) {
 	}
 }
 
+func TestP512GuestExecutionIdentityIsDetachedAndRevalidated(t *testing.T) {
+	binding, adapter := p51GuestBinding(t)
+	mgr := p51GuestShellManager(t, binding, adapter)
+	identity, err := mgr.GuestExecutionIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.BindingDigest != binding.Digest() || identity.Root != binding.Policy().Spec().Root || identity.Enforced != containment.AxisFilesystemRead|containment.AxisFilesystemWrite|containment.AxisNetworkDenied|containment.AxisRootIdentity|containment.AxisDescendantConfinement|containment.AxisDescendantCleanup|containment.AxisWallTime|containment.AxisOutput {
+		t.Fatalf("identity = %#v", identity)
+	}
+	if _, err := mgr.RevalidateGuestExecutionIdentity(); err != nil {
+		t.Fatalf("current root identity rejected: %v", err)
+	}
+	root := binding.Policy().Spec().CWD
+	moved := root + "-moved"
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.RevalidateGuestExecutionIdentity(); err == nil {
+		t.Fatal("replaced root identity accepted")
+	}
+}
+
+func TestP512AmbientGuestExecutionIdentityStaysZeroProof(t *testing.T) {
+	cwd := t.TempDir()
+	policy, err := containment.NewAmbientHostSnapshot(cwd, containment.EntrypointHeadless, containment.SelectionCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := containment.NewBinding(containment.ProcessClassGuest, policy, containment.NewAmbientHostAdapter(), containment.AdapterProof{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewShellManagerWithGuestBinding(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := mgr.RevalidateGuestExecutionIdentity()
+	if err != nil || identity.Enforced != 0 || identity.AdapterAxes != 0 || identity.RuntimeAxes != 0 {
+		t.Fatalf("ambient identity = %#v, %v", identity, err)
+	}
+}
+
 func TestP511GuestBindingFailuresMakeZeroStartAttempts(t *testing.T) {
 	t.Run("prepare digest mismatch", func(t *testing.T) {
 		binding, adapter := p51GuestBinding(t)

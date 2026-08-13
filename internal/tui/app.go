@@ -611,6 +611,7 @@ func (a *App) MakePermissionPromptFn() engine.PermissionPromptFn {
 			a.program.Send(permissionRequestMsg{
 				requestID: requestID, threadID: threadID, agentID: request.AgentID,
 				tool: request.ToolName, input: inputJSON, sessionScope: sessionScope, responseCh: responseCh,
+				decisionConstraint: request.DecisionConstraint,
 			})
 		}
 
@@ -1261,7 +1262,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
 			ID: msg.requestID, ThreadID: msg.threadID, AgentID: msg.agentID,
 			Kind: kind, Tool: msg.tool, Input: msg.input,
-			SessionScope: msg.sessionScope, Attempt: msg.attempt, Source: "callback", responseCh: msg.responseCh,
+			SessionScope: msg.sessionScope, Attempt: msg.attempt, Source: "callback", responseCh: msg.responseCh, decisionConstraint: msg.decisionConstraint,
 		})
 		return a, cmd
 
@@ -2552,15 +2553,16 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 						)
 					}
 				}(engine.PermissionPromptRequest{
-					ToolName:     req.ToolName,
-					ToolUseID:    req.ToolUseID,
-					Input:        req.Input,
-					Message:      req.Message,
-					SessionScope: req.Message,
-					SessionID:    evt.SessionID,
-					ThreadID:     evt.ThreadID,
-					AgentID:      evt.AgentID,
-					PlanApproval: req.PlanApproval,
+					ToolName:           req.ToolName,
+					ToolUseID:          req.ToolUseID,
+					Input:              req.Input,
+					Message:            req.Message,
+					SessionScope:       req.Message,
+					SessionID:          evt.SessionID,
+					ThreadID:           evt.ThreadID,
+					AgentID:            evt.AgentID,
+					PlanApproval:       req.PlanApproval,
+					DecisionConstraint: req.DecisionConstraint,
 				})
 			}
 			return a.enqueueThreadAttention(threadAttentionRequest{
@@ -2568,6 +2570,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 				Kind: kind, Tool: req.ToolName, Input: string(inputJSON), SessionScope: req.Message, Attempt: req.Attempt,
 				SessionID: evt.SessionID, Source: source,
 				PlanApproval: req.PlanApproval, responseCh: responseCh,
+				decisionConstraint: req.DecisionConstraint,
 			})
 		}
 
@@ -3839,15 +3842,16 @@ type eventsDoneMsg struct {
 }
 
 type permissionRequestMsg struct {
-	requestID    string
-	threadID     string
-	agentID      string
-	tool         string
-	input        string
-	sessionScope string
-	kind         threadAttentionKind
-	attempt      int
-	responseCh   chan<- PermissionResponse
+	requestID          string
+	threadID           string
+	agentID            string
+	tool               string
+	input              string
+	sessionScope       string
+	decisionConstraint engine.PermissionDecisionConstraint
+	kind               threadAttentionKind
+	attempt            int
+	responseCh         chan<- PermissionResponse
 }
 
 type planApprovalMsg struct {

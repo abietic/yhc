@@ -60,18 +60,19 @@ func init() {
 // checkpoint and are verified through InvocationDigest before a decision can
 // be committed.
 type projectGraphHITLRequest struct {
-	Version          int                  `json:"version"`
-	RequestID        string               `json:"request_id"`
-	InterruptID      string               `json:"interrupt_id,omitempty"`
-	InvocationDigest string               `json:"invocation_digest"`
-	PolicyRevision   string               `json:"policy_revision"`
-	ToolName         string               `json:"tool_name"`
-	Input            map[string]any       `json:"input,omitempty"`
-	Message          string               `json:"message,omitempty"`
-	SessionScope     string               `json:"session_scope,omitempty"`
-	Scope            RuntimeInputScope    `json:"scope"`
-	Kind             string               `json:"kind"`
-	PlanApproval     *PlanApprovalRequest `json:"plan_approval,omitempty"`
+	Version            int                          `json:"version"`
+	RequestID          string                       `json:"request_id"`
+	InterruptID        string                       `json:"interrupt_id,omitempty"`
+	InvocationDigest   string                       `json:"invocation_digest"`
+	PolicyRevision     string                       `json:"policy_revision"`
+	ToolName           string                       `json:"tool_name"`
+	Input              map[string]any               `json:"input,omitempty"`
+	Message            string                       `json:"message,omitempty"`
+	SessionScope       string                       `json:"session_scope,omitempty"`
+	Scope              RuntimeInputScope            `json:"scope"`
+	Kind               string                       `json:"kind"`
+	PlanApproval       *PlanApprovalRequest         `json:"plan_approval,omitempty"`
+	DecisionConstraint PermissionDecisionConstraint `json:"decision_constraint,omitempty"`
 }
 
 type projectGraphHITLInterruptInfo struct {
@@ -549,6 +550,9 @@ func validateProjectGraphHITLRequest(
 	if request.Kind == "" {
 		return fmt.Errorf("project graph HITL request has no interaction kind")
 	}
+	if !request.DecisionConstraint.valid() {
+		return fmt.Errorf("project graph HITL request has invalid decision constraint")
+	}
 	if request.PlanApproval != nil &&
 		(request.PlanApproval.RequestID != request.RequestID ||
 			request.PlanApproval.PlanRevision == 0 ||
@@ -575,7 +579,10 @@ func validateProjectGraphResumeDecision(
 	switch decision.Result.Decision {
 	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways,
 		PermissionDeny, PermissionCancelled, PermissionTimedOut:
-		return nil
+		if request.DecisionConstraint.permits(decision.Result.Decision) {
+			return nil
+		}
+		return fmt.Errorf("project graph resume decision violates request constraint")
 	default:
 		return fmt.Errorf("project graph resume decision is invalid")
 	}
@@ -825,11 +832,12 @@ func (e *QueryEngine) resolveProjectGraphHITLPermission(
 			request.ToolName,
 			request.Input,
 		),
-		Message:      strings.TrimSpace(request.Message),
-		SessionScope: strings.TrimSpace(request.SessionScope),
-		Scope:        scope,
-		Kind:         permissionInteractionKind(request),
-		PlanApproval: request.PlanApproval,
+		Message:            strings.TrimSpace(request.Message),
+		SessionScope:       strings.TrimSpace(request.SessionScope),
+		Scope:              scope,
+		Kind:               permissionInteractionKind(request),
+		PlanApproval:       request.PlanApproval,
+		DecisionConstraint: request.DecisionConstraint,
 	}
 	if err := validateProjectGraphHITLRequest(durable, false); err != nil {
 		return false, err.Error()
@@ -1002,13 +1010,14 @@ func (e *QueryEngine) reprojectProjectGraphInterrupt(
 	e.decorateRuntimeEvent(turnID, QueryEvent{
 		Type: EventPermissionRequest,
 		PermissionRequest: &PermissionRequestEvent{
-			ToolName:     request.ToolName,
-			ToolUseID:    request.RequestID,
-			Input:        cloneInputMap(request.Input),
-			Message:      request.Message,
-			Source:       "project_graph",
-			Kind:         request.Kind,
-			PlanApproval: request.PlanApproval,
+			ToolName:           request.ToolName,
+			ToolUseID:          request.RequestID,
+			Input:              cloneInputMap(request.Input),
+			Message:            request.Message,
+			Source:             "project_graph",
+			Kind:               request.Kind,
+			PlanApproval:       request.PlanApproval,
+			DecisionConstraint: request.DecisionConstraint,
 		},
 	})
 	terminal := Terminal{Reason: TerminalWaitingInput}
@@ -1039,13 +1048,14 @@ func (e *QueryEngine) PendingProjectGraphPermissionRequest() (
 		return PermissionRequestEvent{}, false
 	}
 	return PermissionRequestEvent{
-		ToolName:     request.ToolName,
-		ToolUseID:    request.RequestID,
-		Input:        cloneInputMap(request.Input),
-		Message:      request.Message,
-		Source:       "project_graph",
-		Kind:         request.Kind,
-		PlanApproval: request.PlanApproval,
+		ToolName:           request.ToolName,
+		ToolUseID:          request.RequestID,
+		Input:              cloneInputMap(request.Input),
+		Message:            request.Message,
+		Source:             "project_graph",
+		Kind:               request.Kind,
+		PlanApproval:       request.PlanApproval,
+		DecisionConstraint: request.DecisionConstraint,
 	}, true
 }
 
@@ -1055,19 +1065,21 @@ func projectGraphInvocationDigest(
 	toolSchemaDigest string,
 ) string {
 	encoded, _ := json.Marshal(struct {
-		ToolName         string               `json:"tool_name"`
-		ToolUseID        string               `json:"tool_use_id"`
-		Input            map[string]any       `json:"input"`
-		Scope            RuntimeInputScope    `json:"scope"`
-		ToolSchemaDigest string               `json:"tool_schema_digest"`
-		PlanApproval     *PlanApprovalRequest `json:"plan_approval,omitempty"`
+		ToolName           string                       `json:"tool_name"`
+		ToolUseID          string                       `json:"tool_use_id"`
+		Input              map[string]any               `json:"input"`
+		Scope              RuntimeInputScope            `json:"scope"`
+		ToolSchemaDigest   string                       `json:"tool_schema_digest"`
+		PlanApproval       *PlanApprovalRequest         `json:"plan_approval,omitempty"`
+		DecisionConstraint PermissionDecisionConstraint `json:"decision_constraint,omitempty"`
 	}{
-		ToolName:         strings.TrimSpace(request.ToolName),
-		ToolUseID:        strings.TrimSpace(request.ToolUseID),
-		Input:            cloneInputMap(request.Input),
-		Scope:            scope,
-		ToolSchemaDigest: toolSchemaDigest,
-		PlanApproval:     request.PlanApproval,
+		ToolName:           strings.TrimSpace(request.ToolName),
+		ToolUseID:          strings.TrimSpace(request.ToolUseID),
+		Input:              cloneInputMap(request.Input),
+		Scope:              scope,
+		ToolSchemaDigest:   toolSchemaDigest,
+		PlanApproval:       request.PlanApproval,
+		DecisionConstraint: request.DecisionConstraint,
 	})
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
@@ -1230,6 +1242,11 @@ func projectGraphHITLStateForNode(
 	switch decision.Result.Decision {
 	case PermissionAllowOnce, PermissionAllowSession, PermissionAllowAlways,
 		PermissionDeny, PermissionCancelled, PermissionTimedOut:
+		if !state.Request.DecisionConstraint.permits(decision.Result.Decision) {
+			return nil, nil, fmt.Errorf(
+				"project graph HITL resume decision violates request constraint",
+			)
+		}
 	default:
 		return nil, nil, fmt.Errorf(
 			"project graph HITL resume decision is invalid",

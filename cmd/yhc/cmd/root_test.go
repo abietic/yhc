@@ -94,6 +94,18 @@ func TestPlainPermissionPromptUsesTruthfulGrantScopes(t *testing.T) {
 	}
 }
 
+func TestP512PlainPermissionPromptAllowOnceOnly(t *testing.T) {
+	var output bytes.Buffer
+	prompt := makePlainPermissionPrompt(newPlainInputBroker(bufio.NewReader(strings.NewReader("s\n"))), &output)
+	result := prompt(context.Background(), engine.PermissionPromptRequest{ToolName: "Bash", DecisionConstraint: engine.PermissionAllowOnceOnly})
+	if result.Decision != engine.PermissionDeny {
+		t.Fatalf("constrained session answer = %#v, want deny", result)
+	}
+	if strings.Contains(output.String(), "session") || strings.Contains(output.String(), "always") {
+		t.Fatalf("constrained prompt exposed persistent grants: %q", output.String())
+	}
+}
+
 func TestPlainPlanApprovalReturnsExactStructuredTarget(t *testing.T) {
 	tests := []struct {
 		input     string

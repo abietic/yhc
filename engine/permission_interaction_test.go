@@ -78,6 +78,24 @@ func TestClonePermissionInteractionResultPreservesNilAndFreezesUpdatedInput(
 	}
 }
 
+func TestP512AllowOnceOnlyFailsClosedForForgedPersistentDecisions(t *testing.T) {
+	coordinator := newPermissionCoordinator(ResolvePermissionProjectIdentity(t.TempDir()))
+	coordinator.registerEngine("engine")
+	for _, forged := range []PermissionInteractionDecision{PermissionAllowSession, PermissionAllowAlways} {
+		t.Run(string(forged), func(t *testing.T) {
+			got := coordinator.request(context.Background(), "engine", PermissionPromptRequest{
+				ToolName: "Bash", ToolUseID: "constraint-" + string(forged),
+				DecisionConstraint: PermissionAllowOnceOnly,
+			}, func(context.Context, PermissionPromptRequest) PermissionInteractionResult {
+				return PermissionInteractionResult{Decision: forged}
+			}, nil, nil, nil)
+			if got.Decision != PermissionDeny {
+				t.Fatalf("forged %q = %#v, want deny", forged, got)
+			}
+		})
+	}
+}
+
 func TestPermissionCoordinatorCanonicalProjectRegistryLifecycle(t *testing.T) {
 	root := t.TempDir()
 	aliasParent := t.TempDir()

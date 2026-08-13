@@ -28,6 +28,24 @@ const (
 	PermissionTimedOut     PermissionInteractionDecision = "timed_out"
 )
 
+// PermissionDecisionConstraint limits the choices an adapter may offer for a
+// single live permission interaction. Its zero value preserves existing
+// behavior.
+type PermissionDecisionConstraint string
+
+const (
+	PermissionDecisionUnconstrained PermissionDecisionConstraint = ""
+	PermissionAllowOnceOnly         PermissionDecisionConstraint = "allow_once_only"
+)
+
+func (c PermissionDecisionConstraint) valid() bool {
+	return c == PermissionDecisionUnconstrained || c == PermissionAllowOnceOnly
+}
+
+func (c PermissionDecisionConstraint) permits(decision PermissionInteractionDecision) bool {
+	return c != PermissionAllowOnceOnly || (decision != PermissionAllowSession && decision != PermissionAllowAlways)
+}
+
 // PlanApprovalOutcome is the canonical semantic result of a Plan review.
 // The generic permission decision remains transport compatibility only.
 type PlanApprovalOutcome string
@@ -101,19 +119,20 @@ func (r PermissionInteractionResult) Allowed() bool {
 // plain CLI, and ACP adapters. The engine retains canonical ownership of the
 // live waiter and terminal transition.
 type PermissionPromptRequest struct {
-	ToolName        string
-	ToolUseID       string
-	Input           map[string]any
-	Message         string
-	SessionScope    string
-	ProjectIdentity PermissionProjectIdentity
-	RootSessionID   string
-	SessionID       string
-	ThreadID        string
-	AgentID         string
-	ToolContext     *ToolUseContext
-	PlanApproval    *PlanApprovalRequest
-	action          *PermissionActionDescriptor
+	ToolName           string
+	ToolUseID          string
+	Input              map[string]any
+	Message            string
+	SessionScope       string
+	ProjectIdentity    PermissionProjectIdentity
+	RootSessionID      string
+	SessionID          string
+	ThreadID           string
+	AgentID            string
+	ToolContext        *ToolUseContext
+	PlanApproval       *PlanApprovalRequest
+	DecisionConstraint PermissionDecisionConstraint
+	action             *PermissionActionDescriptor
 }
 
 // PlanApprovalRequest is the immutable engine-owned identity presented for one
@@ -460,6 +479,9 @@ func (c *PermissionCoordinator) request(
 		return PermissionInteractionResult{Decision: PermissionDeny, Message: "permission request project identity mismatch"}
 	}
 	request.PlanApproval = clonePlanApprovalRequest(request.PlanApproval)
+	if !request.DecisionConstraint.valid() {
+		return PermissionInteractionResult{Decision: PermissionDeny, Message: "invalid permission decision constraint"}
+	}
 
 	key := permissionRequestKey{engineID: engineID, toolUseID: request.ToolUseID}
 	adapterCtx, adapterCancel := context.WithCancel(ctx)
@@ -471,6 +493,9 @@ func (c *PermissionCoordinator) request(
 		emit:        emit,
 		commit:      commit,
 		grantAllows: grantAllows,
+	}
+	if request.DecisionConstraint == PermissionAllowOnceOnly {
+		pending.grantAllows = nil
 	}
 
 	c.mu.Lock()
@@ -492,7 +517,8 @@ func (c *PermissionCoordinator) request(
 				ToolName: request.ToolName, ToolUseID: request.ToolUseID,
 				Input: cloneInputMap(request.Input), Message: request.Message,
 				Source: "coordinator", Kind: permissionInteractionKind(request),
-				PlanApproval: clonePlanApprovalRequest(request.PlanApproval),
+				PlanApproval:       clonePlanApprovalRequest(request.PlanApproval),
+				DecisionConstraint: request.DecisionConstraint,
 			},
 		})
 	}
@@ -531,7 +557,7 @@ func callPermissionPrompt(ctx context.Context, prompt PermissionPromptFn, reques
 			return
 		}
 		submittedDecision := result.Decision
-		result = normalizePermissionInteractionResult(result)
+		result = normalizePermissionInteractionResultForConstraint(result, request.DecisionConstraint)
 		result.submittedDecision = submittedDecision
 		result.submittedDecisionCaptured = true
 	}()
@@ -548,6 +574,14 @@ func normalizePermissionInteractionResult(result PermissionInteractionResult) Pe
 	default:
 		return PermissionInteractionResult{Decision: PermissionDeny, Message: "invalid permission adapter decision"}
 	}
+}
+
+func normalizePermissionInteractionResultForConstraint(result PermissionInteractionResult, constraint PermissionDecisionConstraint) PermissionInteractionResult {
+	result = normalizePermissionInteractionResult(result)
+	if !constraint.valid() || !constraint.permits(result.Decision) {
+		return PermissionInteractionResult{Decision: PermissionDeny, Message: "permission decision is not allowed by request constraint"}
+	}
+	return result
 }
 
 func (c *PermissionCoordinator) settle(key permissionRequestKey, result PermissionInteractionResult, source string) bool {
@@ -575,7 +609,7 @@ func (c *PermissionCoordinator) settleRequest(
 	}
 	pending.cancel()
 
-	result = normalizePermissionInteractionResult(result)
+	result = normalizePermissionInteractionResultForConstraint(result, pending.request.DecisionConstraint)
 	submittedDecision := result.Decision
 	submittedDecisionCaptured := false
 	if result.submittedDecisionCaptured {
@@ -585,10 +619,10 @@ func (c *PermissionCoordinator) settleRequest(
 	if commitGrant && pending.commit != nil {
 		if result.Decision == PermissionAllowAlways {
 			c.grantMu.Lock()
-			result = normalizePermissionInteractionResult(pending.commit(result))
+			result = normalizePermissionInteractionResultForConstraint(pending.commit(result), pending.request.DecisionConstraint)
 			c.grantMu.Unlock()
 		} else {
-			result = normalizePermissionInteractionResult(pending.commit(result))
+			result = normalizePermissionInteractionResultForConstraint(pending.commit(result), pending.request.DecisionConstraint)
 		}
 	}
 	result.submittedDecision = submittedDecision

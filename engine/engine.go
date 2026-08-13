@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -2430,6 +2431,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	}
 	var impl tools.ToolImpl
 	binding, hasBinding := permissionDispatchActionFromContext(ctx)
+	var currentAction PermissionActionDescriptor
 	if hasBinding {
 		input, err := parseToolInput(jsonInput)
 		if err != nil {
@@ -2439,7 +2441,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 				err,
 			)
 		}
-		currentAction, err := e.buildPermissionActionDescriptor(
+		currentAction, err = e.buildPermissionActionDescriptor(
 			toolName,
 			input,
 			binding.toolCtx,
@@ -2447,6 +2449,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		if err != nil ||
 			!samePermissionActionBinding(binding.action, currentAction) ||
 			binding.action.CanonicalInput != currentAction.CanonicalInput {
+			if binding.action.admission == permissionAdmissionContainedAutoBash {
+				return "", errors.New("sandbox_binding_expired")
+			}
 			if err != nil {
 				return "", fmt.Errorf(
 					"permission action changed before dispatch: %w",
@@ -2497,12 +2502,37 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	)
 	ctx = tools.WithMediaSupport(ctx, modelcaps.GetCapabilities(e.config.Model).SupportsImages)
 	if hasBinding {
+		if binding.action.admission == permissionAdmissionContainedAutoBash {
+			freshAction, freshErr := e.buildPermissionActionDescriptor(
+				toolName,
+				currentAction.Input,
+				binding.toolCtx,
+			)
+			if freshErr != nil {
+				return "", errors.New("sandbox_binding_expired")
+			}
+			identity, identityErr := e.shellManager.RevalidateGuestExecutionIdentity()
+			if identityErr != nil {
+				return "", errors.New("sandbox_binding_expired")
+			}
+			freshAction = permissionActionWithExecutionIdentity(freshAction, identity)
+			if !samePermissionActionBinding(binding.action, freshAction) ||
+				binding.action.CanonicalInput != freshAction.CanonicalInput {
+				return "", errors.New("sandbox_binding_expired")
+			}
+			if allowed, _ := completeContainedAutoBashProof(freshAction); !allowed {
+				return "", errors.New("sandbox_binding_expired")
+			}
+		}
 		lease, err := e.toolRegistry.AcquireExecution(
 			toolName,
 			binding.action.CanonicalToolName,
 			binding.action.CapabilityGeneration,
 		)
 		if err != nil {
+			if binding.action.admission == permissionAdmissionContainedAutoBash {
+				return "", errors.New("sandbox_binding_expired")
+			}
 			return "", fmt.Errorf(
 				"permission action changed before dispatch: %w",
 				err,
@@ -3133,6 +3163,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 			input,
 			toolCtx,
 			&actionDescriptor,
+			PermissionDecisionUnconstrained,
 		)
 		return requireHumanInvocationPolicy(allowed, reason)
 	}
@@ -3151,6 +3182,31 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	if ruleDecision.Matched && ruleDecision.Action == permission.ActionDeny {
 		return denyInvocationPolicy("permission rule denied tool use")
 	}
+	if actionDescriptor.CanonicalToolName == "Bash" {
+		command, _ := actionDescriptor.Input["command"].(string)
+		critical := permission.ClassifyBashCriticalPath(
+			command,
+			canonicalCriticalPathRoot(actionDescriptor),
+			canonicalCriticalPathHome(),
+		)
+		if critical.Match {
+			allowed, reason := e.promptForCriticalBash(
+				ctx,
+				inner,
+				toolName,
+				input,
+				toolCtx,
+				&actionDescriptor,
+			)
+			return e.recordPromptPolicyOutcome(
+				ctx,
+				actionDescriptor,
+				allowed,
+				reason,
+				false,
+			)
+		}
+	}
 	if planDecision.hasExactFileCapability() {
 		return allowInvocationPolicy()
 	}
@@ -3163,6 +3219,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 			input,
 			toolCtx,
 			&actionDescriptor,
+			PermissionDecisionUnconstrained,
 		)
 		return e.recordPromptPolicyOutcome(
 			ctx,
@@ -3239,6 +3296,12 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		}
 	}
 
+	if allowed, _ := completeContainedAutoBashProof(actionDescriptor); allowed {
+		actionDescriptor.admission = permissionAdmissionContainedAutoBash
+		setSettledPermissionAction(ctx, &actionDescriptor)
+		return allowInvocationPolicy()
+	}
+
 	if mode == permission.ModeAuto {
 		if requiresHuman, reason := actionDescriptor.requiresHumanCapabilityInAuto(); requiresHuman {
 			allowed, promptReason := e.promptForTool(
@@ -3248,6 +3311,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 				input,
 				toolCtx,
 				&actionDescriptor,
+				PermissionDecisionUnconstrained,
 			)
 			if strings.TrimSpace(promptReason) == "" {
 				promptReason = reason
@@ -3355,6 +3419,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		input,
 		toolCtx,
 		&actionDescriptor,
+		PermissionDecisionUnconstrained,
 	)
 	return e.recordPromptPolicyOutcome(
 		ctx,
@@ -3462,6 +3527,7 @@ func (e *QueryEngine) promptForTool(
 	input map[string]any,
 	toolCtx *ToolUseContext,
 	initialAction *PermissionActionDescriptor,
+	constraint PermissionDecisionConstraint,
 ) (bool, string) {
 	if initialAction == nil {
 		action, err := e.buildPermissionActionDescriptor(toolName, input, toolCtx)
@@ -3550,20 +3616,24 @@ func (e *QueryEngine) promptForTool(
 		// another ordinary permission request cannot answer this exact revision.
 		grantEvaluator = nil
 	}
+	if constraint == PermissionAllowOnceOnly {
+		grantEvaluator = nil
+	}
 	request := PermissionPromptRequest{
-		ToolName:        toolName,
-		ToolUseID:       currentToolUseID(ctx),
-		Input:           cloneInputMap(input),
-		Message:         e.SessionApprovalDescription(toolName, input),
-		SessionScope:    e.SessionApprovalDescription(toolName, input),
-		ProjectIdentity: e.permissionProjectIdentity,
-		RootSessionID:   e.permissionRootSessionID,
-		SessionID:       sessionID,
-		ThreadID:        threadID,
-		AgentID:         agentID,
-		ToolContext:     toolCtx,
-		PlanApproval:    planApproval,
-		action:          initialAction,
+		ToolName:           toolName,
+		ToolUseID:          currentToolUseID(ctx),
+		Input:              cloneInputMap(input),
+		Message:            e.SessionApprovalDescription(toolName, input),
+		SessionScope:       e.SessionApprovalDescription(toolName, input),
+		ProjectIdentity:    e.permissionProjectIdentity,
+		RootSessionID:      e.permissionRootSessionID,
+		SessionID:          sessionID,
+		ThreadID:           threadID,
+		AgentID:            agentID,
+		ToolContext:        toolCtx,
+		PlanApproval:       planApproval,
+		DecisionConstraint: constraint,
+		action:             initialAction,
 	}
 	if graphHITL {
 		return e.resolveProjectGraphHITLPermission(ctx, request, emit)
@@ -3621,6 +3691,70 @@ func (e *QueryEngine) promptForTool(
 	}
 	e.recordPermissionReviewHumanComparison(ctx, *initialAction, result)
 	return result.Allowed(), result.Message
+}
+
+func (e *QueryEngine) promptForCriticalBash(
+	ctx context.Context,
+	inner CanUseToolFn,
+	toolName string,
+	input map[string]any,
+	toolCtx *ToolUseContext,
+	initialAction *PermissionActionDescriptor,
+) (bool, string) {
+	if initialAction == nil || initialAction.Mode == permission.ModeDontAsk {
+		return false, "sandbox_critical_path_confirmation_required"
+	}
+	if e.config.PermissionPrompt == nil &&
+		projectGraphHITLProbeFromContext(ctx) == nil &&
+		projectGraphHITLExecutionFromContext(ctx) == nil &&
+		inner == nil {
+		return false, "sandbox_critical_path_confirmation_required"
+	}
+	allowed, reason := e.promptForTool(
+		ctx,
+		inner,
+		toolName,
+		input,
+		toolCtx,
+		initialAction,
+		PermissionAllowOnceOnly,
+	)
+	if !allowed && strings.TrimSpace(reason) == "" {
+		reason = "sandbox_critical_path_confirmation_required"
+	}
+	return allowed, reason
+}
+
+func canonicalCriticalPathRoot(action PermissionActionDescriptor) string {
+	root := strings.TrimSpace(action.WorkingDirIdentity.Path)
+	if root == "" {
+		root = strings.TrimSpace(action.CWD)
+	}
+	abs, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return ""
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
+}
+
+func canonicalCriticalPathHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		// The classifier still needs an absolute non-home sentinel so root and
+		// volume protection do not depend on HOME discovery.
+		return filepath.Join(string(filepath.Separator), ".eino-agent-no-home")
+	}
+	abs, err := filepath.Abs(filepath.Clean(home))
+	if err != nil {
+		return filepath.Join(string(filepath.Separator), ".eino-agent-no-home")
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
 }
 
 func (e *QueryEngine) invokeLegacyPermissionCallback(
@@ -4101,8 +4235,9 @@ func (e *QueryEngine) ResolvePermissionInteraction(toolUseID string, result Perm
 				coordinatorErr != nil {
 				return false
 			}
-			result = normalizePermissionInteractionResult(
+			result = normalizePermissionInteractionResultForConstraint(
 				clonePermissionInteractionResult(result),
+				active.DecisionConstraint,
 			)
 			item := RuntimeItem{
 				ID:         projectGraphPermissionDecisionItemID(active),

@@ -211,6 +211,32 @@ func (m *ShellManager) GuestExecutionProof() containment.ExecutionProof {
 	return m.executionProof
 }
 
+// GuestExecutionIdentity returns a detached Guest containment projection. It
+// never exposes the manager's pinned binding.
+func (m *ShellManager) GuestExecutionIdentity() (containment.ExecutionIdentity, error) {
+	if m == nil {
+		return containment.ExecutionIdentity{}, fmt.Errorf("shell guest binding must be valid")
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return containment.ExecutionIdentityFor(m.binding, m.executionProof)
+}
+
+// RevalidateGuestExecutionIdentity returns the current detached identity only
+// when its bound workspace object still matches the host filesystem.
+func (m *ShellManager) RevalidateGuestExecutionIdentity() (containment.ExecutionIdentity, error) {
+	identity, err := m.GuestExecutionIdentity()
+	if err != nil {
+		return containment.ExecutionIdentity{}, err
+	}
+	if identity.Availability == containment.BindingAvailable && identity.Adapter == containment.AdapterDarwinSeatbelt {
+		if err := m.revalidateGuestRootIdentity(identity.Root); err != nil {
+			return containment.ExecutionIdentity{}, fmt.Errorf("guest root identity changed")
+		}
+	}
+	return identity, nil
+}
+
 func (m *ShellManager) GuestBindingDigest() string {
 	if m == nil {
 		return ""
