@@ -49,6 +49,16 @@ class FixtureAgent(BaseAgent):
                 "cp /workspace/.yhc/transcripts/run.jsonl /logs/agent/native-capture")
             if result.return_code != 0:
                 raise RuntimeError("fixture workspace creation failed")
+        if instruction.strip() in ("capture", "capture-timeout"):
+            capture = shlex.quote(str(self.environment_logs_dir / "native-capture"))
+            result = await environment.exec(
+                "set -eu; mkdir -p /logs; printf 'task log\\n' > /logs/workload.log; "
+                f"printf 'agent log\\n' > {capture}; "
+                "test -f /logs/workload.log && test ! -e /logs/agent/native-capture")
+            if result.return_code != 0:
+                raise RuntimeError("fixture capture mount separation failed")
+            if instruction.strip() == "capture-timeout":
+                await asyncio.Future()
 
 
 @unittest.skipUnless(os.environ.get("YHC_BENCH_DOCKER_TEST") == "1", "explicit local Docker opt-in required")
@@ -170,7 +180,7 @@ print(json.dumps(row))
     async def test_actual_upload_grading_and_failure_are_isolated(self):
         from harbor.trial.artifact_handler import ArtifactHandler
         upload = ArtifactHandler.upload_artifacts
-        for mode in ("ok", "zero", "grader-failure", "grader-timeout", "projection"):
+        for mode in ("ok", "zero", "grader-failure", "grader-timeout", "projection", "capture", "capture-timeout"):
             with self.subTest(mode=mode):
                 root = self.root / mode
                 task = root / "task"
@@ -201,7 +211,9 @@ print(json.dumps(row))
                     sample += "-long-identity-" + "x" * 50
                 cfg = IsolatedTrialConfig(task=TaskConfig(path=task), trial_name=sample, trials_dir=root / "trials",
                     native_session_workspace="/workspace" if mode == "projection" else None,
-                    agent=AgentConfig(import_path=__name__ + ":FixtureAgent"),
+                    separate_agent_capture=mode in ("capture", "capture-timeout"),
+                    agent=AgentConfig(import_path=__name__ + ":FixtureAgent",
+                                      override_timeout_sec=5 if mode == "capture-timeout" else None),
                     environment=EnvironmentConfig(type="docker", delete=True,
                         import_path="scripts.terminal_bench.harbor_trial:IsolatedDockerEnvironment",
                         kwargs={"verifier_proof_dir": str(root / "proofs")}))
@@ -241,12 +253,17 @@ print(json.dumps(row))
                             self.assertTrue(cancelled_clients)
                             self.assertTrue(all(code is not None for code in cancelled_clients))
                     else:
-                        self.assertIsNone(result.exception_info)
+                        if mode == "capture-timeout":
+                            self.assertEqual(result.exception_info.exception_type, "AgentTimeoutError")
+                        else:
+                            self.assertIsNone(result.exception_info)
                         self.assertEqual(result.verifier_result.rewards["reward"], float(mode != "zero"))
                     if mode == "projection":
                         collected = trial.paths.artifacts_dir / "workspace"
                         self.assertFalse((collected / ".yhc/transcripts").exists())
                         self.assertEqual((trial.paths.agent_dir / "native-capture").read_text(), "native\n")
+                    if mode in ("capture", "capture-timeout"):
+                        self.assertEqual((trial.paths.agent_dir / "native-capture").read_text(), "agent log\n")
                 finally:
                     # Only this UUID's resources; never prune shared Docker state.
                     sessions = (trial.agent_environment.session_id, trial._separate_verifier_session_id("trial"))
