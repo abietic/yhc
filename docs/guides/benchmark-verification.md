@@ -22,6 +22,14 @@ external or opaque volume drivers remain unqualified because they can hide
 host bindings. Proof lookup uses Harbor's actual session IDs, including its
 shortened IDs for long trial names.
 
+On a POSIX host, set `IsolatedTrialConfig(separate_agent_capture=True, ...)`
+for a fresh Linux trial when the agent honors Harbor's `environment_logs_dir`.
+The evaluator binds the same host `agent/` directory at `/harbor/operator/agent`
+and checks the binding in rendered Compose. A search under `/logs` then sees
+the workload logs without picking up the agent's live output. Native session
+files in the task workspace remain accessible. The relocated bind still
+preserves partial agent output when the trial times out.
+
 Each effective task or step verifier must declare a separate Linux environment
 with an immutable, already cached `sha256:` image ID or `repository@sha256:`
 reference (optionally including a tag before `@`). Its image must contain

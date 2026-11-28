@@ -87,6 +87,24 @@ class ActualTrialCreateTests(unittest.IsolatedAsyncioTestCase):
                                type="docker", import_path="scripts.terminal_bench.harbor_trial:IsolatedDockerEnvironment",
                                kwargs={"verifier_proof_dir": str(self.root / "proofs")}), **kwargs)
 
+    async def test_factory_binds_agent_capture_outside_task_logs(self):
+        from harbor.models.trial.config import AgentConfig
+        from scripts.terminal_bench.harbor_trial import IsolatedTrialConfig
+
+        config = IsolatedTrialConfig.model_validate(self.config(
+            agent=AgentConfig(import_path="scripts.terminal_bench.test_harbor_trial_docker:FixtureAgent")
+        ).model_dump() | {"separate_agent_capture": True})
+        original = config.model_dump()
+        trial = await IsolatedVerifierTrial.create(config)
+        self.addCleanup(trial._close_logger_handler)
+        self.assertEqual(config.model_dump(), original)
+        self.assertEqual(str(trial.agent.environment_logs_dir), "/harbor/operator/agent")
+        self.assertEqual(trial.agent.logs_dir, trial.paths.agent_dir)
+        captures = [mount for mount in trial.agent_environment._mounts
+                    if mount.get("source") == str(trial.paths.agent_dir.resolve())]
+        self.assertEqual(captures, [{"type": "bind", "source": str(trial.paths.agent_dir.resolve()),
+                                     "target": "/harbor/operator/agent"}])
+
     async def test_factory_uses_policy_before_constructing_native_runtime(self):
         original = hashlib.sha256((self.task / "task.toml").read_bytes()).hexdigest()
         # Stop after the actual classmethod loads and qualifies the task.
@@ -240,6 +258,30 @@ class ActualTrialCreateTests(unittest.IsolatedAsyncioTestCase):
             mounts=mounts, network_policy=NetworkPolicy(), verifier_proof_dir=str(self.root / 'proofs'))
         self.assertTrue(env.capabilities.mounted)
         self.assertEqual(env._mounts, mounts)
+
+    async def test_rendered_capture_mount_must_keep_the_owned_source_and_destination(self):
+        import json
+        from harbor.environments.docker.docker import DockerEnvironment
+
+        paths = TrialPaths(self.root / 'trials' / 'agent-capture')
+        source = str(paths.agent_dir.resolve())
+        old = {'type': 'bind', 'source': source, 'target': '/logs/agent'}
+        new = dict(old, target='/harbor/operator/agent')
+        env = IsolatedDockerEnvironment(environment_dir=self.task / 'environment', environment_name='fixture',
+            session_id='separate-agent-capture', trial_paths=paths, task_env_config=TaskEnvironment(docker_image=IMAGE),
+            mounts=[old], network_policy=NetworkPolicy(), verifier_proof_dir=str(self.root / 'proofs'),
+            separate_agent_capture=True)
+        self.assertEqual(env._mounts, [new])
+        self.assertEqual(old['target'], '/logs/agent')
+        self.assertEqual(env._compose_infra_env_vars()['HOST_AGENT_LOGS_PATH'], source)
+        self.assertEqual(env._compose_infra_env_vars()['ENV_AGENT_LOGS_PATH'], new['target'])
+        for mounts in ([old], [new, old], [dict(new, source='/foreign')], [dict(new, read_only=True)]):
+            rendered = SimpleNamespace(stdout=json.dumps({'services': {'main': {'volumes': mounts}}}))
+            with self.subTest(mounts=mounts), patch.object(
+                    DockerEnvironment, '_run_docker_compose_command', AsyncMock(return_value=rendered)) as run:
+                with self.assertRaisesRegex(PolicyError, 'agent_capture_mount_unverified'):
+                    await env._run_docker_compose_command(['up'])
+                run.assert_awaited_once_with(['config', '--format', 'json'])
 
     async def test_named_digest_is_resolved_to_cached_content_id_before_attestation(self):
         from harbor.environments.docker.docker import DockerEnvironment

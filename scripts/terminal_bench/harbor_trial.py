@@ -19,12 +19,17 @@ from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import ArtifactConfig, NetworkMode, TaskOS, VerifierEnvironmentMode
 from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from harbor.models.trial.config import TrialConfig
+from harbor.models.trial.paths import EnvironmentPaths
 from harbor.trial.trial import Trial, TrialEvent
 
 from scripts.terminal_bench.artifact_closeout import CloseoutError, project_native_session_artifacts
 from scripts.terminal_bench.trial_policy import (
     PolicyError, verify_compose, verify_container, verify_proof_directory,
 )
+
+
+# Harbor derives its legacy Compose substitutions from the mount basename.
+_AGENT_CAPTURE_PATH = Path("/harbor/operator/agent")
 
 
 def _immutable_image(image):
@@ -76,6 +81,7 @@ def isolated_task(task, *, native_session_workspace=None):
 class IsolatedTrialConfig(TrialConfig):
     # The operator supplies the verified physical workspace for both arms.
     native_session_workspace: str | None = None
+    separate_agent_capture: bool = False
 
 
 class IsolatedVerifierTrial(Trial):
@@ -84,10 +90,24 @@ class IsolatedVerifierTrial(Trial):
         if config.source_trial is not None:
             raise PolicyError("source_trial_recovery_unqualified")
         workspace = getattr(config, "native_session_workspace", None)
-        if workspace is not None:
+        separate_capture = getattr(config, "separate_agent_capture", False)
+        if workspace is not None or separate_capture:
             config = config.model_copy(deep=True)
+        if workspace is not None:
             config.artifacts = _project_artifacts(config.artifacts, workspace)
+        if separate_capture:
+            if os.name != "posix":
+                raise PolicyError("agent_capture_requires_posix_host")
+            requested = config.agent.kwargs.get("environment_logs_dir")
+            if requested is not None and str(requested) != str(_AGENT_CAPTURE_PATH):
+                raise PolicyError("agent_capture_path_conflict")
+            config.agent.kwargs["environment_logs_dir"] = _AGENT_CAPTURE_PATH
+            config.environment.kwargs["separate_agent_capture"] = True
+        elif config.environment.kwargs.get("separate_agent_capture"):
+            raise PolicyError("agent_capture_config_unqualified")
         trial = await super().create(config)
+        if separate_capture and trial.agent.environment_logs_dir != _AGENT_CAPTURE_PATH:
+            raise PolicyError("agent_capture_path_unverified")
         if workspace is not None:
             async def check_workspace(_event):
                 result = await trial.agent_environment.exec("pwd -P", timeout_sec=15)
@@ -178,12 +198,13 @@ class IsolatedDockerEnvironment(DockerEnvironment):
             return capabilities.model_copy(update=overrides)
         return capabilities
 
-    def __init__(self, *args, verifier_proof_dir=None, **kwargs):
+    def __init__(self, *args, verifier_proof_dir=None, separate_agent_capture=False, **kwargs):
         super().__init__(*args, **kwargs)
         self._isolated = self.network_policy.network_mode == NetworkMode.NO_NETWORK
         self._isolation_overlay_dir = None
         self._isolation_overlay = None
         self._compose_verified = False
+        self._agent_capture_source = None
         if verifier_proof_dir is None:
             raise PolicyError("host_owned_verifier_proof_required")
         self._proof_directory = Path(verifier_proof_dir)
@@ -194,6 +215,8 @@ class IsolatedDockerEnvironment(DockerEnvironment):
             {"type": "bind", "source": str(self.trial_paths.user_agent_dir.resolve())},
         ]}}})
         if not self._isolated:
+            if separate_agent_capture:
+                self._relocate_agent_capture()
             return
         if (self._is_windows_container or self._enable_egress_control
                 or any(p.network_mode != NetworkMode.NO_NETWORK for p in self._phase_network_policies)):
@@ -226,6 +249,33 @@ class IsolatedDockerEnvironment(DockerEnvironment):
             "services:\n  main:\n    network_mode: none\n    networks: !reset []\n"
             "    pull_policy: never\n")
 
+    def _relocate_agent_capture(self):
+        if self._is_windows_container:
+            raise PolicyError("agent_capture_requires_linux")
+        source = str(self.trial_paths.agent_dir.resolve())
+        default = str(EnvironmentPaths.agent_dir)
+        target = str(_AGENT_CAPTURE_PATH)
+        candidates = [mount for mount in self._mounts if
+                      mount.get("target") in (default, target) or mount.get("source") == source]
+        expected = {"type": "bind", "source": source, "target": default}
+        if candidates != [expected]:
+            raise PolicyError("agent_capture_mount_request_unqualified")
+        self._mounts = [dict(mount, target=target) if mount == expected else mount for mount in self._mounts]
+        self._agent_capture_source = source
+
+    def _verify_agent_capture(self, config):
+        target = str(_AGENT_CAPTURE_PATH)
+        mounts = [(name, mount) for name, service in (config.get("services") or {}).items()
+                  for mount in service.get("volumes") or []
+                  if mount.get("target") in (str(EnvironmentPaths.agent_dir), target)
+                  or mount.get("source") == self._agent_capture_source]
+        if len(mounts) != 1:
+            raise PolicyError("agent_capture_mount_unverified")
+        name, mount = mounts[0]
+        if (name != "main" or mount.get("type") != "bind" or mount.get("target") != target
+                or mount.get("source") != self._agent_capture_source or mount.get("read_only")):
+            raise PolicyError("agent_capture_mount_unverified")
+
     @property
     def _docker_compose_paths(self):
         paths = super()._docker_compose_paths
@@ -242,6 +292,8 @@ class IsolatedDockerEnvironment(DockerEnvironment):
                 verify_compose(config, image=self.task_env_config.docker_image,
                                log_dir=self._log_dir)
                 self._compose_verified = True
+            elif self._agent_capture_source is not None:
+                self._verify_agent_capture(config)
         return await super()._run_docker_compose_command(command, **kwargs)
 
     async def _apply_network_policy(self, network_policy):
