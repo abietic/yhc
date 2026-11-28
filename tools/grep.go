@@ -282,7 +282,7 @@ Usage:
 
 			// Truncate if too long
 			if len(result) > maxOutputCharsGrep {
-				result = result[:maxOutputCharsGrep] + "\n\n[Output truncated at 20000 characters]"
+				result = trimIncompleteUTF8Suffix(result[:maxOutputCharsGrep]) + "\n\n[Output truncated at 20000 characters]"
 			}
 
 			return result, nil

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +180,26 @@ func TestGrepToolRegistered(t *testing.T) {
 	_, ok := reg.Get("Grep")
 	if !ok {
 		t.Error("Grep tool not found in registry")
+	}
+}
+
+func TestGrepToolTruncatesBeforePartialUTF8Rune(t *testing.T) {
+	line := strings.Repeat("a", 399)
+	prefix := strings.Repeat(line+"\n", 49) + line
+	file := filepath.Join(t.TempDir(), "matches.txt")
+	if err := os.WriteFile(file, []byte(prefix+"界\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := GrepTool().Execute(`{"pattern":"a","path":` + string(path) + `,"output_mode":"content","-n":false}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := prefix + "\n\n[Output truncated at 20000 characters]"
+	if result != want {
+		t.Fatalf("unexpected Grep preview: got %d bytes, want the %d-byte preview ending before the partial rune", len(result), len(want))
 	}
 }
