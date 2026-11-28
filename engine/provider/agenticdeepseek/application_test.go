@@ -268,27 +268,6 @@ func TestApplicationReplayOrderingRequiresCompleteIndexes(t *testing.T) {
 	}
 }
 
-func TestLocalReplayOrderingRequiresDurableIndexes(t *testing.T) {
-	first := &schema.ContentBlock{
-		Extra:         map[string]any{outputIndexExtraKey: 3},
-		StreamingMeta: &schema.StreamingMeta{Index: 3},
-	}
-	second := &schema.ContentBlock{StreamingMeta: &schema.StreamingMeta{Index: 1}}
-	blocks := []*schema.ContentBlock{first, second}
-	for _, extra := range []map[string]any{nil, {outputIndexExtraKey: nil}, {outputIndexExtraKey: "invalid"}} {
-		second.Extra = extra
-		ordered := restoreReplayBlockOrder(blocks, false)
-		if ordered[0] != first || ordered[1] != second {
-			t.Fatal("local replay reordered history without complete durable indexes")
-		}
-	}
-	second.Extra = map[string]any{outputIndexExtraKey: 1}
-	ordered := restoreReplayBlockOrder(blocks, false)
-	if ordered[0] != second || ordered[1] != first || blocks[0] != first {
-		t.Fatal("local replay did not preserve the original provider order on a detached slice")
-	}
-}
-
 func TestApplicationReplayRejectsClientToolInjection(t *testing.T) {
 	_, err := replayWebToolCalls(map[string]any{applicationExtraKey: map[string]any{"web_tool_calls": []any{map[string]any{"type": "function_call", "id": "bad", "name": "Bash"}}, "web_tool_call_indexes": []int{0}}})
 	if err == nil {
@@ -325,3 +304,24 @@ type applicationTransport func(*http.Request) (*http.Response, error)
 func (f applicationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func intPointer(value int) *int { return &value }
+
+func TestLocalReplayOrderingRequiresDurableIndexes(t *testing.T) {
+	first := &schema.ContentBlock{
+		Extra:         map[string]any{outputIndexExtraKey: 3},
+		StreamingMeta: &schema.StreamingMeta{Index: 3},
+	}
+	second := &schema.ContentBlock{StreamingMeta: &schema.StreamingMeta{Index: 1}}
+	blocks := []*schema.ContentBlock{first, second}
+	for _, extra := range []map[string]any{nil, {outputIndexExtraKey: nil}, {outputIndexExtraKey: "invalid"}} {
+		second.Extra = extra
+		ordered := restoreReplayBlockOrder(blocks, false)
+		if ordered[0] != first || ordered[1] != second {
+			t.Fatal("local replay reordered history without complete durable indexes")
+		}
+	}
+	second.Extra = map[string]any{outputIndexExtraKey: 1}
+	ordered := restoreReplayBlockOrder(blocks, false)
+	if ordered[0] != second || ordered[1] != first || blocks[0] != first {
+		t.Fatal("local replay did not preserve the original provider order on a detached slice")
+	}
+}
