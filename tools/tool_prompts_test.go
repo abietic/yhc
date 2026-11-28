@@ -61,6 +61,14 @@ func TestBashTimeoutGuidanceInModelToolPool(t *testing.T) {
 			t.Errorf("model-facing Bash guidance is missing %q", want)
 		}
 	}
+	params, err := pool[0].ToJSONSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, ok := params.Properties.Get("timeout")
+	if !ok || !strings.Contains(timeout.Description, "foreground defaults to 120000, background to 600000, maximum 600000") {
+		t.Fatalf("model-facing Bash timeout parameter disagrees with the guidance: %v", timeout)
+	}
 }
 
 func TestWithPromptHelper(t *testing.T) {
