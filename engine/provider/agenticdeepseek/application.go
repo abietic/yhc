@@ -129,15 +129,15 @@ const (
 	outputIndexExtraKey = "_agenticdeepseek_output_index"
 )
 
-func originalOutputIndex(block *schema.ContentBlock) (int, bool) {
+func originalOutputIndex(block *schema.ContentBlock, allowStreamingIndex bool) (int, bool) {
 	if value, ok := block.Extra[outputIndexExtraKey]; ok {
 		raw, err := json.Marshal(value)
-		var index int
-		if err == nil && json.Unmarshal(raw, &index) == nil && index >= 0 {
-			return index, true
+		var index *int
+		if err == nil && json.Unmarshal(raw, &index) == nil && index != nil && *index >= 0 {
+			return *index, true
 		}
 	}
-	if block.StreamingMeta != nil {
+	if allowStreamingIndex && block.StreamingMeta != nil {
 		return block.StreamingMeta.Index, true
 	}
 	return 0, false
@@ -149,7 +149,7 @@ func originalOutputIndex(block *schema.ContentBlock) (int, bool) {
 func RestoreOutputParts(parts []schema.MessageOutputPart) []schema.MessageOutputPart {
 	restored := append([]schema.MessageOutputPart(nil), parts...)
 	for i, part := range parts {
-		if index, ok := originalOutputIndex(&schema.ContentBlock{Extra: part.Extra}); ok {
+		if index, ok := originalOutputIndex(&schema.ContentBlock{Extra: part.Extra}, false); ok {
 			restored[i].StreamingMeta = &schema.MessageStreamingMeta{Index: index}
 		}
 	}
@@ -158,8 +158,12 @@ func RestoreOutputParts(parts []schema.MessageOutputPart) []schema.MessageOutput
 
 // Classic messages keep local function calls separate from text. Restore the
 // provider item order on a detached slice when every block retains its index.
-// Legacy blocks with incomplete indexes retain the caller's order.
-func restoreReplayBlockOrder(blocks []*schema.ContentBlock) []*schema.ContentBlock {
+// Server-tool replay also accepts transient streaming indexes for its legacy
+// callers. Local replay requires durable DeepSeek indexes on all blocks.
+func restoreReplayBlockOrder(blocks []*schema.ContentBlock, allowStreamingIndex bool) []*schema.ContentBlock {
+	if len(blocks) < 2 {
+		return blocks
+	}
 	type indexedBlock struct {
 		block *schema.ContentBlock
 		index int
@@ -169,7 +173,7 @@ func restoreReplayBlockOrder(blocks []*schema.ContentBlock) []*schema.ContentBlo
 		if block == nil {
 			return blocks
 		}
-		index, ok := originalOutputIndex(block)
+		index, ok := originalOutputIndex(block, allowStreamingIndex)
 		if !ok || index < 0 {
 			return blocks
 		}

@@ -255,14 +255,14 @@ func TestApplicationReplayOrderingRequiresCompleteIndexes(t *testing.T) {
 		first := &schema.ContentBlock{StreamingMeta: &schema.StreamingMeta{Index: 3}}
 		second := &schema.ContentBlock{StreamingMeta: invalid}
 		blocks := []*schema.ContentBlock{first, second}
-		ordered := restoreReplayBlockOrder(blocks)
+		ordered := restoreReplayBlockOrder(blocks, true)
 		if ordered[0] != first || ordered[1] != second {
 			t.Fatalf("partial/invalid metadata reordered canonical blocks: %#v", invalid)
 		}
 	}
 	first := &schema.ContentBlock{StreamingMeta: &schema.StreamingMeta{Index: 1}}
 	second := &schema.ContentBlock{StreamingMeta: &schema.StreamingMeta{Index: 1}}
-	ordered := restoreReplayBlockOrder([]*schema.ContentBlock{first, second})
+	ordered := restoreReplayBlockOrder([]*schema.ContentBlock{first, second}, true)
 	if ordered[0] != first || ordered[1] != second {
 		t.Fatal("same-item content order changed")
 	}
@@ -304,3 +304,24 @@ type applicationTransport func(*http.Request) (*http.Response, error)
 func (f applicationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func intPointer(value int) *int { return &value }
+
+func TestLocalReplayOrderingRequiresDurableIndexes(t *testing.T) {
+	first := &schema.ContentBlock{
+		Extra:         map[string]any{outputIndexExtraKey: 3},
+		StreamingMeta: &schema.StreamingMeta{Index: 3},
+	}
+	second := &schema.ContentBlock{StreamingMeta: &schema.StreamingMeta{Index: 1}}
+	blocks := []*schema.ContentBlock{first, second}
+	for _, extra := range []map[string]any{nil, {outputIndexExtraKey: nil}, {outputIndexExtraKey: "invalid"}} {
+		second.Extra = extra
+		ordered := restoreReplayBlockOrder(blocks, false)
+		if ordered[0] != first || ordered[1] != second {
+			t.Fatal("local replay reordered history without complete durable indexes")
+		}
+	}
+	second.Extra = map[string]any{outputIndexExtraKey: 1}
+	ordered := restoreReplayBlockOrder(blocks, false)
+	if ordered[0] != second || ordered[1] != first || blocks[0] != first {
+		t.Fatal("local replay did not preserve the original provider order on a detached slice")
+	}
+}
