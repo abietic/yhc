@@ -144,8 +144,12 @@ func BashTool() ToolImpl {
 			Name: "Bash",
 			Desc: "Executes a shell command in a persistent shell session.",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-				"command":           {Type: schema.String, Desc: "Command to execute", Required: true},
-				"timeout":           {Type: schema.Integer, Desc: "Execution timeout in milliseconds (foreground defaults to 120000, background to 600000, maximum 600000)"},
+				"command": {Type: schema.String, Desc: "Command to execute", Required: true},
+				"timeout": {
+					Type: schema.Integer,
+					Desc: fmt.Sprintf("Execution timeout in milliseconds (foreground defaults to %d, background to %d, maximum %d)",
+						bashDefaultForegroundTimeout.Milliseconds(), bashMaxExecutionTimeout.Milliseconds(), bashMaxExecutionTimeout.Milliseconds()),
+				},
 				"description":       {Type: schema.String, Desc: "Short description of what the command does"},
 				"run_in_background": {Type: schema.Boolean, Desc: "Run in background, returns shell ID for later monitoring"},
 			}),

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -40,6 +41,33 @@ func TestToolPromptsContent(t *testing.T) {
 		if len(p) < 100 {
 			t.Errorf("Read prompt too short: %d chars", len(p))
 		}
+	}
+}
+
+func TestBashTimeoutGuidanceInModelToolPool(t *testing.T) {
+	r := NewRegistry()
+	RegisterDefaults(r)
+	pool := AssembleToolPool(r, ToolPoolOptions{AllowedNames: []string{"Bash"}})
+	if len(pool) != 1 || pool[0].Name != "Bash" {
+		t.Fatalf("Bash tool is missing from the model pool: %v", pool)
+	}
+	for _, want := range []string{
+		"Foreground Bash defaults to 120000 ms",
+		"up to 600000 ms",
+		"Background Bash defaults to 600000 ms",
+		"BashOutput's `timeout_ms` controls only its wait",
+	} {
+		if !strings.Contains(pool[0].Desc, want) {
+			t.Errorf("model-facing Bash guidance is missing %q", want)
+		}
+	}
+	params, err := pool[0].ToJSONSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, ok := params.Properties.Get("timeout")
+	if !ok || !strings.Contains(timeout.Description, "foreground defaults to 120000, background to 600000, maximum 600000") {
+		t.Fatalf("model-facing Bash timeout parameter disagrees with the guidance: %v", timeout)
 	}
 }
 

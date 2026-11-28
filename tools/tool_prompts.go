@@ -1,5 +1,7 @@
 package tools
 
+import "fmt"
+
 // withPrompt adds a Prompt function to a ToolImpl.
 func withPrompt(impl ToolImpl, fn func() string) ToolImpl {
 	impl.Prompt = fn
@@ -10,15 +12,16 @@ func withPrompt(impl ToolImpl, fn func() string) ToolImpl {
 // them in the selected tool's description without mutating the registry.
 
 func bashToolPrompt() string {
-	return `# Instructions for Bash tool usage
+	return fmt.Sprintf(`# Instructions for Bash tool usage
 
 - Prefer dedicated tools over Bash when one fits (Read, Edit, Write, Glob, Grep) — reserve Bash for shell-only operations.
-- Use the ` + "`run_in_background`" + ` parameter only when the result is not needed immediately. Use BashOutput with the returned Shell ID to inspect output and completion.
-- You may specify an optional timeout in milliseconds (up to 600000ms / 10 minutes). By default, your command will timeout after 120000ms (2 minutes).
+- Foreground Bash defaults to %d ms. Set `+"`timeout`"+` in milliseconds for commands that need longer, up to %d ms.
+- Use `+"`run_in_background`"+` when you can continue other work during execution. Background Bash defaults to %d ms. Use the returned Shell ID to read progress in BashOutput or wait for completion with `+"`wait=true`"+`. BashOutput's `+"`timeout_ms`"+` controls only its wait.
 - Always quote file paths that contain spaces with double quotes in your command.
 - Try to maintain your current working directory throughout the session by using absolute paths and avoiding usage of cd.
 - When issuing multiple commands: if they are independent and can run in parallel, make multiple Bash tool calls. If they depend on each other, use && to chain them.
-- For git commands: prefer to create a new commit rather than amending an existing commit. Never skip hooks (--no-verify) unless the user explicitly asks.`
+- For git commands: prefer to create a new commit rather than amending an existing commit. Never skip hooks (--no-verify) unless the user explicitly asks.`,
+		bashDefaultForegroundTimeout.Milliseconds(), bashMaxExecutionTimeout.Milliseconds(), bashMaxExecutionTimeout.Milliseconds())
 }
 
 func readToolPrompt() string {
