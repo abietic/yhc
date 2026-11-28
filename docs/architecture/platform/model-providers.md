@@ -419,10 +419,13 @@ counts, and opaque server-tool items. These items remain metadata and never
 become locally dispatched function calls. The classic message bridge preserves
 only the DeepSeek public application metadata for JSON persistence and replay;
 `kind`, `page`, `signature`, error, and unknown server fields survive. Canonical
-text and function arguments remain authoritative. Output indexes retained on
-content blocks keep raw server items interleaved with text and local function
-calls after JSON persistence, without reordering caller-owned content;
-they cannot inject a client `function_call` or grant private continuation reuse.
+text and function arguments remain authoritative. DeepSeek Responses preserve
+output indexes on streamed and buffered content, so text and local function
+calls replay in provider order after JSON persistence. Server-tool replay uses
+the same ordering information to place its opaque items. When local history
+lacks complete DeepSeek indexes, replay keeps the caller's block order.
+Public metadata cannot inject a client `function_call` or grant private
+continuation reuse.
 
 The application route rejects incompatible structured output, top logprobs,
 forced function choices, and reserved web-tool function names before dispatch.

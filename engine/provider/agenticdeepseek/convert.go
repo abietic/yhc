@@ -408,10 +408,7 @@ func convertAssistantMessage(messageIndex int, message *schema.AgenticMessage) (
 	if err != nil {
 		return nil, err
 	}
-	blocks := message.ContentBlocks
-	if len(serverItems) > 0 {
-		blocks = restoreReplayBlockOrder(blocks)
-	}
+	blocks := restoreReplayBlockOrder(message.ContentBlocks, len(serverItems) > 0)
 	items := make([]inputItem, 0, len(message.ContentBlocks)+len(serverItems))
 	nextServer := 0
 	previousOutputIndex := -1
@@ -428,7 +425,7 @@ func convertAssistantMessage(messageIndex int, message *schema.AgenticMessage) (
 			return nil, conversionError(messageIndex, blockIndex, "block_nil")
 		}
 		if len(serverItems) > 0 {
-			index, known := originalOutputIndex(block)
+			index, known := originalOutputIndex(block, true)
 			if known && index != previousOutputIndex {
 				flushText()
 				previousOutputIndex = index
@@ -707,13 +704,6 @@ func responseToAgentic(response *responseObject) (*schema.AgenticMessage, error)
 		return nil, &ProtocolError{ReasonCode: "response_status_not_terminal"}
 	}
 	message := &schema.AgenticMessage{Role: schema.AgenticRoleTypeAssistant}
-	hasServerItems := false
-	for _, item := range response.Output {
-		if item.Type == "web_search_call" {
-			hasServerItems = true
-			break
-		}
-	}
 	for outputIndex, item := range response.Output {
 		firstBlock := len(message.ContentBlocks)
 		switch item.Type {
@@ -755,11 +745,9 @@ func responseToAgentic(response *responseObject) (*schema.AgenticMessage, error)
 		default:
 			continue
 		}
-		if hasServerItems {
-			for _, block := range message.ContentBlocks[firstBlock:] {
-				block.Extra = map[string]any{outputIndexExtraKey: outputIndex}
-				block.StreamingMeta = &schema.StreamingMeta{Index: outputIndex}
-			}
+		for _, block := range message.ContentBlocks[firstBlock:] {
+			block.Extra = map[string]any{outputIndexExtraKey: outputIndex}
+			block.StreamingMeta = &schema.StreamingMeta{Index: outputIndex}
 		}
 	}
 	message.ResponseMeta = responseMeta(response)
