@@ -49,9 +49,9 @@ func EditTool() ToolImpl {
 		}
 		fullPath = filepath.Clean(fullPath)
 
-		// File-not-read guard: reject if file was never read via Read tool.
+		// File-not-read guard: require complete read coverage before mutation.
 		if !hasFileBeenReadContext(ctx, fullPath) {
-			return "", fmt.Errorf("edit: file has not been fully read yet; use Read to read the complete file before editing it")
+			return "", fmt.Errorf("edit: file has not been fully read yet; use Read to read the complete file before editing it%s", readPageRejectionHint(ctx, fullPath))
 		}
 
 		data, err := os.ReadFile(fullPath)

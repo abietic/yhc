@@ -49,7 +49,7 @@ func WriteTool() ToolImpl {
 		if _, err := os.Stat(fullPath); err == nil {
 			// File exists — check read state.
 			if !hasFileBeenReadContext(ctx, fullPath) {
-				return "", fmt.Errorf("write: file has not been fully read yet; use Read to read the complete file before writing to it")
+				return "", fmt.Errorf("write: file has not been fully read yet; use Read to read the complete file before writing to it%s", readPageRejectionHint(ctx, fullPath))
 			}
 		}
 		// If file doesn't exist (os.IsNotExist), allow creation without prior read.

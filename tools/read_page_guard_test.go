@@ -92,6 +92,85 @@ func TestReadPagesEditGuard(t *testing.T) {
 	}
 }
 
+func TestReadGuardRejectionGivesNextMissingPage(t *testing.T) {
+	requirePagedReadVerification(t)
+	for _, tool := range []ToolImpl{EditTool(), WriteTool()} {
+		t.Run(tool.Info.Name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "file.txt")
+			original := "one\ntwo\nthree\nfour\nfive\nsix"
+			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := WithFileReadGuards(WithSessionID(t.Context(), t.Name()), NewFileReadGuards())
+			readPage(ctx, t, path, 0, 2, 6)
+			readPage(ctx, t, path, 4, 2, 6)
+
+			input := fileToolInput(t, map[string]any{
+				"file_path": path, "old_string": "one", "new_string": "updated", "content": "updated",
+			})
+			_, err := tool.ExecuteCtx(ctx, input)
+			if err == nil || !strings.Contains(err.Error(), "offset=2 and limit=2") {
+				t.Fatalf("rejection must suggest the missing two lines: %v", err)
+			}
+			if actual, err := os.ReadFile(path); err != nil || string(actual) != original {
+				t.Fatalf("rejected mutation changed file: %v", err)
+			}
+
+			readPage(ctx, t, path, 2, 2, 6)
+			if _, err := tool.ExecuteCtx(ctx, input); err != nil {
+				t.Fatalf("reading the suggested range must complete coverage: %v", err)
+			}
+		})
+	}
+}
+
+func TestReadGuardMissingPageHintRequiresCurrentBytesAndOwner(t *testing.T) {
+	requirePagedReadVerification(t)
+	path := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(path, []byte("one\ntwo\nthree"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owner := WithFileReadGuards(WithSessionID(t.Context(), "read-hint-session"), NewFileReadGuards())
+	reader := WithAgentID(owner, "reader")
+	other := WithAgentID(owner, "other")
+	readPage(reader, t, path, 0, 1, 3)
+	input := fileToolInput(t, map[string]any{"file_path": path, "old_string": "one", "new_string": "updated"})
+	rejectWithoutHint := func(ctx context.Context) {
+		t.Helper()
+		_, err := EditTool().ExecuteCtx(ctx, input)
+		if err == nil || !strings.Contains(err.Error(), "not been fully read") || strings.Contains(err.Error(), "offset=") {
+			t.Fatalf("must reject without exposing stale or unrelated page coverage: %v", err)
+		}
+	}
+	rejectWithoutHint(other)
+	if err := os.WriteFile(path, []byte("won\ntwo\nthree"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rejectWithoutHint(reader)
+}
+
+func TestReadGuardMissingPageHintRespectsReadLimit(t *testing.T) {
+	requirePagedReadVerification(t)
+	path := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(path, []byte(strings.Repeat("line\n", 2*maxLinesToRead)+"last"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithFileReadGuards(WithSessionID(t.Context(), t.Name()), NewFileReadGuards())
+	readPage(ctx, t, path, 2*maxLinesToRead, 1, 2*maxLinesToRead+1)
+	input := fileToolInput(t, map[string]any{"file_path": path, "old_string": "last", "new_string": "updated"})
+	tool := EditTool()
+	for _, offset := range []int{0, maxLinesToRead} {
+		_, err := tool.ExecuteCtx(ctx, input)
+		if hint := fmt.Sprintf("offset=%d and limit=%d", offset, maxLinesToRead); err == nil || !strings.Contains(err.Error(), hint) {
+			t.Fatalf("expected capped next page at offset %d: %v", offset, err)
+		}
+		readPage(ctx, t, path, offset, maxLinesToRead, 2*maxLinesToRead+1)
+	}
+	if _, err := tool.ExecuteCtx(ctx, input); err != nil {
+		t.Fatalf("reading both capped pages must complete coverage: %v", err)
+	}
+}
+
 func TestPagedReadWriteGuardsRemainSessionScoped(t *testing.T) {
 	requirePagedReadVerification(t)
 	path := filepath.Join(t.TempDir(), "file.txt")
