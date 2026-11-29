@@ -450,6 +450,26 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_run(root)
 
+    def test_unverified_canonical_finalization_cannot_supply_comparison_rows(self):
+        for index, value in enumerate((False, None, 1)):
+            with self.subTest(finalization_marker=value):
+                root = self.write(name=str(index), records=[call("1"), call("2")])
+                closeout = dict(status="stopped_unverified", finalization_checks_passed=value,
+                                samples=[row()])
+                (root / "dispatch-closeout.json").write_text(json.dumps(closeout))
+                with self.assertRaisesRegex(ValueError, "canonical dispatch closeout finalization is unverified"):
+                    build_report([root])
+
+    def test_verified_budget_pause_keeps_diagnostic_score_and_completion(self):
+        root = self.write(records=[call("1"), call("2")])
+        entry = dict(row(), normal_completion=False)
+        (root / "dispatch-closeout.json").write_text(json.dumps(dict(
+            status="budget_paused", finalization_checks_passed=True, samples=[entry])))
+
+        got, = load_run(root)
+        self.assertEqual(got["status"], "interrupted_or_unverified")
+        self.assertEqual(got["reward"], 1)
+
     def test_cohort_scoreboard_cannot_replace_missing_canonical_closeout(self):
         cases = (
             ("completed", dict(factory_calls=2, validated_zero_requests={})),
