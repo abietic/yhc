@@ -236,13 +236,13 @@ Usage:
 				}
 			}
 
-			// Parse results
-			rawOutput := strings.TrimSpace(string(output))
-			if rawOutput == "" {
+			if len(output) == 0 {
 				return formatGrepNoMatches(outputMode), nil
 			}
 
-			lines := strings.Split(rawOutput, "\n")
+			// Strip ripgrep's final line separator without changing source
+			// indentation, trailing whitespace, or paths at the output edges.
+			lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
 			// Clean up CR characters
 			for i, line := range lines {
 				lines[i] = strings.TrimRight(line, "\r")
@@ -314,7 +314,12 @@ func formatGrepResult(mode string, lines []string, truncated bool, limit, offset
 
 	switch mode {
 	case "content":
-		b.WriteString(strings.Join(lines, "\n"))
+		content := strings.Join(lines, "\n")
+		b.WriteString(content)
+		// Keep matches visible through the engine's empty-result normalization.
+		if strings.TrimSpace(content) == "" {
+			b.WriteString("\n[Matching lines contain only whitespace]")
+		}
 		if truncated {
 			fmt.Fprintf(&b, "\n\n[Showing results with pagination = limit: %d", limit)
 			if offset > 0 {

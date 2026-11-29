@@ -50,6 +50,32 @@ func TestGrepToolContentMode(t *testing.T) {
 	}
 }
 
+func TestGrepToolContentPreservesWhitespace(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		input   string
+		pattern string
+		want    string
+	}{
+		{"source indentation and trailing space", "    field: true\t\n    field: false  \n", "field:", "    field: true\t\n    field: false  "},
+		{"whitespace-only line", " \t\n", `^\s+$`, " \t\n[Matching lines contain only whitespace]"},
+		{"empty line", "\n", "^$", "\n[Matching lines contain only whitespace]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "input.txt")
+			if err := os.WriteFile(path, []byte(tc.input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := GrepTool().Execute(fileToolInput(t, map[string]any{
+				"path": path, "pattern": tc.pattern, "output_mode": "content", "-n": false,
+			}))
+			if err != nil || result != tc.want {
+				t.Fatalf("Grep result = %q, %v; want %q", result, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestGrepToolCountMode(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "test.txt"), []byte("apple\napple\norange\napple\n"), 0o644)
