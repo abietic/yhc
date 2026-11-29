@@ -541,6 +541,70 @@ func TestShellManagerContextCancellationRetiresShell(t *testing.T) {
 	assertShellCommandCompletes(t, mgr, "echo after-cancel")
 }
 
+func TestShellManagerQueuedDeadlineDoesNotInterruptActiveCommand(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewShellManager()
+	release := filepath.Join(dir, "release")
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, nil, 0o600)
+		_ = mgr.KillAll()
+	})
+	type commandResult struct {
+		result *ShellResult
+		err    error
+	}
+	active := make(chan commandResult, 1)
+	go func() {
+		result, err := mgr.ExecuteAt(t.Context(), "foreground", dir,
+			"export YHC_TEST_ACTIVE=retained; : > active; while [ ! -f release ]; do sleep 0.02; done", 8*time.Second)
+		active <- commandResult{result, err}
+	}()
+	started := time.NewTimer(3 * time.Second)
+	defer started.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "active")); err == nil {
+			break
+		}
+		select {
+		case <-tick.C:
+		case <-started.C:
+			t.Fatal("active shell command did not reach its barrier")
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	queued := make(chan commandResult, 1)
+	go func() {
+		result, err := mgr.ExecuteAt(ctx, "foreground", dir, ": > queued-side-effect", time.Second)
+		queued <- commandResult{result, err}
+	}()
+	select {
+	case wait := <-queued:
+		if wait.err != nil || wait.result == nil || !wait.result.TimedOut || wait.result.Canceled {
+			t.Fatalf("queued caller should report its deadline: %+v, %v", wait.result, wait.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued caller did not return before the active command was released")
+	}
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if finished := <-active; finished.err != nil || finished.result == nil || finished.result.TimedOut || finished.result.Canceled || finished.result.ExitCode != 0 {
+		t.Fatalf("queued timeout changed the active command: %+v, %v", finished.result, finished.err)
+	}
+	result, err := mgr.ExecuteAt(t.Context(), "foreground", dir, `printf '%s' "$YHC_TEST_ACTIVE"`, time.Second)
+	if err != nil || result == nil || result.Stdout != "retained" {
+		t.Fatalf("active shell state was lost: %+v, %v", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "queued-side-effect")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("queued command touched the workspace: %v", err)
+	}
+}
+
 func TestShellManagerRepeatedTimeoutRecovery(t *testing.T) {
 	mgr := NewShellManager()
 	t.Cleanup(func() { _ = mgr.KillAll() })

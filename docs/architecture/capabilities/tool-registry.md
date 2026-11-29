@@ -373,7 +373,9 @@ available after the output is read.
 
 A positive Bash `timeout` sets the execution limit in milliseconds in either
 mode, up to 600,000 ms. The default is two minutes in the foreground and ten
-minutes in the background.
+minutes in the background. When a caller's context ends while a command waits
+for its foreground shell, Bash returns the deadline or cancellation result
+without submitting that command. The active command can finish in its shell.
 
 `BashOutput` reads immediately by default. With `wait=true` it waits for the
 owned command to complete, for caller cancellation, or for `timeout_ms` (default
