@@ -497,7 +497,7 @@ func runBackgroundCommand(ctx context.Context, mgr *ShellManager, cwd, command, 
 	// Track it.
 	entry := &backgroundShellEntry{
 		ShellID:   shellID,
-		Command:   truncateShellText(command, bashMaxCommandPreview, "command"),
+		Command:   BashCommandPreview(command),
 		StartedAt: time.Now(),
 		owner:     mgr.backgroundOwner,
 		status:    "running",
@@ -536,11 +536,16 @@ const (
 	bashMaxOutputUpperLimit = 150000 // absolute ceiling
 )
 
+// BashCommandPreview returns the bounded command text used in Bash results.
+func BashCommandPreview(command string) string {
+	return truncateShellText(command, bashMaxCommandPreview, "command")
+}
+
 // formatShellResult formats the output of a shell execution.
 func formatShellResult(command string, result *ShellResult) string {
 	var sb strings.Builder
 	sb.WriteString("$ ")
-	sb.WriteString(truncateShellText(command, bashMaxCommandPreview, "command"))
+	sb.WriteString(BashCommandPreview(command))
 	sb.WriteByte('\n')
 
 	// Keep both initial diagnostics and final assertions/test summaries.

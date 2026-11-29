@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/abietic/yhc/tools"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -67,6 +69,42 @@ func TestBashHistoryRendererMultilineCommandIsNotDuplicated(t *testing.T) {
 	}
 	if !strings.Contains(rich, "one") || !strings.Contains(rich, "two") {
 		t.Fatalf("command output missing: %q", rich)
+	}
+}
+
+func TestBashHistoryClippedPreviewDoesNotSetTimeout(t *testing.T) {
+	const stdout = "verified-stdout"
+	command := ": <<'YHC_HISTORY_TEST'\n" +
+		strings.Repeat("a", 640) + "\n[timeout]\nYHC_HISTORY_TEST\n" +
+		"printf '%s\\n' " + stdout
+	input, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := tools.NewShellManager()
+	t.Cleanup(func() { _ = manager.KillAll() })
+	ctx := tools.WithShellManager(t.Context(), manager)
+	var completion string
+	ctx = tools.WithProgressFn(ctx, func(event tools.ToolProgressEvent) {
+		if event.IsFinal {
+			completion = event.Content
+		}
+	})
+	output, err := tools.BashTool().ExecuteCtx(ctx, string(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completion != "exit code: 0" || !strings.Contains(output, "[command truncated; showing head and tail]") {
+		t.Fatalf("fixture did not exercise a successful command with a clipped preview: %q", completion)
+	}
+	parsed := parseBashHistoryResult("Bash", output, command)
+	if parsed.timedOut || parsed.body != stdout {
+		t.Fatalf("expected only stdout for a successful command: timedOut=%v, body=%q", parsed.timedOut, parsed.body)
+	}
+
+	legacy := parseBashHistoryResult("Bash", "$ "+command+"\n"+stdout+"\n[timeout]\n", command)
+	if !legacy.timedOut || legacy.body != stdout {
+		t.Fatalf("expected stdout and a timeout for the legacy full echo: timedOut=%v, body=%q", legacy.timedOut, legacy.body)
 	}
 }
 
