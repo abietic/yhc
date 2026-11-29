@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"runtime"
 	"slices"
 	"time"
@@ -29,6 +30,7 @@ type readPageCoverage struct {
 	sha256 string
 	owner  readPageOwner
 	spans  []readLineSpan
+	total  int
 }
 
 func canRecordReadPage(ctx context.Context, size int, lines []string) bool {
@@ -81,11 +83,43 @@ func recordFileReadPage(ctx context.Context, path string, data []byte, span read
 		if len(spans) > maxReadPageSpans {
 			spans = []readLineSpan{span}
 		}
-		entry.pages = &readPageCoverage{sha256: digest, owner: owner, spans: spans}
+		entry.pages = &readPageCoverage{sha256: digest, owner: owner, spans: spans, total: total}
 	}
 	guards.m[path] = &entry
 	guards.revision++
 	return complete
+}
+
+// A rejection hint may use only current pages from the caller's own observation.
+func readPageRejectionHint(ctx context.Context, path string) string {
+	guards := fileReadGuardsFromContext(ctx)
+	guards.RLock()
+	entry := guards.m[path]
+	if entry == nil || entry.pages == nil || entry.pages.owner != readPageOwnerFromContext(ctx) {
+		guards.RUnlock()
+		return ""
+	}
+	pages, root, restored := entry.pages, guards.root, guards.restored
+	guards.RUnlock()
+
+	current, err := readCurrentGuardFile(root, path, restored)
+	if err != nil || current.SHA256 != pages.sha256 {
+		return ""
+	}
+	start, end := 0, pages.total
+	for _, span := range pages.spans {
+		if start < span.start {
+			end = span.start
+			break
+		}
+		start = span.end
+	}
+	if start >= end {
+		return ""
+	}
+	end = min(end, start+maxLinesToRead)
+	return fmt.Sprintf(". Next unread lines: %d-%d. Use Read with offset=%d and limit=%d",
+		start+1, end, start, end-start)
 }
 
 func mergeReadPageSpans(spans []readLineSpan) []readLineSpan {

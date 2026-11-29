@@ -198,16 +198,20 @@ func hasFileBeenReadContext(ctx context.Context, path string) bool {
 	if !restored && !entry.paged {
 		return true
 	}
+	actual, err := readCurrentGuardFile(root, path, restored)
+	return err == nil && actual.SHA256 == entry.sha256 && actual.Size == entry.size
+}
+
+func readCurrentGuardFile(root, path string, restored bool) (ReadGuardEntry, error) {
 	if !restored {
 		var err error
 		root, err = filepath.EvalSymlinks(filepath.Dir(path))
 		if err != nil {
-			return false
+			return ReadGuardEntry{}, err
 		}
 		path = filepath.Join(root, filepath.Base(path))
 	}
-	actual, err := readGuardFile(root, path)
-	return err == nil && actual.SHA256 == entry.sha256 && actual.Size == entry.size
+	return readGuardFile(root, path)
 }
 
 // Snapshot verifies bytes against observations made by the actual file tools.
