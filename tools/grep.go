@@ -324,17 +324,15 @@ func formatGrepResult(mode string, lines []string, truncated bool, limit, offset
 		}
 
 	case "count":
-		// Parse count output to extract total matches and file count
+		// Ripgrep prints a bare count for an explicit file and path:count for
+		// directory results.
 		totalMatches := 0
 		fileCount := 0
 		for _, line := range lines {
-			colonIdx := strings.LastIndex(line, ":")
-			if colonIdx > 0 {
-				countStr := line[colonIdx+1:]
-				if c, err := strconv.Atoi(strings.TrimSpace(countStr)); err == nil {
-					totalMatches += c
-					fileCount++
-				}
+			countStr := line[strings.LastIndexByte(line, ':')+1:]
+			if c, err := strconv.Atoi(strings.TrimSpace(countStr)); err == nil {
+				totalMatches += c
+				fileCount++
 			}
 		}
 

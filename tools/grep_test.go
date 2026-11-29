@@ -61,8 +61,24 @@ func TestGrepToolCountMode(t *testing.T) {
 		t.Fatalf("GrepTool count mode failed: %v", err)
 		return
 	}
-	if !strings.Contains(result, "3") {
-		t.Errorf("expected result to contain count '3', got: %s", result)
+	if !strings.HasSuffix(result, "\n\nFound 3 total occurrences across 1 file.") {
+		t.Errorf("incorrect count summary: %q", result)
+	}
+}
+
+func TestGrepToolCountModeSingleFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.txt")
+	if err := os.WriteFile(path, []byte("apple\napple\norange\napple\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := GrepTool().Execute(fileToolInput(t, map[string]any{
+		"pattern": "apple", "path": path, "output_mode": "count",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != "3\n\nFound 3 total occurrences across 1 file." {
+		t.Fatalf("incorrect single-file count: %q", result)
 	}
 }
 
