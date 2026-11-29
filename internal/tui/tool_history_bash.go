@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/abietic/yhc/tools"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -87,25 +88,19 @@ func parseBashHistoryInput(input string) bashHistoryInput {
 
 func parseBashHistoryResult(name, output, command string) bashHistoryResult {
 	var result bashHistoryResult
+	if command != "" {
+		// Match the entire preview before scanning output for shell status markers.
+		var matched bool
+		output, matched = strings.CutPrefix(output, "$ "+tools.BashCommandPreview(command)+"\n")
+		if !matched {
+			// Older transcripts may contain the full command echo.
+			output = strings.TrimPrefix(output, "$ "+command+"\n")
+		}
+	}
 	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
 	body := make([]string, 0, len(lines))
-	commandLines := strings.Split(strings.TrimRight(command, "\n"), "\n")
-	commandLine := 0
-	for i, line := range lines {
+	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if command != "" && commandLine < len(commandLines) {
-			expected := commandLines[commandLine]
-			if commandLine == 0 {
-				expected = "$ " + expected
-			}
-			if line == expected {
-				commandLine++
-				continue
-			}
-			if i == 0 || commandLine > 0 {
-				commandLine = len(commandLines)
-			}
-		}
 		switch {
 		case trimmed == "Command started in background.":
 			result.background = true
