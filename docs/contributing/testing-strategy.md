@@ -207,6 +207,9 @@ sums do not imply wall time or tool time: absent tool-time and compaction
 evidence remains unavailable. Neither scoreboards nor generated
 reports are provider bills, recovery proofs, or stability estimates.
 
+When a canonical `dispatch-closeout.json` declares `finalization_checks_passed`,
+the value must be the JSON boolean `true` before the reader reports samples.
+
 Idle estimates keep a separate `known_idle_estimate_evidence` marker. A supplied
 summary estimate remains `summary_only` when individual receipts lack that
 field; complete receipts can promote it to `per_call_checked`. Conflicting or

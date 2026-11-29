@@ -414,6 +414,8 @@ def load_run(root):
         if not has_closeout and ("finalization_checks_passed" in data
                                  or {"factory_calls", "validated_zero_requests"} <= data.keys()):
             raise ValueError("canonical dispatch closeout is missing")
+        if has_closeout and "finalization_checks_passed" in data and data["finalization_checks_passed"] is not True:
+            raise ValueError("canonical dispatch closeout finalization is unverified")
         entries = data["samples"]
         zero_mode = data.get("zero_mode", False)
         if type(zero_mode) is not bool:
