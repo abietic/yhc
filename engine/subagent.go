@@ -1138,6 +1138,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 
 	// Collect results from the event stream.
 	var resultBuilder strings.Builder
+	hasTurnText := false
 	turnCount := 0
 	toolsUsed := make(map[string]struct{})
 	var terminal *Terminal
@@ -1145,11 +1146,19 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	for evt := range events {
 		switch evt.Type {
 		case EventAssistant:
-			if evt.AssistantMessage != nil {
-				resultBuilder.WriteString(evt.AssistantMessage.Content)
-			} else if evt.Message != nil && evt.Message.Role == schema.Assistant {
-				resultBuilder.WriteString(evt.Message.Content)
+			message := evt.AssistantMessage
+			if message == nil && evt.Message != nil && evt.Message.Role == schema.Assistant {
+				message = evt.Message
 			}
+			if message == nil || message.Content == "" {
+				continue
+			}
+			// Assistant events can carry text chunks from the same model turn.
+			if !hasTurnText && resultBuilder.Len() > 0 {
+				resultBuilder.WriteString("\n\n")
+			}
+			resultBuilder.WriteString(message.Content)
+			hasTurnText = true
 		case EventToolResult:
 			// Track tool usage.
 			if evt.ToolResultMessage != nil && evt.ToolResultMessage.ToolName != "" {
@@ -1157,6 +1166,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 			}
 		case EventStreamRequestStart:
 			turnCount++
+			hasTurnText = false
 		case EventTerminal:
 			if evt.TerminalInfo != nil {
 				captured := *evt.TerminalInfo
