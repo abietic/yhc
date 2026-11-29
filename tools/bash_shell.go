@@ -50,7 +50,6 @@ type PersistentShell struct {
 	stderrRC  io.ReadCloser
 	stdout    *bufio.Reader
 	stderr    *bufio.Reader
-	mu        sync.Mutex
 	stopOnce  sync.Once
 	stopping  chan struct{}
 	cwd       string
@@ -61,12 +60,31 @@ type PersistentShell struct {
 	policy    *containment.Snapshot
 	binding   *containment.Binding
 	outputMax int64
+
+	commandSlot chan struct{} // serializes the shell protocol and CWD access
+}
+
+func (s *PersistentShell) acquireCommandSlot(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case s.commandSlot <- struct{}{}:
+	}
+	if ctx.Err() != nil {
+		s.releaseCommandSlot()
+		return false
+	}
+	return true
+}
+
+func (s *PersistentShell) releaseCommandSlot() {
+	<-s.commandSlot
 }
 
 // UpdateCWD sends a pwd command to the shell and returns the current directory.
 func (s *PersistentShell) UpdateCWD() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.commandSlot <- struct{}{}
+	defer s.releaseCommandSlot()
 
 	if s.isStopping() {
 		return s.cwd
@@ -468,6 +486,8 @@ func (m *ShellManager) startShell(id, cwd string) (*PersistentShell, error) {
 		outputMax: outputMax,
 		startedAt: time.Now(),
 		stderrBuf: &stderrBuffer{max: outputMax},
+
+		commandSlot: make(chan struct{}, 1),
 	}
 
 	// Drain stderr in background to prevent blocking
@@ -511,7 +531,7 @@ func (s *PersistentShell) ExecutionPolicyDigest() string {
 }
 
 // getCWDUnsafe reads the current working directory without locking.
-// Caller must hold shell.mu or ensure exclusive access.
+// Caller must hold the command slot or ensure exclusive access.
 func (s *PersistentShell) getCWDUnsafe() string {
 	sentinel := uuid.New().String()
 	startMarker := fmt.Sprintf("___SENTINEL_START_%s___", sentinel)
@@ -707,27 +727,41 @@ func (m *ShellManager) ExecuteAt(ctx context.Context, shellID, cwd, command stri
 
 	var shell *PersistentShell
 	for {
+		if err := ctx.Err(); err != nil {
+			return shellInterruptedBeforeSubmission(err), nil
+		}
 		var err error
 		shell, err = m.getOrCreateAt(shellID, cwd, requested)
 		if err != nil {
 			return nil, err
 		}
 
-		shell.mu.Lock()
+		if !shell.acquireCommandSlot(ctx) {
+			return shellInterruptedBeforeSubmission(ctx.Err()), nil
+		}
 		if !shell.isStopping() && m.isCurrent(shellID, shell) {
 			break
 		}
-		shell.mu.Unlock()
+		shell.releaseCommandSlot()
 	}
-	defer shell.mu.Unlock()
+	defer shell.releaseCommandSlot()
 	return m.executeLocked(ctx, shell, command, timeout, nil)
+}
+
+func shellInterruptedBeforeSubmission(err error) *ShellResult {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &ShellResult{Stdout: "(command timed out)", TimedOut: true}
+	}
+	return &ShellResult{Stdout: "(command canceled)", Canceled: true}
 }
 
 // executeBackground runs only on the shell allocated for this background
 // handle. A stopped handle must never create a replacement generation.
 func (m *ShellManager) executeBackground(ctx context.Context, shell *PersistentShell, command string, timeout time.Duration, observeOutput func(string)) (*ShellResult, error) {
-	shell.mu.Lock()
-	defer shell.mu.Unlock()
+	if !shell.acquireCommandSlot(ctx) {
+		return shellInterruptedBeforeSubmission(ctx.Err()), nil
+	}
+	defer shell.releaseCommandSlot()
 	if shell.isStopping() || !m.isCurrent(shell.shellID, shell) {
 		return &ShellResult{Canceled: true, CWD: shell.cwd}, nil
 	}
@@ -791,6 +825,9 @@ func (m *ShellManager) executeLocked(ctx context.Context, shell *PersistentShell
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return shellInterruptedBeforeSubmission(err), nil
+	}
 	_, err := io.WriteString(shell.stdin, wrappedCmd)
 	if err != nil {
 		if shell.isStopping() {
@@ -992,7 +1029,7 @@ func (m *ShellManager) isCurrent(id string, shell *PersistentShell) bool {
 }
 
 // retireLocked removes and terminates a shell generation. The caller must hold
-// shell.mu so no other command can use the process while it is being retired.
+// the command slot so no other command can use the process while it is being retired.
 func (m *ShellManager) retireLocked(id string, shell *PersistentShell) {
 	m.mu.Lock()
 	if m.shells[id] == shell {
@@ -1103,14 +1140,14 @@ func (m *ShellManager) ListShells() []ShellInfo {
 
 	infos := make([]ShellInfo, 0, len(shells))
 	for _, shell := range shells {
-		shell.mu.Lock()
+		shell.commandSlot <- struct{}{}
 		infos = append(infos, ShellInfo{
 			ID:        shell.shellID,
 			CWD:       shell.cwd,
 			Running:   !shell.isStopping(),
 			StartedAt: shell.startedAt,
 		})
-		shell.mu.Unlock()
+		shell.releaseCommandSlot()
 	}
 	return infos
 }
