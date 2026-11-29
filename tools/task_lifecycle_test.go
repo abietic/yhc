@@ -2,8 +2,11 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -445,6 +448,47 @@ func TestTaskOutput_BlockingTimeout(t *testing.T) {
 	}
 	if !strings.Contains(result, "<retrieval_status>timeout</retrieval_status>") {
 		t.Fatalf("expected timeout retrieval status: %q", result)
+	}
+}
+
+func TestTaskOutput_CancelBlockingRetrieval(t *testing.T) {
+	for _, kind := range []string{"task", "agent"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				manager := NewTaskManager()
+				runner := NewAgentRunner(1)
+				owner := WithAgentRunner(WithTaskManager(t.Context(), manager), runner)
+
+				task := manager.Create("Local task", "", "", nil)
+				status := TaskStatusInProgress
+				if _, _, err := manager.Update(TaskUpdate{TaskID: task.ID, Status: &status}); err != nil {
+					t.Fatal(err)
+				}
+				agent := &RunningAgent{ID: "test-agent", Status: "running", mu: &sync.Mutex{}}
+				runner.activeAgents[agent.ID] = agent
+
+				id, wantStatus := task.ID, "in_progress"
+				if kind == "agent" {
+					id, wantStatus = agent.ID, "running"
+				}
+				ctx, cancel := context.WithCancel(owner)
+				defer cancel()
+				go func() {
+					time.Sleep(time.Millisecond)
+					cancel()
+				}()
+				tool := TaskOutputTool()
+				started := time.Now()
+				result, err := tool.ExecuteCtx(ctx, `{"task_id":"`+id+`","timeout":500}`)
+				if !errors.Is(err, context.Canceled) || result != "" || time.Since(started) != time.Millisecond {
+					t.Fatalf("wait returned after %s with result %q, error %v; want cancellation at 1ms", time.Since(started), result, err)
+				}
+				result, err = tool.ExecuteCtx(owner, `{"task_id":"`+id+`","block":false}`)
+				if err != nil || !strings.Contains(result, "<status>"+wantStatus+"</status>") {
+					t.Fatalf("producer status after cancellation: result %q, error %v", result, err)
+				}
+			})
+		})
 	}
 }
 

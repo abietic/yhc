@@ -339,7 +339,9 @@ execution does not itself prove a PASS verdict or finish the parent's work.
   request generations reject late pages, per-thread presentation state owns
   the cache/scroll anchor, and replay/evicted mutation controls are inert.
 - `TaskOutput` and `TaskStop` first resolve current task records, then Agent
-  runner state where applicable.
+  runner state where applicable. Canceling a waiting `TaskOutput` call ends
+  retrieval while the task or background Agent continues independently. A later
+  call can still read its output.
 - Closing an engine shuts down only a runner and shell manager it created and
   owns.
 

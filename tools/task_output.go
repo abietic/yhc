@@ -21,7 +21,7 @@ const TaskOutputMaxLength = 32_000
 //   - accepts task_id (required)
 //   - supports block (default true) and timeout (default 30000ms, max 600000ms)
 //   - non-blocking (block=false): returns current state immediately
-//   - blocking (block=true): polls until task completes or timeout
+//   - blocking (block=true): polls until completion, timeout, or caller cancellation
 //   - returns structured XML-like output matching reference format
 //   - handles running, completed, failed, and killed states
 func TaskOutputTool() ToolImpl {
@@ -52,6 +52,7 @@ func TaskOutputTool() ToolImpl {
 				return "", err
 			}
 			return executeTaskOutputWithRuntime(
+				ctx,
 				input,
 				AgentRunnerFromCtx(ctx),
 				manager,
@@ -61,10 +62,11 @@ func TaskOutputTool() ToolImpl {
 }
 
 func executeTaskOutput(input string) (string, error) {
-	return executeTaskOutputWithRuntime(input, nil, nil)
+	return executeTaskOutputWithRuntime(context.Background(), input, nil, nil)
 }
 
 func executeTaskOutputWithRuntime(
+	ctx context.Context,
 	input string,
 	runner *AgentRunner,
 	manager *TaskManager,
@@ -108,14 +110,14 @@ func executeTaskOutputWithRuntime(
 	// First try local task manager.
 	task, ok := manager.Get(id)
 	if ok {
-		return resolveLocalTaskOutput(task, manager, id, block, timeoutMs)
+		return resolveLocalTaskOutput(ctx, task, manager, id, block, timeoutMs)
 	}
 
 	// Try the agent runner for background agents.
 	if runner != nil {
 		snapshot, agentFound := runner.GetAgentSnapshot(id)
 		if agentFound {
-			return resolveAgentTaskOutput(&snapshot, runner, block, timeoutMs)
+			return resolveAgentTaskOutput(ctx, &snapshot, runner, block, timeoutMs)
 		}
 	}
 
@@ -123,7 +125,7 @@ func executeTaskOutputWithRuntime(
 }
 
 // resolveLocalTaskOutput handles output retrieval for local tasks from the TaskManager.
-func resolveLocalTaskOutput(task *TaskRecord, manager *TaskManager, id string, block bool, timeoutMs float64) (string, error) {
+func resolveLocalTaskOutput(ctx context.Context, task *TaskRecord, manager *TaskManager, id string, block bool, timeoutMs float64) (string, error) {
 	if !block {
 		// Non-blocking: return current state immediately.
 		return formatLocalTaskOutput(task), nil
@@ -136,10 +138,10 @@ func resolveLocalTaskOutput(task *TaskRecord, manager *TaskManager, id string, b
 
 	// Blocking: poll until terminal or timeout.
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
-	pollInterval := 100 * time.Millisecond
-
 	for time.Now().Before(deadline) {
-		time.Sleep(pollInterval)
+		if err := waitForTaskOutputPoll(ctx); err != nil {
+			return "", err
+		}
 		task, _ = manager.Get(id)
 		if task == nil {
 			return "", fmt.Errorf("task output: task %s disappeared during polling", id)
@@ -158,7 +160,7 @@ func resolveLocalTaskOutput(task *TaskRecord, manager *TaskManager, id string, b
 }
 
 // resolveAgentTaskOutput handles output retrieval for background agent tasks.
-func resolveAgentTaskOutput(snapshot *RunningAgent, runner *AgentRunner, block bool, timeoutMs float64) (string, error) {
+func resolveAgentTaskOutput(ctx context.Context, snapshot *RunningAgent, runner *AgentRunner, block bool, timeoutMs float64) (string, error) {
 	id := snapshot.ID
 
 	if !block {
@@ -172,10 +174,10 @@ func resolveAgentTaskOutput(snapshot *RunningAgent, runner *AgentRunner, block b
 
 	// Blocking: poll until terminal or timeout.
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
-	pollInterval := 100 * time.Millisecond
-
 	for time.Now().Before(deadline) {
-		time.Sleep(pollInterval)
+		if err := waitForTaskOutputPoll(ctx); err != nil {
+			return "", err
+		}
 		if runner == nil {
 			break
 		}
@@ -191,6 +193,16 @@ func resolveAgentTaskOutput(snapshot *RunningAgent, runner *AgentRunner, block b
 
 	// Timeout — return current state.
 	return formatAgentOutputWithStatus(snapshot, "timeout"), nil
+}
+
+func waitForTaskOutputPoll(ctx context.Context) error {
+	poll := time.NewTimer(100 * time.Millisecond)
+	defer poll.Stop()
+	select {
+	case <-ctx.Done():
+	case <-poll.C:
+	}
+	return ctx.Err()
 }
 
 // formatLocalTaskOutput formats task output matching the reference's structured
