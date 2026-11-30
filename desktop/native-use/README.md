@@ -49,3 +49,10 @@ NATIVE_USE_PHYSICAL_ACCEPTANCE=1 NATIVE_USE_PILOT="$YHC_NATIVE_PILOT" \
   NATIVE_USE_FIXTURE_APP="$YHC_NATIVE_FIXTURE" NATIVE_USE_PHYSICAL_DRIVER="$PILOT_DIR/pause-driver" \
   node --test test/native-use-contract.test.mjs
 ```
+
+要验证 MCP 长连接在 App 退出后能识别重开的新窗口，先退出手工启动的 fixture，再在同一目录运行以下回归。这个用例自行启动并关闭两个先后运行的 fixture 进程。
+
+```sh
+NATIVE_USE_RELAUNCH_ACCEPTANCE=1 NATIVE_USE_PILOT="$YHC_NATIVE_PILOT" \
+  NATIVE_USE_FIXTURE_APP="$YHC_NATIVE_FIXTURE" node --test test/native-use-contract.test.mjs
+```

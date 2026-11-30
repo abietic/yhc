@@ -159,17 +159,30 @@ private final class MCPServer {
     init(fixtureURL: URL) { pilot = FixturePilot(fixtureURL: fixtureURL) }
 
     func run() {
-        while let line = readLine(strippingNewline: true) {
-            guard let data = line.data(using: .utf8),
-                  let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let id = request["id"] else { continue }
-            guard let method = request["method"] as? String,
-                  ["initialize", "ping", "tools/list", "tools/call"].contains(method) else {
-                emit(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
-                continue
+        // NSWorkspace delivers activation and process updates on the main run loop.
+        // Keep it running while the transport waits for the next request.
+        let keepAlive = Port()
+        RunLoop.main.add(keepAlive, forMode: .default)
+        DispatchQueue.global().async {
+            while let line = readLine(strippingNewline: true) {
+                DispatchQueue.main.sync { self.receive(line) }
             }
-            emit(["jsonrpc": "2.0", "id": id, "result": handle(request)])
+            DispatchQueue.main.async { CFRunLoopStop(CFRunLoopGetMain()) }
         }
+        CFRunLoopRun()
+        keepAlive.invalidate()
+    }
+
+    private func receive(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = request["id"] else { return }
+        guard let method = request["method"] as? String,
+              ["initialize", "ping", "tools/list", "tools/call"].contains(method) else {
+            emit(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
+            return
+        }
+        emit(["jsonrpc": "2.0", "id": id, "result": handle(request)])
     }
 
     private func handle(_ request: [String: Any]) -> [String: Any] {

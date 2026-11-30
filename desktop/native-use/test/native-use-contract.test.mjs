@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 
 const pilot = process.env.NATIVE_USE_PILOT;
@@ -138,3 +141,44 @@ test('physical fixture acceptance is opt-in', { skip: !physical }, async () => {
     await stop(child);
   }
 });
+
+// This case owns the spawned processes. Run it with all other fixture copies closed.
+test('a long-lived connection accepts the relaunched fixture only after a new observation',
+  { skip: process.env.NATIVE_USE_RELAUNCH_ACCEPTANCE !== '1', timeout: 25000 }, async () => {
+    const child = startPilot();
+    const request = requests(child);
+    const executable = path.join(fixtureApp, 'Contents', 'MacOS', 'YHCNativeUseFixture');
+    const launch = () => spawn(executable, [], { stdio: 'ignore' });
+    const stopFixture = async app => {
+      if (app.exitCode !== null || app.signalCode) return;
+      const exited = once(app, 'exit');
+      app.kill('SIGTERM');
+      await exited;
+    };
+    async function observe() {
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const result = (await request({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'observe', arguments: {} } })).result;
+        if (!result.isError) return JSON.parse(result.content[0].text);
+        await delay(100);
+      }
+      throw new Error('The running pilot could not observe the foreground fixture');
+    }
+    let app = launch();
+    try {
+      const original = await observe();
+      await stopFixture(app);
+      app = launch();
+      const stale = await request({ jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'set_enabled', arguments: {
+          observation_id: original.observation_id, enabled: !original.enabled,
+        } } });
+      assert.equal(stale.result.isError, true);
+      const current = await observe();
+      assert.notEqual(current.observation_id, original.observation_id);
+      assert.equal(current.enabled, original.enabled);
+    } finally {
+      await stopFixture(app);
+      await stop(child);
+    }
+  });
