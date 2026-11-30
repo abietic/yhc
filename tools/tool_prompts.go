@@ -29,11 +29,11 @@ func readToolPrompt() string {
 
 - The file_path parameter must be an absolute path, not a relative path.
 - By default, it reads up to 250 lines starting from the beginning of the file; one call can read at most 2000 lines.
-- Use offset and limit to inspect a range. offset is zero-based; line is a one-based target that centers the view.
+- Use zero-based offset and limit to inspect a line range. A one-based line target centers the view.
 - Partial Read notices identify the displayed range and total line count. Read all lines before the first Edit or overwrite. For a file within the per-call limit, omit offset/line and set limit high enough to cover it. On Linux and macOS, untruncated ranges from a text file up to 4 MiB can qualify once Read reports complete coverage across calls.
 - Successful Write/Edit also establishes complete read state, and a later partial reread preserves it. Bash, cat, and grep do not record a Read.
 - Results are returned using cat -n format, with line numbers starting at 1.
-- Very long lines may be shortened in the displayed text.
+- To continue a shortened line, pass its line number and byte_offset. Start at byte_offset=0 or a known UTF-8 boundary, then use the returned next offset.
 - PNG, JPEG and static WebP files are delivered as image attachments when the active model and entrypoint support images. Limits are 5 MiB and 25 million pixels per file; convert other raster formats first. SVG remains source text.
 - This tool also reads PDFs and Jupyter notebooks (.ipynb).
 - For PDFs over 10 pages, provide the pages parameter (for example, "1-5"). PDF pages are 1-indexed and one call is limited to 20 pages.
