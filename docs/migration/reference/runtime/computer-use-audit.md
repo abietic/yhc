@@ -65,6 +65,23 @@
 
 本地参考补充了公开使用说明之外的实现证据。Claude Code Ripe 快照中可追踪 `.reference/claude-code-ripe/src/utils/computerUse/wrapper.tsx` 的窗口尺寸与 Esc 回调，及 `cleanup.ts`、`src/query.ts`、`src/query/stopHooks.ts` 的退出调用。Codex 快照 `4999d8167b3c` 的 `.reference/codex/codex-rs/config/src/browser_computer_use_requirements.rs` 将 origin、上传、下载、持久授权及应用身份分别建模；同目录的 `computer_use_tests.rs` 覆盖配置往返。这些证据分别说明清理路径和配置表达力，不能据此推定闭源桌面内部实现或线上执行效果。
 
+### Chrome 扩展怎样省掉重复登录
+
+Microsoft 的 Playwright Chrome 扩展可以让 MCP 使用指定 Chrome Profile 中已登录的页面。首次连接时，用户在浏览器里选标签页或标签组。扩展图标可查看每个客户端控制的标签并断开。tab 的操作范围与浏览器级数据的可读范围不同。上游明确列出后者可包括 cookie；使用这种模式需要信任连接的客户端。适合人在场的已登录验收，建议使用专门的工作 Profile。[扩展使用说明](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md) · [MCP 版本说明](https://github.com/microsoft/playwright-mcp/releases/tag/v0.0.86)
+
+在安装官方扩展后，YHC 的项目 MCP 配置可以单独增加以下 server。保留浏览器内的手工连接确认；关闭会话时可在扩展中断开。普通本地开发验收继续使用前面的空 profile。此次核查了官方接口与权限说明，未连接个人 Chrome、安装到日常 Profile 或读取账号数据。[Claude Code 的 Chrome 集成](https://code.claude.com/docs/en/chrome) · [扩展权限清单](https://github.com/microsoft/playwright/blob/main/packages/extension/manifest.json)
+
+```json
+{
+  "mcpServers": {
+    "existing-tabs": {
+      "command": "npx",
+      "args": ["--yes", "@playwright/mcp@0.0.86", "--extension", "--session-name", "YHC"]
+    }
+  }
+}
+```
+
 ## YHC 的三步补齐顺序
 
 1. **打通 MCP 图片结果。** 第一个独立 PR 聚焦 `engine/mcp` 和现有平铺的 `tools`。在边界保留图片类型与来源，验证实际字节、像素与整个结果的累计大小；通用和动态调用共用交付逻辑。文本和错误保持兼容，工具来源不能冒充用户指令。文本模型继续使用可访问性树；仅图片且无法交付时返回明确原因。用 mock provider 捕获**下一轮请求**，核对图片、文本顺序、工具调用关联。另测损坏、超限、取消、错误响应与日志隐私。这一步也惠及其他生成图片的 MCP 服务。
