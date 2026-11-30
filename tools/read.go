@@ -90,6 +90,7 @@ func ReadTool() ToolImpl {
 			Limit                 *int   `json:"limit"`
 			Offset                *int   `json:"offset"`
 			Line                  *int   `json:"line"`
+			ByteOffset            *int   `json:"byte_offset"`
 			Pages                 string `json:"pages"`
 			PreserveImageEncoding bool   `json:"preserve_image_encoding"`
 		}
@@ -114,6 +115,19 @@ func ReadTool() ToolImpl {
 			return "", fmt.Errorf("read: blocked device path: %s", params.FilePath)
 		}
 
+		rasterImage := isImageExtension(fullPath) && strings.ToLower(filepath.Ext(fullPath)) != ".svg"
+		if params.ByteOffset != nil {
+			if *params.ByteOffset < 0 || params.Line == nil || *params.Line < 1 {
+				return "", fmt.Errorf("read: byte_offset must be non-negative and requires a positive line number")
+			}
+			if params.Offset != nil || params.Limit != nil || params.Pages != "" || params.PreserveImageEncoding {
+				return "", fmt.Errorf("read: byte_offset cannot be used with offset, limit, pages, or preserve_image_encoding")
+			}
+			if rasterImage || isPDFExtension(fullPath) {
+				return "", fmt.Errorf("read: byte_offset requires a text file")
+			}
+		}
+
 		// Binary file detection (allow images and PDFs).
 		if hasBinaryExtension(fullPath) && !isImageExtension(fullPath) && !isPDFExtension(fullPath) {
 			return "", fmt.Errorf("read: this tool cannot read binary files: %s", params.FilePath)
@@ -126,7 +140,7 @@ func ReadTool() ToolImpl {
 			recordFileReadUnverified(ctx, fullPath, false)
 			return result, nil
 		}
-		if isImageExtension(fullPath) && strings.ToLower(filepath.Ext(fullPath)) != ".svg" {
+		if rasterImage {
 			result, err := readImageForTool(ctx, params.FilePath, fullPath, params.PreserveImageEncoding)
 			if err != nil {
 				return "", fmt.Errorf("read: %w", err)
@@ -145,6 +159,14 @@ func ReadTool() ToolImpl {
 
 		lines := strings.Split(string(data), "\n")
 		totalLines := len(lines)
+
+		if params.ByteOffset != nil {
+			lineNumber := *params.Line
+			if lineNumber > totalLines {
+				return "", fmt.Errorf("read: line %d is beyond the file's %d lines", lineNumber, totalLines)
+			}
+			return formatReadLineChunk(lineNumber, lines[lineNumber-1], *params.ByteOffset)
+		}
 
 		limit := defaultLineLimit
 		if params.Limit != nil && *params.Limit > 0 {
@@ -206,7 +228,8 @@ func ReadTool() ToolImpl {
 				"file_path":               {Type: schema.String, Desc: "The absolute path to the file to read", Required: true},
 				"limit":                   {Type: schema.Integer, Desc: "The number of lines to read. Only provide if the file is too large to read at once."},
 				"offset":                  {Type: schema.Integer, Desc: "The zero-based line offset to start reading from. Only provide if the file is too large to read at once"},
-				"line":                    {Type: schema.Integer, Desc: "The one-based target line number to center the view around"},
+				"line":                    {Type: schema.Integer, Desc: "The one-based target line number to center the view around, or the exact line when byte_offset is present"},
+				"byte_offset":             {Type: schema.Integer, Desc: "Read up to 2000 bytes within the selected text line. For a clipped line, set line to its number and byte_offset to 0, then use the next byte_offset returned by Read. Omit offset and limit."},
 				"pages":                   {Type: schema.String, Desc: "Inclusive 1-indexed PDF page range such as 1-5 or 3; maximum 20 pages per request"},
 				"preserve_image_encoding": {Type: schema.Boolean, Desc: "Keep original image bytes during YHC delivery when exact pixels matter."},
 			}),
@@ -220,8 +243,9 @@ func ReadTool() ToolImpl {
 	impl.Execute = func(input string) (string, error) { return execute(context.Background(), input) }
 	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
 		var params struct {
-			FilePath string `json:"file_path"`
-			Pages    string `json:"pages"`
+			FilePath   string `json:"file_path"`
+			Pages      string `json:"pages"`
+			ByteOffset *int   `json:"byte_offset"`
 		}
 		if err := json.Unmarshal([]byte(input), &params); err != nil {
 			return "", fmt.Errorf("read: invalid params: %w", err)
@@ -236,7 +260,7 @@ func ReadTool() ToolImpl {
 		if isBlockedDevicePath(fullPath) {
 			return "", fmt.Errorf("read: blocked device path: %s", params.FilePath)
 		}
-		if isPDFExtension(fullPath) {
+		if isPDFExtension(fullPath) && params.ByteOffset == nil {
 			result, err := readPDFForTool(ctx, params.FilePath, fullPath, params.Pages, nil)
 			if err != nil {
 				return "", fmt.Errorf("read: %w", err)
@@ -253,6 +277,30 @@ func ReadTool() ToolImpl {
 	return impl
 }
 
+func formatReadLineChunk(lineNumber int, line string, start int) (string, error) {
+	if start > len(line) {
+		return "", fmt.Errorf("read: byte_offset %d is beyond the line's %d bytes", start, len(line))
+	}
+	if !utf8.ValidString(line) || (start < len(line) && !utf8.RuneStart(line[start])) {
+		return "", fmt.Errorf("read: byte_offset requires valid UTF-8 and must start at a character boundary")
+	}
+	end := readLineChunkEnd(line, start)
+	result := formatReadResult("", lineNumber-1, []string{line[start:end]})
+	rangeInfo := fmt.Sprintf("[Read line %d bytes [%d,%d) of %d.", lineNumber, start, end, len(line))
+	if end < len(line) {
+		return result + fmt.Sprintf("%s Next byte_offset=%d.]\n", rangeInfo, end), nil
+	}
+	return result + rangeInfo + " End of line.]\n", nil
+}
+
+func readLineChunkEnd(line string, start int) int {
+	end := start + min(maxCharsPerLine, len(line)-start)
+	for end > start && end < len(line) && !utf8.RuneStart(line[end]) {
+		end--
+	}
+	return end
+}
+
 func formatReadResult(_ string, startLine int, lines []string) string {
 	var b strings.Builder
 	for i, line := range lines {
@@ -263,11 +311,7 @@ func formatReadResult(_ string, startLine int, lines []string) string {
 		// for Edit's exact matching. Terminal consumers own tab rendering.
 		// Truncate long lines.
 		if len(line) > maxCharsPerLine {
-			end := maxCharsPerLine
-			for end > 0 && !utf8.RuneStart(line[end]) {
-				end--
-			}
-			line = line[:end] + "..."
+			line = line[:readLineChunkEnd(line, 0)] + "..."
 		}
 
 		// Right-aligned line number with arrow: "     N→"
