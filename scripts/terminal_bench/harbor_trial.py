@@ -245,9 +245,11 @@ class IsolatedDockerEnvironment(DockerEnvironment):
         self._isolation_overlay = Path(self._isolation_overlay_dir.name) / "none.yaml"
         # Reset inherited networks explicitly. Compose's rendered output, not
         # this intended overlay, is the admission fact checked below.
+        # Docker's none network omits the container hostname from /etc/hosts.
+        # Use its built-in loopback name so runtimes can resolve their own host.
         self._isolation_overlay.write_text(
             "services:\n  main:\n    network_mode: none\n    networks: !reset []\n"
-            "    pull_policy: never\n")
+            "    hostname: localhost\n    pull_policy: never\n")
 
     def _relocate_agent_capture(self):
         if self._is_windows_container:
