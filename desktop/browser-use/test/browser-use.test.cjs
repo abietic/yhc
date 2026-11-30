@@ -1,0 +1,204 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fsp = require('node:fs/promises');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { after, before, test } = require('node:test');
+const { BrowserUseSession, control } = require('../lib.cjs');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+
+let server;
+let evil;
+let origin;
+let writes = 0;
+let externalRequests = 0;
+let delayedReceipt;
+let delayedDispatch;
+let session;
+let controlDir;
+
+function listen(handler) {
+  const instance = http.createServer(handler);
+  return new Promise(resolve => instance.listen(0, '127.0.0.1', () => resolve(instance)));
+}
+
+async function waitForSocket(directory) {
+  const socketPath = path.join(directory, 'browser-use.sock');
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    try {
+      await fsp.stat(socketPath);
+      return socketPath;
+    } catch (_) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  }
+  throw new Error('control socket did not appear');
+}
+before(async () => {
+  evil = await listen((_request, response) => { externalRequests++; response.end('external'); });
+  const evilOrigin = `http://127.0.0.1:${evil.address().port}`;
+  server = await listen((request, response) => {
+    if (request.url === '/save' && request.method === 'POST') {
+      writes += 1;
+      response.writeHead(204).end();
+      return;
+    }
+    if (request.url === '/delayed' && request.method === 'POST') {
+      delayedDispatch(response);
+      return;
+    }
+    if (request.url === '/form') {
+      response.setHeader('content-type', 'text/html');
+      response.end('<form action="/delayed" method="post"><button>Apply</button></form>');
+      return;
+    }
+    if (request.url === '/redirect') {
+      response.writeHead(302, { location: evilOrigin }).end();
+      return;
+    }
+    response.setHeader('content-type', 'text/html');
+    response.end(`<!doctype html>
+      <button style="display:none">Save</button>
+      <button id="save" onclick="fetch('/save',{method:'POST'}).then(()=>document.querySelector('output').textContent='saved')">Save</button>
+      <input aria-label="Name"><input type="password" aria-label="Secret"><input type="file">
+      <output>${writes ? 'saved' : 'pending'}</output>`);
+  });
+  origin = `http://127.0.0.1:${server.address().port}`;
+  controlDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-control-'));
+  session = new BrowserUseSession(origin, controlDir, { executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE });
+  await session.start();
+});
+after(async () => {
+  await session?.close();
+  await new Promise(resolve => server?.close(resolve));
+  await new Promise(resolve => evil?.close(resolve));
+});
+
+test('writes once, refreshes, and preserves an auditable action boundary', async () => {
+  await session.open('/');
+  const first = await session.observe();
+  const saves = first.elements.filter(element => element.text === 'Save');
+  assert.equal(saves.length, 1);
+  assert.equal(first.elements.some(element => element.inputType === 'password' || element.inputType === 'file'), false);
+  const save = saves[0];
+  assert.ok(save);
+  await session.click(first.session, first.version, save.ref);
+  await session.page.waitForFunction(() => document.querySelector('output').textContent === 'saved');
+  assert.equal(writes, 1);
+  await session.observe();
+  assert.equal(await session.page.locator('output').textContent(), 'saved');
+  await session.open('/');
+  assert.equal(writes, 1);
+  assert.deepEqual((await session.observe()).status, ['saved']);
+});
+
+test('rejects stale references, cross-origin navigation, and paused use', async () => {
+  const observation = await session.observe();
+  const input = observation.elements.find(element => element.tag === 'input');
+  await session.type(observation.session, observation.version, input.ref, 'first');
+  await assert.rejects(() => session.type(observation.session, observation.version, input.ref, 'second'), /stale observation/);
+  const current = await session.observe();
+  await session.page.evaluate(() => document.body.setAttribute('data-fixture-change', '1'));
+  await session.page.waitForTimeout(0);
+  await assert.rejects(() => session.type(current.session, current.version, input.ref, 'dom changed'), /stale observation/);
+  await assert.rejects(() => session.open('/redirect'), /navigation/);
+  await session.open('/');
+  assert.equal(await control(controlDir, 'pause'), 'paused');
+  await assert.rejects(() => session.observe(), /paused/);
+  await assert.rejects(() => session.screenshot(), /paused/);
+  assert.equal(await control(controlDir, 'resume'), 'resumed');
+  const fresh = await session.observe();
+  await assert.rejects(() => session.type(observation.session, observation.version, input.ref, 'after resume'), /stale observation/);
+  assert.ok(fresh.version > observation.version);
+});
+
+test('pause revokes an in-flight queue and resume requires fresh observation', async () => {
+  await session.open('/');
+  let release;
+  const running = session.enqueue(() => new Promise(resolve => { release = resolve; }));
+  while (!release) await new Promise(resolve => setTimeout(resolve, 5));
+  const queued = session.screenshot();
+  const pausing = control(controlDir, 'pause');
+  while (!session.paused) await new Promise(resolve => setTimeout(resolve, 5));
+  release();
+  await assert.rejects(running, /paused|revoked/);
+  await assert.rejects(queued, /paused|revoked/);
+  assert.equal(await pausing, 'paused');
+  assert.equal(await control(controlDir, 'resume'), 'resumed');
+  const observed = await session.observe();
+  assert.ok(observed.elements.length > 0);
+});
+
+test('a second session cannot take the existing local control socket', async () => {
+  assert.equal(externalRequests, 0);
+  const mode = (await fsp.stat(path.join(controlDir, 'browser-use.sock'))).mode & 0o777;
+  assert.equal(mode, 0o600);
+  const second = new BrowserUseSession(origin, controlDir, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+  });
+  await assert.rejects(() => second.start(), /control socket already exists/);
+  assert.equal(await control(controlDir, 'pause'), 'paused');
+  assert.equal(await control(controlDir, 'resume'), 'resumed');
+});
+
+test('an interrupted dispatched write requires reconciliation', async () => {
+  await session.open('/form');
+  const observed = await session.observe();
+  const arrived = new Promise(resolve => { delayedDispatch = resolve; });
+  const click = session.click(observed.session, observed.version, observed.elements[0].ref);
+  const checked = assert.rejects(click, /outcome unknown/);
+  delayedReceipt = await arrived;
+  const pause = control(controlDir, 'pause');
+  while (!session.paused) await new Promise(resolve => setImmediate(resolve));
+  delayedReceipt.end('saved');
+  await checked;
+  assert.equal(await pause, 'paused');
+  await control(controlDir, 'resume');
+  await assert.rejects(session.click(observed.session, observed.version, observed.elements[0].ref), /stale observation/);
+});
+
+test('publishes only the fixed MCP tool surface', async () => {
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-mcp-'));
+  const client = new Client({ name: 'fixture', version: '1' });
+  const transport = new StdioClientTransport({ command: process.execPath, args: ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory], cwd: path.join(__dirname, '..'), env: { ...process.env } });
+  await client.connect(transport);
+  const listed = await client.listTools();
+  assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'observe', 'open', 'screenshot', 'type']);
+  const closed = await client.callTool({ name: 'close', arguments: {} });
+  assert.equal(closed.isError, undefined);
+  await client.close();
+});
+
+test('stdio EOF closes the fresh browser session without leaving a control socket', async () => {
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-eof-'));
+  const child = spawn(
+    process.execPath,
+    ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory],
+    {
+      cwd: path.join(__dirname, '..'),
+      env: process.env,
+      stdio: ['pipe', 'ignore', 'pipe'],
+    },
+  );
+  let stderr = '';
+  child.stderr.on('data', data => { stderr += data; });
+  await waitForSocket(directory);
+  const idleClient = net.createConnection(path.join(directory, 'browser-use.sock'));
+  await new Promise((resolve, reject) => idleClient.once('connect', resolve).once('error', reject));
+  const exited = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`EOF child did not exit: ${stderr}`)), 5000);
+    child.once('exit', code => {
+      clearTimeout(timeout);
+      resolve(code);
+    });
+  });
+  child.stdin.end();
+  assert.equal(await exited, 0);
+  idleClient.destroy();
+  await assert.rejects(() => fsp.stat(path.join(directory, 'browser-use.sock')));
+});

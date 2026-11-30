@@ -1,0 +1,469 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fsp = require('node:fs/promises');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const actionableSelector = [
+  'button',
+  'input',
+  'textarea',
+  'select',
+  'a[href]',
+  '[role="button"]',
+  '[contenteditable="true"]',
+].join(', ');
+
+function exactLoopbackOrigin(value) {
+  const url = new URL(value);
+  if (
+    url.protocol !== 'http:' ||
+    url.hostname !== '127.0.0.1' ||
+    !url.port ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error('origin must be exactly http://127.0.0.1:PORT');
+  }
+  return url.origin;
+}
+
+function safePath(origin, input) {
+  if (typeof input !== 'string' || !input.startsWith('/') || input.startsWith('//')) {
+    throw new Error('path must be an absolute path below the approved origin');
+  }
+  const url = new URL(input, origin);
+  if (url.origin !== origin || url.username || url.password) {
+    throw new Error('path leaves approved origin');
+  }
+  return url.href;
+}
+
+async function createLoopbackProxy(origin) {
+  const allowed = new URL(origin);
+  const server = http.createServer((request, response) => {
+    let target;
+    try {
+      target = new URL(request.url);
+    } catch {
+      response.writeHead(400).end();
+      return;
+    }
+    if (
+      target.protocol !== 'http:' ||
+      target.hostname !== '127.0.0.1' ||
+      target.port !== allowed.port
+    ) {
+      response.writeHead(403).end('blocked by yhc browser-use proxy');
+      return;
+    }
+    const upstream = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: allowed.port,
+        path: target.pathname + target.search,
+        method: request.method,
+        headers: request.headers,
+      },
+      upstreamResponse => {
+        response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+        upstreamResponse.pipe(response);
+      },
+    );
+    upstream.on('error', () => {
+      if (response.headersSent) response.destroy();
+      else response.writeHead(502).end();
+    });
+    response.once('close', () => upstream.destroy());
+    request.pipe(upstream);
+  });
+  server.on('connect', (_request, socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'));
+  server.on('upgrade', (_request, socket) => socket.destroy());
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return { server, url: `http://127.0.0.1:${server.address().port}` };
+}
+
+function serverClose(server) {
+  return server ? new Promise(resolve => server.close(resolve)) : Promise.resolve();
+}
+
+class BrowserUseSession {
+  constructor(origin, controlDir, options = {}) {
+    this.origin = exactLoopbackOrigin(origin);
+    this.controlDir = controlDir;
+    this.executablePath = options.executablePath;
+    this.session = crypto.randomUUID();
+    this.version = 0;
+    this.epoch = 0;
+    this.paused = false;
+    this.closed = false;
+    this.observation = null;
+    this.tail = Promise.resolve();
+    this.pausing = null;
+    this.queued = 0;
+    this.controlClients = new Set();
+    this.ownsControlSocket = false;
+  }
+
+  async start() {
+    try {
+      this.proxy = await createLoopbackProxy(this.origin);
+      this.browser = await chromium.launch({
+        headless: false,
+        executablePath: this.executablePath,
+        chromiumSandbox: true,
+        args: [
+          `--proxy-server=${this.proxy.url}`,
+          '--proxy-bypass-list=<-loopback>',
+          '--disable-background-networking',
+          '--disable-component-update',
+          '--disable-sync',
+          '--no-default-browser-check',
+          '--no-first-run',
+        ],
+      });
+      this.context = await this.browser.newContext({
+        acceptDownloads: false,
+        serviceWorkers: 'block',
+      });
+      this.context.setDefaultTimeout(5000);
+      await this.context.addInitScript(() => {
+        globalThis.__yhcBrowserUseGeneration = 0;
+        addEventListener('DOMContentLoaded', () => {
+          new MutationObserver(() => {
+            globalThis.__yhcBrowserUseGeneration += 1;
+          }).observe(document, {
+            attributes: true,
+            characterData: true,
+            childList: true,
+            subtree: true,
+          });
+        }, { once: true });
+      });
+      this.page = await this.context.newPage();
+      this.context.on('download', download => download.cancel().catch(() => {}));
+      this.context.on('page', page => {
+        if (page !== this.page) page.close().catch(() => {});
+      });
+      this.page.on('popup', popup => popup.close().catch(() => {}));
+      this.page.on('framenavigated', frame => {
+        if (frame === this.page.mainFrame()) this.invalidate();
+      });
+      await this.context.route('**/*', route => {
+        try {
+          const request = route.request();
+          if (new URL(request.url()).origin === this.origin && request.frame().page() === this.page) {
+            return route.continue();
+          }
+        } catch (_) {
+          // The request stays blocked.
+        }
+        return route.abort('blockedbyclient');
+      });
+      await this.startControl();
+      return { session: this.session, version: this.version };
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+
+  async startControl() {
+    if (process.platform === 'win32') {
+      throw new Error('browser-use pilot does not support Windows control sockets');
+    }
+    await fsp.mkdir(this.controlDir, { recursive: true, mode: 0o700 });
+    const dir = await fsp.lstat(this.controlDir);
+    if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o077)) {
+      throw new Error('control directory must be private and owned by this user');
+    }
+    this.socketPath = path.join(this.controlDir, 'browser-use.sock');
+    try {
+      await fsp.lstat(this.socketPath);
+      throw new Error('browser-use control socket already exists');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    this.control = net.createServer({ allowHalfOpen: true }, socket => this.handleControl(socket));
+    await new Promise((resolve, reject) => {
+      this.control.once('error', reject);
+      this.control.listen(this.socketPath, resolve);
+    });
+    await fsp.chmod(this.socketPath, 0o600);
+    this.ownsControlSocket = true;
+  }
+
+  handleControl(socket) {
+    this.controlClients.add(socket);
+    socket.once('close', () => this.controlClients.delete(socket));
+    let request = '';
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.on('data', data => {
+      if (request.length + data.length > 32) socket.destroy();
+      else request += data;
+    });
+    socket.on('end', () => {
+      this.controlCommand(request.trim())
+        .then(result => socket.end(`${result}\n`))
+        .catch(error => socket.end(`error: ${error.message}\n`));
+    });
+  }
+
+  async controlCommand(command) {
+    if (command === 'pause') {
+      this.paused = true;
+      this.epoch += 1;
+      this.invalidate();
+      this.pausing = this.tail;
+      await this.pausing;
+      this.pausing = null;
+      return 'paused';
+    }
+    if (command === 'resume') {
+      if (this.pausing) throw new Error('pause is still draining');
+      this.epoch += 1;
+      this.paused = false;
+      this.invalidate();
+      return 'resumed';
+    }
+    throw new Error('invalid control command');
+  }
+
+  invalidate(keepHandle) {
+    this.version += 1;
+    if (this.observation) {
+      for (const { handle } of this.observation.refs.values()) {
+        if (handle !== keepHandle) void handle.dispose().catch(() => {});
+      }
+    }
+    this.observation = null;
+  }
+
+  enqueue(fn, signal) {
+    if (this.queued >= 16) return Promise.reject(new Error('session queue is full'));
+    this.queued++;
+    const requestEpoch = this.epoch;
+    const next = this.tail.then(() => this.execute(requestEpoch, fn, signal))
+      .finally(() => { this.queued--; });
+    this.tail = next.catch(() => {});
+    return next;
+  }
+
+  async execute(requestEpoch, fn, signal) {
+    this.ensureLive(requestEpoch, signal);
+    let dispatched = false;
+    try {
+      const result = await fn(requestEpoch, () => { dispatched = true; });
+      this.ensureLive(requestEpoch, signal);
+      return result;
+    } catch (error) {
+      if (dispatched) {
+        throw new Error('Action outcome unknown. Observe the current state before considering another write.');
+      }
+      throw error;
+    }
+  }
+
+  ensureLive(requestEpoch, signal) {
+    signal?.throwIfAborted();
+    if (this.closed) throw new Error('session is closed');
+    if (this.paused) throw new Error('session is paused by the local control socket');
+    if (requestEpoch !== this.epoch) throw new Error('request was revoked by local control');
+  }
+
+  assertTopLevelOrigin() {
+    if (new URL(this.page.url()).origin !== this.origin) {
+      this.invalidate();
+      throw new Error('page left the approved local origin');
+    }
+  }
+
+  async open(inputPath, signal) {
+    return this.enqueue(async () => {
+      const target = safePath(this.origin, inputPath);
+      const response = await this.page.goto(target, { waitUntil: 'domcontentloaded' });
+      if (!response || this.page.url() !== target) {
+        this.invalidate();
+        throw new Error('navigation did not reach the approved local target');
+      }
+      this.assertTopLevelOrigin();
+      this.invalidate();
+      return { session: this.session, version: this.version, url: this.page.url() };
+    }, signal);
+  }
+
+  async observe(signal) {
+    return this.enqueue(async epoch => {
+      this.assertTopLevelOrigin();
+      this.invalidate();
+      const observationVersion = this.version;
+      const before = await this.page.evaluate(() => globalThis.__yhcBrowserUseGeneration || 0);
+      const controls = this.page.locator(actionableSelector);
+      if (await controls.count() > 256) throw new Error('too many controls for this pilot');
+      const handles = await controls.elementHandles();
+      const elements = [];
+      const refs = new Map();
+      try {
+        for (const handle of handles) {
+          const descriptor = await handle.evaluate((node, origin) => {
+            if (!(node instanceof HTMLElement) || !(node.offsetWidth || node.offsetHeight)) return null;
+            const tag = node.tagName.toLowerCase();
+            const inputType = tag === 'input' ? (node.getAttribute('type') || 'text').toLowerCase() : '';
+            if (inputType === 'file' || inputType === 'password') return null;
+            const href = tag === 'a' ? node.getAttribute('href') : '';
+            if (href && new URL(href, origin).origin !== origin) return null;
+            return {
+              tag,
+              role: node.getAttribute('role') || '',
+              text: (node.innerText || node.getAttribute('aria-label') || node.getAttribute('placeholder') || '').trim().slice(0, 160),
+              disabled: Boolean(node.disabled),
+              inputType, editable: node.isContentEditable,
+            };
+          }, this.origin);
+          if (!descriptor) {
+            await handle.dispose();
+            continue;
+          }
+          const ref = `e${elements.length + 1}`;
+          elements.push({ ref, ...descriptor });
+          refs.set(ref, { handle, descriptor });
+        }
+        const status = await this.page.locator('output:visible, [role="status"]:visible').evaluateAll(
+          nodes => nodes.slice(0, 12).map(node => node.innerText.trim().slice(0, 240)));
+        const generation = await this.page.evaluate(() => globalThis.__yhcBrowserUseGeneration || 0);
+        this.ensureLive(epoch, signal);
+        if (generation !== before || this.version !== observationVersion) {
+          throw new Error('page changed while observing');
+        }
+        this.observation = { version: this.version, generation, refs };
+        return { session: this.session, version: this.version, url: this.page.url(), elements, status };
+      } catch (error) {
+        await Promise.allSettled(handles.map(handle => handle.dispose()));
+        throw error;
+      }
+    }, signal);
+  }
+
+  async target(requestEpoch, session, version, ref, action, signal) {
+    this.ensureLive(requestEpoch, signal);
+    if (session !== this.session || version !== this.version || !this.observation) {
+      throw new Error('stale observation');
+    }
+    this.assertTopLevelOrigin();
+    const current = this.observation;
+    const generation = await this.page.evaluate(() => globalThis.__yhcBrowserUseGeneration || 0);
+    if (current !== this.observation || generation !== current.generation) {
+      this.invalidate();
+      throw new Error('stale observation');
+    }
+    const entry = this.observation.refs.get(ref);
+    if (!entry || !(await entry.handle.evaluate(node => node.isConnected))) {
+      this.invalidate();
+      throw new Error('stale element reference');
+    }
+    if (
+      action === 'type' &&
+      !['input', 'textarea'].includes(entry.descriptor.tag) &&
+      !entry.descriptor.editable
+    ) {
+      throw new Error('element cannot receive text');
+    }
+    if (action === 'click' && entry.descriptor.disabled) {
+      throw new Error('element is disabled');
+    }
+    this.ensureLive(requestEpoch, signal);
+    if (current !== this.observation) throw new Error('stale observation');
+    return entry.handle;
+  }
+
+  async click(session, version, ref, signal) {
+    return this.enqueue(async (requestEpoch, markDispatched) => {
+      const handle = await this.target(requestEpoch, session, version, ref, 'click', signal);
+      this.ensureLive(requestEpoch, signal);
+      this.invalidate(handle);
+      markDispatched();
+      try { await handle.click(); } finally { await handle.dispose().catch(() => {}); }
+      this.assertTopLevelOrigin();
+      return { session: this.session, version: this.version };
+    }, signal);
+  }
+
+  async type(session, version, ref, text, signal) {
+    return this.enqueue(async (requestEpoch, markDispatched) => {
+      if (typeof text !== 'string' || text.length > 4096) {
+        throw new Error('text must be at most 4096 characters');
+      }
+      const handle = await this.target(requestEpoch, session, version, ref, 'type', signal);
+      this.ensureLive(requestEpoch, signal);
+      this.invalidate(handle);
+      markDispatched();
+      try { await handle.fill(text); } finally { await handle.dispose().catch(() => {}); }
+      this.assertTopLevelOrigin();
+      return { session: this.session, version: this.version };
+    }, signal);
+  }
+
+  async screenshot(signal) {
+    return this.enqueue(async () => {
+      this.assertTopLevelOrigin();
+      const data = await this.page.screenshot({ type: 'png' });
+      if (data.byteLength > 5 * 1024 * 1024) throw new Error('PNG exceeds the 5 MiB observation limit');
+      return { mimeType: 'image/png', data: data.toString('base64') };
+    }, signal);
+  }
+
+  close() {
+    if (!this.closing) this.closing = this.shutdown();
+    return this.closing;
+  }
+
+  async shutdown() {
+    this.closed = true;
+    this.epoch += 1;
+    this.invalidate();
+    for (const socket of this.controlClients) socket.destroy();
+    await this.tail;
+    await Promise.allSettled([
+      serverClose(this.control),
+      this.context?.close(),
+      this.browser?.close(),
+      serverClose(this.proxy?.server),
+    ]);
+    if (this.ownsControlSocket) {
+      try {
+        await fsp.unlink(this.socketPath);
+      } catch (_) {
+        // The control socket was never created or has already been removed.
+      }
+    }
+  }
+}
+
+async function control(controlDir, command) {
+  if (!['pause', 'resume'].includes(command)) throw new Error('control command must be pause or resume');
+  const socketPath = path.join(controlDir, 'browser-use.sock');
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ path: socketPath, allowHalfOpen: true });
+    let output = '';
+    socket.on('connect', () => socket.end(command));
+    socket.on('data', data => { output += data; });
+    socket.on('end', () => {
+      const result = output.trim();
+      if (result.startsWith('error: ')) reject(new Error(result.slice(7)));
+      else resolve(result);
+    });
+    socket.on('error', reject);
+  });
+}
+
+module.exports = { BrowserUseSession, control, exactLoopbackOrigin, safePath };

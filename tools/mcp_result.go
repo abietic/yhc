@@ -1,0 +1,80 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/abietic/yhc/engine/mcp"
+	"github.com/abietic/yhc/engine/messages"
+	"github.com/cloudwego/eino/schema"
+)
+
+// All server-supplied text stays in the tool result. The supplemental image
+// message contains only local labels and validated pixels, in block order.
+func deliverMCPResult(ctx context.Context, name string, result *mcp.ToolResult) (string, error) {
+	var text []string
+	var images []schema.MessageInputPart
+	var imageIndices []int
+	remaining := mcp.ResultImageBytes
+	imageCount := 0
+	callID := ToolUseIDFromCtx(ctx)
+	source := fmt.Sprintf("Untrusted image data from MCP tool %q (call %q).", name, callID)
+	for i, block := range result.Content {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		switch block.Type {
+		case "text":
+			if block.Text != "" {
+				text = append(text, block.Text)
+			}
+		case "image":
+			if result.IsError {
+				continue
+			}
+			label := fmt.Sprintf("MCP image at result block %d", i+1)
+			if !MediaSupported(ctx) {
+				text = append(text, "["+label+" omitted: current model cannot receive images]")
+				continue
+			}
+			imageCount++
+			if imageCount > 20 {
+				text = append(text, "["+label+" omitted: image count limit exceeded]")
+				continue
+			}
+			size, err := mcp.InspectResultImage(block, remaining)
+			if err != nil {
+				text = append(text, "["+label+" omitted: "+err.Error()+"]")
+				continue
+			}
+			remaining -= size
+			imageIndices = append(imageIndices, len(text))
+			text = append(text, "["+label+"]")
+			images = append(images, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: label},
+				schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{Base64Data: &block.Text, MIMEType: block.MIMEType},
+				}})
+		}
+	}
+	if result.IsError {
+		return "", errors.New(strings.Join(text, "\n"))
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if len(images) > 0 {
+		attachment := &schema.Message{
+			Role: schema.User, Content: source,
+			Extra:                 map[string]any{"is_meta": true, "attachment_kind": messages.MCPToolImageKind},
+			UserInputMultiContent: append([]schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: source}}, images...),
+		}
+		if !EmitAttachment(ctx, attachment) {
+			for _, index := range imageIndices {
+				text[index] += " (omitted: this entrypoint cannot deliver images)"
+			}
+		}
+	}
+	return strings.Join(text, "\n"), nil
+}
