@@ -106,7 +106,8 @@ type ContentBlock struct {
 	// Type is the content type, typically "text".
 	Type string `json:"type"`
 	// Text is the text content of this block.
-	Text string `json:"text"`
+	Text     string `json:"text"`
+	MIMEType string `json:"mimeType,omitempty"`
 }
 
 // ToolResult represents the result of calling an MCP tool.
@@ -208,7 +209,9 @@ func TruncateToolResult(result *ToolResult) *ToolResult {
 	// Calculate total text size.
 	totalSize := 0
 	for _, block := range result.Content {
-		totalSize += len(block.Text)
+		if block.Type == "text" {
+			totalSize += len(block.Text)
+		}
 	}
 
 	if totalSize <= maxChars {
@@ -224,7 +227,7 @@ func TruncateToolResult(result *ToolResult) *ToolResult {
 			continue
 		}
 		if remaining <= 0 {
-			break
+			continue
 		}
 		if len(block.Text) <= remaining {
 			truncated = append(truncated, block)

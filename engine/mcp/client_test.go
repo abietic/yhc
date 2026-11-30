@@ -1593,4 +1593,36 @@ func TestSdkResultToToolResult_ImageContent(t *testing.T) {
 	if result.Content[0].Type != "image" {
 		t.Fatalf("expected type 'image', got %q", result.Content[0].Type)
 	}
+	if got := result.Content[0].MIMEType; got != "image/png" {
+		t.Fatalf("image MIME type = %q", got)
+	}
+}
+
+func TestSDKResultSharesOneImageByteBudget(t *testing.T) {
+	t.Setenv(envMaxBinarySize, "8")
+	result := sdkResultToToolResult(&sdkmcp.CallToolResult{Content: []sdkmcp.Content{
+		&sdkmcp.ImageContent{Data: []byte("first"), MIMEType: "image/png"},
+		&sdkmcp.ImageContent{Data: []byte("1234"), MIMEType: "image/png"},
+		&sdkmcp.TextContent{Text: "after image"},
+	}})
+	if len(result.Content) != 3 || result.Content[0].Type != "image" ||
+		result.Content[1].Type != "text" || !strings.Contains(result.Content[1].Text, "limit exceeded") ||
+		result.Content[2].Text != "after image" {
+		t.Fatal("transport must bound aggregate image encoding and preserve adjacent text")
+	}
+}
+
+func TestTruncateToolResultKeepsImagesAfterExhaustedText(t *testing.T) {
+	t.Setenv("MAX_MCP_OUTPUT_TOKENS", "1")
+	image := ContentBlock{Type: "image", Text: "opaque-image-payload"}
+	got := TruncateToolResult(&ToolResult{Content: []ContentBlock{
+		{Type: "text", Text: "first"}, {Type: "text", Text: "later"}, image,
+	}})
+	if len(got.Content) != 3 || got.Content[1] != image {
+		t.Fatalf("truncation lost the trailing image: %#v", got.Content)
+	}
+	got = TruncateToolResult(&ToolResult{Content: []ContentBlock{image}})
+	if len(got.Content) != 1 {
+		t.Fatal("image bytes consumed the text budget")
+	}
 }

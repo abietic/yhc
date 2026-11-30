@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/abietic/yhc/engine/internal/mediaimage"
 )
 
 // Default and max binary content size limits.
@@ -149,8 +151,9 @@ func ContentBlockFromBinary(bc *BinaryContent) ContentBlock {
 		blockType = "image"
 	}
 	return ContentBlock{
-		Type: blockType,
-		Text: bc.Base64,
+		Type:     blockType,
+		Text:     bc.Base64,
+		MIMEType: bc.MIMEType,
 	}
 }
 
@@ -170,6 +173,9 @@ func BinaryContentFromBlock(block ContentBlock, mimeType string) *BinaryContent 
 	}
 
 	if mimeType == "" {
+		mimeType = block.MIMEType
+	}
+	if mimeType == "" {
 		mimeType = DetectContentType(data)
 	}
 
@@ -188,4 +194,32 @@ func ValidateBinarySize(size int) error {
 		return fmt.Errorf("mcp: binary content size %d exceeds maximum %d bytes", size, maxSize)
 	}
 	return nil
+}
+
+// ResultImageBytes bounds the sum of decoded image-file bytes delivered in one
+// tool response. The raster validator separately bounds decompressed pixels.
+const ResultImageBytes = 5 << 20
+
+// InspectResultImage verifies the declared media type and complete raster
+// before the encoded block can be forwarded to a model.
+func InspectResultImage(block ContentBlock, remaining int) (int, error) {
+	switch block.MIMEType {
+	case "image/png", "image/jpeg", "image/webp":
+	default:
+		return 0, fmt.Errorf("unsupported image format")
+	}
+	if remaining <= 0 || len(block.Text) > base64.StdEncoding.EncodedLen(remaining) {
+		return 0, fmt.Errorf("image byte budget exceeded")
+	}
+	data, err := base64.StdEncoding.DecodeString(block.Text)
+	if err != nil {
+		return 0, fmt.Errorf("invalid base64 image")
+	}
+	if len(data) > remaining {
+		return 0, fmt.Errorf("image byte budget exceeded")
+	}
+	if _, reason := mediaimage.Inspect(data, block.MIMEType); reason != "" {
+		return 0, fmt.Errorf("invalid image: %s", reason)
+	}
+	return len(data), nil
 }
