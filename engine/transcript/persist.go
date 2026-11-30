@@ -20,6 +20,7 @@ import (
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
+	"github.com/abietic/yhc/engine/messages"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -1424,11 +1425,17 @@ func encodeNewTranscriptEntry(enc *json.Encoder, entry recordEntry) error {
 
 func (e recordEntry) persistable() recordEntry {
 	persisted := e
+	persisted.Message = messages.WithoutMCPToolImagePixels(persisted.Message)
+	if len(e.Messages) > 0 {
+		persisted.Messages = cloneMessages(e.Messages)
+		for i, msg := range e.Messages {
+			persisted.Messages[i] = messages.WithoutMCPToolImagePixels(msg)
+		}
+	}
 	if persisted.UserPrompt != nil {
 		persisted.Message = nil
 	}
 	if len(persisted.PromptMessages) > 0 {
-		persisted.Messages = cloneMessages(persisted.Messages)
 		for _, indexed := range persisted.PromptMessages {
 			if indexed.Index >= 0 && indexed.Index < len(persisted.Messages) {
 				persisted.Messages[indexed.Index] = nil
