@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,39 @@ func TestGrepToolContentMode(t *testing.T) {
 	}
 	if !strings.Contains(result, "two") {
 		t.Errorf("expected result to contain 'two', got: %s", result)
+	}
+}
+
+func TestGrepToolColumnLocatesOmittedLongMatchForRead(t *testing.T) {
+	const marker = "DIAGNOSTIC_MARKER"
+	path := filepath.Join(t.TempDir(), "retained.log")
+	prefix := strings.Repeat("汉", 1000)
+	data := "ordinary line\n" + prefix + marker + strings.Repeat("x", 5000) + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"path": path, "pattern": marker, "output_mode": "content"}
+	grep := GrepTool()
+	ordinary, err := grep.Execute(fileToolInput(t, args))
+	if err != nil || !strings.HasPrefix(ordinary, "2:[Omitted long") {
+		t.Fatalf("default output changed: %q, %v", ordinary, err)
+	}
+
+	args["column"] = true
+	result, err := grep.Execute(fileToolInput(t, args))
+	parts := strings.SplitN(result, ":", 3)
+	if err != nil || len(parts) != 3 || parts[0] != "2" || !strings.HasPrefix(parts[2], "[Omitted long") {
+		t.Fatalf("expected line, byte column, and bounded omission message, got %q, %v", result, err)
+	}
+	column, err := strconv.Atoi(parts[1])
+	if err != nil || column != len(prefix)+1 {
+		t.Fatalf("column = %d, %v, want %d", column, err, len(prefix)+1)
+	}
+	chunk, err := ReadTool().Execute(fileToolInput(t, map[string]any{
+		"file_path": path, "line": 2, "byte_offset": column - 1,
+	}))
+	if err != nil || !strings.Contains(chunk, "2→"+marker) {
+		t.Fatalf("Read did not recover the match at the reported column: %q, %v", chunk, err)
 	}
 }
 
