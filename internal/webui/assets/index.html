@@ -418,6 +418,22 @@
           </details>
           <div id="settings-fields" class="settings-fields"></div>
           <section id="settings-mcp" class="settings-mcp" aria-label="Current-session MCP inventory" hidden></section>
+          <section id="settings-chrome-tab" class="settings-chrome-tab" aria-label="Signed-in Chrome tab setup" hidden>
+            <details>
+              <summary>Signed-in Chrome tab</summary>
+              <div class="chrome-tab-setup-body">
+                <p>Install Microsoft’s Playwright Extension in your work Chrome profile. The project uses Node.js and npm to start the extension connection.</p>
+                <label class="chrome-tab-profile"><span>Chrome Profile Path</span><input id="chrome-tab-profile" type="text" placeholder="Paste the full profile path" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="chrome-tab-profile-help"></label>
+                <p id="chrome-tab-profile-help">In Chrome, open <code>chrome://version</code> and copy the entire <strong>Profile Path</strong>. The project configuration will contain this local path.</p>
+                <p>In Chrome, you choose the tabs. The connected server can also access browser-level data, including cookies. Disconnect in the extension when finished.</p>
+                <div class="chrome-tab-actions">
+                  <button id="chrome-tab-create" class="primary" type="button">Set up in a project</button>
+                  <button id="chrome-tab-copy" class="quiet" type="button">Copy server entry</button>
+                </div>
+                <p id="chrome-tab-status" class="chrome-tab-status" role="status" aria-live="polite"></p>
+              </div>
+            </details>
+          </section>
           <section id="settings-permissions" class="settings-permissions" aria-label="Shared permission rule configuration" hidden></section>
         </div>
         <footer class="settings-footer">

@@ -484,7 +484,7 @@ session, engine, transcript, and HTTP cleanup with a two-second scheduling
 margin. After actually sending `SIGKILL`, the Host starts a separate three-second
 window for the child `exit` event. For a normally bootstrapped backend, provider
 replacement and Electron quit proceed only after that exact exit is observed;
-otherwise [`requestQuit`](../../desktop/main.cjs#L232) keeps the app open with
+otherwise [`requestQuit`](../../desktop/main.cjs) keeps the app open with
 fixed retry guidance. Startup-failure cleanup is a separate lifecycle. This
 ordering protects cleanup time but does not promise that an interrupted model
 turn completes, that every provider responds during shutdown, or that a

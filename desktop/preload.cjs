@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
   configureProvider: (input) => ipcRenderer.invoke('app:configure-provider', input),
   selectWorkspace: () => ipcRenderer.invoke('app:select-workspace'),
   browserControl: (action, binding) => ipcRenderer.invoke('app:browser-control', action, binding),
+  setupChromeTab: (action, profile) => ipcRenderer.invoke('app:setup-chrome-tab', action, profile),
   speech: (action, input, requestID) => ipcRenderer.invoke('app:speech', action, input, requestID),
   cancelSpeech: (action, requestID) => ipcRenderer.invoke('app:speech-cancel', action, requestID),
   api: (operation, payload = {}) => ipcRenderer.invoke('app:api', operation, payload),

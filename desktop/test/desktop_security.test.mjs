@@ -107,6 +107,7 @@ test('platform package resources match each staged desktop backend name', async 
     'main.cjs',
     'bootstrap.cjs',
     'browser_control.cjs',
+    'chrome_tab_setup.cjs',
     'lifecycle.cjs',
     'provider_setup.cjs',
     'request.cjs',
