@@ -77,6 +77,10 @@ class DockerTrialTests(unittest.IsolatedAsyncioTestCase):
         (build / "test.sh").write_text("""#!/bin/sh
 set -eu
 test ! -e /sys/class/net/eth0
+local_name=$(cat /proc/sys/kernel/hostname)
+awk -v name="$local_name" '$1 == "127.0.0.1" {
+    for (i = 2; i <= NF; i++) if ($i == name) found = 1
+} END { exit !found }' /etc/hosts
 value=$(cat /workspace/proof)
 if test "$value" = projection; then
     test ! -e /workspace/.yhc/transcripts
