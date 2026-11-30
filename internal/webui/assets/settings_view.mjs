@@ -46,6 +46,71 @@ export function usesSettingChoices(field) {
   return field.choice_only === true || (field.options || []).length > 0 || field.type === 'boolean';
 }
 
+export function chromeTabSetupFeedback(result) {
+  switch (result?.state) {
+    case 'created':
+      return 'Created .mcp.json. Start a new YHC session in this project. In Chrome, choose a tab and select Allow.';
+    case 'existing':
+      return 'This project already uses a .mcp.json here or in a parent folder. If existing-tabs is missing, copy the server entry and add it under mcpServers.';
+    case 'copied':
+      return 'Server entry copied. Add it under mcpServers in the existing .mcp.json, then start a new YHC session and choose a tab in Playwright Extension.';
+    case 'node-missing':
+      return 'Choose a Node.js executable from an installation that includes npm.';
+    case 'canceled':
+      return 'Setup cancelled.';
+    default:
+      return 'Could not prepare the Chrome tab setup. Check the full Profile Path or use Copy server entry if the project is read-only.';
+  }
+}
+
+function createChromeTabSetupView({root, bridge}) {
+  const profile = root.querySelector('#chrome-tab-profile');
+  const create = root.querySelector('#chrome-tab-create');
+  const copy = root.querySelector('#chrome-tab-copy');
+  const status = root.querySelector('#chrome-tab-status');
+  let pending = false;
+  let blocked = false;
+
+  function render(message = '') {
+    profile.disabled = pending || blocked;
+    create.disabled = pending || blocked;
+    copy.disabled = pending || blocked;
+    status.textContent = message;
+  }
+
+  async function run(action) {
+    if (pending || blocked) return;
+    const value = profile.value.trim();
+    if (!value) {
+      render('Paste the entire Profile Path shown at chrome://version.');
+      profile.focus();
+      return;
+    }
+    pending = true;
+    render();
+    let result;
+    try {
+      result = await bridge.setupChromeTab(action, value);
+    } catch {
+      // Only project the fixed feedback strings from this view.
+    } finally {
+      pending = false;
+      render(chromeTabSetupFeedback(result));
+    }
+  }
+
+  profile.addEventListener('input', () => { status.textContent = ''; });
+  profile.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  create.addEventListener('click', () => void run('create'));
+  copy.addEventListener('click', () => void run('copy'));
+  return {
+    setVisible(next) { root.hidden = !next; },
+    setBlocked(next) { blocked = next; render(status.textContent); },
+  };
+}
+
 function hasUnsafeIntegerSnapshot(snapshot) {
   return Object.values(snapshot.fields || {}).some(field => field.type === 'integer' &&
     [field.stored_value, field.effective_value].some(value => value !== null && value !== undefined && !Number.isSafeInteger(value)));
@@ -100,10 +165,15 @@ export function createSettingsView({ api, context, confirmDiscard, confirmModelS
   let fieldEditors = [];
   let lastSelectionKey;
   const mcpView = createMCPInventoryView({root: $('settings-mcp'), api, context});
+  const chromeTabRoot = $('settings-chrome-tab');
+  const bridge = globalThis.window?.yhcDesktop;
+  const chromeTabView = chromeTabRoot && typeof bridge?.setupChromeTab === 'function'
+    ? createChromeTabSetupView({root: chromeTabRoot, bridge}) : null;
   const permissionView = createPermissionSettingsView({root: $('settings-permissions'), actionsRoot: $('settings-permission-actions'), api, context, confirmDiscard, onActivity: updateActions});
 
   function updateActions() {
     permissionView.setBlocked(busy);
+    chromeTabView?.setBlocked(busy);
     const panelBusy = busy || permissionView.isBusy();
     const dirty = Object.keys(changes).length > 0 || invalidIntegerFields.size > 0;
     $('settings-save').disabled = panelBusy || !dirty || !snapshot || conflicted || invalidIntegerFields.size > 0;
@@ -147,7 +217,10 @@ export function createSettingsView({ api, context, confirmDiscard, confirmModelS
     }
     const credentialsVisible = settingsCredentialsMatches(category, query);
     $('settings-credentials').hidden = !credentialsVisible;
-    const mcpVisible = query ? 'mcp servers tools extensions runtime connection status'.includes(query) : category === 'mcp';
+    const mcpVisible = query
+      ? 'mcp servers tools extensions runtime connection status'.includes(query) ||
+        (chromeTabView && 'signed-in chrome tab profile browser setup'.includes(query))
+      : category === 'mcp';
     const permissionsVisible = query ? 'permission rules allow deny ask safety local project'.includes(query) : category === 'permissions';
     const specialized = (['mcp', 'permissions'].includes(category) && !query) || (permissionsVisible && visible === 0);
     $('settings-fields').hidden = specialized;
@@ -156,6 +229,7 @@ export function createSettingsView({ api, context, confirmDiscard, confirmModelS
     $('settings-reload').hidden = specialized;
     $('settings-status').hidden = permissionsVisible && specialized;
     mcpView.setVisible(dialog.open && mcpVisible);
+    chromeTabView?.setVisible(dialog.open && mcpVisible);
     permissionView.setVisible(dialog.open && permissionsVisible);
     const noResults = $('settings-fields').querySelector('.settings-no-results');
     if (noResults) noResults.hidden = visible > 0 || credentialsVisible || mcpVisible || permissionsVisible;
@@ -333,7 +407,7 @@ export function createSettingsView({ api, context, confirmDiscard, confirmModelS
 
   async function close() {
     if (busy || !await discardAllowed(true)) return;
-    generation++; changes = {}; invalidIntegerFields = new Set(); lastSelectionKey = undefined; dialog.close(); mcpView.setVisible(false); permissionView.setVisible(false); permissionView.reset(); trigger?.focus();
+    generation++; changes = {}; invalidIntegerFields = new Set(); lastSelectionKey = undefined; dialog.close(); mcpView.setVisible(false); chromeTabView?.setVisible(false); permissionView.setVisible(false); permissionView.reset(); trigger?.focus();
   }
 
   // Native form validation must reveal a hidden invalid field before focusing it.
@@ -397,7 +471,7 @@ export function createSettingsView({ api, context, confirmDiscard, confirmModelS
     scope = $('settings-scope').value; await load();
   };
   $('settings-credentials-open').onclick = async () => {
-    if (!busy && await discardAllowed(true)) { changes = {}; dialog.close(); mcpView.setVisible(false); permissionView.setVisible(false); permissionView.reset(); manageCredentials(); }
+    if (!busy && await discardAllowed(true)) { changes = {}; dialog.close(); mcpView.setVisible(false); chromeTabView?.setVisible(false); permissionView.setVisible(false); permissionView.reset(); manageCredentials(); }
   };
 
   return {

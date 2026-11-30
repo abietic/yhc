@@ -1,9 +1,10 @@
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { browserControl } = require('./browser_control.cjs');
+const { validateProfile, launcherForNode, findChromeLauncher, chromeTabEntryText, createChromeTabConfig } = require('./chrome_tab_setup.cjs');
 const { createSpeechRequests } = require('./speech.cjs');
 const {
   parseBackendBootstrap,
@@ -608,6 +609,41 @@ function assertTrustedWorkbenchFrame(event) {
     throw new Error('Untrusted Desktop frame.');
   }
 }
+
+ipcMain.handle('app:setup-chrome-tab', async (event, action, profile) => {
+  assertTrustedWorkbenchFrame(event);
+  if (action !== 'create' && action !== 'copy') throw new Error('Invalid Chrome tab setup action.');
+  validateProfile(profile);
+  let launcher = await findChromeLauncher();
+  assertTrustedWorkbenchFrame(event);
+  if (!launcher) {
+    const choice = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose the Node.js executable from your Node and npm installation',
+      properties: ['openFile', 'showHiddenFiles'],
+    });
+    assertTrustedWorkbenchFrame(event);
+    if (choice.canceled || !choice.filePaths[0]) return { state: 'canceled' };
+    launcher = await launcherForNode(choice.filePaths[0]);
+    assertTrustedWorkbenchFrame(event);
+    if (!launcher) return { state: 'node-missing' };
+  }
+  if (action === 'copy') {
+    clipboard.writeText(chromeTabEntryText(profile, launcher));
+    return { state: 'copied' };
+  }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Create .mcp.json in a trusted project',
+    buttonLabel: 'Create project configuration',
+    properties: ['openDirectory'],
+  });
+  assertTrustedWorkbenchFrame(event);
+  if (result.canceled || !result.filePaths[0]) return { state: 'canceled' };
+  try {
+    return { state: await createChromeTabConfig(result.filePaths[0], profile, launcher) };
+  } catch {
+    throw new Error('Could not create the project configuration. Copy the server entry instead.');
+  }
+});
 
 // Operator selection belongs to the Desktop host, independently of the active chat.
 let browserControlDir = process.env.YHC_BROWSER_CONTROL_DIR || null;

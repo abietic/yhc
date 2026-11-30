@@ -1,7 +1,7 @@
 # 让 YHC 使用已经登录的 Chrome 标签页
 
 **Status:** current
-**Last verified:** 2026-11-30
+**Last verified:** 2026-12-01
 
 > **Ownership:** YHC 负责注册和调用项目 MCP 工具。Microsoft Playwright Extension 负责浏览器内的连接确认、标签选择与断开。
 
@@ -9,17 +9,28 @@
 
 ## 连接工作 Profile
 
-1. 在用于工作的 Chrome Profile 中，按微软说明安装 **Playwright Extension**。打开目标页面并登录。在该 Profile 的 `chrome://version` 查看 **Profile Path**，记下最后一段，例如 `Profile 2`。它可能与 Chrome 菜单中的显示名不同。
-2. 将下面的 `existing-tabs` 条目加入受信任项目已有的 `.mcp.json`。将 `Profile 2` 换成刚才查到的目录名。首次运行需要 Node 和 npm。npm 会获取固定版本的 MCP server。
+1. 在用于工作的 Chrome Profile 中，按微软说明安装 **Playwright Extension**。打开目标页面并登录。在该 Profile 的 `chrome://version` 复制完整的 **Profile Path**。同名的 `Profile 2` 可以位于不同的用户数据目录。
+2. 在 YHC Desktop 打开 **Settings → Extensions · MCP → Signed-in Chrome tab**，粘贴完整的 Profile Path。点 **Set up in a project** 并在原生目录选择器中选择受信任项目。Desktop 会新建 `.mcp.json`。如果该目录或上级已有配置，点 **Copy server entry**，检查现有 `mcpServers` 里是否已有 `existing-tabs`，缺少时再粘贴。首次启动 MCP server 需要 Node.js 和 npm。Desktop 会查找本机安装；如果弹出文件选择器，选择该安装的 Node 可执行文件。生成的配置包含本机绝对路径。
 3. 打开 YHC 新会话，让它“列出本次允许的浏览器标签，然后读回设置页当前状态”。在浏览器的扩展连接页核对客户端，选择目标标签并点击 **Allow**。把其他标签拖入受控标签组也会改变客户端能操作的范围。
 4. 结束任务时点击扩展图标，在客户端管理页断开 YHC。下次使用时可以再次选择仍保留登录态的标签页。[官方连接流程](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md)
+
+使用 CLI 或 TUI 时，也可以把下面的条目加入项目配置。将两个占位路径替换为本机 Node 可执行文件和 npm 自带的 `npx-cli.js` 的绝对路径，再把 Profile Path 拆成上级目录和最后一段，分别填入 `--user-data-dir` 与 `--profile-dir-name`。运行 `node -p "process.execPath"` 可查看 Node 路径。macOS 和 Linux 的标准 npm 安装可用 `node -p "require('node:fs').realpathSync(process.argv[1])" "$(command -v npx)"` 查看脚本路径。
 
 ```json
 {
   "mcpServers": {
     "existing-tabs": {
-      "command": "npx",
-      "args": ["--yes", "@playwright/mcp@0.0.86", "--extension", "--profile-dir-name", "Profile 2", "--session-name", "YHC"]
+      "command": "<absolute-path-to-node>",
+      "args": ["<absolute-path-to-npx-cli.js>", "--yes", "@playwright/mcp@0.0.86", "--extension", "--browser", "chrome", "--user-data-dir", "<absolute-chrome-data-directory>", "--profile-dir-name", "Profile 2", "--session-name", "YHC"],
+      "env": {
+        "PLAYWRIGHT_MCP_EXTENSION_TOKEN": "",
+        "PLAYWRIGHT_MCP_CDP_ENDPOINT": "",
+        "PLAYWRIGHT_MCP_CDP_HEADERS": "",
+        "PLAYWRIGHT_MCP_CONFIG": "",
+        "PLAYWRIGHT_MCP_EXECUTABLE_PATH": "",
+        "PLAYWRIGHT_MCP_ISOLATED": "",
+        "PLAYWRIGHT_MCP_USER_DATA_DIR": ""
+      }
     }
   }
 }
@@ -28,6 +39,8 @@
 这个配置保留扩展内的选页确认。**选中标签限制可操作的页面，Profile 决定浏览器级数据的范围。** 微软说明客户端可能读取包括 cookies 在内的浏览器级数据。使用专门的工作 Profile，只连接可信的 MCP server。页面正文及截图会成为工具结果，使用时应考虑当前模型的数据接收范围。[扩展权限清单](https://github.com/microsoft/playwright/blob/main/packages/extension/manifest.json) · [YHC MCP 客户端](../architecture/capabilities/mcp.md)
 
 ## 已验证的行为
+
+在打包的 macOS ARM64 版 YHC Desktop 中，通过设置界面为临时项目创建配置，再次选择同一项目时原文件逐字节保留。真实 Desktop 会话将 `existing-tabs` 列为已连接，工具清单包含 `browser_tabs` 和 `browser_snapshot`。验收脚本为原生目录选择器提供了临时项目路径。
 
 在新的临时 Chrome for Testing Profile 中加载微软官方源码构建的扩展。首次访问本机测试页面时，匿名请求看不到登录标志；只有测试登录路由写入合成 cookie 后，页面才显示标志。测试脚本模拟操作者，在真实扩展界面选中这一页并点击 Allow。MCP 的标签列表包含选中页，未列出另一张已打开的测试页；对选中页的快照能读回登录标志。测试结束后关闭浏览器并清理临时 Profile。
 

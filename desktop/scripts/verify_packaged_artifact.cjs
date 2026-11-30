@@ -10,6 +10,7 @@ const {
 const REQUIRED_ARCHIVE_FILES = Object.freeze([
   'bootstrap.cjs',
   'browser_control.cjs',
+  'chrome_tab_setup.cjs',
   'lifecycle.cjs',
   'main.cjs',
   'package.json',
