@@ -59,15 +59,24 @@ func (l *sessionLifetime) close() {
 	// If a plugin panics during shutdown, the scope still releases every
 	// remaining owner. Each effect is shared with startup rollback.
 	defer l.scope.Close()
-	// Register in reverse so Go executes every stage in protocol order,
-	// including the checkpoint and transport releases after a callback panics.
-	for i := len(l.release) - 1; i >= 0; i-- {
-		stage := l.release[i]
-		for j := len(stage) - 1; j >= 0; j-- {
-			defer stage[j]()
+	var firstPanic any
+	for i, stage := range l.release {
+		for _, release := range stage {
+			if reason := runSessionRelease(release); reason != nil && firstPanic == nil {
+				firstPanic = reason
+			}
 		}
 		l.release[i] = nil
 	}
+	if firstPanic != nil {
+		panic(firstPanic)
+	}
+}
+
+func runSessionRelease(release func()) (reason any) {
+	defer func() { reason = recover() }()
+	release()
+	return nil
 }
 
 var bootstrapTranscript = plugins.NewScopeService[*transcript.LoadResult]("bootstrap transcript")
