@@ -68,3 +68,29 @@ func TestMCPResultErrorAndCancellationSuppressAttachments(t *testing.T) {
 		t.Fatalf("cancelled call = %v", err)
 	}
 }
+
+func TestMCPResultKeepsMultipleImagesInBlockOrder(t *testing.T) {
+	var attachment *schema.Message
+	ctx := WithAttachmentFn(WithMediaSupport(t.Context(), true), func(m *schema.Message) { attachment = m })
+	var blocks []mcp.ContentBlock
+	for _, width := range []int{1, 2} {
+		var raster bytes.Buffer
+		if err := png.Encode(&raster, image.NewGray(image.Rect(0, 0, width, 1))); err != nil {
+			t.Fatal(err)
+		}
+		blocks = append(blocks, mcp.ContentBlock{Type: "text", Text: "from server"},
+			mcp.ContentBlock{Type: "image", MIMEType: "image/png", Text: base64.StdEncoding.EncodeToString(raster.Bytes())})
+	}
+	text, err := deliverMCPResult(ctx, "fixture", &mcp.ToolResult{Content: blocks})
+	wantText := "from server\n[MCP image at result block 2]\nfrom server\n[MCP image at result block 4]"
+	if err != nil || text != wantText || attachment == nil || len(attachment.UserInputMultiContent) != 5 {
+		t.Fatalf("missing ordered image result: %v", err)
+	}
+	parts := attachment.UserInputMultiContent
+	for i, block := range []int{1, 3} {
+		payload := parts[2+i*2].Image
+		if payload == nil || payload.Base64Data == nil || *payload.Base64Data != blocks[block].Text {
+			t.Fatalf("image %d did not retain its original bytes", i+1)
+		}
+	}
+}
