@@ -52,6 +52,11 @@ func canRecordReadPage(ctx context.Context, size int, lines []string) bool {
 // recordFileReadPage promotes only complete coverage of the same observed bytes
 // in the same session. Pending spans stay in this process and guard owner.
 func recordFileReadPage(ctx context.Context, path string, data []byte, span readLineSpan, total int) bool {
+	// strings.Split adds an empty record after the final newline. A page
+	// that reaches the last source line already covers that boundary.
+	if span.end == total-1 && len(data) > 0 && data[len(data)-1] == '\n' {
+		span.end = total
+	}
 	guards := fileReadGuardsFromContext(ctx)
 	owner := readPageOwnerFromContext(ctx)
 	hash := sha256.Sum256(data)
