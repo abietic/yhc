@@ -1,12 +1,7 @@
 """Pinned Harbor's actual create path; no Docker or model calls."""
 
 import hashlib
-import io
-import os
 from pathlib import Path
-import shutil
-import stat
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -220,6 +215,12 @@ class ActualTrialCreateTests(unittest.IsolatedAsyncioTestCase):
             network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK), verifier_proof_dir=str(self.root / 'proofs'))
 
     async def test_filtered_artifact_directories_keep_source_access_under_private_umask(self):
+        import io
+        import os
+        import shutil
+        import stat
+        import tarfile
+
         env = self.isolated_environment(IMAGE)
         archive = self.root / 'filtered.tar.gz'
         with tarfile.open(archive, 'w:gz') as stream:
