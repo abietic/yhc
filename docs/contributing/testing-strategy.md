@@ -389,17 +389,17 @@ collector and therefore stays unverified rather than bypassing tree equality.
 Excluded archive entries are never extracted or executed; path traversal and
 duplicate paths are still rejected even when excluded.
 
-An operator can opt in regular files from a named sidecar with
-`artifact_sources(declared, sidecar_services=...)`. These files stay in the
-checkpoint declarations and are collected separately from the main archive.
+An operator can opt in regular files and directory trees from a named sidecar
+with `artifact_sources(declared, sidecar_services=...)`. These artifacts stay in
+the checkpoint declarations and are collected separately from the main archive.
 Pass the independently observed service container IDs as `sidecar_containers`
 and the source byte projections as `sidecar_proofs` to `verify_artifacts`.
 Use `attest_sidecar_artifact` to obtain each projection and source receipt
 from the bound container after collection and before upload. The closeout checks the
-collection's service, exact source identity and trial, and source, collected and
-uploaded byte equality. Missing sidecar files and sidecar directories fail the
-proof. The operator owns the collection hook and freshness checks for each
-source service.
+collection's service, exact source identity and trial, and equality of the
+source, collected and uploaded trees. A missing artifact requires source absence
+before and after collection and verifier absence after upload. The operator
+owns the collection hook and freshness checks for each source service.
 
 The caller owns capture provenance, immutable evidence, isolation observations,
 grader identity and closed usage. This check neither executes artifact contents
@@ -413,7 +413,7 @@ python3 -m unittest scripts.terminal_bench.test_artifact_closeout
 
 The opt-in Docker calibration uses the installed Harbor collector and a cached
 Linux GNU tar image. It checks exclusion projection and service-qualified file
-collection through upload to a separate `network=none` container. Native agent
+and directory collection through upload to a separate `network=none` container. Native agent
 sessions and official task reward require their own checks.
 
 ```bash

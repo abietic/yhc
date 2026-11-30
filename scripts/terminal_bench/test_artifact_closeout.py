@@ -408,6 +408,39 @@ class SidecarArtifactTests(unittest.TestCase):
         self.assertEqual(report['present_artifacts'][self.source]['bytes'], 8)
         self.assertFalse(report['can_resume_agent'])
 
+    def test_source_service_directory_requires_the_complete_tree_at_both_boundaries(self):
+        self.collected.unlink()
+        self.collected.mkdir()
+        (self.collected / 'empty').mkdir()
+        payload = self.collected / 'payload'
+        payload.write_bytes(b'snapshot')
+        entries = {
+            '': {'type': 'directory'},
+            'empty': {'type': 'directory'},
+            'payload': dict(type='file', bytes=8, sha256=hashlib.sha256(b'snapshot').hexdigest()),
+        }
+        projection = dict(scope='uploaded_projection', file_count=1, directory_count=2, bytes=8,
+                          manifest_sha256=hashlib.sha256(json.dumps(entries, sort_keys=True,
+                              separators=(',', ':')).encode()).hexdigest(),
+                          additional_target_entries_unverified=0)
+        self.fixture.rows[-1]['type'] = 'directory'
+        self.fixture.proofs[-1]['projection'] = projection.copy()
+        self.sidecar_proofs[0]['projection'] = projection.copy()
+
+        report = self.verify()
+        self.assertEqual(report['present_artifacts'][self.source], projection)
+        self.assertEqual(report['sidecar_artifacts'][self.source], 'queue')
+        self.assertFalse(report['can_resume_agent'])
+
+        upload = self.fixture.proofs[-1]
+        upload['projection']['directory_count'] = 1
+        with self.assertRaisesRegex(CloseoutError, 'artifact_transfer_mismatch'):
+            self.verify()
+        upload['projection'] = projection.copy()
+        (self.collected / 'empty').rmdir()
+        with self.assertRaisesRegex(CloseoutError, 'sidecar_artifact_proof_mismatch'):
+            self.verify()
+
     def test_manifest_cannot_substitute_another_service_or_missing_source(self):
         row = self.fixture.rows[-1]
         row['service'] = 'main'
@@ -484,7 +517,7 @@ class SidecarArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(CloseoutError, 'sidecar_container_unqualified'):
             self.verify()
 
-    def test_sidecar_admission_remains_opt_in_and_file_only(self):
+    def test_sidecar_admission_remains_opt_in_and_rejects_unqualified_paths(self):
         with self.assertRaises(CloseoutError):
             artifact_sources(self.declared)
         for entry in (dict(source=self.source + '/', service='queue'),

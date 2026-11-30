@@ -116,7 +116,7 @@ def artifact_sources(declared, *, sidecar_services=()):
 
     A caller with a separate sidecar byte proof may opt in named services.
     Original declarations, including those services, still belong in the
-    checkpoint. Sidecar directories and destination remaps remain unsupported.
+    checkpoint. Sidecar excludes and destination remaps remain unsupported.
     """
     _need(isinstance(sidecar_services, (list, tuple, set, frozenset)),
           'sidecar_container_unqualified')
@@ -185,7 +185,7 @@ def _collected(folder, target):
 
 
 async def attest_sidecar_artifact(folder, source, service, container_id, *, session_id):
-    """Attest a regular file after collection and before upload.
+    """Attest a regular file or directory after collection and before upload.
 
     The operator supplies the independently observed source container and
     owns the collection hook and the timing of this check.
@@ -194,10 +194,9 @@ async def attest_sidecar_artifact(folder, source, service, container_id, *, sess
           'sidecar_container_unqualified')
     _path(source)
     collected = _collected(Path(folder), source)
-    _need(collected.is_file(), 'sidecar_artifact_absence_unverified')
+    _need(collected.is_file() or collected.is_dir(), 'sidecar_artifact_absence_unverified')
     projection = await attest_docker_artifact(collected, source, container_id)
-    _need(projection['file_count'] == 1 and projection['directory_count'] == 0
-          and projection['additional_target_entries_unverified'] == 0, 'sidecar_artifact_proof_mismatch')
+    _need(projection['additional_target_entries_unverified'] == 0, 'sidecar_artifact_proof_mismatch')
     return dict(source=source, service=service, container_id=container_id, session_id=session_id,
                 stage='after_collection_before_upload', projection=projection,
                 source_and_collected_bytes_match=True)
@@ -271,9 +270,9 @@ def verify_artifacts(folder, archive, declared, manifest, checkpoint, transfers,
     require absence inside a captured workspace. Empty directories are present.
     Main-service paths may be strings or JSON declarations with supported GNU
     tar excludes. Original declarations must also be bound in the checkpoint.
-    For sidecar files, the caller supplies source container IDs and separate
-    operator proofs. A present file requires proof of the collected bytes
-    before upload. A missing file requires source absence on both sides of
+    For sidecar artifacts, the caller supplies source container IDs and separate
+    operator proofs. A present file or directory requires proof of the complete
+    collected contents before upload. A missing artifact requires source absence on both sides of
     collection and verifier absence after upload, before grading.
     """
     try:
@@ -305,8 +304,7 @@ def verify_artifacts(folder, archive, declared, manifest, checkpoint, transfers,
             target = row['source']
             service = sidecars.get(target)
             valid_services = (service,) if service else (None, 'main')
-            valid_types = ('file',) if service else ('file', 'directory')
-            _need(row.get('service') in valid_services and row.get('type') in valid_types,
+            _need(row.get('service') in valid_services and row.get('type') in ('file', 'directory'),
                   'artifact_collection_unqualified')
             _path(target, directory=row['type'] == 'directory')
             path = _collected(folder, target)

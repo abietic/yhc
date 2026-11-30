@@ -42,8 +42,9 @@ class FixtureEnvironment:
         await asyncio.to_thread(self.docker, 'cp', self._container(service) + ':' + str(source_path),
                                 str(target_path))
 
-    async def service_download_dir(self, *, source_dir, target_dir, **kwargs):
-        await asyncio.to_thread(self.docker, 'cp', self.cid + ':' + source_dir + '/.', str(target_dir))
+    async def service_download_dir(self, *, source_dir, target_dir, service=None, **kwargs):
+        await asyncio.to_thread(self.docker, 'cp',
+                                self._container(service) + ':' + source_dir + '/.', str(target_dir))
 
     async def service_download_dir_with_exclusions(self, **kwargs):
         from harbor.environments.base import BaseEnvironment
@@ -187,35 +188,47 @@ class ArtifactExclusionsDockerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, 'artifact_bytes_mismatch'):
             await attest_docker_artifact(folder / self.source.lstrip('/'), self.source, self.containers[1])
 
-    async def test_sidecar_file_follows_real_harbor_collection_and_isolated_upload(self):
+    async def test_sidecar_file_and_directory_follow_real_harbor_collection_and_isolated_upload(self):
         from harbor.models.task.config import ArtifactConfig
         from harbor.trial.artifact_handler import ArtifactHandler
 
         main, verifier, sidecar = self.containers
         path = self.guest + '-snapshot'
+        tree = self.guest + '-tree'
         for cid, contents in ((main, 'decoy'), (sidecar, 'snapshot')):
             self.docker('exec', cid, '/bin/sh', '-c', 'printf %s ' + shlex.quote(contents)
                         + ' > ' + shlex.quote(path))
-        declared = [self.source, dict(source=path, service='queue')]
+            self.docker('exec', cid, 'mkdir', '-p', '--', tree + '/empty')
+            self.docker('exec', cid, 'cp', '--', path, tree + '/payload')
+        declared = [self.source, dict(source=path, service='queue'), dict(source=tree, service='queue')]
         sender = FixtureEnvironment(self.docker, main, sidecars={'queue': sidecar})
         logdir = PurePosixPath('/logs/artifacts')
-        handler = ArtifactHandler(artifacts=[self.source, ArtifactConfig(**declared[1])],
+        handler = ArtifactHandler(artifacts=[self.source, *(ArtifactConfig(**entry) for entry in declared[1:])],
                                   logger=logging.getLogger('service-artifact-fixture'))
         folder = self.root / 'sidecar-artifacts'
         manifest = await handler.download_artifacts(sender, folder, source_artifacts_dir=logdir)
         host = folder / path.lstrip('/')
         self.assertEqual(host.read_bytes(), b'snapshot')
+        host_tree = folder / tree.lstrip('/')
+        self.assertEqual((host_tree / 'payload').read_bytes(), b'snapshot')
+        self.assertEqual(list((host_tree / 'empty').iterdir()), [])
         session = 'fixture-sidecar__verifier__trial'
-        source_proofs = [await attest_sidecar_artifact(folder, path, 'queue', sidecar, session_id=session)]
-        with self.assertRaisesRegex(ValueError, 'artifact_bytes_mismatch'):
-            await attest_sidecar_artifact(folder, path, 'queue', main, session_id=session)
+        source_proofs = [await attest_sidecar_artifact(folder, target, 'queue', sidecar, session_id=session)
+                         for target in (path, tree)]
+        for target in (path, tree):
+            with self.assertRaisesRegex(ValueError, 'artifact_bytes_mismatch'):
+                await attest_sidecar_artifact(folder, target, 'queue', main, session_id=session)
+        self.docker('exec', sidecar, 'touch', '--', tree + '/additional')
+        with self.assertRaisesRegex(CloseoutError, 'sidecar_artifact_proof_mismatch'):
+            await attest_sidecar_artifact(folder, tree, 'queue', sidecar, session_id=session)
+        self.docker('exec', sidecar, 'rm', '--', tree + '/additional')
         await handler.upload_artifacts(self.receiver, folder, source_artifacts_dir=logdir,
                                        target_artifacts_dir=logdir)
         isolated = dict(container_id=verifier, network_mode='none', session_id=session)
         transfers = [dict(isolated, target=target, stage='after_upload_before_official_grading',
                           source_and_verifier_bytes_match=True,
                           projection=await attest_docker_artifact(folder / target.lstrip('/'), target, verifier))
-                     for target in (self.source, path)]
+                     for target in (self.source, path, tree)]
         checkpoint = dict(capture='complete', captured_before_grading=True, workspace_in_archive=True,
                           native_session_files=[dict(path=self.guest + '/native.jsonl')], cwd=self.guest,
                           checkpoint_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
@@ -228,6 +241,8 @@ class ArtifactExclusionsDockerTests(unittest.IsolatedAsyncioTestCase):
 
         result = verify(folder, manifest.to_json_data(), {'queue': sidecar})
         self.assertEqual(result['sidecar_artifacts'][path], 'queue')
+        self.assertEqual(result['sidecar_artifacts'][tree], 'queue')
+        self.assertEqual(result['present_artifacts'][tree]['directory_count'], 2)
         self.assertFalse(result['can_resume_agent'])
         score = await self.receiver.service_exec('test "$(cat -- ' + shlex.quote(path) + ')" = snapshot')
         self.assertEqual(score.return_code, 0)
