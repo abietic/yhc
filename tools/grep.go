@@ -78,229 +78,238 @@ Usage:
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
-		Execute: func(input string) (string, error) {
-			var params struct {
-				Pattern      string `json:"pattern"`
-				Path         string `json:"path"`
-				Glob         string `json:"glob"`
-				OutputMode   string `json:"output_mode"`
-				Before       *int   `json:"-B"`
-				After        *int   `json:"-A"`
-				ContextC     *int   `json:"-C"`
-				ContextAlias *int   `json:"context"`
-				LineNums     *bool  `json:"-n"`
-				Column       bool   `json:"column"`
-				CaseInsens   *bool  `json:"-i"`
-				Type         string `json:"type"`
-				HeadLimit    *int   `json:"head_limit"`
-				Offset       *int   `json:"offset"`
-				Multiline    *bool  `json:"multiline"`
-			}
-			if err := json.Unmarshal([]byte(input), &params); err != nil {
-				return "", fmt.Errorf("grep: invalid params: %w", err)
-			}
-			if params.Pattern == "" {
-				return "", fmt.Errorf("grep: pattern is required")
-			}
+	}
+	execute := func(ctx context.Context, input string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", fmt.Errorf("grep: %w", err)
+		}
+		var params struct {
+			Pattern      string `json:"pattern"`
+			Path         string `json:"path"`
+			Glob         string `json:"glob"`
+			OutputMode   string `json:"output_mode"`
+			Before       *int   `json:"-B"`
+			After        *int   `json:"-A"`
+			ContextC     *int   `json:"-C"`
+			ContextAlias *int   `json:"context"`
+			LineNums     *bool  `json:"-n"`
+			Column       bool   `json:"column"`
+			CaseInsens   *bool  `json:"-i"`
+			Type         string `json:"type"`
+			HeadLimit    *int   `json:"head_limit"`
+			Offset       *int   `json:"offset"`
+			Multiline    *bool  `json:"multiline"`
+		}
+		if err := json.Unmarshal([]byte(input), &params); err != nil {
+			return "", fmt.Errorf("grep: invalid params: %w", err)
+		}
+		if params.Pattern == "" {
+			return "", fmt.Errorf("grep: pattern is required")
+		}
 
-			outputMode := params.OutputMode
-			if outputMode == "" {
-				outputMode = defaultOutputMode
+		outputMode := params.OutputMode
+		if outputMode == "" {
+			outputMode = defaultOutputMode
+		}
+
+		// Determine search path
+		searchPath := params.Path
+		if searchPath == "" {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return "", fmt.Errorf("grep: cannot determine working directory: %w", err)
 			}
+			searchPath = cwd
+		}
 
-			// Determine search path
-			searchPath := params.Path
-			if searchPath == "" {
-				cwd, err := os.Getwd()
-				if err != nil {
-					return "", fmt.Errorf("grep: cannot determine working directory: %w", err)
-				}
-				searchPath = cwd
+		// Validate path exists
+		if _, err := os.Stat(searchPath); err != nil {
+			return "", fmt.Errorf("grep: path does not exist: %s", searchPath)
+		}
+
+		// Build rg arguments
+		args := []string{"--hidden"}
+
+		// Exclude VCS directories
+		for _, dir := range vcsDirectoriesToExclude {
+			args = append(args, "--glob", "!"+dir)
+		}
+
+		// Limit line length to prevent base64/minified content from cluttering output
+		args = append(args, "--max-columns", "500")
+
+		// Multiline mode
+		multiline := false
+		if params.Multiline != nil && *params.Multiline {
+			multiline = true
+			args = append(args, "-U", "--multiline-dotall")
+		}
+		_ = multiline
+
+		// Case insensitive
+		if params.CaseInsens != nil && *params.CaseInsens {
+			args = append(args, "-i")
+		}
+
+		// Output mode flags
+		switch outputMode {
+		case "files_with_matches":
+			args = append(args, "-l")
+		case "count":
+			args = append(args, "-c")
+		}
+
+		// Line numbers (default true for content mode)
+		showLineNumbers := true
+		if params.LineNums != nil {
+			showLineNumbers = *params.LineNums
+		}
+		if outputMode == "content" {
+			switch {
+			case params.Column:
+				args = append(args, "--column")
+			case showLineNumbers:
+				args = append(args, "-n")
 			}
+		}
 
-			// Validate path exists
-			if _, err := os.Stat(searchPath); err != nil {
-				return "", fmt.Errorf("grep: path does not exist: %s", searchPath)
-			}
-
-			// Build rg arguments
-			args := []string{"--hidden"}
-
-			// Exclude VCS directories
-			for _, dir := range vcsDirectoriesToExclude {
-				args = append(args, "--glob", "!"+dir)
-			}
-
-			// Limit line length to prevent base64/minified content from cluttering output
-			args = append(args, "--max-columns", "500")
-
-			// Multiline mode
-			multiline := false
-			if params.Multiline != nil && *params.Multiline {
-				multiline = true
-				args = append(args, "-U", "--multiline-dotall")
-			}
-			_ = multiline
-
-			// Case insensitive
-			if params.CaseInsens != nil && *params.CaseInsens {
-				args = append(args, "-i")
-			}
-
-			// Output mode flags
-			switch outputMode {
-			case "files_with_matches":
-				args = append(args, "-l")
-			case "count":
-				args = append(args, "-c")
-			}
-
-			// Line numbers (default true for content mode)
-			showLineNumbers := true
-			if params.LineNums != nil {
-				showLineNumbers = *params.LineNums
-			}
-			if outputMode == "content" {
-				switch {
-				case params.Column:
-					args = append(args, "--column")
-				case showLineNumbers:
-					args = append(args, "-n")
-				}
-			}
-
-			// Context flags (only for content mode). context takes precedence over -C.
-			if outputMode == "content" {
-				if params.ContextAlias != nil {
-					args = append(args, "-C", strconv.Itoa(*params.ContextAlias))
-				} else if params.ContextC != nil {
-					args = append(args, "-C", strconv.Itoa(*params.ContextC))
-				} else {
-					if params.Before != nil {
-						args = append(args, "-B", strconv.Itoa(*params.Before))
-					}
-					if params.After != nil {
-						args = append(args, "-A", strconv.Itoa(*params.After))
-					}
-				}
-			}
-
-			// Pattern (handle patterns starting with dash)
-			if strings.HasPrefix(params.Pattern, "-") {
-				args = append(args, "-e", params.Pattern)
+		// Context flags (only for content mode). context takes precedence over -C.
+		if outputMode == "content" {
+			if params.ContextAlias != nil {
+				args = append(args, "-C", strconv.Itoa(*params.ContextAlias))
+			} else if params.ContextC != nil {
+				args = append(args, "-C", strconv.Itoa(*params.ContextC))
 			} else {
-				args = append(args, params.Pattern)
+				if params.Before != nil {
+					args = append(args, "-B", strconv.Itoa(*params.Before))
+				}
+				if params.After != nil {
+					args = append(args, "-A", strconv.Itoa(*params.After))
+				}
 			}
+		}
 
-			// Type filter
-			if params.Type != "" {
-				args = append(args, "--type", params.Type)
-			}
+		// Pattern (handle patterns starting with dash)
+		if strings.HasPrefix(params.Pattern, "-") {
+			args = append(args, "-e", params.Pattern)
+		} else {
+			args = append(args, params.Pattern)
+		}
 
-			// Glob filter
-			if params.Glob != "" {
-				// Split on spaces, preserving brace patterns
-				rawPatterns := strings.Fields(params.Glob)
-				for _, raw := range rawPatterns {
-					if strings.Contains(raw, "{") && strings.Contains(raw, "}") {
-						args = append(args, "--glob", raw)
-					} else {
-						// Split on commas for patterns without braces
-						for _, p := range strings.Split(raw, ",") {
-							if p != "" {
-								args = append(args, "--glob", p)
-							}
+		// Type filter
+		if params.Type != "" {
+			args = append(args, "--type", params.Type)
+		}
+
+		// Glob filter
+		if params.Glob != "" {
+			// Split on spaces, preserving brace patterns
+			rawPatterns := strings.Fields(params.Glob)
+			for _, raw := range rawPatterns {
+				if strings.Contains(raw, "{") && strings.Contains(raw, "}") {
+					args = append(args, "--glob", raw)
+				} else {
+					// Split on commas for patterns without braces
+					for _, p := range strings.Split(raw, ",") {
+						if p != "" {
+							args = append(args, "--glob", p)
 						}
 					}
 				}
 			}
+		}
 
-			// Add search path as the last argument
-			args = append(args, searchPath)
+		// Add search path as the last argument
+		args = append(args, searchPath)
 
-			// Execute ripgrep
-			cmd := exec.Command(rgPath, args...)
-			output, err := cmd.Output()
-			// rg exit code 1 means no matches (not an error)
-			if err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					if exitErr.ExitCode() == 1 {
-						// No matches
-						return formatGrepNoMatches(outputMode), nil
-					}
-					// Exit code 2 = usage/pattern error
-					stderr := string(exitErr.Stderr)
-					if exitErr.ExitCode() == 2 {
-						return "", fmt.Errorf("grep: ripgrep error: %s", strings.TrimSpace(stderr))
-					}
-					// Other errors - return partial results if available
-					if len(output) == 0 {
-						return "", fmt.Errorf("grep: ripgrep failed (exit %d): %s", exitErr.ExitCode(), strings.TrimSpace(stderr))
-					}
-				} else {
-					return "", fmt.Errorf("grep: failed to execute ripgrep: %w", err)
-				}
+		// Execute ripgrep
+		cmd := exec.CommandContext(ctx, rgPath, args...)
+		output, err := cmd.Output()
+		// rg exit code 1 means no matches (not an error)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", fmt.Errorf("grep: %w", ctxErr)
 			}
-
-			if len(output) == 0 {
-				return formatGrepNoMatches(outputMode), nil
-			}
-
-			// Strip ripgrep's final line separator without changing source
-			// indentation, trailing whitespace, or paths at the output edges.
-			lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-			// Clean up CR characters
-			for i, line := range lines {
-				lines[i] = strings.TrimRight(line, "\r")
-			}
-
-			// Apply head_limit and offset
-			headLimit := defaultHeadLimit
-			if params.HeadLimit != nil {
-				if *params.HeadLimit == 0 {
-					headLimit = 0 // unlimited
-				} else {
-					headLimit = *params.HeadLimit
-				}
-			}
-			offset := 0
-			if params.Offset != nil {
-				offset = *params.Offset
-			}
-
-			// Apply offset
-			if offset > 0 {
-				if offset >= len(lines) {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				if exitErr.ExitCode() == 1 {
+					// No matches
 					return formatGrepNoMatches(outputMode), nil
 				}
-				lines = lines[offset:]
+				// Exit code 2 = usage/pattern error
+				stderr := string(exitErr.Stderr)
+				if exitErr.ExitCode() == 2 {
+					return "", fmt.Errorf("grep: ripgrep error: %s", strings.TrimSpace(stderr))
+				}
+				// Other errors - return partial results if available
+				if len(output) == 0 {
+					return "", fmt.Errorf("grep: ripgrep failed (exit %d): %s", exitErr.ExitCode(), strings.TrimSpace(stderr))
+				}
+			} else {
+				return "", fmt.Errorf("grep: failed to execute ripgrep: %w", err)
 			}
+		}
 
-			// Apply head_limit (0 = unlimited)
-			truncated := false
-			if headLimit > 0 && len(lines) > headLimit {
-				lines = lines[:headLimit]
-				truncated = true
+		if len(output) == 0 {
+			return formatGrepNoMatches(outputMode), nil
+		}
+
+		// Strip ripgrep's final line separator without changing source
+		// indentation, trailing whitespace, or paths at the output edges.
+		lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+		// Clean up CR characters
+		for i, line := range lines {
+			lines[i] = strings.TrimRight(line, "\r")
+		}
+
+		// Apply head_limit and offset
+		headLimit := defaultHeadLimit
+		if params.HeadLimit != nil {
+			if *params.HeadLimit == 0 {
+				headLimit = 0 // unlimited
+			} else {
+				headLimit = *params.HeadLimit
 			}
+		}
+		offset := 0
+		if params.Offset != nil {
+			offset = *params.Offset
+		}
 
-			// Format output based on mode
-			result := formatGrepResult(outputMode, lines, truncated, headLimit, offset)
-
-			// Truncate if too long
-			if len(result) > maxOutputCharsGrep {
-				result = trimIncompleteUTF8Suffix(result[:maxOutputCharsGrep]) + "\n\n[Output truncated at 20000 characters]"
+		// Apply offset
+		if offset > 0 {
+			if offset >= len(lines) {
+				return formatGrepNoMatches(outputMode), nil
 			}
+			lines = lines[offset:]
+		}
 
-			return result, nil
-		},
+		// Apply head_limit (0 = unlimited)
+		truncated := false
+		if headLimit > 0 && len(lines) > headLimit {
+			lines = lines[:headLimit]
+			truncated = true
+		}
+
+		// Format output based on mode
+		result := formatGrepResult(outputMode, lines, truncated, headLimit, offset)
+
+		// Truncate if too long
+		if len(result) > maxOutputCharsGrep {
+			result = trimIncompleteUTF8Suffix(result[:maxOutputCharsGrep]) + "\n\n[Output truncated at 20000 characters]"
+		}
+
+		return result, nil
+	}
+	impl.Execute = func(input string) (string, error) {
+		return execute(context.Background(), input)
 	}
 	impl.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
 		rewritten, err := rewriteExecutionPathInput(ctx, input, "path", true)
 		if err != nil {
 			return "", fmt.Errorf("grep: %w", err)
 		}
-		return impl.Execute(rewritten)
+		return execute(ctx, rewritten)
 	}
 	return impl
 }
