@@ -18,6 +18,7 @@ const (
 	defaultLineLimit   = 250  // default limit when no limit/offset specified; mirrors TS FileReadTool
 	maxCharsPerLine    = 2000 // per-line truncation
 	lineNumberPadWidth = 6    // right-align line numbers to this width
+	readCoverageNotice = "[Read coverage complete across calls for this file.]\n"
 )
 
 // blockedDevicePaths are device files that should never be read (infinite output, blocking, etc.).
@@ -165,7 +166,22 @@ func ReadTool() ToolImpl {
 			if lineNumber > totalLines {
 				return "", fmt.Errorf("read: line %d is beyond the file's %d lines", lineNumber, totalLines)
 			}
-			return formatReadLineChunk(lineNumber, lines[lineNumber-1], *params.ByteOffset)
+			line, start := lines[lineNumber-1], *params.ByteOffset
+			result, end, err := formatReadLineChunk(lineNumber, line, start)
+			if err != nil {
+				return "", err
+			}
+			if (end > start || len(line) == 0) && canRecordReadPage(ctx, len(data)) {
+				endPosition := readTextPosition{line: lineNumber - 1, byteOffset: end}
+				if end == len(line) {
+					endPosition = readTextPosition{line: lineNumber}
+				}
+				span := readTextSpan{readTextPosition{line: lineNumber - 1, byteOffset: start}, endPosition}
+				if recordFileReadPage(ctx, fullPath, data, []readTextSpan{span}, totalLines) {
+					result += readCoverageNotice
+				}
+			}
+			return result, nil
 		}
 
 		limit := defaultLineLimit
@@ -205,8 +221,12 @@ func ReadTool() ToolImpl {
 		// Record file-read state for Edit/Write guards.
 		isPartial := offset > 0 || len(lines) < totalLines
 		covered := false
-		if isPartial && canRecordReadPage(ctx, len(data), lines) {
-			covered = recordFileReadPage(ctx, fullPath, data, readLineSpan{offset, offset + len(lines)}, totalLines)
+		var spans []readTextSpan
+		if isPartial && canRecordReadPage(ctx, len(data)) {
+			spans = displayedReadPageSpans(offset, lines)
+		}
+		if len(spans) != 0 {
+			covered = recordFileReadPage(ctx, fullPath, data, spans, totalLines)
 		} else {
 			recordFileReadObserved(ctx, fullPath, isPartial, data)
 		}
@@ -216,7 +236,7 @@ func ReadTool() ToolImpl {
 			result += fmt.Sprintf("\n[Partial Read: lines %d-%d of %d.]\n", offset+1, offset+len(lines), totalLines)
 		}
 		if covered {
-			result += "[Read coverage complete across calls for this file.]\n"
+			result += readCoverageNotice
 		}
 		return result, nil
 	}
@@ -277,20 +297,20 @@ func ReadTool() ToolImpl {
 	return impl
 }
 
-func formatReadLineChunk(lineNumber int, line string, start int) (string, error) {
+func formatReadLineChunk(lineNumber int, line string, start int) (string, int, error) {
 	if start > len(line) {
-		return "", fmt.Errorf("read: byte_offset %d is beyond the line's %d bytes", start, len(line))
+		return "", 0, fmt.Errorf("read: byte_offset %d is beyond the line's %d bytes", start, len(line))
 	}
 	if !utf8.ValidString(line) || (start < len(line) && !utf8.RuneStart(line[start])) {
-		return "", fmt.Errorf("read: byte_offset requires valid UTF-8 and must start at a character boundary")
+		return "", 0, fmt.Errorf("read: byte_offset requires valid UTF-8 and must start at a character boundary")
 	}
 	end := readLineChunkEnd(line, start)
 	result := formatReadResult("", lineNumber-1, []string{line[start:end]})
 	rangeInfo := fmt.Sprintf("[Read line %d bytes [%d,%d) of %d.", lineNumber, start, end, len(line))
 	if end < len(line) {
-		return result + fmt.Sprintf("%s Next byte_offset=%d.]\n", rangeInfo, end), nil
+		return result + fmt.Sprintf("%s Next byte_offset=%d.]\n", rangeInfo, end), end, nil
 	}
-	return result + rangeInfo + " End of line.]\n", nil
+	return result + rangeInfo + " End of line.]\n", end, nil
 }
 
 func readLineChunkEnd(line string, start int) int {

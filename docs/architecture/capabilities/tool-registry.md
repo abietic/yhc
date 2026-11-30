@@ -231,11 +231,12 @@ SVG continues through the ordinary text-window and Edit path. A successful
 visual read records only unverified observation for cold guard capture.
 
 Edit and overwriting Write require complete read/write state. On Linux and
-macOS, Read can accumulate untruncated text ranges within one guard owner and
+macOS, Read can combine numbered pages and UTF-8 byte ranges from long lines within one guard owner and
 session, thread, and Agent identity. An explicit owner also supports standalone
 calls without a runtime identity. Each range must come from the same file bytes.
-Read announces when the ranges cover every line. The write tools verify the
-file against that evidence before modifying it. This path uses the existing
+Read announces when the ranges cover every line. If text is still missing,
+Edit and Write can identify the next line page or byte offset to read. The
+write tools verify the file against that evidence before modifying it. This path uses the existing
 4 MiB file verification bound. Shell reads supply no read credit. Incomplete
 ranges stay process-local and must be collected again after restore. A
 workspace restore retains complete coverage for matching, unaffected paths.

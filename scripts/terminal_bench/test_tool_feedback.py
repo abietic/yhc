@@ -388,13 +388,15 @@ class ToolFeedbackTests(unittest.TestCase):
         self.assertEqual(got["bash_exit_markers"], dict(text_returns=0, nonzero=0, native_completed_nonzero=None))
 
     def test_counts_a_read_guard_only_once_after_delivery(self):
-        guards = {
-            "Edit": "edit: file has not been fully read yet; use Read to read the complete file before editing it",
-            "Write": "write: file has not been fully read yet; use Read to read the complete file before writing to it"
-                     ". Next unread lines: 21-40. Use Read with offset=20 and limit=20",
-        }
-        for kind, guard in guards.items():
-            with self.subTest(kind=kind):
+        edit = "edit: file has not been fully read yet; use Read to read the complete file before editing it"
+        write = "write: file has not been fully read yet; use Read to read the complete file before writing to it"
+        guards = [
+            ("Edit", edit),
+            ("Write", write + ". Next unread lines: 21-40. Use Read with offset=20 and limit=20"),
+            ("Edit", edit + ". Next unread bytes: use Read with line=2 and byte_offset=1999"),
+        ]
+        for case, (kind, guard) in enumerate(guards):
+            with self.subTest(case=case, kind=kind):
                 self.response(tool=kind)
                 self.native_events(tool=kind, outcome="failed", raw_output=guard)
                 empty = [dict(type="response.completed", response=dict(output=[]))]
