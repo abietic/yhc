@@ -18,6 +18,7 @@ and operating YHC; implementation design belongs in the
 | Select a provider or understand precedence | [Configuration and providers](configuration-and-providers.md) |
 | Choose TUI, plain, headless, ACP, or MCP mode | [Interaction modes and commands](interaction-modes-and-commands.md) |
 | Define safe unattended tool access | [Permissions and safety](permissions-and-safety.md) |
+| Work with a signed-in Chrome tab chosen by the operator | [Chrome extension sessions](chrome-extension-sessions.md) |
 | Resume or inspect persisted conversations | [Sessions and transcripts](sessions-and-transcripts.md) |
 | Restore explicitly cooperative services and clocks | [Service cold recovery](service-cold-recovery.md) |
 | Verify a restored workspace, native Session and usage history together | [Workspace and Session cold recovery](workspace-session-cold-recovery.md) |
