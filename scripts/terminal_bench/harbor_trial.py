@@ -13,7 +13,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import tarfile
 import tempfile
+from uuid import uuid4
 
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import ArtifactConfig, NetworkMode, TaskOS, VerifierEnvironmentMode
@@ -30,6 +33,15 @@ from scripts.terminal_bench.trial_policy import (
 
 # Harbor derives its legacy Compose substitutions from the mount basename.
 _AGENT_CAPTURE_PATH = Path("/harbor/operator/agent")
+
+
+def _artifact_tar_filter(member, destination):
+    filtered = tarfile.data_filter(member, destination)
+    if filtered.isdir():
+        # The data filter drops directory modes entirely. Keep source read and
+        # search bits so a verifier that drops privileges sees the same tree.
+        return filtered.replace(mode=member.mode & 0o755)
+    return filtered
 
 
 def _immutable_image(image):
@@ -302,6 +314,31 @@ class IsolatedDockerEnvironment(DockerEnvironment):
         if self._isolated:
             raise PolicyError("verifier_network_transition_unqualified")
         return await super()._apply_network_policy(network_policy)
+
+    async def _download_dir_with_exclusions_impl(self, *, source_dir, target_dir, exclude, service):
+        # Harbor 0.22 only exposes the standard data filter. Use the same
+        # guest-side selection and copy while keeping safe directory modes.
+        archive = f"/tmp/.yhc-artifact-{uuid4().hex}.tar.gz"
+        flags = " ".join(f"--exclude={shlex.quote(pattern)}" for pattern in exclude)
+        source = shlex.quote(source_dir)
+        target = Path(target_dir)
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            result = await self.service_exec(
+                f"umask 077; tar czf {archive} {flags} -C {source} .",
+                service=service, timeout_sec=120, user="root")
+            if result.return_code != 0:
+                raise PolicyError("filtered_artifact_archive_failed")
+            with tempfile.TemporaryDirectory(prefix="yhc-artifact-") as temporary:
+                local = Path(temporary) / "artifact.tar.gz"
+                await self.service_download_file(source_path=archive, target_path=local, service=service)
+                with tarfile.open(local, "r:gz") as packed:
+                    packed.extractall(path=target, filter=_artifact_tar_filter)
+        finally:
+            cleanup = await self.service_exec(f"rm -f -- {archive}",
+                                              service=service, timeout_sec=120, user="root")
+            if cleanup.return_code != 0:
+                self.logger.warning("Failed to remove filtered artifact archive")
 
     async def start(self, force_build):
         if not self._isolated:

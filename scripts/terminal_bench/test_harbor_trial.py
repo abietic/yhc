@@ -1,7 +1,12 @@
 """Pinned Harbor's actual create path; no Docker or model calls."""
 
 import hashlib
+import io
+import os
 from pathlib import Path
+import shutil
+import stat
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -213,6 +218,39 @@ class ActualTrialCreateTests(unittest.IsolatedAsyncioTestCase):
         return IsolatedDockerEnvironment(environment_dir=self.task / 'environment', environment_name='fixture',
             session_id='digest-fixture__verifier', trial_paths=paths, task_env_config=TaskEnvironment(docker_image=reference),
             network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK), verifier_proof_dir=str(self.root / 'proofs'))
+
+    async def test_filtered_artifact_directories_keep_source_access_under_private_umask(self):
+        env = self.isolated_environment(IMAGE)
+        archive = self.root / 'filtered.tar.gz'
+        with tarfile.open(archive, 'w:gz') as stream:
+            for name, mode in (('.', 0o755), ('./shared', 0o750), ('./private', 0o700), ('./sticky', 0o1777)):
+                entry = tarfile.TarInfo(name)
+                entry.type, entry.mode = tarfile.DIRTYPE, mode
+                stream.addfile(entry)
+            entry = tarfile.TarInfo('./private/data')
+            entry.mode, entry.size = 0o600, 2
+            stream.addfile(entry, io.BytesIO(b'ok'))
+
+        async def download(*, target_path, **_kwargs):
+            shutil.copyfile(archive, target_path)
+
+        target = self.root / 'filtered'
+        prior = os.umask(0o077)
+        try:
+            with patch.object(env, 'service_exec', AsyncMock(return_value=SimpleNamespace(return_code=0))), \
+                 patch.object(env, 'service_download_file', download):
+                await env._download_dir_with_exclusions_impl(source_dir='/workspace', target_dir=target,
+                                                             exclude=['./.yhc/transcripts'], service=None)
+        finally:
+            os.umask(prior)
+            env._isolation_overlay_dir.cleanup()
+        self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((target / 'shared').stat().st_mode), 0o750)
+        self.assertEqual(stat.S_IMODE((target / 'private').stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((target / 'sticky').stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((target / 'private/data').stat().st_mode), 0o600)
+        self.assertEqual((target / 'private/data').read_bytes(), b'ok')
 
     async def test_private_logs_do_not_mount_the_framework_host_directory(self):
         paths = TrialPaths(self.root / 'trials' / 'private-logs')
