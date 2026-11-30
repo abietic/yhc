@@ -1,0 +1,101 @@
+'use strict';
+
+const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
+const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
+const { CallToolRequestSchema, ListToolsRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
+const { BrowserUseSession, control } = require('./lib.cjs');
+
+function option(argv, name) {
+  const index = argv.indexOf(name);
+  return index < 0 ? undefined : argv[index + 1];
+}
+
+function toolError(error) {
+  return { isError: true, content: [{ type: 'text', text: error.message }] };
+}
+
+function text(value) {
+  return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+}
+
+async function serve(argv) {
+  const origin = option(argv, '--origin');
+  const controlDir = option(argv, '--control-dir');
+  if (!origin || !controlDir) throw new Error('serve requires --origin and --control-dir');
+  const session = new BrowserUseSession(origin, controlDir, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    await session.start();
+    const server = new Server(
+      { name: 'yhc-browser-use', version: '0.1.0' },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        { name: 'open', description: 'Open an approved-origin path in a fresh browser.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
+        { name: 'observe', description: 'Observe actionable elements and receive versioned references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+        { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
+        { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
+        { name: 'screenshot', description: 'Capture the approved local page while local control is active.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+        { name: 'close', description: 'Close this non-recoverable browser session.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+      ],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
+      try {
+        const args = request.params.arguments || {};
+        switch (request.params.name) {
+          case 'open': return text(await session.open(args.path, signal));
+          case 'observe': return text(await session.observe(signal));
+          case 'click': return text(await session.click(args.session, args.version, args.ref, signal));
+          case 'type': return text(await session.type(args.session, args.version, args.ref, args.text, signal));
+          case 'screenshot': {
+            const shot = await session.screenshot(signal);
+            return { content: [{ type: 'image', data: shot.data, mimeType: shot.mimeType }] };
+          }
+          case 'close':
+            await session.close();
+            return text({ closed: true });
+          default: throw new Error('unknown tool');
+        }
+      } catch (error) {
+        return toolError(error);
+      }
+    });
+    let stopping = false;
+    const stop = async () => {
+      if (stopping) return;
+      stopping = true;
+      await session.close();
+      process.exit(0);
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    process.stdin.once('end', stop);
+    const transport = new StdioServerTransport();
+    transport.onclose = () => {
+      void stop();
+    };
+    await server.connect(transport);
+  } catch (error) {
+    await session.close();
+    throw error;
+  }
+}
+
+async function main() {
+  const [command, ...argv] = process.argv.slice(2);
+  if (command === 'serve') return serve(argv);
+  if (command === 'pause' || command === 'resume') {
+    const controlDir = option(argv, '--control-dir');
+    if (!controlDir) throw new Error(`${command} requires --control-dir`);
+    process.stdout.write(`${await control(controlDir, command)}\n`);
+    return;
+  }
+  throw new Error('usage: cli.cjs serve|pause|resume');
+}
+
+main().catch(error => {
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = 1;
+});
