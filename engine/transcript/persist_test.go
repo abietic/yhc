@@ -24,7 +24,7 @@ func TestMCPImageResumeKeepsLabelAndDropsPixels(t *testing.T) {
 		Role: schema.User, Content: "tool fixture observation",
 		Extra: map[string]any{"attachment_kind": messages.MCPToolImageKind},
 		UserInputMultiContent: []schema.MessageInputPart{{
-			Type: schema.ChatMessagePartTypeImageURL,
+			Type:  schema.ChatMessagePartTypeImageURL,
 			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &pixels}},
 		}},
 	}, "fixture-call")
