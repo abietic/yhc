@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,9 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/components/model"
@@ -26,6 +25,9 @@ import (
 const mcpImageResultHelperEnv = "YHC_MCP_IMAGE_RESULT_HELPER"
 
 func TestQueryEngineDeliversMCPToolImagesToNextModelRound(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, tc := range []struct {
 		name          string
 		tool          string
@@ -36,11 +38,19 @@ func TestQueryEngineDeliversMCPToolImagesToNextModelRound(t *testing.T) {
 		{name: "image_only", tool: "image_only", wantToolText: "[MCP image at result block 1]", wantPersisted: "Pixels omitted from saved history"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			root := t.TempDir()
+			config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{
+				"command": os.Args[0], "args": []string{"-test.run=^TestMCPImageResultHelperProcess$", "--"},
+				"cwd": root, "env": map[string]string{mcpImageResultHelperEnv: "1"},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, ".mcp.json"), config, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			model := &mcpImageResultScriptModel{tool: tc.tool, wantToolText: tc.wantToolText}
 			registry := tools.NewRegistry()
-			manager := tools.NewMCPToolManager()
 			engine := NewQueryEngine(QueryEngineConfig{
 				SessionID:      "mcp-image-" + tc.tool,
 				ThreadID:       "mcp-image-" + tc.tool,
@@ -49,19 +59,10 @@ func TestQueryEngineDeliversMCPToolImagesToNextModelRound(t *testing.T) {
 				ChatModel:      model,
 				Model:          "gpt-4o",
 				ToolRegistry:   registry,
-				MCPManager:     manager,
-				OwnsMCPManager: false,
 				PermissionMode: permission.ModeBypassPermissions,
 				MaxTurns:       3,
 			})
 			defer engine.Close()
-			defer manager.DisconnectAll()
-
-			config := mcpImageResultFixtureConfig(root)
-			if err := manager.ConnectServer(context.Background(), "fixture", &config); err != nil {
-				t.Fatalf("connect fixture MCP: %v", err)
-			}
-			manager.RegisterToolsInRegistry(registry)
 
 			events, admission := engine.SubmitMessage(context.Background(), "call the fixture")
 			if admission.Err != nil {
@@ -101,20 +102,6 @@ func TestMCPImageResultHelperProcess(*testing.T) {
 		os.Exit(2)
 	}
 	os.Exit(0)
-}
-
-func mcpImageResultFixtureConfig(root string) mcp.ServerConfig {
-	return mcp.ServerConfig{
-		Command: os.Args[0],
-		Args:    []string{"-test.run=^TestMCPImageResultHelperProcess$", "--"},
-		CWD:     root,
-		Env: map[string]string{
-			mcpImageResultHelperEnv: "1",
-			"HOME":                  root,
-		},
-		Timeout: 5 * time.Second,
-		Type:    "stdio",
-	}
 }
 
 func mcpImageResultPNG() []byte {
