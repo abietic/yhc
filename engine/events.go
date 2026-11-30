@@ -236,9 +236,9 @@ func (e QueryEvent) Family() RuntimeEventFamily {
 	}
 }
 
-// IsLosslessRuntimeEvent reports whether an event must never be coalesced or
-// dropped by runtime adapters. The engine emitter delivers these events even
-// after the request context has been cancelled.
+// IsLosslessRuntimeEvent reports the default delivery policy for an event type.
+// The turn emitter handles replaceable canonical tool progress by payload
+// before applying this policy. Lossless events deliver after context cancellation.
 func IsLosslessRuntimeEvent(eventType QueryEventType) bool {
 	switch eventType {
 	case EventAgentLifecycle,

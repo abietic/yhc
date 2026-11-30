@@ -193,6 +193,70 @@ func TestTurnEmitterDoesNotPublishReducerRejectedEvent(t *testing.T) {
 	}
 }
 
+func TestTurnEmitterKeepsToolProgressFromBlockingOnFullQueue(t *testing.T) {
+	const callID = "progress-call"
+	canonical, err := buildCanonicalToolProgressProjection(callID, "output snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, progress := range []struct {
+		name  string
+		event QueryEvent
+	}{
+		{"canonical", canonical},
+		{"legacy", QueryEvent{Type: EventToolProgress, ToolProgress: &ToolProgressEvent{
+			ToolName: "Bash", ToolUseID: callID, Content: "output snapshot",
+		}}},
+		{"legacy_final", QueryEvent{Type: EventToolProgress, ToolProgress: &ToolProgressEvent{
+			ToolName: "Bash", ToolUseID: callID, Content: "exit code: 23", IsFinal: true,
+		}}},
+	} {
+		t.Run(progress.name, func(t *testing.T) {
+			eng := NewQueryEngine(QueryEngineConfig{
+				SessionID: "progress-session", CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+			})
+			t.Cleanup(eng.Close)
+			queue := make(chan QueryEvent, 1)
+			emitter := newTurnEventEmitter(t.Context(), eng, queue, "progress-turn")
+			start, err := buildCanonicalToolStartProjection(&schema.ToolCall{
+				ID: callID, Function: schema.FunctionCall{Name: "Bash"},
+			})
+			if err != nil || !emitter.Emit(start) {
+				t.Fatalf("tool start failed: %v", err)
+			}
+			emitted := make(chan bool, 1)
+			go func() { emitted <- emitter.Emit(progress.event) }()
+			select {
+			case delivered := <-emitted:
+				if delivered {
+					t.Fatal("published progress into a full queue")
+				}
+			case <-time.After(time.Second):
+				<-queue
+				<-emitted
+				t.Fatal("progress waited for the subscriber to drain the queue")
+			}
+			if got := <-queue; got.Sequence != 1 || got.CanonicalProjection.Kind != CanonicalProjectionToolStart {
+				t.Fatalf("pending start was displaced: %+v", got)
+			}
+			if got := eng.runtimeState.LastSequence("progress-session"); got != 2 {
+				t.Fatalf("runtime did not reduce progress: sequence %d", got)
+			}
+			if progress.event.ToolProgress != nil && progress.event.ToolProgress.IsFinal {
+				if got := eng.RuntimeSnapshot().Threads["progress-session"].Tools[callID].Status; got != "completed" {
+					t.Fatalf("final progress was not reduced: tool status %q", got)
+				}
+			}
+			if !emitter.Emit(progress.event) {
+				t.Fatal("progress was not delivered to the available queue")
+			}
+			if got := <-queue; got.Sequence != 3 || got.Type != progress.event.Type || got.CausationID != callID {
+				t.Fatalf("delivered progress identity = %+v", got)
+			}
+		})
+	}
+}
+
 func drainRuntimeEvents(t *testing.T, eng *QueryEngine, prompt string) []QueryEvent {
 	t.Helper()
 	events, _ := eng.SubmitMessage(context.Background(), prompt)

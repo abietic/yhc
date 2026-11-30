@@ -41,10 +41,9 @@ func newTurnEventEmitter(ctx context.Context, engine *QueryEngine, events chan<-
 	}
 }
 
-// Emit decorates and reduces the event before publishing it. Interactive and
-// terminal events use lossless delivery; high-frequency events retain the
-// historical context-cancelled best-effort channel behavior while still being
-// recorded in the engine snapshot.
+// Emit decorates and reduces an event before publishing it. Interactive and
+// terminal events use lossless delivery. Replaceable tool progress can skip
+// publication when the subscriber queue fills.
 func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	if e == nil || e.engine == nil || e.events == nil {
 		return false
@@ -148,6 +147,19 @@ func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool
 	e.engine.recordExecutionTurnEvent(evt)
 	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
 		_ = e.engine.persistSessionCheckpoint(string(evt.TerminalInfo.Reason))
+	}
+	// Tool progress is a replacement snapshot, including the final preview.
+	// Leave room for tool output capture and result settlement under pressure.
+	// Canonical start, input, and terminal facts stay on the lossless path.
+	if (evt.Type == EventCanonicalProjection && evt.CanonicalProjection != nil &&
+		evt.CanonicalProjection.Kind == CanonicalProjectionToolProgress) ||
+		(evt.Type == EventToolProgress && evt.ToolProgress != nil) {
+		select {
+		case e.events <- evt:
+			return evt, true, true
+		default:
+			return evt, true, false
+		}
 	}
 	if IsLosslessRuntimeEvent(evt.Type) {
 		e.events <- evt
