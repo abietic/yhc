@@ -43,6 +43,7 @@ class FixtureAgent(BaseAgent):
         if instruction.strip() == "projection":
             result = await environment.exec(
                 "set -eu; mkdir -p /workspace/.yhc/transcripts /workspace/nested/.yhc/transcripts; "
+                "chmod 755 /workspace /workspace/nested; chmod 700 /workspace/.yhc; "
                 "echo native > /workspace/.yhc/transcripts/run.jsonl; "
                 "echo owned > /workspace/.yhc/settings.json; "
                 "echo nested > /workspace/nested/.yhc/transcripts/note; "
@@ -239,7 +240,15 @@ print(json.dumps(row))
                     self.assertEqual(info["HostConfig"]["NetworkMode"], "none")
                     self.assertFalse((await target_env.exec("test -e /workspace/proof")).return_code == 0)
                     seen.append(proof)
-                    return await upload(handler, target_env, **kwargs)
+                    result = await upload(handler, target_env, **kwargs)
+                    if mode == "projection":
+                        modes = await target_env.exec("stat -c '%a %n' /workspace/nested /workspace/.yhc")
+                        self.assertEqual(modes.stdout.splitlines(), ["755 /workspace/nested", "700 /workspace/.yhc"])
+                        unprivileged = await target_env.exec(
+                            "test -r /workspace/nested/.yhc/transcripts/note && test ! -x /workspace/.yhc",
+                            user=65534)
+                        self.assertEqual(unprivileged.return_code, 0, unprivileged.stderr)
+                    return result
 
                 trial = await IsolatedVerifierTrial.create(cfg)
                 try:
