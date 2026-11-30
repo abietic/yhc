@@ -24,15 +24,16 @@ import (
 //
 // Reference: src/utils/plugins/ (~50 files)
 type Plugin struct {
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	Directory   string            `json:"directory"`
-	Enabled     bool              `json:"enabled"`
-	Skills      []PluginSkill     `json:"skills,omitempty"`
-	Commands    []PluginCommand   `json:"commands,omitempty"`
-	Hooks       []PluginHook      `json:"hooks,omitempty"`
-	MCPServers  []PluginMCPServer `json:"mcpServers,omitempty"`
+	Name             string            `json:"name"`
+	RequiresPackages []string          `json:"requiresPackages,omitempty"`
+	Version          string            `json:"version"`
+	Description      string            `json:"description"`
+	Directory        string            `json:"directory"`
+	Enabled          bool              `json:"enabled"`
+	Skills           []PluginSkill     `json:"skills,omitempty"`
+	Commands         []PluginCommand   `json:"commands,omitempty"`
+	Hooks            []PluginHook      `json:"hooks,omitempty"`
+	MCPServers       []PluginMCPServer `json:"mcpServers,omitempty"`
 
 	directoryIdentity    pluginDirectoryIdentity
 	materializedCommands []materializedPluginCommand
@@ -80,14 +81,15 @@ type PluginMCPServer struct {
 
 // PluginManifest is the plugin.json file format.
 type PluginManifest struct {
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	Skills      []PluginSkill     `json:"skills,omitempty"`
-	Commands    []PluginCommand   `json:"commands,omitempty"`
-	Hooks       []PluginHook      `json:"hooks,omitempty"`
-	MCPServers  []PluginMCPServer `json:"mcpServers,omitempty"`
-	Options     []PluginOption    `json:"options,omitempty"`
+	Name             string            `json:"name"`
+	RequiresPackages []string          `json:"requiresPackages,omitempty"`
+	Version          string            `json:"version"`
+	Description      string            `json:"description"`
+	Skills           []PluginSkill     `json:"skills,omitempty"`
+	Commands         []PluginCommand   `json:"commands,omitempty"`
+	Hooks            []PluginHook      `json:"hooks,omitempty"`
+	MCPServers       []PluginMCPServer `json:"mcpServers,omitempty"`
+	Options          []PluginOption    `json:"options,omitempty"`
 }
 
 // Loader discovers and loads plugins from configured directories.
@@ -293,7 +295,11 @@ func (l *Loader) discover() (
 		}
 		_ = source.Close()
 	}
-	l.loadSelectedPackages(next, &diagnostics)
+	installed, issues := l.selectedPackages()
+	diagnostics = append(diagnostics, issues...)
+	for _, pkg := range installed {
+		next[pluginKey(pkg.Name)] = pkg
+	}
 	return next, diagnostics
 }
 
@@ -317,7 +323,9 @@ func (l *Loader) skipsAutomaticPlugin(dir string) bool {
 	return false
 }
 
-func (l *Loader) loadSelectedPackages(next map[string]*Plugin, diagnostics *[]commands.PluginDiagnostic) {
+func (l *Loader) selectedPackages() ([]*Plugin, []commands.PluginDiagnostic) {
+	var selected []*Plugin
+	var diagnostics []commands.PluginDiagnostic
 	for _, name := range slices.Sorted(maps.Keys(l.selection.Packages)) {
 		pkg := l.selection.Packages[name]
 		if !pkg.Enabled {
@@ -328,13 +336,27 @@ func (l *Loader) loadSelectedPackages(next map[string]*Plugin, diagnostics *[]co
 			err = fmt.Errorf("selected package %q declares plugin name %q", name, plugin.Name)
 		}
 		if err != nil {
-			*diagnostics = append(*diagnostics, commands.PluginDiagnostic{
+			diagnostics = append(diagnostics, commands.PluginDiagnostic{
 				Source: pkg.Path, Plugin: name, Severity: "error", Code: "load_selected_package", Message: err.Error(),
 			})
 			continue
 		}
-		next[name] = plugin
+		selected = append(selected, plugin)
 	}
+	if len(diagnostics) > 0 {
+		return nil, diagnostics
+	}
+	ordered, err := dependencyOrder(selected, func(pkg *Plugin) (string, []string) {
+		deps := make([]string, len(pkg.RequiresPackages))
+		for i, dep := range pkg.RequiresPackages {
+			deps[i] = pluginKey(dep)
+		}
+		return pluginKey(pkg.Name), deps
+	})
+	if err != nil {
+		return nil, []commands.PluginDiagnostic{{Severity: "error", Code: "installed_dependency", Message: err.Error()}}
+	}
+	return ordered, nil
 }
 
 func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
@@ -403,6 +425,7 @@ func (l *Loader) readPackage(authority *pluginFileAuthority, automatic bool) (*P
 		Description:       manifest.Description,
 		Directory:         authority.displayDir,
 		Enabled:           true,
+		RequiresPackages:  manifest.RequiresPackages,
 		Skills:            manifest.Skills,
 		Commands:          manifest.Commands,
 		Hooks:             manifest.Hooks,
@@ -531,7 +554,11 @@ func (l *Loader) RegisterShellHooks(config *hooks.ShellHookConfig) error {
 	if l == nil || config == nil {
 		return nil
 	}
-	for _, plugin := range l.List() {
+	return registerPackageShellHooks(config, l.List())
+}
+
+func registerPackageShellHooks(config *hooks.ShellHookConfig, packages []*Plugin) error {
+	for _, plugin := range packages {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}

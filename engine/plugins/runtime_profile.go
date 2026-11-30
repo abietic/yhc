@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/hooks"
@@ -33,9 +32,21 @@ type RuntimeFactories struct {
 // Configure runs once after Requires, before any sessions start.
 // It must only configure factories; resource ownership begins when a factory runs.
 type RuntimeModule struct {
-	Name      string
-	Requires  []string
-	Configure func(*RuntimeFactories) error
+	Name string
+	// Requires selects and orders the compiled host factories that this module
+	// decorates.
+	Requires []string
+	// SessionRequires names live owners supplied by the QueryEngine session
+	// scope. They are deliberately not part of profile compilation because the
+	// engine, rather than the profile, owns their lifetime.
+	SessionRequires []string
+	Configure       func(*RuntimeFactories) error
+	// Session starts the per-session contribution after the engine has provided
+	// its live resources. It may register cleanup through ModuleScope.
+	Session func(*ModuleScope) error
+	// ToolServer runs only for the standalone MCP server.
+	ToolServer         func(*ModuleScope) error
+	ToolServerRequires []string
 }
 
 // RuntimeProfile holds the compiled factories shared by one host and its
@@ -56,7 +67,7 @@ type RuntimeProfile struct {
 // BuiltinRuntimeModules returns the standard host composition in startup order.
 // Each call returns a new slice that a Go host can use to assemble an explicit profile.
 func BuiltinRuntimeModules() []RuntimeModule {
-	return []RuntimeModule{
+	return append([]RuntimeModule{
 		{Name: "yhc.tools", Configure: func(f *RuntimeFactories) error {
 			f.NewTools = tools.NewBuiltinRegistry
 			return nil
@@ -84,7 +95,7 @@ func BuiltinRuntimeModules() []RuntimeModule {
 			f.NewModelRuntime = provider.NewConfiguredRuntime
 			return nil
 		}},
-	}
+	}, builtinSessionActivities()...)
 }
 
 var builtinProfile = func() *RuntimeProfile {
@@ -111,6 +122,13 @@ func ComposeRuntimeProfile(modules ...RuntimeModule) (*RuntimeProfile, error) {
 // ComposeSelectedRuntimeProfile assembles a host directly from recipes.
 // Disabled modules never run Configure, even on the first assembly.
 func ComposeSelectedRuntimeProfile(selection map[string]bool, modules ...RuntimeModule) (*RuntimeProfile, error) {
+	// Hosts with explicit pre-scope factory recipes used to receive these
+	// services from the engine. Preserve their defaults and allow replacement.
+	for _, activity := range builtinSessionActivities() {
+		if !slices.ContainsFunc(modules, func(m RuntimeModule) bool { return m.Name == activity.Name }) {
+			modules = append(slices.Clip(modules), activity)
+		}
+	}
 	ordered, err := orderRuntimeModules(modules)
 	if err != nil {
 		return nil, err
@@ -128,6 +146,8 @@ func cloneRuntimeModules(modules []RuntimeModule) []RuntimeModule {
 	for i, module := range modules {
 		cloned[i] = module
 		cloned[i].Requires = append([]string(nil), module.Requires...)
+		cloned[i].ToolServerRequires = slices.Clone(module.ToolServerRequires)
+		cloned[i].SessionRequires = append([]string(nil), module.SessionRequires...)
 	}
 	return cloned
 }
@@ -143,42 +163,12 @@ func enabledRuntimeModules(modules []RuntimeModule) map[string]bool {
 // Prefer the first ready module in declaration order. Validate the entire
 // graph before running any Configure function, including independent modules.
 func orderRuntimeModules(modules []RuntimeModule) ([]RuntimeModule, error) {
-	byName := make(map[string]bool, len(modules))
 	for _, m := range modules {
-		if validateSelectionName(m.Name) != nil || m.Name == bundledWorkflowModule || m.Configure == nil {
-			return nil, fmt.Errorf("runtime module requires a canonical name and configure function")
-		}
-		if _, ok := byName[m.Name]; ok {
-			return nil, fmt.Errorf("duplicate runtime module %q", m.Name)
-		}
-		byName[m.Name] = false
-	}
-	for _, m := range modules {
-		for _, dep := range m.Requires {
-			if _, ok := byName[dep]; !ok {
-				return nil, fmt.Errorf("runtime module %q requires unknown module %q", m.Name, dep)
-			}
+		if m.Name == bundledWorkflowModule || (m.Configure == nil && m.Session == nil && m.ToolServer == nil) {
+			return nil, fmt.Errorf("invalid runtime module %q: expected a host or live callback", m.Name)
 		}
 	}
-	ordered := make([]RuntimeModule, 0, len(modules))
-	for len(ordered) < len(modules) {
-		next := slices.IndexFunc(modules, func(m RuntimeModule) bool {
-			return !byName[m.Name] && !slices.ContainsFunc(m.Requires, func(dep string) bool { return !byName[dep] })
-		})
-		if next < 0 {
-			var pending []string
-			for _, m := range modules {
-				if !byName[m.Name] {
-					pending = append(pending, m.Name)
-				}
-			}
-			return nil, fmt.Errorf("runtime module dependency cycle blocks %s", strings.Join(pending, ", "))
-		}
-		m := modules[next]
-		byName[m.Name] = true
-		ordered = append(ordered, m)
-	}
-	return ordered, nil
+	return dependencyOrder(modules, func(m RuntimeModule) (string, []string) { return m.Name, m.Requires })
 }
 
 // Factories returns a value copy. Mutating it does not modify the profile.

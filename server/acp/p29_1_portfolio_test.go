@@ -64,7 +64,7 @@ func TestP291ACPCreateAndRestoreUseConfiguredProfile(t *testing.T) {
 	restored, err := agent.createEngineForSessionWithConstructor(
 		"p291-restore",
 		project,
-		engine.NewRestoreStagingQueryEngine,
+		engine.OpenRestoreStagingQueryEngine,
 	)
 	if err != nil {
 		t.Fatalf("ACP restore path failed: %v", err)

@@ -2,7 +2,7 @@
 
 **Status:** current
 **Wiring:** CLI hosts assemble compiled modules and explicitly installed packages from user configuration.
-**Last verified:** 2026-11-30
+**Last verified:** 2026-12-01
 
 > **Ownership:** This file owns plugin discovery, manifest capabilities, local
 > plugin management, and the actual production wiring boundary. Skill behavior,
@@ -68,6 +68,53 @@ The profile and its factory closures live for the host process. Session files
 retain their existing format. See [the Go host interface](../../../engine/plugins/runtime_profile.go)
 and [the cross-project resume test](../../../engine/runtime_profile_test.go).
 
+## Running modules in a session
+
+A compiled module can use `Configure` to change factories for the host,
+`Session` to acquire resources for one conversation engine, and `ToolServer`
+to participate in one standalone MCP server. A background worker that needs
+the current conversation should use `Session`. This example acquires its
+worker from an application-supplied `startWorker` function.
+
+```go
+module := plugins.RuntimeModule{
+    Name: "review.worker",
+    SessionRequires: []string{"engine.session"},
+    Session: func(scope *plugins.ModuleScope) error {
+        identity, err := plugins.SessionIdentityService.Get(scope)
+        if err != nil {
+            return err
+        }
+        stop, err := startWorker(identity)
+        if err != nil {
+            return err
+        }
+        return scope.OnDispose(stop)
+    },
+}
+```
+
+Each engine opens its own scope. A module can publish a typed service with
+`NewScopeService[T]` and `Provide`. A consumer declares its provider as a
+direct dependency and retrieves the service during activation. A worker keeps the
+returned service reference. Calls through a retained module scope after its startup
+callback returns report an error. The identity
+accessor follows an in-place resume. The tool, command, and hook keys expose
+the effective registry or executor of the host, including an explicitly shared
+registry. An embedded engine configured without tool dispatch supplies a nil
+tool registry. The standalone MCP scope supplies only `engine.tools` and
+applies its existing tool allowlist. [Service keys](../../../engine/plugins/session_services.go)
+
+The engine resolves startup dependencies for workboard, shell, MCP, permissions,
+transcript replay, input recovery, commands, subagents, background work and query
+kernel selection. Restored inputs and kernel selection consume the same loaded
+transcript. Inspection starts a smaller graph. Restore staging activates live
+plugins on commit. On startup error the scope runs registered disposers back
+through the failed module and its predecessors. Normal shutdown quiesces input,
+disposes extensions, drains hooks, checkpoints the session and releases owned
+transports. [Engine composition](../../../engine/session_scope.go) and
+[scope activation](../../../engine/plugins/scope.go)
+
 ## Configuring a host
 
 The CLI reads `~/.claude/plugin-profile.json`. With no profile it installs the
@@ -83,6 +130,12 @@ yhc plugins disable yhc.workflows
 yhc plugins validate --output-format json
 yhc plugins uninstall review
 ```
+
+An installed manifest can declare `"requiresPackages": ["review-base"]`.
+Enable its dependencies before installing the consumer. Missing, disabled, or
+cyclic package dependencies reject the candidate configuration or command reload.
+Project discovery cannot satisfy an installed dependency. Hooks contributed by
+the packages are appended in dependency order, with name order breaking ties.
 
 Install registers the absolute directory by reference and enables it. Use a
 directory whose contents you trust. Hooks can run shell commands and MCP
@@ -112,6 +165,8 @@ the packages to load. The package key is its lowercase manifest name.
 | `yhc.skills` | Omits skill discovery and the model-facing Skill tool. |
 | `yhc.hooks` | Omits project and installed-package shell hooks. |
 | `yhc.models` | Model-backed entrypoints report that their provider module is disabled. Plugin management remains available. |
+| `yhc.background` | Skips long-session background services, including after resume. |
+| `yhc.prompt-suggestions` | Skips interactive prompt suggestion service creation. |
 | `yhc.workflows` | Removes the bundled prompt-command pack at the next command reload. |
 
 An enabled Go module must have all of its declared dependencies enabled.

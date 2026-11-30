@@ -1097,11 +1097,9 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// construction additionally fails closed on an unpinned transcript.
 	// Background construction follows the durable selection written by
 	// AgentRunner admission, including historical Legacy/foreground pins.
-	var eng *QueryEngine
-	if opts.IsForegroundExecution() {
-		eng = newForegroundChildQueryEngine(engineCfg)
-	} else {
-		eng = NewQueryEngine(engineCfg)
+	eng, err := openQueryEngineWithOptions(engineCfg, queryEngineConstructionOptions{foregroundChild: opts.IsForegroundExecution()})
+	if err != nil {
+		return nil, fmt.Errorf("start sub-agent: %w", err)
 	}
 	defer eng.Close()
 	if len(opts.ResumeMessages) > 0 {

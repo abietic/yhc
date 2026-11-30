@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/hooks"
@@ -57,6 +58,44 @@ func (p *RuntimeProfile) ModuleEnabled(name string) bool {
 	return p.enabled[name]
 }
 
+// SessionModules returns the enabled per-session recipes. A recipe starts
+// after its declared compiled and engine-owned dependencies. The returned
+// modules are value snapshots and can be passed directly to OpenScope.
+func (p *RuntimeProfile) SessionModules() []ScopeModule {
+	return p.liveModules(false)
+}
+
+// ToolServerModules returns recipes for the non-conversational stdio host.
+func (p *RuntimeProfile) ToolServerModules() []ScopeModule {
+	return p.liveModules(true)
+}
+
+func (p *RuntimeProfile) liveModules(toolServer bool) []ScopeModule {
+	profile := p
+	if profile.UsesProcessDefaults() {
+		profile = builtinProfile
+	}
+	return selectedScopeModules(profile.modules, profile.enabled, toolServer)
+}
+
+func selectedScopeModules(recipes []RuntimeModule, enabled map[string]bool, toolServer bool) []ScopeModule {
+	modules := make([]ScopeModule, 0, len(recipes))
+	for _, recipe := range recipes {
+		if !enabled[recipe.Name] {
+			continue
+		}
+		start, dependencies := recipe.Session, recipe.SessionRequires
+		if toolServer {
+			start, dependencies = recipe.ToolServer, recipe.ToolServerRequires
+		}
+		if start == nil {
+			start = func(*ModuleScope) error { return nil }
+		}
+		modules = append(modules, ScopeModule{Name: recipe.Name, Requires: slices.Concat(recipe.Requires, dependencies), Start: start})
+	}
+	return modules
+}
+
 func (p *RuntimeProfile) selectModules(selection map[string]bool) (map[string]bool, error) {
 	nextEnabled := maps.Clone(p.enabled)
 	for name, enabled := range selection {
@@ -83,10 +122,28 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool) (*RuntimeProfile,
 		}
 	}
 
+	// Validate both host graphs before running even a factory decorator.
+	for _, toolServer := range []bool{false, true} {
+		declarations := selectedScopeModules(p.modules, nextEnabled, toolServer)
+		owners := []string{"engine.tools"}
+		if !toolServer {
+			owners = append(owners, "engine.session", "engine.commands", "engine.hooks", "engine.activities")
+		}
+		for _, name := range owners {
+			declarations = append(declarations, ScopeModule{Name: name})
+		}
+		if _, err := dependencyOrder(declarations, func(m ScopeModule) (string, []string) { return m.Name, m.Requires }); err != nil {
+			return nil, err
+		}
+	}
+
 	var factories RuntimeFactories
 	for _, module := range p.modules {
 		if !nextEnabled[module.Name] {
 			configureDisabledRuntimeModule(module.Name, &factories)
+			continue
+		}
+		if module.Configure == nil {
 			continue
 		}
 		draft := factories

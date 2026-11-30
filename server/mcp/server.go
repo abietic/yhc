@@ -139,6 +139,12 @@ func Serve(ctx context.Context, cfg Config) error {
 
 	// Build tool registry with all defaults.
 	reg := cfg.RuntimeProfile.Factories().NewTools()
+	modules := []plugins.ScopeModule{{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error { return plugins.SessionToolsService.Provide(s, reg) }}}
+	scope, err := plugins.OpenScope(append(modules, cfg.RuntimeProfile.ToolServerModules()...)...)
+	if err != nil {
+		return fmt.Errorf("activate MCP server plugins: %w", err)
+	}
+	defer scope.Close()
 
 	hook := cfg.ToolHook
 	if hook == nil {

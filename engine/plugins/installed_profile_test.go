@@ -232,3 +232,42 @@ func TestSharedSelectionOnlyAppliesModulesCompiledIntoHost(t *testing.T) {
 		t.Fatalf("custom host disregarded selection: %v", err)
 	}
 }
+
+func TestInstalledPackageDependenciesOrderHooksAndRejectInvalidGeneration(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	selection := Selection{Version: 1, Packages: map[string]SelectedPackage{}}
+	write := func(name string, deps ...string) {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := PluginManifest{Name: name, RequiresPackages: deps, Hooks: []PluginHook{{Event: "PreToolUse", Command: name}}}
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		selection.Packages[name] = SelectedPackage{Path: dir, Enabled: true}
+	}
+	write("consumer", "provider")
+	write("provider")
+	profile := configureInstalledProfile(t, "", selection)
+	cfg, err := profile.Factories().LoadShellHooks(root)
+	if err != nil || len(cfg.PreToolHooks) != 2 || cfg.PreToolHooks[0].Command != "provider" || cfg.PreToolHooks[1].Command != "consumer" {
+		t.Fatalf("dependency order: %#v, %v", cfg, err)
+	}
+	write("provider", "consumer")
+	loader := NewLoaderWithOptions(LoaderOptions{Selection: selection})
+	if _, err := loader.BuildCommandGeneration(); err == nil {
+		t.Fatal("accepted cyclic package generation")
+	}
+	write("provider")
+	selection.Packages["provider"] = SelectedPackage{Path: filepath.Join(root, "provider"), Enabled: false}
+	var defaults *RuntimeProfile
+	if _, err := defaults.ConfigureInstalled("", selection); err == nil {
+		t.Fatal("accepted a disabled dependency")
+	}
+}

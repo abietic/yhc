@@ -212,7 +212,7 @@ func TestRuntimeProfileWithModulesPreservesRecipesAndDependencies(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := profile.ModuleNames(); !slices.Equal(names, []string{"yhc.tools", "yhc.commands", "yhc.skills", "yhc.hooks", "yhc.models", "base", "consumer"}) {
+	if names := profile.ModuleNames(); !slices.Equal(names, []string{"yhc.tools", "yhc.commands", "yhc.skills", "yhc.hooks", "yhc.models", PromptSuggestionsModule, BackgroundModule, "base", "consumer"}) {
 		t.Fatalf("ModuleNames = %v", names)
 	}
 	if same, err := profile.WithModules(map[string]bool{"yhc.workflows": false, "base": true}); err != nil || same != profile {
@@ -254,5 +254,48 @@ func TestComposeSelectedRuntimeProfileSkipsDisabledConfigure(t *testing.T) {
 	}
 	if _, ok := profile.Factories().NewTools().Get("Read"); !ok {
 		t.Fatal("disabling skills removed unrelated tools")
+	}
+}
+
+func TestRuntimeProfileSessionModulesFollowEnabledSnapshot(t *testing.T) {
+	profile, err := NewRuntimeProfile(
+		RuntimeModule{
+			Name:            "review",
+			Requires:        []string{"yhc.tools"},
+			SessionRequires: []string{"engine.session", "engine.tools"},
+			Session: func(*ModuleScope) error {
+				return nil
+			},
+		},
+		RuntimeModule{Name: "disabled", Session: func(*ModuleScope) error { return nil }},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := profile.Factories().NewTools().Get("Read"); !ok {
+		t.Fatal("session-only module changed compiled factories")
+	}
+	profile, err = profile.WithModules(map[string]bool{"disabled": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules := profile.SessionModules()
+	names := make([]string, 0, len(modules))
+	for _, module := range modules {
+		names = append(names, module.Name)
+		if module.Name == "review" {
+			if !slices.Equal(module.Requires, []string{"yhc.tools", "engine.session", "engine.tools"}) {
+				t.Fatalf("review requirements = %v", module.Requires)
+			}
+			module.Requires[0] = "mutated"
+		}
+	}
+	if slices.Contains(names, "disabled") || !slices.Contains(names, "review") {
+		t.Fatalf("enabled session recipes = %v", names)
+	}
+	for _, module := range profile.SessionModules() {
+		if module.Name == "review" && module.Requires[0] != "yhc.tools" {
+			t.Fatalf("session recipe leaked caller mutation: %v", module.Requires)
+		}
 	}
 }

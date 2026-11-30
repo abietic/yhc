@@ -18,7 +18,12 @@ import (
 func TestRuntimeProfileSurvivesCrossProjectResume(t *testing.T) {
 	cwd, other := t.TempDir(), t.TempDir()
 	var skillDirs, hookDirs []string
-	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{Name: "project-notes", Configure: func(f *plugins.RuntimeFactories) error {
+	var identity func() plugins.SessionIdentity
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{Name: "project-notes", SessionRequires: []string{"engine.session"}, Session: func(scope *plugins.ModuleScope) error {
+		var err error
+		identity, err = plugins.SessionIdentityService.Get(scope)
+		return err
+	}, Configure: func(f *plugins.RuntimeFactories) error {
 		f.LoadSkills = func(dir string) (*skills.SkillRegistry, error) {
 			skillDirs = append(skillDirs, dir)
 			r := skills.NewSkillRegistry()
@@ -40,6 +45,9 @@ func TestRuntimeProfileSurvivesCrossProjectResume(t *testing.T) {
 	t.Cleanup(e.Close)
 	if _, err := e.ResumeSessionInfo(t.Context(), session.SessionInfo{SessionID: "selected", CWD: other, TranscriptDir: transcripts, TranscriptPath: record.Path()}); err != nil {
 		t.Fatal(err)
+	}
+	if got := identity(); got.SessionID != "selected" || got.CWD != other {
+		t.Fatalf("resumed scope identity = %#v", got)
 	}
 	if !slices.Equal(skillDirs, []string{cwd, other}) || !slices.Equal(hookDirs, []string{cwd, other}) {
 		t.Fatalf("skill roots %v, hook roots %v", skillDirs, hookDirs)

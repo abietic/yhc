@@ -242,7 +242,10 @@ func runHeadlessGoal(ctx context.Context, options headlessGoalOptions) error {
 	configureHeadlessPermissions(&engineCfg, options.Stderr)
 	engineCfg.CommandEntrypoint = commands.EntrypointHeadlessGoal
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return renderHeadlessGoalFailure(format, options, err, errorCodeForFailure(err, "runtime_error"), ExitCode(err))
+	}
 	emitExecutionContainmentStartupDiagnostic(options.Stderr, eng)
 	defer eng.Close()
 	if err := resumeConfiguredSession(ctx, eng, resumeSource, options.Stderr); err != nil {

@@ -311,7 +311,10 @@ func runTUI(
 
 	engineCfg.PermissionPrompt = app.MakePermissionPromptFn()
 	engineCfg.RepeatedToolCallPrompt = app.MakeRepeatedToolCallPromptFn()
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return err
+	}
 	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
@@ -432,7 +435,10 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 	plainPrompt := makePlainPermissionPrompt(input, os.Stdout)
 	engineCfg.PermissionPrompt = plainPrompt
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return err
+	}
 	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)

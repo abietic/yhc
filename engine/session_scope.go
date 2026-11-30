@@ -1,0 +1,178 @@
+package engine
+
+import (
+	"sync"
+
+	"github.com/abietic/yhc/engine/plugins"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+// A live session has a durability barrier: drain producers before its last
+// checkpoint, then release its transports. A failed start has no checkpoint
+// and simply unwinds the resources already acquired by the module graph.
+type sessionCloseStage int
+
+const (
+	closeIngress sessionCloseStage = iota
+	closeExtensions
+	closeAudit
+	closePermissions
+	closeBackground
+	closeHooks
+	closeCheckpoint
+	closeWatcher
+	closeAgents
+	closeShell
+	closeMCP
+	sessionCloseStages
+)
+
+type sessionLifetime struct {
+	scope   *plugins.Scope
+	persist bool
+	release [sessionCloseStages][]func()
+}
+
+type sessionEffect struct {
+	stage sessionCloseStage
+	stop  func()
+}
+
+func (l *sessionLifetime) module(name string, requires []string, start func(), effects ...sessionEffect) plugins.ScopeModule {
+	return plugins.ScopeModule{Name: name, Requires: requires, Start: func(s *plugins.ModuleScope) error {
+		for _, effect := range effects {
+			var once sync.Once
+			stop := func() { once.Do(effect.stop) }
+			if err := s.OnDispose(stop); err != nil {
+				return err
+			}
+			l.release[effect.stage] = append(l.release[effect.stage], stop)
+		}
+		if start != nil {
+			start()
+		}
+		return nil
+	}}
+}
+
+func (l *sessionLifetime) close() {
+	// If a plugin panics during shutdown, the scope still releases every
+	// remaining owner. Each effect is shared with startup rollback.
+	defer l.scope.Close()
+	// Register in reverse so Go executes every stage in protocol order,
+	// including the checkpoint and transport releases after a callback panics.
+	for i := len(l.release) - 1; i >= 0; i-- {
+		stage := l.release[i]
+		for j := len(stage) - 1; j >= 0; j-- {
+			defer stage[j]()
+		}
+		l.release[i] = nil
+	}
+}
+
+var bootstrapTranscript = plugins.NewScopeService[*transcript.LoadResult]("bootstrap transcript")
+
+func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, loadApprovals bool) error {
+	module := e.lifetime.module
+	modules := []plugins.ScopeModule{
+		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}),
+		module("workboard", []string{"extensions"}, func() {
+			// Publish shared runner admission and task authority only after plugin startup succeeds.
+			e.agentRunner.SetLifecycleAdmission(e.sessionDeletionGate.open)
+			e.initializeLogicalWork(mode)
+		}),
+		module("shell", []string{"session"}, e.initializeShell, sessionEffect{closeShell, e.stopShellManager}),
+		module("mcp", []string{"session"}, func() { e.initializeMCP(mode) }, sessionEffect{closeMCP, e.stopMCPManager}),
+		module("hook-binding", []string{"session"}, func() {
+			if err := e.config.HookExecutor.BindExecutionBinding(e.config.ExecutionBindings.ShellHooks()); err != nil {
+				panic("engine: bind shell-hook identity: " + err.Error())
+			}
+		}),
+		module("audit", []string{"session"}, func() {
+			if e.config.ApprovalReviewAudit != nil {
+				e.permissionReviewAudit = newReviewAuditDispatcher(reviewAuditDispatcherOptions{Capacity: permissionReviewAuditQueueCapacity, Sink: e.config.ApprovalReviewAudit})
+			}
+		}, sessionEffect{closeAudit, e.stopReviewAudit}),
+		module("model-and-session", []string{"session"}, func() { e.initializeModelAndSession(mode) }),
+		module("permission-coordinator", []string{"session"}, func() {
+			e.permissionCoordinator, e.permissionProjectIdentity = e.permissionRegistry.acquire(e.config.PermissionProjectRoot, e.permissionEngineID)
+		}, sessionEffect{closePermissions, e.releaseSessionPermissions}),
+		module("hooks", []string{"hook-binding"}, func() { e.config.HookExecutor.SetAsyncShellCompletionHandler(e.handleAsyncShellHookCompletion) }, sessionEffect{closeHooks, e.stopSessionHooks}),
+		module("skills", []string{"session"}, func() { e.initializeSessionSkills(mode) }),
+		module("catalog", []string{"extensions"}, func() { e.registerSessionCatalog(mode) }),
+		module("permissions", []string{"permission-coordinator"}, func() { e.initializeSessionPermissions(mode, loadApprovals) }),
+		module("shell-hooks", []string{"hooks", "permissions"}, func() { e.loadInitialShellHooks(mode) }),
+		{Name: "transcript", Requires: []string{"session"}, Start: func(s *plugins.ModuleScope) error {
+			return bootstrapTranscript.Provide(s, e.loadBootstrapTranscript())
+		}},
+		{Name: "input", Requires: []string{"transcript"}, Start: func(s *plugins.ModuleScope) error {
+			loaded, err := bootstrapTranscript.Get(s)
+			if err != nil {
+				return err
+			}
+			e.initializeSessionInputs(loaded, mode)
+			return nil
+		}},
+		module("checkpoint", []string{"input"}, nil, sessionEffect{closeCheckpoint, e.checkpointClosingSession}),
+		module("commands", []string{"session", "skills"}, func() { e.initializeSessionCommands(mode) }),
+		module("deprecation", []string{"model-and-session"}, e.initializeModelDeprecation),
+		module("settings", []string{"permissions"}, func() { e.startInitialSettingsWatcher(mode) }, sessionEffect{closeWatcher, e.stopSettingsWatcher}),
+		module("subagents", []string{"workboard", "shell", "mcp", "model-and-session", "skills", "permissions"}, func() { e.initializeSubagentExecutor(mode) }),
+		module("background", []string{"model-and-session", "input"}, nil, sessionEffect{closeBackground, e.stopSessionBackground}),
+		{Name: "query-kernel", Requires: []string{"input", "transcript"}, Start: func(s *plugins.ModuleScope) error {
+			loaded, err := bootstrapTranscript.Get(s)
+			if err != nil {
+				return err
+			}
+			e.selectInitialQueryKernel(loaded, mode)
+			return nil
+		}},
+	}
+	// The staging owner can acquire an extension scope only after it commits
+	// the resumed session. A diagnostic or administration host never runs it.
+	modules = append(modules, module("extensions-lifetime", []string{"session"}, nil, sessionEffect{closeExtensions, func() { e.profileScope.Close() }}))
+	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "commands", "hooks", "query-kernel", "background"}, Start: func(*plugins.ModuleScope) error {
+		if mode.administration || mode.restoreStaging {
+			return nil
+		}
+		return e.startProfileScope(mode)
+	}})
+	scope, err := plugins.OpenScope(modules...)
+	if err != nil {
+		return err
+	}
+	e.lifetime.scope = scope
+	return nil
+}
+
+// A profile scope is a child of one engine instance. Resume can replace the
+// durable identity of that instance, so consumers receive a live accessor.
+func (e *QueryEngine) startProfileScope(mode queryEngineConstructionOptions) error {
+	modules := []plugins.ScopeModule{
+		{Name: "engine.activities", Start: func(s *plugins.ModuleScope) error {
+			return plugins.BindSessionActivities(s, func() { e.startInitialBackgroundServices(mode) }, func() { e.initializePromptSuggestions(mode) })
+		}},
+		{Name: "engine.session", Start: func(s *plugins.ModuleScope) error {
+			return plugins.SessionIdentityService.Provide(s, e.profileSessionIdentity)
+		}},
+		{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error { return plugins.SessionToolsService.Provide(s, e.toolRegistry) }},
+		{Name: "engine.commands", Start: func(s *plugins.ModuleScope) error {
+			return plugins.SessionCommandsService.Provide(s, e.commandRegistry)
+		}},
+		{Name: "engine.hooks", Start: func(s *plugins.ModuleScope) error {
+			return plugins.SessionHooksService.Provide(s, e.config.HookExecutor)
+		}},
+	}
+	scope, err := plugins.OpenScope(append(modules, e.config.RuntimeProfile.SessionModules()...)...)
+	if err != nil {
+		return err
+	}
+	e.profileScope = scope
+	return nil
+}
+
+func (e *QueryEngine) profileSessionIdentity() plugins.SessionIdentity {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return plugins.SessionIdentity{SessionID: e.config.SessionID, ThreadID: e.config.ThreadID, AgentID: e.config.AgentID, CWD: e.config.CWD}
+}

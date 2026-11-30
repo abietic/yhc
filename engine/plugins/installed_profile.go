@@ -72,8 +72,9 @@ func (p *RuntimeProfile) ConfigureInstalled(path string, selection Selection) (*
 		return next, nil
 	}
 	loader := NewLoaderWithOptions(LoaderOptions{Selection: selection})
-	if err := loader.Load(); err != nil {
-		return nil, err
+	packages, diagnostics := loader.selectedPackages()
+	if hasDiagnosticErrors(diagnostics) {
+		return nil, &GenerationError{Diagnostics: diagnostics}
 	}
 
 	if next.UsesProcessDefaults() {
@@ -85,7 +86,7 @@ func (p *RuntimeProfile) ConfigureInstalled(path string, selection Selection) (*
 	var contributed skills.Snapshot
 	var shell hooks.ShellHookConfig
 	servers := make(map[string]*mcp.MCPServerConfig)
-	for _, pkg := range loader.List() {
+	for _, pkg := range packages {
 		if enabled, configured := next.enabled["yhc.skills"]; !configured || enabled {
 			snapshot, err := collectPluginSkills(pkg)
 			if err != nil {
@@ -120,7 +121,7 @@ func (p *RuntimeProfile) ConfigureInstalled(path string, selection Selection) (*
 		}
 	}
 	if enabled, configured := next.enabled["yhc.hooks"]; !configured || enabled {
-		if err := loader.RegisterShellHooks(&shell); err != nil {
+		if err := registerPackageShellHooks(&shell, packages); err != nil {
 			return nil, err
 		}
 	}

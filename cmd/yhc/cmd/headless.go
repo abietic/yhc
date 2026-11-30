@@ -208,7 +208,10 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 		}
 	}
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return renderHeadlessFailure(format, options, err, errorCodeForFailure(err, "runtime_error"), ExitCode(err))
+	}
 	emitExecutionContainmentStartupDiagnostic(options.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(options.Stderr, eng)

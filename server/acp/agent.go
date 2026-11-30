@@ -1626,7 +1626,10 @@ func (a *Agent) createEngineWithSessionMCP(
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(sessionID)
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(sessionID)
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return nil, err
+	}
 	a.emitExecutionContainmentStartupDiagnostic(eng)
 	return eng, nil
 }
@@ -2841,7 +2844,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	return a.createEngineForSessionWithConstructor(
 		sessionID,
 		cwd,
-		engine.NewQueryEngine,
+		engine.OpenQueryEngine,
 	)
 }
 
@@ -2855,14 +2858,14 @@ func (a *Agent) createRestoreStagingEngineForSession(
 	return a.createEngineForSessionWithConstructor(
 		sessionID,
 		cwd,
-		engine.NewRestoreStagingQueryEngine,
+		engine.OpenRestoreStagingQueryEngine,
 	)
 }
 
 func (a *Agent) createEngineForSessionWithConstructor(
 	sessionID string,
 	cwd string,
-	construct func(engine.QueryEngineConfig) *engine.QueryEngine,
+	construct func(engine.QueryEngineConfig) (*engine.QueryEngine, error),
 ) (*engine.QueryEngine, error) {
 	if construct == nil {
 		return nil, errors.New("query engine constructor is unavailable")
@@ -2959,7 +2962,10 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
-	eng := construct(engineCfg)
+	eng, err := construct(engineCfg)
+	if err != nil {
+		return nil, err
+	}
 	a.emitExecutionContainmentStartupDiagnostic(eng)
 	return eng, nil
 }

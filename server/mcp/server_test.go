@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/internal/identity"
 	"github.com/abietic/yhc/tools"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -785,14 +786,60 @@ func TestServeValidPermissionPolicyPreservesCancelledContext(t *testing.T) {
 	for _, raw := range []string{"", "open", "strict"} {
 		t.Run(fmt.Sprintf("%q", raw), func(t *testing.T) {
 			t.Setenv("MCP_PERMISSION_MODE", raw)
+			cleaned := 0
+			profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+				Name:               "tool-server-observer",
+				ToolServerRequires: []string{"engine.tools"},
+				ToolServer: func(scope *plugins.ModuleScope) error {
+					if _, err := plugins.SessionToolsService.Get(scope); err != nil {
+						return err
+					}
+					return scope.OnDispose(func() { cleaned++ })
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			err := Serve(ctx, Config{})
+			err = Serve(ctx, Config{RuntimeProfile: profile})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Serve error = %v, want context cancellation", err)
 			}
+			if cleaned != 1 {
+				t.Fatalf("tool-server cleanup calls = %d, want 1", cleaned)
+			}
 		})
+	}
+}
+
+func TestStandaloneToolScopeRollsBackActivatedModulesOnFailure(t *testing.T) {
+	t.Setenv("MCP_PERMISSION_MODE", "open")
+	cleaned := 0
+	profile, err := plugins.NewRuntimeProfile(
+		plugins.RuntimeModule{
+			Name: "tool-server-first",
+			ToolServer: func(scope *plugins.ModuleScope) error {
+				return scope.OnDispose(func() { cleaned++ })
+			},
+		},
+		plugins.RuntimeModule{
+			Name:     "tool-server-failure",
+			Requires: []string{"tool-server-first"},
+			ToolServer: func(*plugins.ModuleScope) error {
+				return errors.New("tool-server startup failed")
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Serve(t.Context(), Config{RuntimeProfile: profile}); err == nil || !strings.Contains(err.Error(), "tool-server startup failed") {
+		t.Fatalf("start standalone tool scope: %v", err)
+	}
+	if cleaned != 1 {
+		t.Fatalf("rollback cleanup calls = %d, want 1", cleaned)
 	}
 }
 

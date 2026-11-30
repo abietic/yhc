@@ -85,8 +85,15 @@ func NewInspectionAdministrationEngine(config InspectionAdministrationConfig) *Q
 		asyncHookDone:      make(chan struct{}),
 		administrationOnly: true,
 	}
-	eng.ensureCommandRegistry()
-	_, _ = eng.ReloadPromptCommands()
+	module := eng.lifetime.module
+	scope, err := plugins.OpenScope(
+		module("inspection", nil, nil, sessionEffect{closeIngress, eng.quiesceSession}, sessionEffect{closeHooks, eng.stopSessionHooks}, sessionEffect{closeMCP, eng.stopMCPManager}),
+		module("commands", []string{"inspection"}, func() { eng.ensureCommandRegistry(); _, _ = eng.ReloadPromptCommands() }),
+	)
+	if err != nil {
+		panic(err)
+	}
+	eng.lifetime.scope = scope
 	return eng
 }
 

@@ -82,7 +82,10 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		engineConfig.EnableLongSessionServices = true
 		engineConfig.EnablePromptSuggestions = appConfig.PromptSuggestions == nil || *appConfig.PromptSuggestions
 		engineConfig.CommandEntrypoint = commands.EntrypointAppServer
-		queryEngine := engine.NewQueryEngine(engineConfig)
+		queryEngine, err := engine.OpenQueryEngine(engineConfig)
+		if err != nil {
+			return nil, err
+		}
 		if input.Resume {
 			if _, err := queryEngine.ResumeSession(ctx, input.SessionID); err != nil {
 				queryEngine.Close()
