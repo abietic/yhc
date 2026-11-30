@@ -202,3 +202,18 @@ func addInstalledServer(servers map[string]*mcp.MCPServerConfig, server *mcp.MCP
 	servers[server.Name] = server
 	return nil
 }
+
+// CheckPackageRemoval rejects a deactivation that breaks a working installed
+// graph. If the graph was already invalid, removing a broken package remains
+// available as a recovery operation. The next launch still validates the graph.
+func CheckPackageRemoval(current, candidate Selection) error {
+	_, issues := NewLoaderWithOptions(LoaderOptions{Selection: candidate}).selectedPackages()
+	if !hasDiagnosticErrors(issues) {
+		return nil
+	}
+	_, previous := NewLoaderWithOptions(LoaderOptions{Selection: current}).selectedPackages()
+	if hasDiagnosticErrors(previous) {
+		return nil
+	}
+	return &GenerationError{Diagnostics: issues}
+}

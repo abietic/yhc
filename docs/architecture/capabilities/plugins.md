@@ -134,6 +134,8 @@ yhc plugins uninstall review
 An installed manifest can declare `"requiresPackages": ["review-base"]`.
 Enable its dependencies before installing the consumer. Missing, disabled, or
 cyclic package dependencies reject the candidate configuration or command reload.
+Disabling or uninstalling a required package leaves a working selection intact.
+An already broken configuration still permits removal for recovery.
 Project discovery cannot satisfy an installed dependency. Hooks contributed by
 the packages are appended in dependency order, with name order breaking ties.
 

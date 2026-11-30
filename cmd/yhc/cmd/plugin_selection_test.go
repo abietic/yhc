@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -69,5 +70,47 @@ func TestPluginSelectionCLIInstallDisableAndRollback(t *testing.T) {
 	}
 	if _, err := os.Stat(config.UserConfigPath()); !os.IsNotExist(err) {
 		t.Fatalf("unexpected model settings write: %v", err)
+	}
+}
+
+func TestPluginSelectionRejectsRemovingInstalledDependency(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	root := t.TempDir()
+	ctx := t.Context()
+	for _, manifest := range []plugins.PluginManifest{{Name: "base"}, {Name: "review", RequiresPackages: []string{"base"}}} {
+		dir := filepath.Join(root, manifest.Name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := executeSessionCLI(ctx, t, "plugins", "install", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := config.UserPluginProfilePath()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"disable", "uninstall"} {
+		if _, _, err := executeSessionCLI(ctx, t, "plugins", verb, "base"); err == nil {
+			t.Fatalf("%s removed a required package", verb)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("%s changed the saved selection: %v", verb, err)
+		}
+	}
+	if _, _, err := executeSessionCLI(ctx, t, "plugins", "disable", "review"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeSessionCLI(ctx, t, "plugins", "uninstall", "base"); err != nil {
+		t.Fatal(err)
 	}
 }

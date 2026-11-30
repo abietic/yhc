@@ -132,8 +132,15 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 		if err := validatePluginSelection(profile, next); err != nil {
 			return pluginChange{}, err
 		}
-	} else if _, err := profile.CommandProfile("", next); err != nil {
-		return pluginChange{}, err
+	} else {
+		if _, err := profile.CommandProfile("", next); err != nil {
+			return pluginChange{}, err
+		}
+		if current.Packages[name].Enabled {
+			if err := plugins.CheckPackageRemoval(current, next); err != nil {
+				return pluginChange{}, err
+			}
+		}
 	}
 	err = plugins.UpdateSelection(path, func(previous *plugins.Selection) error {
 		if err := ctx.Err(); err != nil {
