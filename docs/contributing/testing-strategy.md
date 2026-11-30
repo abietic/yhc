@@ -261,10 +261,13 @@ counts tool requests from complete captured Responses or Messages replies,
 including child replies absent from the parent's native event stream. It reports
 emitted requests separately from native terminal receipts; neither proves a tool's
 side effects. Missing, unknown, or truncated replies keep inventory incomplete.
-Only a complete Edit inventory matched to unique successful native terminals
-establishes zero Edit rejections. Failed outcomes are counted separately and do
-not identify a rejection category. Custom tool names are grouped as `other`;
-arguments, output, and error text are excluded from the report.
+Observed read guard counts for YHC Edit and Write bind a unique captured tool
+call to a native failed terminal and the matching first later text result in a
+digest-verified upstream request. They are lower bounds. The exact Edit
+rejection count requires a complete Edit inventory with unique native terminals
+and confirmed read guard feedback for every failed Edit. Unclassified failures
+leave the exact count unavailable. Custom tool names are grouped as `other`.
+Arguments, output, and error text are excluded from the report.
 
 [`prefix_audit.py`](../../scripts/terminal_bench/prefix_audit.py) reads captured
 request JSON only from the explicitly supplied wire directory:

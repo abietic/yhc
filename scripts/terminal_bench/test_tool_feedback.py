@@ -23,10 +23,10 @@ class ToolFeedbackTests(unittest.TestCase):
         return self.stream(identifier, [dict(type="response.completed", response=dict(output=[
             dict(type="function_call", name=tool, call_id=tool_id, arguments="PRIVATE_SENTINEL")]))])
 
-    def native_events(self, tool="Edit", tool_id="edit-a", outcome="completed"):
+    def native_events(self, tool="Edit", tool_id="edit-a", outcome="completed", raw_output="PRIVATE_SENTINEL"):
         rows = [dict(schema_version=1, type="event", event=dict(kind=kind, tool=value)) for kind, value in (
             ("tool_start", dict(tool_name=tool, tool_call_id=tool_id)),
-            ("tool_terminal", dict(tool_call_id=tool_id, outcome=outcome, raw_output="PRIVATE_SENTINEL")))]
+            ("tool_terminal", dict(tool_call_id=tool_id, outcome=outcome, raw_output=raw_output)))]
         self.native.write_text("".join(json.dumps(e) + "\n" for e in rows), encoding="utf-8")
 
     def collect(self, records=None, protocol="responses"):
@@ -386,6 +386,82 @@ class ToolFeedbackTests(unittest.TestCase):
         (self.root / "two.request.json").write_text("{}")
         got = self.collect([first, second])
         self.assertEqual(got["bash_exit_markers"], dict(text_returns=0, nonzero=0, native_completed_nonzero=None))
+
+    def test_counts_a_read_guard_only_once_after_delivery(self):
+        guards = {
+            "Edit": "edit: file has not been fully read yet; use Read to read the complete file before editing it",
+            "Write": "write: file has not been fully read yet; use Read to read the complete file before writing to it"
+                     ". Next unread lines: 21-40. Use Read with offset=20 and limit=20",
+        }
+        for kind, guard in guards.items():
+            with self.subTest(kind=kind):
+                self.response(tool=kind)
+                self.native_events(tool=kind, outcome="failed", raw_output=guard)
+                empty = [dict(type="response.completed", response=dict(output=[]))]
+                self.stream("two", empty)
+                self.stream("three", empty)
+                reply = dict(type="function_call_output", call_id="edit-a",
+                             output=[dict(type="output_text", text=guard)])
+                records = [self.capture("one", {"input": []}), self.capture("two", {"input": [reply]}),
+                           self.capture("three", {"input": [reply]})]
+                got = self.collect(records)
+                self.assertEqual(got["observed_read_guard_rejections"], {kind: 1})
+                self.assertEqual(got["edit_rejections"], 1 if kind == "Edit" else None)
+                self.assertNotIn(guard, json.dumps(got))
+
+    def test_unbound_or_ambiguous_read_guard_keeps_rejection_category_unknown(self):
+        guard = "edit: file has not been fully read yet; use Read to read the complete file before editing it"
+        self.response()
+        self.stream("two", [dict(type="response.completed", response=dict(output=[]))])
+        self.stream("three", [dict(type="response.completed", response=dict(output=[]))])
+        reply = dict(type="function_call_output", call_id="edit-a", output=guard)
+        for case in ("generic failure", "success", "wrong kind", "wrapped text", "changed request",
+                     "unpinned emission", "not sent", "same request", "duplicate return", "changed later"):
+            with self.subTest(case=case):
+                self.native_events(tool="Write" if case == "wrong kind" else "Edit",
+                    outcome="completed" if case == "success" else "failed",
+                    raw_output="PRIVATE_SENTINEL" if case == "generic failure" else guard)
+                first = self.capture("one", {"input": [reply] if case == "same request" else []})
+                items = [reply]
+                if case == "same request":
+                    items = []
+                elif case == "duplicate return":
+                    items = [reply, dict(reply, output="OTHER")]
+                elif case in ("wrapped text", "changed later"):
+                    items = [dict(reply, output=guard + "\nOTHER")]
+                second = self.capture("two", {"input": items})
+                if case == "unpinned emission":
+                    first.pop("response_sha256")
+                elif case == "changed request":
+                    (self.root / "two.request.json").write_text("{}")
+                elif case == "not sent":
+                    second["upstream_attempted"] = False
+                records = [first, second]
+                if case == "changed later":
+                    records.append(self.capture("three", {"input": [reply]}))
+                got = self.collect(records)
+                self.assertEqual(got["observed_read_guard_rejections"], {})
+                self.assertEqual(got["edit_rejections"], 0 if case == "success" else None)
+
+    def test_verified_guard_with_an_unclassified_failure_is_only_a_lower_bound(self):
+        guard = "edit: file has not been fully read yet; use Read to read the complete file before editing it"
+        self.response()
+        self.response("two", tool_id="edit-b")
+        self.stream("three", [dict(type="response.completed", response=dict(output=[]))])
+        self.native_events(outcome="failed", raw_output=guard)
+        first_native = self.native.read_text()
+        self.native_events(tool_id="edit-b", outcome="failed")
+        self.native.write_text(first_native + self.native.read_text())
+        records = [
+            self.capture("one", {"input": []}),
+            self.capture("two", {"input": [dict(type="function_call_output", call_id="edit-a", output=guard)]}),
+            self.capture("three", {"input": []}),
+        ]
+        got = self.collect(records)
+        self.assertEqual(got["edit"]["coverage"], "complete")
+        self.assertEqual(got["edit"]["failed"], 2)
+        self.assertEqual(got["observed_read_guard_rejections"], {"Edit": 1})
+        self.assertIsNone(got["edit_rejections"])
 
     def test_parent_outcome_cannot_cover_a_child_edit_or_reused_tool_id(self):
         self.response()

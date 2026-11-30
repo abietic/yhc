@@ -265,20 +265,27 @@ def _dsh_native(lines, session_id):
     return "available" if valid and seen else "partial", starts, terminals
 
 
+_READ_GUARD_ERRORS = {
+    "edit: file has not been fully read yet; use Read to read the complete file before editing it": "Edit",
+    "write: file has not been fully read yet; use Read to read the complete file before writing to it": "Write",
+}
+_READ_GUARD_HINT = re.compile(r"[1-9][0-9]*-[1-9][0-9]*\. Use Read with offset=[0-9]+ and limit=[1-9][0-9]*")
+
+
 def _native(path, *, native_format="yhc_events", native_session_id=None):
     if native_format not in ("yhc_events", "dsh_sdk"):
         raise ValueError("unsupported native evidence format")
     if native_format == "dsh_sdk":
         _tool_id(native_session_id)  # A different session must never supply a success receipt.
-    starts, terminals = defaultdict(list), defaultdict(list)
+    starts, terminals, read_guards = defaultdict(list), defaultdict(list), {}
     try:
         lines = _lines(path)
     except UnicodeError:
-        return "partial", starts, terminals
+        return "partial", starts, terminals, read_guards
     if lines is None:
-        return "unavailable", starts, terminals
+        return "unavailable", starts, terminals, read_guards
     if native_format == "dsh_sdk":
-        return _dsh_native(lines, native_session_id)
+        return (*_dsh_native(lines, native_session_id), read_guards)
     valid = True
     for line in lines:
         try:
@@ -305,9 +312,13 @@ def _native(path, *, native_format="yhc_events", native_session_id=None):
                 if outcome not in ("completed", "failed"):
                     raise ValueError("unsupported native outcome")
                 terminals[identifier].append(outcome)
+                if outcome == "failed" and isinstance(output := tool.get("raw_output"), str):
+                    base, separator, hint = output.partition(". Next unread lines: ")
+                    if base in _READ_GUARD_ERRORS and (not separator or _READ_GUARD_HINT.fullmatch(hint)):
+                        read_guards[identifier] = (_READ_GUARD_ERRORS[base], output)
         except (ValueError, TypeError):
             valid = False
-    return "available" if valid else "partial", starts, terminals
+    return "available" if valid else "partial", starts, terminals, read_guards
 
 
 def _result_texts(content):
@@ -323,8 +334,8 @@ def _result_texts(content):
 _NONZERO_EXIT_LINE = re.compile(r"(?m)^\[exit code: ([1-9][0-9]{0,2})\]\r?$")
 
 
-def _request_text_feedback(path, pin, protocol, bash_ids):
-    """Project result identities and canonical Bash marker observations."""
+def _request_text_feedback(path, pin, protocol, bash_ids, guard_outputs):
+    """Project result identities and recognized feedback without retaining text."""
     lines, digest = _lines(path, with_sha256=True)
     if lines is None or digest != pin:
         raise ValueError("unverified tool feedback request")
@@ -334,7 +345,7 @@ def _request_text_feedback(path, pin, protocol, bash_ids):
         raise ValueError("invalid tool feedback request")
     history = body[key]
     if protocol == "responses" and isinstance(history, str):
-        return set(), set()
+        return set(), set(), set()
     if not isinstance(history, list):
         raise ValueError("invalid tool feedback request history")
     if protocol == "responses":
@@ -345,17 +356,22 @@ def _request_text_feedback(path, pin, protocol, bash_ids):
                  if isinstance(message, dict) and message.get("role") == "user"
                  and isinstance(message.get("content"), list)
                  for item in message["content"] if isinstance(item, dict) and item.get("type") == "tool_result")
-    returned, nonzero = set(), set()
+    returned, nonzero, guards = set(), set(), set()
     for call_id, content in items:
         texts = _result_texts(content)
         if not texts:
             continue
         call_id = _tool_id(call_id)
+        if call_id in guard_outputs:
+            if call_id not in returned and texts == [guard_outputs[call_id]]:
+                guards.add(call_id)
+            else:
+                guards.discard(call_id)
         returned.add(call_id)
         if call_id in bash_ids and call_id not in nonzero and any(
                 int(match[1]) <= 255 for text in texts for match in _NONZERO_EXIT_LINE.finditer(text)):
             nonzero.add(call_id)
-    return returned, nonzero
+    return returned, nonzero, guards
 
 
 def collect_tool_feedback(wire, records, protocol, native_path, *, native_format="yhc_events", native_session_id=None):
@@ -363,8 +379,9 @@ def collect_tool_feedback(wire, records, protocol, native_path, *, native_format
 
     Missing/partial streams are lower bounds. A verified reasoning-only
     truncation has an empty tool inventory even though generation stopped.
-    Only a complete emitted Edit inventory matched to unique successful native terminals proves zero Edit
-    rejections. A generic failed outcome cannot identify a rejection category.
+    The exact Edit rejection count requires a complete Edit inventory with
+    matched native terminals and a classified rejection for every failure.
+    Read guard rejections require exact native and first later wire feedback.
     Current receipts bind response bytes. Older receipts without that field
     retain structural coverage, reported separately from verified responses.
     Later verified requests can show that result text was available even when
@@ -376,6 +393,9 @@ def collect_tool_feedback(wire, records, protocol, native_path, *, native_format
     verified, legacy_unpinned, rejected = 0, 0, 0
     pinned_emissions, later_text_returns, verified_requests = set(), set(), 0
     pinned_bash, later_nonzero_markers = set(), set()
+    later_read_guards = set()
+    native, starts, terminals, native_guards = _native(
+        native_path, native_format=native_format, native_session_id=native_session_id)
     supported = protocol in ("responses", "messages")
     for record in records if supported else []:
         identifier = record["id"]
@@ -385,15 +405,18 @@ def collect_tool_feedback(wire, records, protocol, native_path, *, native_format
             continue
         if record.get("upstream_attempted") is True and record.get("body_sha256"):
             try:
-                feedback_ids, nonzero = _request_text_feedback(
+                guard_outputs = {tool_id: output for tool_id, (_, output) in native_guards.items()
+                                 if tool_id in pinned_emissions and tool_id not in later_text_returns}
+                feedback_ids, nonzero, read_guards = _request_text_feedback(
                     Path(wire) / (identifier + ".request.json"), record["body_sha256"], protocol,
-                    pinned_bash - later_nonzero_markers)
+                    pinned_bash - later_nonzero_markers, guard_outputs)
             except (OSError, ValueError):
                 pass
             else:
                 verified_requests += 1
                 later_text_returns.update(feedback_ids & pinned_emissions)
                 later_nonzero_markers.update(nonzero)
+                later_read_guards.update(read_guards)
         path = Path(wire) / (identifier + ".response.sse")
         try:
             lines, actual_sha256 = _lines(path, with_sha256=True)
@@ -421,7 +444,6 @@ def collect_tool_feedback(wire, records, protocol, native_path, *, native_format
         tools.extend(response.items())
     inventory = ("complete" if supported and complete == len(records) else
                  "partial" if complete else "unavailable")
-    native, starts, terminals = _native(native_path, native_format=native_format, native_session_id=native_session_id)
     ids = Counter(identifier for identifier, _ in tools)
     unique_pinned = {identifier for identifier in pinned_emissions if ids[identifier] == 1}
     confirmed = later_text_returns & unique_pinned
@@ -442,6 +464,10 @@ def collect_tool_feedback(wire, records, protocol, native_path, *, native_format
                      and len(matched_edits) == len(edits))
     completed_edits = sum(terminals[identifier] == ["completed"] for identifier in matched_edits)
     failed_edits = len(matched_edits) - completed_edits
+    observed_guards = Counter(kind for identifier, kind in tools
+                             if native == "available" and identifier in later_read_guards
+                             and native_guards[identifier][0] == kind and matched(identifier, kind)
+                             and terminals[identifier] == ["failed"])
     available = inventory == "complete" or complete > 0
     return dict(wire_inventory=inventory, complete_responses=complete, expected_responses=len(records),
                 verified_reasoning_only_truncations=reasoning_only_truncations,
@@ -471,4 +497,5 @@ def collect_tool_feedback(wire, records, protocol, native_path, *, native_format
                           failed=failed_edits if native != "unavailable" else None,
                           coverage="complete" if edit_complete else "not_applicable" if inventory == "complete" and not edits
                           else "partial" if edits else "unavailable"),
-                edit_rejections=0 if edit_complete and failed_edits == 0 else None)
+                observed_read_guard_rejections=dict(observed_guards),
+                edit_rejections=failed_edits if edit_complete and failed_edits == observed_guards["Edit"] else None)
