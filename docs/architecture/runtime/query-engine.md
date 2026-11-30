@@ -487,8 +487,10 @@ model/tool adapters, and proves that committed dispatch remains in
   the same turn is never replayed through another kernel.
 - `MaxTurns == 0` is unlimited; a negative value is rejected by composition
   roots and panics at the low-level `Query` contract.
-- Transport consumers must drain the event channel. Lossless runtime events may
-  block until accepted.
+- Transport consumers must drain the event channel. When the channel is full,
+  the engine reduces tool progress snapshots, including the final preview, and
+  skips their publication. Lossless events including canonical tool start,
+  input, and terminal outcomes wait for the consumer.
 - Runtime events are reduced before publication; inspect `RuntimeStateError` for
   an internal reducer rejection.
 - The ProjectGraph model node defers every committed tool to its tool node.
