@@ -2680,6 +2680,11 @@ async function bootstrapApp() {
     throw new Error('Backend protocol mismatch');
   }
   surface = info.surface;
+  if (surface === 'desktop' && typeof window.yhcDesktop?.browserControl === 'function') {
+    const { createBrowserTakeoverView } = await import('./browser_takeover.mjs');
+    const view = createBrowserTakeoverView({ bridge: window.yhcDesktop, document, window });
+    window.addEventListener('pagehide', view.destroy, { once: true });
+  }
   if (surface === 'desktop' && typeof window.yhcDesktop?.speech === 'function') {
     void mountNativeSpeech();
   }

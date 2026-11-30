@@ -571,6 +571,16 @@ privacy:
       rule_id: private-url
       match_sha256: 9525c58ad0b6330d624156f15b8051fbe3b2395de609f6424541df401cd6ad30
       purpose: synthetic-security-fixture
+    - path: desktop/test/browser_control.test.mjs
+      line: 14
+      rule_id: private-url
+      match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_takeover_ui.test.mjs
+      line: 5
+      rule_id: private-url
+      match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
+      purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
       line: 102
       rule_id: private-email
@@ -4317,7 +4327,7 @@ privacy:
       match_sha256: 7be5b39a6e1069827d150a278fb65d3c2390f796795f7bb7de3965780d39150c
       purpose: runtime-loopback
     - path: internal/webui/assets/index.html
-      line: 466
+      line: 477
       rule_id: private-url
       match_sha256: 53aee2ca762b9729196afeefd22bd5abdcbdf87a0f29cc0dd2f6902a22e73e4f
       purpose: documentation-example

@@ -334,7 +334,9 @@ server at runtime.
 
 For local Web UI acceptance, the [browser-use setup](../../desktop/browser-use/README.md)
 connects a fresh Chromium window to one approved development origin. Its
-operator pause and resume commands run in a separate terminal.
+operator can choose its private control directory in the Desktop sidebar, use
+**Take over** to pause the agent and **Return control** to resume. The terminal
+commands operate on the same session.
 
 An ordinary Send awaiting its admission reply does not prevent further typing.
 The reply clears only its untouched original draft. Later edits remain in their

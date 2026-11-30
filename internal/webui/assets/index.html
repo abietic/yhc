@@ -73,6 +73,17 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 2.5h2.4l.4 1.7 1.5.6 1.4-1 1.7 1.7-1 1.4.6 1.5 1.7.4v2.4l-1.7.4-.6 1.5 1 1.4-1.7 1.7-1.4-1-1.5.6-.4 1.7H6.8l-.4-1.7-1.5-.6-1.4 1-1.7-1.7 1-1.4-.6-1.5-1.7-.4V8.2l1.7-.4.6-1.5-1-1.4 1.7-1.7 1.4 1 1.5-.6z"/><circle cx="8" cy="8" r="2"/></svg>
           </button>
         </section>
+        <section id="browser-takeover" class="browser-takeover" aria-label="Isolated browser control" hidden>
+          <div class="browser-takeover-copy">
+            <strong id="browser-takeover-target">Isolated browser control</strong>
+            <p id="browser-takeover-detail"></p>
+            <p id="browser-takeover-status" role="status" aria-live="polite" hidden></p>
+          </div>
+          <div class="browser-takeover-actions">
+            <button id="browser-takeover-action" class="quiet" type="button">Connect</button>
+            <button id="browser-takeover-select" class="icon-button" type="button" aria-label="Choose browser control directory" title="Choose browser control directory">…</button>
+          </div>
+        </section>
         <button id="settings-open" class="settings-launcher" type="button">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/><circle cx="6" cy="4" r="1.5"/><circle cx="10" cy="8" r="1.5"/><circle cx="6" cy="12" r="1.5"/></svg>
           <span>Settings</span><kbd id="settings-shortcut">⌘,</kbd>

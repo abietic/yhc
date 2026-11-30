@@ -27,6 +27,7 @@
     "files": [
       "main.cjs",
       "bootstrap.cjs",
+      "browser_control.cjs",
       "lifecycle.cjs",
       "provider_setup.cjs",
       "request.cjs",
