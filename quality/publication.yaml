@@ -485,6 +485,17 @@ privacy:
       rule_id: credential-assignment
       match_sha256: c9d0e01165fbb44ce1b545ef073a4c4ef01fa477989977cd03fbbd4296c28a64
       purpose: runtime-loopback
+    # The local fixture origin and Express's public funding metadata in the validated npm lock.
+    - path: desktop/browser-use/README.md
+      line: 13
+      rule_id: private-url
+      match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
+      purpose: documentation-example
+    - path: desktop/package-lock.json
+      line: 1
+      rule_id: private-url
+      match_sha256: e1e71f2ab342190424bc83396cfdfad347550a1e3deb30403b632a4b4a12d893
+      purpose: build-metadata
     - path: desktop/package-lock.json
       line: 1
       rule_id: private-email

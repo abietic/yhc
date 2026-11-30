@@ -332,6 +332,10 @@ configuration and session lifecycle to change MCP setup. This screen neither
 authorizes a connection nor toggles, reconnects, refreshes, or restarts a
 server at runtime.
 
+For local Web UI acceptance, the [browser-use setup](../../desktop/browser-use/README.md)
+connects a fresh Chromium window to one approved development origin. Its
+operator pause and resume commands run in a separate terminal.
+
 An ordinary Send awaiting its admission reply does not prevent further typing.
 The reply clears only its untouched original draft. Later edits remain in their
 own session, even when edited back to the same text. Failure keeps the current

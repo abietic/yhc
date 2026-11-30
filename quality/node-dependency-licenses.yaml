@@ -45,6 +45,10 @@ dependencies:
     version: "1.2.2"
     license: "BSD-2-Clause"
     decision: allow
+  - package: "@hono/node-server"
+    version: "2.1.11"
+    license: "MIT"
+    decision: allow
   - package: "@isaacs/fs-minipass"
     version: "4.0.1"
     license: "ISC"
@@ -55,6 +59,10 @@ dependencies:
     decision: allow
   - package: "@malept/flatpak-bundler"
     version: "0.4.0"
+    license: "MIT"
+    decision: allow
+  - package: "@modelcontextprotocol/sdk"
+    version: "1.32.2"
     license: "MIT"
     decision: allow
   - package: "@noble/hashes"
@@ -129,12 +137,20 @@ dependencies:
     version: "4.0.0"
     license: "ISC"
     decision: allow
+  - package: "accepts"
+    version: "2.0.0"
+    license: "MIT"
+    decision: allow
   - package: "agent-base"
     version: "7.1.4"
     license: "MIT"
     decision: allow
   - package: "ajv"
     version: "8.20.0"
+    license: "MIT"
+    decision: allow
+  - package: "ajv-formats"
+    version: "3.0.1"
     license: "MIT"
     decision: allow
   - package: "ansi-regex"
@@ -193,6 +209,10 @@ dependencies:
     version: "3.7.2"
     license: "MIT"
     decision: allow
+  - package: "body-parser"
+    version: "2.4.0"
+    license: "MIT"
+    decision: allow
   - package: "boolean"
     version: "3.2.0"
     license: "MIT"
@@ -221,6 +241,10 @@ dependencies:
     version: "9.7.0"
     license: "MIT"
     decision: allow
+  - package: "bytes"
+    version: "3.1.2"
+    license: "MIT"
+    decision: allow
   - package: "bytestreamjs"
     version: "2.0.1"
     license: "BSD-3-Clause"
@@ -235,6 +259,10 @@ dependencies:
     decision: allow
   - package: "call-bind-apply-helpers"
     version: "1.0.2"
+    license: "MIT"
+    decision: allow
+  - package: "call-bound"
+    version: "1.0.4"
     license: "MIT"
     decision: allow
   - package: "chalk"
@@ -293,8 +321,32 @@ dependencies:
     version: "0.0.1"
     license: "MIT"
     decision: allow
+  - package: "content-disposition"
+    version: "2.0.1"
+    license: "MIT"
+    decision: allow
+  - package: "content-type"
+    version: "1.0.5"
+    license: "MIT"
+    decision: allow
+  - package: "content-type"
+    version: "2.1.0"
+    license: "MIT"
+    decision: allow
+  - package: "cookie"
+    version: "0.7.2"
+    license: "MIT"
+    decision: allow
+  - package: "cookie-signature"
+    version: "1.2.2"
+    license: "MIT"
+    decision: allow
   - package: "core-util-is"
     version: "1.0.3"
+    license: "MIT"
+    decision: allow
+  - package: "cors"
+    version: "2.8.6"
     license: "MIT"
     decision: allow
   - package: "cross-dirname"
@@ -329,6 +381,10 @@ dependencies:
     version: "1.0.0"
     license: "MIT"
     decision: allow
+  - package: "depd"
+    version: "2.0.0"
+    license: "MIT"
+    decision: allow
   - package: "detect-node"
     version: "2.1.0"
     license: "MIT"
@@ -357,6 +413,10 @@ dependencies:
     version: "0.1.4"
     license: "BSD-3-Clause"
     decision: allow
+  - package: "ee-first"
+    version: "1.1.1"
+    license: "MIT"
+    decision: allow
   - package: "ejs"
     version: "3.1.10"
     license: "Apache-2.0"
@@ -383,6 +443,10 @@ dependencies:
     decision: allow
   - package: "emoji-regex"
     version: "8.0.0"
+    license: "MIT"
+    decision: allow
+  - package: "encodeurl"
+    version: "2.0.3"
     license: "MIT"
     decision: allow
   - package: "end-of-stream"
@@ -425,13 +489,37 @@ dependencies:
     version: "3.2.0"
     license: "MIT"
     decision: allow
+  - package: "escape-html"
+    version: "1.0.3"
+    license: "MIT"
+    decision: allow
   - package: "escape-string-regexp"
     version: "4.0.0"
+    license: "MIT"
+    decision: allow
+  - package: "etag"
+    version: "1.8.1"
+    license: "MIT"
+    decision: allow
+  - package: "eventsource"
+    version: "3.0.7"
+    license: "MIT"
+    decision: allow
+  - package: "eventsource-parser"
+    version: "3.1.1"
     license: "MIT"
     decision: allow
   - package: "exponential-backoff"
     version: "3.1.3"
     license: "Apache-2.0"
+    decision: allow
+  - package: "express"
+    version: "5.3.0"
+    license: "MIT"
+    decision: allow
+  - package: "express-rate-limit"
+    version: "8.7.5"
+    license: "MIT"
     decision: allow
   - package: "fast-deep-equal"
     version: "3.1.3"
@@ -449,8 +537,20 @@ dependencies:
     version: "1.0.6"
     license: "Apache-2.0"
     decision: allow
+  - package: "finalhandler"
+    version: "2.1.1"
+    license: "MIT"
+    decision: allow
   - package: "form-data"
     version: "4.0.6"
+    license: "MIT"
+    decision: allow
+  - package: "forwarded"
+    version: "0.2.0"
+    license: "MIT"
+    decision: allow
+  - package: "fresh"
+    version: "2.0.0"
     license: "MIT"
     decision: allow
   - package: "fs-extra"
@@ -549,6 +649,10 @@ dependencies:
     version: "2.0.4"
     license: "MIT"
     decision: allow
+  - package: "hono"
+    version: "4.13.23"
+    license: "MIT"
+    decision: allow
   - package: "hosted-git-info"
     version: "4.1.0"
     license: "ISC"
@@ -556,6 +660,10 @@ dependencies:
   - package: "http-cache-semantics"
     version: "4.3.0"
     license: "BSD-2-Clause"
+    decision: allow
+  - package: "http-errors"
+    version: "2.0.1"
+    license: "MIT"
     decision: allow
   - package: "http-proxy-agent"
     version: "7.0.2"
@@ -569,6 +677,10 @@ dependencies:
     version: "7.0.6"
     license: "MIT"
     decision: allow
+  - package: "iconv-lite"
+    version: "0.7.3"
+    license: "MIT"
+    decision: allow
   - package: "inflight"
     version: "1.0.6"
     license: "ISC"
@@ -577,8 +689,20 @@ dependencies:
     version: "2.0.4"
     license: "ISC"
     decision: allow
+  - package: "ip-address"
+    version: "10.7.7"
+    license: "MIT"
+    decision: allow
+  - package: "ipaddr.js"
+    version: "1.9.1"
+    license: "MIT"
+    decision: allow
   - package: "is-fullwidth-code-point"
     version: "3.0.0"
+    license: "MIT"
+    decision: allow
+  - package: "is-promise"
+    version: "4.0.0"
     license: "MIT"
     decision: allow
   - package: "isarray"
@@ -613,6 +737,10 @@ dependencies:
     version: "2.7.0"
     license: "MIT"
     decision: allow
+  - package: "jose"
+    version: "6.2.18"
+    license: "MIT"
+    decision: allow
   - package: "js-yaml"
     version: "4.3.2"
     license: "MIT"
@@ -624,6 +752,10 @@ dependencies:
   - package: "json-schema-traverse"
     version: "1.0.0"
     license: "MIT"
+    decision: allow
+  - package: "json-schema-typed"
+    version: "8.0.2"
+    license: "BSD-2-Clause"
     decision: allow
   - package: "json-stringify-safe"
     version: "5.0.1"
@@ -673,6 +805,14 @@ dependencies:
     version: "1.1.0"
     license: "MIT"
     decision: allow
+  - package: "media-typer"
+    version: "1.1.1"
+    license: "MIT"
+    decision: allow
+  - package: "merge-descriptors"
+    version: "2.0.0"
+    license: "MIT"
+    decision: allow
   - package: "mime"
     version: "2.6.0"
     license: "MIT"
@@ -681,8 +821,16 @@ dependencies:
     version: "1.52.0"
     license: "MIT"
     decision: allow
+  - package: "mime-db"
+    version: "1.54.0"
+    license: "MIT"
+    decision: allow
   - package: "mime-types"
     version: "2.1.35"
+    license: "MIT"
+    decision: allow
+  - package: "mime-types"
+    version: "3.0.2"
     license: "MIT"
     decision: allow
   - package: "mimic-response"
@@ -729,6 +877,10 @@ dependencies:
     version: "2.1.3"
     license: "MIT"
     decision: allow
+  - package: "negotiator"
+    version: "1.1.0"
+    license: "MIT"
+    decision: allow
   - package: "node-abi"
     version: "4.34.0"
     license: "MIT"
@@ -753,8 +905,20 @@ dependencies:
     version: "6.1.0"
     license: "MIT"
     decision: allow
+  - package: "object-assign"
+    version: "4.1.1"
+    license: "MIT"
+    decision: allow
+  - package: "object-inspect"
+    version: "1.14.0"
+    license: "MIT"
+    decision: allow
   - package: "object-keys"
     version: "1.1.1"
+    license: "MIT"
+    decision: allow
+  - package: "on-finished"
+    version: "2.4.2"
     license: "MIT"
     decision: allow
   - package: "once"
@@ -769,6 +933,10 @@ dependencies:
     version: "3.1.0"
     license: "MIT"
     decision: allow
+  - package: "parseurl"
+    version: "1.3.3"
+    license: "MIT"
+    decision: allow
   - package: "path-is-absolute"
     version: "1.0.1"
     license: "MIT"
@@ -780,6 +948,10 @@ dependencies:
   - package: "path-scurry"
     version: "2.0.2"
     license: "BlueOak-1.0.0"
+    decision: allow
+  - package: "path-to-regexp"
+    version: "8.4.2"
+    license: "MIT"
     decision: allow
   - package: "pe-library"
     version: "0.4.1"
@@ -793,9 +965,21 @@ dependencies:
     version: "4.0.7"
     license: "MIT"
     decision: allow
+  - package: "pkce-challenge"
+    version: "5.0.2"
+    license: "MIT"
+    decision: allow
   - package: "pkijs"
     version: "3.4.0"
     license: "BSD-3-Clause"
+    decision: allow
+  - package: "playwright"
+    version: "1.65.1"
+    license: "Apache-2.0"
+    decision: allow
+  - package: "playwright-core"
+    version: "1.65.1"
+    license: "Apache-2.0"
     decision: allow
   - package: "plist"
     version: "3.1.0"
@@ -825,6 +1009,10 @@ dependencies:
     version: "4.1.2"
     license: "MIT"
     decision: allow
+  - package: "proxy-addr"
+    version: "2.0.8"
+    license: "MIT"
+    decision: allow
   - package: "pump"
     version: "3.0.4"
     license: "MIT"
@@ -837,8 +1025,20 @@ dependencies:
     version: "1.2.0"
     license: "MIT"
     decision: allow
+  - package: "qs"
+    version: "6.17.1"
+    license: "BSD-3-Clause"
+    decision: allow
   - package: "quick-lru"
     version: "5.1.1"
+    license: "MIT"
+    decision: allow
+  - package: "range-parser"
+    version: "1.3.0"
+    license: "MIT"
+    decision: allow
+  - package: "raw-body"
+    version: "3.0.2"
     license: "MIT"
     decision: allow
   - package: "read-binary-file-arch"
@@ -881,8 +1081,16 @@ dependencies:
     version: "2.15.4"
     license: "BSD-3-Clause"
     decision: allow
+  - package: "router"
+    version: "2.3.0"
+    license: "MIT"
+    decision: allow
   - package: "safe-buffer"
     version: "5.1.2"
+    license: "MIT"
+    decision: allow
+  - package: "safer-buffer"
+    version: "2.1.2"
     license: "MIT"
     decision: allow
   - package: "sanitize-filename"
@@ -913,9 +1121,21 @@ dependencies:
     version: "1.0.0"
     license: "MIT"
     decision: allow
+  - package: "send"
+    version: "1.2.1"
+    license: "MIT"
+    decision: allow
   - package: "serialize-error"
     version: "7.0.1"
     license: "MIT"
+    decision: allow
+  - package: "serve-static"
+    version: "2.2.1"
+    license: "MIT"
+    decision: allow
+  - package: "setprototypeof"
+    version: "1.2.0"
+    license: "ISC"
     decision: allow
   - package: "shebang-command"
     version: "2.0.0"
@@ -923,6 +1143,22 @@ dependencies:
     decision: allow
   - package: "shebang-regex"
     version: "3.0.0"
+    license: "MIT"
+    decision: allow
+  - package: "side-channel"
+    version: "1.1.1"
+    license: "MIT"
+    decision: allow
+  - package: "side-channel-list"
+    version: "1.0.1"
+    license: "MIT"
+    decision: allow
+  - package: "side-channel-map"
+    version: "1.0.1"
+    license: "MIT"
+    decision: allow
+  - package: "side-channel-weakmap"
+    version: "1.0.2"
     license: "MIT"
     decision: allow
   - package: "signal-exit"
@@ -949,12 +1185,16 @@ dependencies:
     version: "1.0.0"
     license: "MIT"
     decision: allow
-  - package: "string_decoder"
-    version: "1.1.1"
+  - package: "statuses"
+    version: "2.0.2"
     license: "MIT"
     decision: allow
   - package: "string-width"
     version: "4.2.3"
+    license: "MIT"
+    decision: allow
+  - package: "string_decoder"
+    version: "1.1.1"
     license: "MIT"
     decision: allow
   - package: "strip-ansi"
@@ -997,6 +1237,10 @@ dependencies:
     version: "3.0.3"
     license: "MIT"
     decision: allow
+  - package: "toidentifier"
+    version: "1.0.1"
+    license: "MIT"
+    decision: allow
   - package: "truncate-utf8-bytes"
     version: "1.0.2"
     license: "WTFPL"
@@ -1008,6 +1252,10 @@ dependencies:
   - package: "type-fest"
     version: "0.13.1"
     license: "(MIT OR CC0-1.0)"
+    decision: allow
+  - package: "type-is"
+    version: "2.1.0"
+    license: "MIT"
     decision: allow
   - package: "undici"
     version: "6.29.1"
@@ -1029,6 +1277,10 @@ dependencies:
     version: "2.0.1"
     license: "MIT"
     decision: allow
+  - package: "unpipe"
+    version: "1.0.0"
+    license: "MIT"
+    decision: allow
   - package: "unzipper"
     version: "0.12.5"
     license: "MIT"
@@ -1039,6 +1291,10 @@ dependencies:
     decision: allow
   - package: "util-deprecate"
     version: "1.0.2"
+    license: "MIT"
+    decision: allow
+  - package: "vary"
+    version: "1.1.2"
     license: "MIT"
     decision: allow
   - package: "webcrypto-core"
@@ -1092,6 +1348,14 @@ dependencies:
   - package: "yocto-queue"
     version: "0.1.0"
     license: "MIT"
+    decision: allow
+  - package: "zod"
+    version: "4.6.7"
+    license: "MIT"
+    decision: allow
+  - package: "zod-to-json-schema"
+    version: "3.25.2"
+    license: "ISC"
     decision: allow
 vendored:
   - package: marked

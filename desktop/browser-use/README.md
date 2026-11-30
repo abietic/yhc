@@ -1,0 +1,50 @@
+# 用 YHC 验收本地网页
+
+这个开发用 MCP 服务会为一个指定的本机 HTTP 服务打开独立 Chromium 窗口。适合验证“保存后刷新，设置仍然生效”一类任务。每次启动都使用新的浏览器上下文。当前已在 macOS 的 Chrome 上验收，控制命令需要 Unix socket。
+
+## 配置一次验收会话
+
+在 YHC 源码仓库根目录运行以下命令。需要 Node 22 或更高版本。先在本机启动待验收的项目，再把示例中的端口改成项目端口。
+
+```sh
+npm ci --prefix desktop --ignore-scripts --no-fund
+export YHC_BROWSER_CLI="$PWD/desktop/browser-use/cli.cjs"
+export YHC_BROWSER_CONTROL_DIR="$(mktemp -d)"
+export YHC_BROWSER_ORIGIN="http://127.0.0.1:4173"
+export BROWSER_USE_CHROMIUM_EXECUTABLE='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+```
+
+在待验收项目的 `.mcp.json` 中加入以下 server，从同一环境启动 YHC 新会话。通过图形界面启动 YHC 时，可把变量替换为对应的绝对路径和地址。每个并行会话使用单独的私有控制目录。
+
+```json
+{
+  "mcpServers": {
+    "local-browser": {
+      "command": "node",
+      "args": ["${YHC_BROWSER_CLI}", "serve", "--origin", "${YHC_BROWSER_ORIGIN}", "--control-dir", "${YHC_BROWSER_CONTROL_DIR}"],
+      "env": { "BROWSER_USE_CHROMIUM_EXECUTABLE": "${BROWSER_USE_CHROMIUM_EXECUTABLE}" }
+    }
+  }
+}
+```
+
+可以向 YHC 提出任务：“打开设置页，观察保存按钮，更改一个测试选项并保存；刷新后读回设置。” `open` 接受批准 origin 下的绝对路径。观察结果包含控件、状态文字和这一次观察的元素引用。`click` 和 `type` 消费该引用。截图通过 MCP 图片块传给支持图片的模型。页面变化后重新观察；如果写入回执未知，先用页面状态或服务端记录查证。普通文本输入可能进入 YHC 工具调用历史，请使用测试数据。
+
+## 人工接管
+
+在另一个可信终端里，使用启动时相同的控制目录。第一个命令返回 `paused` 后可在窗口内操作；此时服务拒绝代理的输入、观察和截图。第二个命令归还控制权，之后需要一次新观察。
+
+```sh
+node "$YHC_BROWSER_CLI" pause --control-dir "$YHC_BROWSER_CONTROL_DIR"
+node "$YHC_BROWSER_CLI" resume --control-dir "$YHC_BROWSER_CONTROL_DIR"
+```
+
+`close` 或断开 stdio 会关闭窗口。此 pilot 面向自己运行的开发页面，通过临时 profile、Chromium 沙箱、代理及请求拦截限制常规 HTTP 导航。授权覆盖整个指定 origin。同源应用仍可产生服务器端副作用。登录页面、文件传输、跨站流程及日常浏览器 Profile 应使用其他经过单独授权的流程。控制入口在本机终端，YHC Desktop 可查看已连接的 MCP 工具。
+
+## 复验
+
+在源码根目录执行。测试使用本机随机端口和一次性浏览器上下文，分别核对写入次数、刷新后状态、跨域边界、失效引用、人工接管和断连清理。
+
+```sh
+node --test desktop/browser-use/test/browser-use.test.cjs
+```
