@@ -92,6 +92,69 @@ func TestReadPagesEditGuard(t *testing.T) {
 	}
 }
 
+func TestReadGuardFileEndingInNewline(t *testing.T) {
+	requirePagedReadVerification(t)
+	original := "edit target\n" + strings.Repeat("source line\n", 119)
+	for _, tc := range []struct {
+		name      string
+		content   string
+		split     bool
+		change    bool
+		allowEdit bool
+	}{
+		{name: "last source line observed", content: original, allowEdit: true},
+		{name: "last source line observed across pages", content: original, split: true, allowEdit: true},
+		{name: "last source line missing", content: original + "unseen"},
+		{name: "real blank line missing", content: original + "\n"},
+		{name: "source line clipped", content: strings.Replace(original, "source line", strings.Repeat("x", 2100), 1)},
+		{name: "file changed after read", content: original, change: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "source.txt")
+			write := func(content string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tc.content)
+			ctx := WithFileReadGuards(WithSessionID(t.Context(), t.Name()), NewFileReadGuards())
+			read := func(offset, limit int) {
+				t.Helper()
+				if _, err := ReadTool().ExecuteCtx(ctx, fileToolInput(t, map[string]any{
+					"file_path": path, "offset": offset, "limit": limit,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.split {
+				read(0, 50)
+				read(50, 70)
+			} else {
+				read(0, 120)
+			}
+			expected := tc.content
+			if tc.change {
+				expected += "new line\n"
+				write(expected)
+			}
+			_, err := EditTool().ExecuteCtx(ctx, fileToolInput(t, map[string]any{
+				"file_path": path, "old_string": "edit target", "new_string": "updated",
+			}))
+			if (err == nil) != tc.allowEdit {
+				t.Fatalf("edit allowed=%t want=%t: %v", err == nil, tc.allowEdit, err)
+			}
+			if tc.allowEdit {
+				expected = strings.Replace(expected, "edit target", "updated", 1)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != expected {
+				t.Fatalf("file differs from expected edit outcome: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadGuardRejectionGivesNextMissingPage(t *testing.T) {
 	requirePagedReadVerification(t)
 	for _, tool := range []ToolImpl{EditTool(), WriteTool()} {
