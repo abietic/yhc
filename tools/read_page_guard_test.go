@@ -155,6 +155,70 @@ func TestReadGuardFileEndingInNewline(t *testing.T) {
 	}
 }
 
+func TestReadGuardCombinesLinePagesAndLongLineChunks(t *testing.T) {
+	requirePagedReadVerification(t)
+	for _, name := range []string{"complete", "skipped-chunk", "changed-file", "different-owner"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "source.txt")
+			source := "edit target\n" + strings.Repeat("x", 1999) +
+				"🙂" + strings.Repeat("y", 1996) + "tail\nlast line\n"
+			write := func() {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write()
+			ctx := WithFileReadGuards(WithSessionID(t.Context(), "read-chunks"), NewFileReadGuards())
+			readPage(ctx, t, path, 0, 2, 4)
+			readPage(ctx, t, path, 2, 1, 4)
+
+			edit := EditTool()
+			input := fileToolInput(t, map[string]any{
+				"file_path": path, "old_string": "edit target", "new_string": "updated",
+			})
+			if _, err := edit.ExecuteCtx(ctx, input); err == nil || !strings.Contains(err.Error(), "line=2 and byte_offset=1999") {
+				t.Fatalf("expected long-line continuation hint before Edit: %v", err)
+			}
+
+			chunkCtx := ctx
+			if name == "changed-file" {
+				source = strings.Replace(source, "last line", "changed line", 1)
+				write()
+			}
+			if name == "different-owner" {
+				chunkCtx = WithAgentID(ctx, "other-agent")
+			}
+			// Cover the suffix first, leaving a gap at the UTF-8 boundary.
+			offsets := []int{3999}
+			if name != "skipped-chunk" {
+				offsets = append(offsets, 1999)
+			}
+			for i, offset := range offsets {
+				result, err := ReadTool().ExecuteCtx(chunkCtx, fileToolInput(t, map[string]any{
+					"file_path": path, "line": 2, "byte_offset": offset,
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(result, readCoverageNotice) != (name == "complete" && i == 1) {
+					t.Fatal("coverage notice did not match the observed byte ranges")
+				}
+			}
+			_, err := edit.ExecuteCtx(ctx, input)
+			if (err == nil) != (name == "complete") {
+				t.Fatalf("Edit admission for %s: %v", name, err)
+			}
+			if name == "complete" {
+				source = strings.Replace(source, "edit target", "updated", 1)
+			}
+			if actual, err := os.ReadFile(path); err != nil || string(actual) != source {
+				t.Fatalf("changed unexpected bytes: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadGuardRejectionGivesNextMissingPage(t *testing.T) {
 	requirePagedReadVerification(t)
 	for _, tool := range []ToolImpl{EditTool(), WriteTool()} {

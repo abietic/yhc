@@ -269,7 +269,10 @@ _READ_GUARD_ERRORS = {
     "edit: file has not been fully read yet; use Read to read the complete file before editing it": "Edit",
     "write: file has not been fully read yet; use Read to read the complete file before writing to it": "Write",
 }
-_READ_GUARD_HINT = re.compile(r"[1-9][0-9]*-[1-9][0-9]*\. Use Read with offset=[0-9]+ and limit=[1-9][0-9]*")
+_READ_GUARD_HINT = re.compile(
+    r"(?:lines: [1-9][0-9]*-[1-9][0-9]*\. Use Read with offset=[0-9]+ and limit=[1-9][0-9]*"
+    r"|bytes: use Read with line=[1-9][0-9]* and byte_offset=[1-9][0-9]*)"
+)
 
 
 def _native(path, *, native_format="yhc_events", native_session_id=None):
@@ -313,7 +316,7 @@ def _native(path, *, native_format="yhc_events", native_session_id=None):
                     raise ValueError("unsupported native outcome")
                 terminals[identifier].append(outcome)
                 if outcome == "failed" and isinstance(output := tool.get("raw_output"), str):
-                    base, separator, hint = output.partition(". Next unread lines: ")
+                    base, separator, hint = output.partition(". Next unread ")
                     if base in _READ_GUARD_ERRORS and (not separator or _READ_GUARD_HINT.fullmatch(hint)):
                         read_guards[identifier] = (_READ_GUARD_ERRORS[base], output)
         except (ValueError, TypeError):

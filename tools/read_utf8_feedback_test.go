@@ -79,7 +79,6 @@ func TestReadContinuesWithinLongLine(t *testing.T) {
 	if _, err := read.ExecuteCtx(ctx, fileToolInput(t, map[string]any{"file_path": path, "limit": 1})); err != nil {
 		t.Fatal(err)
 	}
-	before := guards.revision
 	for _, tc := range []struct {
 		offset int
 		text   string
@@ -100,8 +99,8 @@ func TestReadContinuesWithinLongLine(t *testing.T) {
 			t.Fatalf("byte_offset=%d returned incorrect text or continuation (%d bytes, expected status %q)", tc.offset, len(firstLine), tc.status)
 		}
 	}
-	if guards.revision != before {
-		t.Fatal("byte-range observation changed the existing read coverage")
+	if hasFileBeenReadContext(ctx, path) {
+		t.Fatal("reading the long line supplied coverage for the unread next line")
 	}
 	_, err := WriteTool().ExecuteCtx(ctx, fileToolInput(t, map[string]any{
 		"file_path": path, "content": "replacement",
