@@ -1,13 +1,29 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+func TestGrepToolRejectsCanceledContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sample.txt")
+	if err := os.WriteFile(path, []byte("match me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	input := fileToolInput(t, map[string]any{"path": path, "pattern": "match me"})
+	result, err := GrepTool().ExecuteCtx(ctx, input)
+	if result != "" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Grep output = %q, err = %v; want cancellation with no results", result, err)
+	}
+}
 
 func TestGrepToolBasicSearch(t *testing.T) {
 	// Create a temp directory with test files
