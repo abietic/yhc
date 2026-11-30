@@ -32,6 +32,10 @@ export BROWSER_USE_CHROMIUM_EXECUTABLE='/Applications/Google Chrome.app/Contents
 
 ## 人工接管
 
+在 macOS 或 Linux 的 YHC Desktop 侧栏打开 **Isolated browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。
+
+点 **Take over**，等界面显示 **You have control** 后再操作浏览器。点 **Return control** 将控制权交还给代理。发生断连时，界面会重新读取驱动状态；浏览器重启后需按新的状态操作。可通过目录选择按钮切换到另一个隔离浏览器。
+
 在另一个可信终端里，使用启动时相同的控制目录。第一个命令返回 `paused` 后可在窗口内操作；此时服务拒绝代理的输入、观察和截图。第二个命令归还控制权，之后需要一次新观察。
 
 ```sh
@@ -39,7 +43,7 @@ node "$YHC_BROWSER_CLI" pause --control-dir "$YHC_BROWSER_CONTROL_DIR"
 node "$YHC_BROWSER_CLI" resume --control-dir "$YHC_BROWSER_CONTROL_DIR"
 ```
 
-`close` 或断开 stdio 会关闭窗口。此 pilot 面向自己运行的开发页面，通过临时 profile、Chromium 沙箱、代理及请求拦截限制常规 HTTP 导航。授权覆盖整个指定 origin。同源应用仍可产生服务器端副作用。登录页面、文件传输、跨站流程及日常浏览器 Profile 应使用其他经过单独授权的流程。控制入口在本机终端，YHC Desktop 可查看已连接的 MCP 工具。
+`close` 或断开 stdio 会关闭窗口。此 pilot 面向自己运行的开发页面，通过临时 profile、Chromium 沙箱、代理及请求拦截限制常规 HTTP 导航。授权覆盖整个指定 origin。同源应用仍可产生服务器端副作用。登录页面、文件传输、跨站流程及日常浏览器 Profile 应使用其他经过单独授权的流程。
 
 ## 复验
 

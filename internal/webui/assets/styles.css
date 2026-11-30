@@ -570,6 +570,25 @@ summary:focus-visible {
   flex: 0 0 auto;
 }
 
+.browser-takeover {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-m);
+  background: var(--panel);
+}
+
+.browser-takeover-copy { min-width: 0; flex: 1 1 auto; }
+.browser-takeover-copy strong,
+.browser-takeover-copy p { display: block; overflow-wrap: anywhere; }
+.browser-takeover-copy strong { font-size: 12px; font-weight: 620; }
+.browser-takeover-copy p { margin: 1px 0 0; color: var(--text-faint); font-size: 10.5px; line-height: 1.35; }
+.browser-takeover-copy #browser-takeover-status { color: var(--accent); }
+.browser-takeover-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
+.browser-takeover-actions .quiet { min-height: 30px; padding: 5px 8px; white-space: nowrap; }
+
 .sidebar-foot {
   display: flex;
   flex-wrap: wrap;

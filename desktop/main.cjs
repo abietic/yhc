@@ -3,6 +3,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { browserControl } = require('./browser_control.cjs');
 const { createSpeechRequests } = require('./speech.cjs');
 const {
   parseBackendBootstrap,
@@ -600,20 +601,64 @@ ipcMain.handle('app:select-workspace', async (event) => {
     workspace_label: workspace.workspace_label,
   });
 });
-function assertTrustedSpeechSender(event) {
+function assertTrustedWorkbenchFrame(event) {
   assertTrustedSender(event);
   if (event.senderFrame !== event.sender.mainFrame ||
       event.senderFrame.url !== pathToFileURL(rendererPath()).href) {
-    throw new Error('Untrusted Desktop speech sender.');
+    throw new Error('Untrusted Desktop frame.');
   }
 }
 
+// Operator selection belongs to the Desktop host, independently of the active chat.
+let browserControlDir = process.env.YHC_BROWSER_CONTROL_DIR || null;
+let changingBrowserControl = false;
+
+async function selectedBrowserStatus() {
+  if (!browserControlDir) return { state: 'unconfigured' };
+  try {
+    return await browserControl(browserControlDir, 'status');
+  } catch {
+    return { state: 'unavailable' };
+  }
+}
+
+ipcMain.handle('app:browser-control', async (event, action, binding) => {
+  assertTrustedWorkbenchFrame(event);
+  if (process.platform === 'win32') return { state: 'unsupported' };
+  if (action === 'status') return selectedBrowserStatus();
+  if (changingBrowserControl) throw new Error('A browser control request is already pending.');
+  changingBrowserControl = true;
+  try {
+    if (action === 'select') {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose the running browser’s control directory',
+        properties: ['openDirectory', 'showHiddenFiles'],
+      });
+      assertTrustedWorkbenchFrame(event);
+      if (result.canceled || !result.filePaths[0]) return selectedBrowserStatus();
+      const directory = result.filePaths[0];
+      const status = await browserControl(directory, 'status').catch(() => {
+        throw new Error('Choose the private control directory of a running YHC browser.');
+      });
+      assertTrustedWorkbenchFrame(event);
+      browserControlDir = directory;
+      return status;
+    }
+    if (!browserControlDir || (action !== 'pause' && action !== 'resume')) {
+      throw new Error('Invalid browser control request.');
+    }
+    return await browserControl(browserControlDir, action, binding);
+  } finally {
+    changingBrowserControl = false;
+  }
+});
+
 ipcMain.handle('app:speech', (event, action, input, requestID) => {
-  assertTrustedSpeechSender(event);
+  assertTrustedWorkbenchFrame(event);
   return speechRequests.request(bootstrap, action, input, requestID);
 });
 ipcMain.handle('app:speech-cancel', (event, action, requestID) => {
-  assertTrustedSpeechSender(event);
+  assertTrustedWorkbenchFrame(event);
   speechRequests.cancel(action, requestID);
 });
 

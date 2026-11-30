@@ -6,6 +6,7 @@ const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { control, MAX_REQUEST_BYTES } = require('../browser_control.cjs');
 
 const actionableSelector = [
   'button',
@@ -104,14 +105,13 @@ class BrowserUseSession {
     this.session = crypto.randomUUID();
     this.version = 0;
     this.epoch = 0;
-    this.paused = false;
+    this.controlState = 'active';
     this.closed = false;
     this.observation = null;
     this.tail = Promise.resolve();
     this.pausing = null;
     this.queued = 0;
     this.controlClients = new Set();
-    this.ownsControlSocket = false;
   }
 
   async start() {
@@ -199,44 +199,69 @@ class BrowserUseSession {
       this.control.listen(this.socketPath, resolve);
     });
     await fsp.chmod(this.socketPath, 0o600);
-    this.ownsControlSocket = true;
   }
 
   handleControl(socket) {
+    if (this.closed) {
+      socket.destroy();
+      return;
+    }
     this.controlClients.add(socket);
     socket.once('close', () => this.controlClients.delete(socket));
     let request = '';
     socket.setTimeout(5000, () => socket.destroy());
     socket.on('error', () => socket.destroy());
     socket.on('data', data => {
-      if (request.length + data.length > 32) socket.destroy();
+      if (Buffer.byteLength(request) + data.length > MAX_REQUEST_BYTES) socket.destroy();
       else request += data;
     });
     socket.on('end', () => {
-      this.controlCommand(request.trim())
-        .then(result => socket.end(`${result}\n`))
-        .catch(error => socket.end(`error: ${error.message}\n`));
+      const command = request.trim();
+      const legacy = command === 'pause' || command === 'resume';
+      this.controlCommand(command, legacy)
+        .then(result => socket.end(legacy ? result + '\n' : JSON.stringify(result)))
+        .catch(error => socket.end(legacy ? 'error: ' + error.message + '\n' : JSON.stringify({ error: error.message })));
     });
   }
 
-  async controlCommand(command) {
-    if (command === 'pause') {
-      this.paused = true;
-      this.epoch += 1;
-      this.invalidate();
-      this.pausing = this.tail;
+  controlStatus() {
+    if (this.closed || this.page.isClosed() || !this.browser.isConnected()) throw new Error('session is closed');
+    const url = new URL(this.page.url());
+    const page = url.origin === this.origin && !url.pathname.startsWith('//') && url.pathname.length <= 512
+      ? url.pathname : null;
+    return { state: this.controlState, origin: this.origin, page, session: this.session, epoch: this.epoch };
+  }
+
+  async controlCommand(input, legacy = false) {
+    const { action, binding } = legacy || input === 'status' ? { action: input } : JSON.parse(input);
+    const status = this.controlStatus();
+    if (action === 'status') return status;
+    if (!legacy && (binding?.session !== this.session || binding?.epoch !== this.epoch)) {
+      throw new Error('stale control binding');
+    }
+    if (action === 'pause') {
+      if (!legacy && this.controlState !== 'active') throw new Error('session is already paused or pausing');
+      if (this.controlState === 'active') {
+        this.controlState = 'pausing';
+        this.epoch++;
+        this.invalidate();
+        this.pausing = this.tail.then(() => {
+          this.controlState = 'paused';
+          this.pausing = null;
+        });
+      }
       await this.pausing;
-      this.pausing = null;
-      return 'paused';
-    }
-    if (command === 'resume') {
+    } else if (action === 'resume') {
       if (this.pausing) throw new Error('pause is still draining');
-      this.epoch += 1;
-      this.paused = false;
+      if (!legacy && this.controlState !== 'paused') throw new Error('session is already active');
+      this.epoch++;
+      this.controlState = 'active';
       this.invalidate();
-      return 'resumed';
+    } else {
+      throw new Error('invalid control command');
     }
-    throw new Error('invalid control command');
+    const updated = this.controlStatus();
+    return legacy ? (action === 'pause' ? 'paused' : 'resumed') : updated;
   }
 
   invalidate(keepHandle) {
@@ -277,7 +302,11 @@ class BrowserUseSession {
   ensureLive(requestEpoch, signal) {
     signal?.throwIfAborted();
     if (this.closed) throw new Error('session is closed');
-    if (this.paused) throw new Error('session is paused by the local control socket');
+    if (this.controlState !== 'active') {
+      throw new Error(this.controlState === 'pausing'
+        ? 'session is pausing for local control'
+        : 'session is paused by the local control socket');
+    }
     if (requestEpoch !== this.epoch) throw new Error('request was revoked by local control');
   }
 
@@ -431,39 +460,16 @@ class BrowserUseSession {
     this.closed = true;
     this.epoch += 1;
     this.invalidate();
+    // net.Server unlinks its own Unix socket. A later unlink could remove a replacement.
+    const controlClosed = serverClose(this.control);
     for (const socket of this.controlClients) socket.destroy();
     await this.tail;
     await Promise.allSettled([
-      serverClose(this.control),
-      this.context?.close(),
+      controlClosed,
       this.browser?.close(),
       serverClose(this.proxy?.server),
     ]);
-    if (this.ownsControlSocket) {
-      try {
-        await fsp.unlink(this.socketPath);
-      } catch (_) {
-        // The control socket was never created or has already been removed.
-      }
-    }
   }
-}
-
-async function control(controlDir, command) {
-  if (!['pause', 'resume'].includes(command)) throw new Error('control command must be pause or resume');
-  const socketPath = path.join(controlDir, 'browser-use.sock');
-  return new Promise((resolve, reject) => {
-    const socket = net.createConnection({ path: socketPath, allowHalfOpen: true });
-    let output = '';
-    socket.on('connect', () => socket.end(command));
-    socket.on('data', data => { output += data; });
-    socket.on('end', () => {
-      const result = output.trim();
-      if (result.startsWith('error: ')) reject(new Error(result.slice(7)));
-      else resolve(result);
-    });
-    socket.on('error', reject);
-  });
 }
 
 module.exports = { BrowserUseSession, control, exactLoopbackOrigin, safePath };

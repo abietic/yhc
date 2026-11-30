@@ -106,6 +106,7 @@ test('platform package resources match each staged desktop backend name', async 
   assert.deepEqual(build.files, [
     'main.cjs',
     'bootstrap.cjs',
+    'browser_control.cjs',
     'lifecycle.cjs',
     'provider_setup.cjs',
     'request.cjs',

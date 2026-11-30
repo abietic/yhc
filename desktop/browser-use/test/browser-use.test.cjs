@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
 const { BrowserUseSession, control } = require('../lib.cjs');
+const { browserControl } = require('../../browser_control.cjs');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
@@ -117,6 +118,28 @@ test('rejects stale references, cross-origin navigation, and paused use', async 
   assert.ok(fresh.version > observation.version);
 });
 
+test('reports a redacted control status and requires a current binding for transitions', async () => {
+  await session.open('/?private=not-reported#fragment');
+  const status = await browserControl(controlDir, 'status');
+  assert.equal(status.state, 'active');
+  assert.equal(status.origin, origin);
+  assert.equal(status.page, '/');
+  await assert.rejects(() => browserControl(controlDir, 'pause'), /require a current session and epoch/);
+  await assert.rejects(
+    () => browserControl(controlDir, 'pause', { session: require('node:crypto').randomUUID(), epoch: status.epoch }),
+    /rejected/,
+  );
+  await assert.rejects(
+    () => browserControl(controlDir, 'pause', { session: status.session, epoch: status.epoch + 1 }),
+    /rejected/,
+  );
+  const paused = await browserControl(controlDir, 'pause', status);
+  assert.equal(paused.state, 'paused');
+  await assert.rejects(() => browserControl(controlDir, 'resume', status), /rejected/);
+  const resumed = await browserControl(controlDir, 'resume', paused);
+  assert.equal(resumed.state, 'active');
+});
+
 test('pause revokes an in-flight queue and resume requires fresh observation', async () => {
   await session.open('/');
   let release;
@@ -124,10 +147,16 @@ test('pause revokes an in-flight queue and resume requires fresh observation', a
   while (!release) await new Promise(resolve => setTimeout(resolve, 5));
   const queued = session.screenshot();
   const pausing = control(controlDir, 'pause');
-  while (!session.paused) await new Promise(resolve => setTimeout(resolve, 5));
-  release();
-  await assert.rejects(running, /paused|revoked/);
-  await assert.rejects(queued, /paused|revoked/);
+  while (session.controlState !== 'pausing') await new Promise(resolve => setTimeout(resolve, 5));
+  try {
+    const status = await browserControl(controlDir, 'status');
+    assert.equal(status.state, 'pausing');
+    await assert.rejects(() => browserControl(controlDir, 'resume', status), /rejected/);
+  } finally {
+    release();
+  }
+  await assert.rejects(running, /paus|revoked/);
+  await assert.rejects(queued, /paus|revoked/);
   assert.equal(await pausing, 'paused');
   assert.equal(await control(controlDir, 'resume'), 'resumed');
   const observed = await session.observe();
@@ -154,7 +183,7 @@ test('an interrupted dispatched write requires reconciliation', async () => {
   const checked = assert.rejects(click, /outcome unknown/);
   delayedReceipt = await arrived;
   const pause = control(controlDir, 'pause');
-  while (!session.paused) await new Promise(resolve => setImmediate(resolve));
+  while (session.controlState !== 'pausing') await new Promise(resolve => setImmediate(resolve));
   delayedReceipt.end('saved');
   await checked;
   assert.equal(await pause, 'paused');
