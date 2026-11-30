@@ -67,6 +67,7 @@ Usage:
 				"-C":          {Type: schema.Integer, Desc: "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\". Alias for context."},
 				"context":     {Type: schema.Integer, Desc: "Number of lines to show before and after each match (rg -C). Requires output_mode: \"content\", ignored otherwise."},
 				"-n":          {Type: schema.Boolean, Desc: "Show line numbers in output (rg -n). Requires output_mode: \"content\". Defaults to true."},
+				"column":      {Type: schema.Boolean, Desc: "In content mode, show the line number and 1-based byte column of the first match on each line. For UTF-8 without a BOM, inspect an omitted long line with Read using that line and byte_offset equal to the column minus 1."},
 				"-i":          {Type: schema.Boolean, Desc: "Case insensitive search (rg -i)"},
 				"type":        {Type: schema.String, Desc: "File type to search (rg --type). Common types: js, py, rust, go, java, etc."},
 				"head_limit":  {Type: schema.Integer, Desc: `Limit output to first N lines/entries. Defaults to 250. Pass 0 for unlimited.`},
@@ -88,6 +89,7 @@ Usage:
 				ContextC     *int   `json:"-C"`
 				ContextAlias *int   `json:"context"`
 				LineNums     *bool  `json:"-n"`
+				Column       bool   `json:"column"`
 				CaseInsens   *bool  `json:"-i"`
 				Type         string `json:"type"`
 				HeadLimit    *int   `json:"head_limit"`
@@ -158,8 +160,13 @@ Usage:
 			if params.LineNums != nil {
 				showLineNumbers = *params.LineNums
 			}
-			if showLineNumbers && outputMode == "content" {
-				args = append(args, "-n")
+			if outputMode == "content" {
+				switch {
+				case params.Column:
+					args = append(args, "--column")
+				case showLineNumbers:
+					args = append(args, "-n")
+				}
 			}
 
 			// Context flags (only for content mode). context takes precedence over -C.
