@@ -13,8 +13,58 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/messages"
 	"github.com/abietic/yhc/internal/tui/attachments"
 )
+
+func TestMCPImageResumeKeepsLabelAndDropsPixels(t *testing.T) {
+	dir := t.TempDir()
+	pixels := "temporary-test-pixels"
+	image := messages.MarkToolRoundAttachment(&schema.Message{
+		Role: schema.User, Content: "tool fixture observation",
+		Extra: map[string]any{"attachment_kind": messages.MCPToolImageKind},
+		UserInputMultiContent: []schema.MessageInputPart{{
+			Type:  schema.ChatMessagePartTypeImageURL,
+			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &pixels}},
+		}},
+	}, "fixture-call")
+	for _, snapshot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("snapshot=%t", snapshot), func(t *testing.T) {
+			key := fmt.Sprintf("image-%t", snapshot)
+			recorder := NewRecorder(key, dir)
+			var err error
+			if snapshot {
+				err = recorder.AtomicReplace([]*schema.Message{image})
+			} else {
+				err = recorder.Record([]*schema.Message{image}, false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := recorder.Close(); err != nil {
+				t.Fatal(err)
+			}
+			resumed := NewRecorder(key, dir)
+			defer resumed.Close()
+			history, err := resumed.Load()
+			if err != nil || len(history) != 1 {
+				t.Fatalf("load observation: len=%d err=%v", len(history), err)
+			}
+			if len(image.UserInputMultiContent) != 1 || len(history[0].UserInputMultiContent) != 0 ||
+				!strings.Contains(history[0].Content, "Pixels omitted from saved history") {
+				t.Fatal("live and restored images require different pixel retention")
+			}
+			live, err := transcriptMessageDigest("user", image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			durable, err := transcriptMessageDigest("user", history[0])
+			if err != nil || live != durable {
+				t.Fatalf("image identity changed on resume: %v", err)
+			}
+		})
+	}
+}
 
 func TestRecorderRoundTrip(t *testing.T) {
 	dir := t.TempDir()

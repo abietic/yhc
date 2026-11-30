@@ -660,18 +660,23 @@ func sdkResultToToolResult(result *sdkmcp.CallToolResult) *ToolResult {
 	tr := &ToolResult{
 		IsError: result.IsError,
 	}
+	imageBytesLeft := min(getMaxBinarySize(), ResultImageBytes)
 	for _, c := range result.Content {
 		switch ct := c.(type) {
 		case *sdkmcp.TextContent:
 			tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: ct.Text})
 		case *sdkmcp.ImageContent:
-			// Encode binary image data as base64 content block.
+			if len(ct.Data) > imageBytesLeft {
+				tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: "[MCP image omitted: response image byte limit exceeded]"})
+				continue
+			}
+			imageBytesLeft -= len(ct.Data)
 			bc, err := EncodeBinaryContent(ct.Data, ct.MIMEType)
 			if err != nil {
 				// If encoding fails (e.g., too large), include error description.
 				tr.Content = append(tr.Content, ContentBlock{Type: "text", Text: fmt.Sprintf("[image error: %v]", err)})
 			} else {
-				tr.Content = append(tr.Content, ContentBlock{Type: "image", Text: bc.Base64})
+				tr.Content = append(tr.Content, ContentBlock{Type: "image", Text: bc.Base64, MIMEType: bc.MIMEType})
 			}
 		case *sdkmcp.AudioContent:
 			// Encode binary audio data as base64 content block.

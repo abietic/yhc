@@ -13,6 +13,7 @@ import (
 
 	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
+	"github.com/abietic/yhc/engine/messages"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -212,7 +213,7 @@ func transcriptMessageDigest(kind string, message *schema.Message) (string, erro
 		Message *digestMessage `json:"message"`
 	}{
 		Kind:    kind,
-		Message: (*digestMessage)(message),
+		Message: (*digestMessage)(messages.WithoutMCPToolImagePixels(message)),
 	})
 	if err != nil {
 		return "", fmt.Errorf("encode transcript message payload: %w", err)

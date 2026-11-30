@@ -69,6 +69,16 @@ fails if that connection closed, but cannot jump to the replacement client.
 Registry mutation waits only until lease dispatch or cancellation, not for the
 network call.
 
+Both direct and registered MCP calls return server text in the tool message.
+For an image-capable model, each valid PNG, JPEG, or static WebP has a
+numbered marker at its original block position. The next model request also
+receives a supplemental message with locally generated tool and call labels
+and the images in order. The runtime limits each result to 20 images and
+5 MiB of image files in total, and validates each decoded raster. A text-only
+route, invalid image, or missing attachment collector yields an omission
+reason. Transcript writes keep the source label and omit the pixels. After
+resuming from disk, the agent can request a fresh observation.
+
 The manager also exposes a revisioned, detached inventory snapshot. `/mcp`
 uses this exact read model to report sorted server/tool state, source, health,
 and bounded failure categories. Failed servers remain inspectable even if no

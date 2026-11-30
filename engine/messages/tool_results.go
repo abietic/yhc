@@ -8,6 +8,20 @@ import (
 
 const toolRoundAttachmentCallIDKey = "_yhc_tool_round_attachment_call_id"
 
+// MCPToolImageKind identifies ephemeral, tool-originated pixels. After
+// restart, a new observation is required to determine the current UI state.
+const MCPToolImageKind = "mcp_tool_image"
+
+func WithoutMCPToolImagePixels(message *schema.Message) *schema.Message {
+	if message == nil || message.Role != schema.User || message.Extra["attachment_kind"] != MCPToolImageKind || len(message.UserInputMultiContent) == 0 {
+		return message
+	}
+	clone := *message
+	clone.UserInputMultiContent = nil
+	clone.Content += " Pixels omitted from saved history. Observe again if needed."
+	return &clone
+}
+
 // MarkToolRoundAttachment records which tool emitted a supplemental user
 // message. Copy the metadata before publishing the attachment or saving it.
 func MarkToolRoundAttachment(message *schema.Message, callID string) *schema.Message {

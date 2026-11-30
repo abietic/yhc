@@ -49,6 +49,32 @@ privacy:
   test_sentinels:
     - sentinel-provider-credential
   reviewed_findings:
+    # The public research references and the loopback-only example in this snapshot.
+    - path: docs/migration/reference/runtime/computer-use-audit.md
+      line: 35
+      rule_id: private-url
+      match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
+      purpose: documentation-example
+    - path: docs/migration/reference/runtime/computer-use-audit.md
+      line: 58
+      rule_id: private-url
+      match_sha256: a66e911bb8519a59b0352f7d522ae43bf8c6e7f4ac2e9ceeaa321962392b76d9
+      purpose: documentation-example
+    - path: docs/migration/reference/runtime/computer-use-audit.md
+      line: 62
+      rule_id: private-url
+      match_sha256: 4d32ad3682ae2d71c178becc291a763faad7ccb0a5ce335a3e5e28515268b69a
+      purpose: documentation-example
+    - path: docs/migration/reference/runtime/computer-use-audit.md
+      line: 64
+      rule_id: private-url
+      match_sha256: 740eb819c65f56cec62c5653337832fc7e1476166b7e9b3c0aed9dc6a9a7001f
+      purpose: documentation-example
+    - path: docs/migration/reference/runtime/computer-use-audit.md
+      line: 102
+      rule_id: private-url
+      match_sha256: 1a844dc80618c81eb4965c31cdfcfed0662e7b74494e36e080081a5ac718f19d
+      purpose: documentation-example
     # Synthetic citation/replay URLs and rejected file inputs; upload requests
     # use an explicit mock transport. These exact fixtures contain no private URL.
     - path: engine/provider/agenticdeepseek/application_test.go

@@ -662,19 +662,10 @@ func (m *MCPToolManager) CallServerTool(
 		return "", fmt.Errorf("mcp_tool: call %q failed: %w", toolName, err)
 	}
 
-	// Assemble text content from response blocks.
-	var parts []string
-	for _, block := range result.Content {
-		if block.Type == "text" && block.Text != "" {
-			parts = append(parts, block.Text)
-		}
+	text, err := deliverMCPResult(ctx, mcpRegisteredToolName(info.ServerName, toolName), result)
+	if err != nil {
+		return "", fmt.Errorf("mcp_tool: tool %q returned error: %w", toolName, err)
 	}
-
-	text := strings.Join(parts, "\n")
-	if result.IsError {
-		return "", fmt.Errorf("mcp_tool: tool %q returned error: %s", toolName, text)
-	}
-
 	return text, nil
 }
 
@@ -1183,15 +1174,9 @@ func executeRegisteredMCPTool(
 	if err != nil {
 		return "", fmt.Errorf("mcp tool %s: call failed: %w", registeredName, err)
 	}
-	var parts []string
-	for _, block := range result.Content {
-		if block.Type == "text" && block.Text != "" {
-			parts = append(parts, block.Text)
-		}
-	}
-	text := strings.Join(parts, "\n")
-	if result.IsError {
-		return "", fmt.Errorf("mcp tool %s: tool returned error: %s", registeredName, text)
+	text, err := deliverMCPResult(ctx, registeredName, result)
+	if err != nil {
+		return "", fmt.Errorf("mcp tool %s: tool returned error: %w", registeredName, err)
 	}
 	return text, nil
 }
