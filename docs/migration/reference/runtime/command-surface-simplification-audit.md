@@ -221,7 +221,7 @@ remain unchanged.
 | TUI discovery environment | [`App.commandCapabilityContext`](../../../../internal/tui/app.go) |
 | Alphabetical empty-query palette | [`sortPaletteItems`](../../../../internal/tui/command_palette.go) |
 | Default workflow data | [`workflows.json`](../../../../engine/plugins/bundled/workflows.json) |
-| Atomic bundled generation | [`buildBundledWorkflowPack`](../../../../engine/plugins/bundled_workflows.go#L46) |
+| Atomic bundled generation | [`buildBundledWorkflowPack`](../../../../engine/plugins/bundled_workflows.go) |
 
 Focused evidence passed:
 

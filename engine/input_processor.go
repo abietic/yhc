@@ -63,8 +63,7 @@ func (e *QueryEngine) processUserInput(input string) ProcessedInput {
 // commandRegistry returns the engine's command registry, creating one if needed.
 func (e *QueryEngine) ensureCommandRegistry() *commands.Registry {
 	if e.commandRegistry == nil {
-		e.commandRegistry = commands.NewRegistry()
-		commands.RegisterDefaults(e.commandRegistry)
+		e.commandRegistry = e.config.RuntimeProfile.Factories().NewCommands()
 	}
 	e.commandRegistry.SetSkillRegistry(e.skillRegistry)
 	return e.commandRegistry
@@ -96,7 +95,12 @@ func (e *QueryEngine) promptCommandCandidate() (
 	registry := e.ensureCommandRegistry()
 	e.mu.Unlock()
 
+	selection, err := e.config.RuntimeProfile.CommandSelection()
+	if err != nil {
+		return commands.PromptCommandGenerationCandidate{Diagnostics: []commands.PluginDiagnostic{{Severity: "error", Code: "plugin_selection", Message: err.Error()}}}, registry, err
+	}
 	loader := plugins.NewLoaderWithOptions(plugins.LoaderOptions{
+		Selection:               selection,
 		Dirs:                    dirs,
 		DisableBundledWorkflows: disableBundled,
 	})
@@ -156,6 +160,11 @@ func (e *QueryEngine) ValidatePromptCommands() (
 // and atomically swaps them into the engine-owned registry. A failed reload
 // leaves the previous complete snapshot live.
 func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult, error) {
+	if e == nil {
+		return commands.PromptCommandReloadResult{}, fmt.Errorf("query engine is nil")
+	}
+	e.pluginReloadMu.Lock()
+	defer e.pluginReloadMu.Unlock()
 	candidate, registry, err := e.promptCommandCandidate()
 	if err != nil {
 		result := commands.PromptCommandReloadResult{

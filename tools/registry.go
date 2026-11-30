@@ -859,6 +859,29 @@ func (r *Registry) Update(name string, impl ToolImpl) {
 
 // RegisterDefaults registers all built-in tools on the registry.
 func RegisterDefaults(r *Registry) {
+	registerBuiltins(r, ToolSearchTool(), ExitPlanModeTool(), SkillTool())
+	storeDefaultRegistry(r)
+}
+
+// NewDefaultRegistry builds the standard host registry and exposes it to
+// legacy package-level helpers.
+func NewDefaultRegistry() *Registry {
+	r := NewRegistry()
+	RegisterDefaults(r)
+	return r
+}
+
+// NewBuiltinRegistry constructs the ordered default inventory for one host.
+// Registry-sensitive tools close over this owner for their entire lifetime.
+func NewBuiltinRegistry() *Registry {
+	r := NewRegistry()
+	search := toolSearchTool(func(input string) (string, error) { return searchTools(r, input) })
+	exitPlan := exitPlanModeTool(func(name string) bool { return r.Resolve(name).Registered })
+	registerBuiltins(r, search, exitPlan, SkillToolForRegistry(nil))
+	return r
+}
+
+func registerBuiltins(r *Registry, search, exitPlan, skill ToolImpl) {
 	for _, impl := range []ToolImpl{
 		AgentTool(),
 		TaskOutputTool(),
@@ -878,11 +901,11 @@ func RegisterDefaults(r *Registry) {
 		TaskListTool(),
 		TaskTool(),
 		EnterPlanModeTool(),
-		ExitPlanModeTool(),
+		exitPlan,
 		MonitorTool(),
 		SleepTool(),
-		ToolSearchTool(),
-		SkillTool(),
+		search,
+		skill,
 		SendMessageTool(),
 		TodoWriteTool(),
 		NotebookEditTool(),
@@ -905,7 +928,6 @@ func RegisterDefaults(r *Registry) {
 		r.Register(impl)
 	}
 	applyToolContracts(r)
-	DefaultRegistry = r
 }
 
 // GetToolPrompts returns all non-empty tool prompt sections for system context.

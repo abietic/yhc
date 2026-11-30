@@ -641,6 +641,7 @@ func runSessionAdministrationPrepared(
 		}
 	}
 	eng := engine.NewSessionAdministrationEngine(engine.SessionAdministrationConfig{
+		RuntimeProfile:           commandRuntimeProfile(cmd),
 		CWD:                      cwd,
 		SessionCatalogPath:       catalogPath,
 		LegacySessionCatalogPath: legacyCatalogPath,

@@ -15,7 +15,6 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
@@ -161,23 +160,29 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 		e.config.HookExecutor.RegisterShellHooks(shellHooks)
 	}
 	e.reloadPermissionRules()
-	registry, _ := skills.LoadDefaultSkills(cwd)
+	registry, _ := e.config.RuntimeProfile.Factories().LoadSkills(cwd)
 	definitions, _ := LoadAgentDefinitions(cwd)
 	var reloadedMCP *tools.MCPToolManager
 	if preparedMCP != nil {
 		reloadedMCP = preparedMCP
 	} else if e.ownsMCPManager && e.toolRegistry != nil {
-		reloadedMCP, _ = tools.InitMCPManagerWithBinding(ctx, cwd, e.toolRegistry, e.executionBindings.StdioMCP())
+		reloadedMCP, _ = tools.InitMCPManagerWithConfigLoader(ctx, cwd, e.toolRegistry, e.executionBindings.StdioMCP(), e.config.RuntimeProfile.LoadMCPConfig)
 	}
 
+	var skillTool tools.ToolImpl
+	if registry != nil && e.toolRegistry != nil {
+		if buildSkillTool := e.config.RuntimeProfile.Factories().SkillTool; buildSkillTool != nil {
+			skillTool = buildSkillTool(registry)
+		}
+	}
 	e.mu.Lock()
 	oldWatcher := e.settingsWatcher
 	oldMCP := e.mcpManager
 	if registry != nil {
 		e.skillRegistry = registry
 		e.ensureCommandRegistry()
-		if e.toolRegistry != nil {
-			e.toolRegistry.Register(tools.SkillToolForRegistry(registry))
+		if e.toolRegistry != nil && skillTool.Info != nil {
+			e.toolRegistry.Register(skillTool)
 		}
 	}
 	if reloadedMCP != nil {

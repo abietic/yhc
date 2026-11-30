@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/internal/buildinfo"
 	"github.com/abietic/yhc/internal/identity"
 	"github.com/abietic/yhc/tools"
@@ -39,6 +40,7 @@ func (h DefaultMCPToolHook) PostToolCall(_ context.Context, toolName string, res
 
 // Config holds configuration for the MCP server mode.
 type Config struct {
+	RuntimeProfile *plugins.RuntimeProfile
 	// CWD is the working directory for tool execution.
 	CWD string
 	// ToolHook is an optional hook for observing tool execution.
@@ -136,8 +138,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 
 	// Build tool registry with all defaults.
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg := cfg.RuntimeProfile.Factories().NewTools()
 
 	hook := cfg.ToolHook
 	if hook == nil {

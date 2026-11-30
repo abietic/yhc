@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -93,6 +95,7 @@ type Loader struct {
 	dirs                    []string
 	disableBundledWorkflows bool
 	bundledWorkflowData     []byte
+	selection               Selection
 	mu                      sync.RWMutex
 	plugins                 map[string]*Plugin
 }
@@ -145,8 +148,9 @@ func NewLoaderWithOptions(opts LoaderOptions) *Loader {
 	}
 	return &Loader{
 		dirs:                    append([]string(nil), opts.Dirs...),
-		disableBundledWorkflows: opts.DisableBundledWorkflows,
+		disableBundledWorkflows: opts.DisableBundledWorkflows || !moduleEnabled(opts.Selection, "yhc.workflows"),
 		bundledWorkflowData:     append([]byte(nil), bundledData...),
+		selection:               cloneSelection(opts.Selection),
 		plugins:                 make(map[string]*Plugin),
 	}
 }
@@ -212,6 +216,9 @@ func (l *Loader) discover() (
 				continue
 			}
 			pluginDir := filepath.Join(dir, entry.Name())
+			if l.skipsAutomaticPlugin(pluginDir) {
+				continue
+			}
 			entryInfo, err := entry.Info()
 			if err != nil || !entryInfo.IsDir() {
 				if err == nil {
@@ -242,7 +249,7 @@ func (l *Loader) discover() (
 				})
 				continue
 			}
-			plugin, err := l.loadPluginFromAuthority(authority)
+			plugin, err := l.readPackage(authority, true)
 			_ = authority.Close()
 			if err != nil {
 				diagnostics = append(diagnostics, commands.PluginDiagnostic{
@@ -252,6 +259,9 @@ func (l *Loader) discover() (
 					Code:     "load_manifest",
 					Message:  err.Error(),
 				})
+				continue
+			}
+			if plugin == nil {
 				continue
 			}
 			for _, materialized := range plugin.materializedCommands {
@@ -283,7 +293,48 @@ func (l *Loader) discover() (
 		}
 		_ = source.Close()
 	}
+	l.loadSelectedPackages(next, &diagnostics)
 	return next, diagnostics
+}
+
+func moduleEnabled(selection Selection, name string) bool {
+	enabled, configured := selection.Modules[name]
+	return !configured || enabled
+}
+
+func cloneSelection(selection Selection) Selection {
+	selection.Modules = maps.Clone(selection.Modules)
+	selection.Packages = maps.Clone(selection.Packages)
+	return selection
+}
+
+func (l *Loader) skipsAutomaticPlugin(dir string) bool {
+	for _, pkg := range l.selection.Packages {
+		if filepath.Clean(dir) == pkg.Path {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Loader) loadSelectedPackages(next map[string]*Plugin, diagnostics *[]commands.PluginDiagnostic) {
+	for _, name := range slices.Sorted(maps.Keys(l.selection.Packages)) {
+		pkg := l.selection.Packages[name]
+		if !pkg.Enabled {
+			continue
+		}
+		plugin, err := validatedLocalPackage(pkg.Path)
+		if err == nil && pluginKey(plugin.Name) != name {
+			err = fmt.Errorf("selected package %q declares plugin name %q", name, plugin.Name)
+		}
+		if err != nil {
+			*diagnostics = append(*diagnostics, commands.PluginDiagnostic{
+				Source: pkg.Path, Plugin: name, Severity: "error", Code: "load_selected_package", Message: err.Error(),
+			})
+			continue
+		}
+		next[name] = plugin
+	}
 }
 
 func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
@@ -295,9 +346,39 @@ func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
 	return l.loadPluginFromAuthority(authority)
 }
 
+// InspectLocalPackage verifies a package with the same file authority used for
+// runtime loading and returns its canonical name for a persistent selection.
+func InspectLocalPackage(dir string) (string, error) {
+	pkg, err := validatedLocalPackage(dir)
+	if err != nil {
+		return "", err
+	}
+	return pluginKey(pkg.Name), nil
+}
+
+func validatedLocalPackage(dir string) (*Plugin, error) {
+	pkg, err := NewLoader().loadPlugin(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateSelectionName(pluginKey(pkg.Name)); err != nil {
+		return nil, err
+	}
+	for _, cmd := range pkg.materializedCommands {
+		if cmd.err != nil {
+			return nil, cmd.err
+		}
+	}
+	return pkg, nil
+}
+
 func (l *Loader) loadPluginFromAuthority(
 	authority *pluginFileAuthority,
 ) (*Plugin, error) {
+	return l.readPackage(authority, false)
+}
+
+func (l *Loader) readPackage(authority *pluginFileAuthority, automatic bool) (*Plugin, error) {
 	data, err := authority.readRegularFile("plugin.json")
 	if err != nil {
 		return nil, fmt.Errorf("read manifest: %w", err)
@@ -310,6 +391,10 @@ func (l *Loader) loadPluginFromAuthority(
 
 	if manifest.Name == "" {
 		manifest.Name = authority.identity.entryName
+	}
+
+	if _, selected := l.selection.Packages[pluginKey(manifest.Name)]; automatic && selected {
+		return nil, nil
 	}
 
 	plugin := &Plugin{

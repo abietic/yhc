@@ -2001,18 +2001,7 @@ Use "current" in place of SESSION_ID for rename or export. In the TUI,
 		},
 	})
 
-	r.mustRegister(&Command{
-		Name:        "quit",
-		Aliases:     []string{"exit"},
-		Description: "Exit the session",
-		Usage:       "/quit",
-		legacyExecute: func(ctx *CommandContext, args string) (*CommandResult, error) {
-			return &CommandResult{
-				Output: "Goodbye!",
-				Action: ActionQuit,
-			}, nil
-		},
-	})
+	registerQuit(r)
 
 	r.mustRegister(&Command{
 		Name:        "version",

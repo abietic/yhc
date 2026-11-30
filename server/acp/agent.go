@@ -22,9 +22,9 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/containment"
-	"github.com/abietic/yhc/engine/hooks"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/buildinfo"
@@ -50,6 +50,7 @@ var engineInitializationMu sync.Mutex
 
 // Config holds the configuration for the ACP agent.
 type Config struct {
+	RuntimeProfile         *plugins.RuntimeProfile
 	ProviderFlag           string
 	ModelFlag              string
 	ModelProfileFlag       string
@@ -1374,7 +1375,8 @@ func (a *Agent) resolveModelRuntime(
 			ModelAliases: appConfig.ModelAliases,
 		}
 	}
-	runtime, err := provider.NewConfiguredRuntime(ctx, provider.ConfiguredRuntimeOptions{
+	factories := a.config.RuntimeProfile.Factories()
+	runtime, err := factories.NewModelRuntime(ctx, provider.ConfiguredRuntimeOptions{
 		Sources:              configSources,
 		ExplicitModelProfile: a.config.ModelProfileFlag,
 		ExplicitLegacyFields: a.explicitLegacyRuntimeFields(),
@@ -1515,6 +1517,9 @@ func (a *Agent) createEngineWithSessionMCP(
 		cwd = requestedCWD[0]
 	}
 
+	if err := a.config.RuntimeProfile.ValidateInstalledMCP(cwd); err != nil {
+		return nil, err
+	}
 	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
@@ -1537,22 +1542,23 @@ func (a *Agent) createEngineWithSessionMCP(
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
 
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg := a.config.RuntimeProfile.Factories().NewTools()
 	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
 	if err != nil {
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
 	}
-	_ = tools.InitSkills(cwd)
-	tools.WebFetchSideModel = chatModel
+	if a.config.RuntimeProfile.UsesProcessDefaults() {
+		_ = tools.InitSkills(cwd)
+		tools.WebFetchSideModel = chatModel
+	}
 	var mcpManager *tools.MCPToolManager
 	if setup != nil && len(setup.servers) > 0 {
-		mcpManager, err = tools.PrepareSessionMCPManagerWithBinding(
+		mcpManager, err = tools.PrepareSessionMCPManagerWithConfigLoader(
 			ctx,
 			cwd,
 			reg,
 			setup.forCWD(cwd),
-			executionBindings.StdioMCP(),
+			executionBindings.StdioMCP(), a.config.RuntimeProfile.LoadMCPConfig,
 		)
 		if err != nil {
 			return nil, err
@@ -1569,6 +1575,8 @@ func (a *Agent) createEngineWithSessionMCP(
 	}
 
 	engineCfg := engine.QueryEngineConfig{
+		RuntimeProfile:            a.config.RuntimeProfile,
+		WebFetchModel:             chatModel,
 		SessionID:                 string(sessionID),
 		ThreadID:                  string(sessionID),
 		CWD:                       cwd,
@@ -1590,7 +1598,7 @@ func (a *Agent) createEngineWithSessionMCP(
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             string(sessionID),
-		HookExecutor:              hooks.NewExecutor(),
+		HookExecutor:              a.config.RuntimeProfile.Factories().NewHooks(),
 		EnableLongSessionServices: !a.config.DisableLongSessionServices,
 		CommandEntrypoint:         commands.EntrypointACP,
 		GoalCapability:            a.acpGoalCapabilityConfig(appConfig),
@@ -2859,6 +2867,9 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	if construct == nil {
 		return nil, errors.New("query engine constructor is unavailable")
 	}
+	if err := a.config.RuntimeProfile.ValidateInstalledMCP(cwd); err != nil {
+		return nil, err
+	}
 	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
@@ -2882,14 +2893,15 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
 
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg := a.config.RuntimeProfile.Factories().NewTools()
 	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
 	if err != nil {
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
 	}
-	_ = tools.InitSkills(cwd)
-	tools.WebFetchSideModel = chatModel
+	if a.config.RuntimeProfile.UsesProcessDefaults() {
+		_ = tools.InitSkills(cwd)
+		tools.WebFetchSideModel = chatModel
+	}
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
@@ -2903,6 +2915,8 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	transcriptDir := acpSessionTranscriptDir(cwd)
 
 	engineCfg := engine.QueryEngineConfig{
+		RuntimeProfile:            a.config.RuntimeProfile,
+		WebFetchModel:             chatModel,
 		SessionID:                 sessionID,
 		TranscriptDir:             transcriptDir,
 		CWD:                       cwd,
@@ -2924,7 +2938,7 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             sessionID,
-		HookExecutor:              hooks.NewExecutor(),
+		HookExecutor:              a.config.RuntimeProfile.Factories().NewHooks(),
 		EnableLongSessionServices: !a.config.DisableLongSessionServices,
 		CommandEntrypoint:         commands.EntrypointACP,
 		GoalCapability:            a.acpGoalCapabilityConfig(appConfig),

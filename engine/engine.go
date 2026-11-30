@@ -29,6 +29,7 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
@@ -83,6 +84,7 @@ type QueryEngine struct {
 	commandRegistry              *commands.Registry
 	sideQuestions                sideQuestionController
 	workspaceRevisions           workspaceRevisionController
+	pluginReloadMu               sync.Mutex
 	pluginDirs                   []string
 	skillRegistry                *skills.SkillRegistry
 	approvalTracker              *permission.ApprovalTracker
@@ -177,6 +179,7 @@ func (g *sessionDeletionGate) open() bool {
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
+	RuntimeProfile              *plugins.RuntimeProfile // trusted host factories; nil selects the built-ins
 	SessionID                   string
 	ThreadID                    string
 	ParentSessionID             string
@@ -319,15 +322,14 @@ func newQueryEngineWithOptions(
 		config.PermissionMode == permission.ModeAuto &&
 			supportedInvocationPolicy
 	if config.ToolRegistry == nil && policyInstalled {
-		config.ToolRegistry = tools.NewRegistry()
-		tools.RegisterDefaults(config.ToolRegistry)
+		config.ToolRegistry = config.RuntimeProfile.Factories().NewTools()
 	}
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
 	}
 	if config.HookExecutor == nil {
-		config.HookExecutor = hooks.NewExecutor()
+		config.HookExecutor = config.RuntimeProfile.Factories().NewHooks()
 	}
 	config.Clock = clock
 	config.goalBinding = cloneGoalExecutionIdentity(config.goalBinding)
@@ -506,7 +508,7 @@ func newQueryEngineWithOptions(
 		if construction.administration || construction.restoreStaging {
 			mcpManager = tools.NewMCPToolManager()
 		} else {
-			mcpManager, _ = tools.InitMCPManagerWithBinding(context.Background(), config.CWD, config.ToolRegistry, stdioMCPBinding)
+			mcpManager, _ = tools.InitMCPManagerWithConfigLoader(context.Background(), config.CWD, config.ToolRegistry, stdioMCPBinding, config.RuntimeProfile.LoadMCPConfig)
 		}
 	}
 	if mcpManager == nil {
@@ -611,13 +613,15 @@ func newQueryEngineWithOptions(
 	)
 	config.HookExecutor.SetAsyncShellCompletionHandler(eng.handleAsyncShellHookCompletion)
 	if eng.skillRegistry == nil && !construction.administration {
-		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
+		eng.skillRegistry, _ = config.RuntimeProfile.Factories().LoadSkills(config.CWD)
 	}
 	if eng.skillRegistry != nil && eng.toolRegistry != nil {
-		eng.toolRegistry.Register(tools.SkillToolForRegistry(eng.skillRegistry))
+		if buildSkillTool := config.RuntimeProfile.Factories().SkillTool; buildSkillTool != nil {
+			eng.toolRegistry.Register(buildSkillTool(eng.skillRegistry))
+		}
 	}
 	eng.webFetchModel = config.WebFetchModel
-	if eng.webFetchModel == nil {
+	if eng.webFetchModel == nil && config.RuntimeProfile.UsesProcessDefaults() {
 		eng.webFetchModel = tools.WebFetchSideModel
 	}
 	if config.SessionCatalogPath != "" && !construction.restoreStaging {
@@ -643,7 +647,7 @@ func newQueryEngineWithOptions(
 	if config.HookExecutor != nil &&
 		!construction.administration &&
 		!construction.restoreStaging {
-		shellCfg, _ := hooks.LoadShellHooks(config.CWD)
+		shellCfg, _ := config.RuntimeProfile.Factories().LoadShellHooks(config.CWD)
 		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0 || len(shellCfg.UserPromptHooks) > 0) {
 			config.HookExecutor.RegisterShellHooks(shellCfg)
 		}
@@ -737,6 +741,7 @@ func newQueryEngineWithOptions(
 	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
 	if config.ChatModel != nil && config.ToolRegistry != nil {
 		subExec := NewSubAgentExecutor(config.ChatModel, config.ToolRegistry, config.CWD)
+		subExec.RuntimeProfile = config.RuntimeProfile
 		subExec.MemoryProjectRoot = config.MemoryProjectRoot
 		subExec.EnablePersistentMemory = config.EnablePersistentMemory
 		subExec.PermissionMode = config.PermissionMode
@@ -2554,7 +2559,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	if e.skillRegistry != nil {
 		ctx = tools.WithSkillRegistry(ctx, e.skillRegistry)
 	}
-	if e.webFetchModel != nil {
+	if !e.config.RuntimeProfile.UsesProcessDefaults() {
+		ctx = tools.WithHostWebFetchModel(ctx, e.webFetchModel)
+	} else if e.webFetchModel != nil {
 		ctx = tools.WithWebFetchModel(ctx, e.webFetchModel)
 	}
 	ctx = execution.WithProviderUsageScope(
@@ -5092,8 +5099,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
 	var restoredShellHooks *hooks.ShellHookConfig
 	if !e.administrationOnly {
+		if err := e.config.RuntimeProfile.ValidateInstalledMCP(restoreContext.cwd); err != nil {
+			return nil, fmt.Errorf("restore installed MCP servers: %w", err)
+		}
 		var hookErr error
-		restoredShellHooks, hookErr = hooks.LoadShellHooks(restoreContext.cwd)
+		restoredShellHooks, hookErr = e.config.RuntimeProfile.Factories().LoadShellHooks(restoreContext.cwd)
 		if hookErr != nil {
 			return nil, fmt.Errorf(
 				"restore project shell hooks: %w",

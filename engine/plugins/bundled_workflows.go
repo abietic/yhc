@@ -25,6 +25,7 @@ type LoaderOptions struct {
 	Dirs                    []string
 	DisableBundledWorkflows bool
 	BundledWorkflowData     []byte
+	Selection               Selection
 }
 
 type bundledWorkflowPack struct {

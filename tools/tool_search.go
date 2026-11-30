@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -12,9 +13,27 @@ import (
 // the available tools. Set by RegisterDefaults when creating the registry.
 var DefaultRegistry *Registry
 
+var defaultRegistryMu sync.RWMutex
+
+func storeDefaultRegistry(r *Registry) {
+	defaultRegistryMu.Lock()
+	defer defaultRegistryMu.Unlock()
+	DefaultRegistry = r
+}
+
+func loadDefaultRegistry() *Registry {
+	defaultRegistryMu.RLock()
+	defer defaultRegistryMu.RUnlock()
+	return DefaultRegistry
+}
+
 // ToolSearchTool returns a tool that searches available tools by name or description keyword.
 // This is useful when the model needs to find the right tool for a task.
 func ToolSearchTool() ToolImpl {
+	return toolSearchTool(executeToolSearch)
+}
+
+func toolSearchTool(search func(string) (string, error)) ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "ToolSearch",
@@ -23,7 +42,7 @@ func ToolSearchTool() ToolImpl {
 				"query": {Type: "string", Desc: "Search query to match against tool names and descriptions", Required: true},
 			}),
 		},
-		Execute: executeToolSearch,
+		Execute: search,
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
@@ -31,6 +50,10 @@ func ToolSearchTool() ToolImpl {
 }
 
 func executeToolSearch(input string) (string, error) {
+	return searchTools(loadDefaultRegistry(), input)
+}
+
+func searchTools(registry *Registry, input string) (string, error) {
 	var params struct {
 		Query string `json:"query"`
 	}
@@ -41,19 +64,19 @@ func executeToolSearch(input string) (string, error) {
 		return "", fmt.Errorf("tool_search: query parameter is required")
 	}
 
-	if DefaultRegistry == nil {
+	if registry == nil {
 		return "No tool registry available. Tools have not been initialized yet.", nil
 	}
 
 	query := strings.ToLower(params.Query)
-	toolInfos := DefaultRegistry.List()
+	toolInfos := registry.List()
 
 	var matches []string
 	for _, info := range toolInfos {
 		if info == nil {
 			continue
 		}
-		implementation, registered := DefaultRegistry.Get(info.Name)
+		implementation, registered := registry.Get(info.Name)
 		if !registered ||
 			implementation.IsHidden ||
 			implementation.RequiresQueryEngine {

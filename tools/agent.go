@@ -37,7 +37,7 @@ type AgentTypeInfo struct {
 // SetAgentTypeDescriptions updates the Agent tool's description in the
 // process-wide compatibility registry.
 func SetAgentTypeDescriptions(agentTypes []AgentTypeInfo) {
-	SetAgentTypeDescriptionsForRegistry(DefaultRegistry, agentTypes)
+	SetAgentTypeDescriptionsForRegistry(loadDefaultRegistry(), agentTypes)
 }
 
 // SetAgentTypeDescriptionsForRegistry updates only the supplied registry.

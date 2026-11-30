@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,5 +59,23 @@ func TestSkillModelInvocationFlags(t *testing.T) {
 	}
 	if output, err := executeSkillWithRegistry(`{"skill":"automatic"}`, registry); err != nil || output != "automatic body" {
 		t.Fatalf("automatic skill = %q %v", output, err)
+	}
+}
+
+func TestHostSkillToolUsesBoundRegistryAndChildScope(t *testing.T) {
+	makeSkills := func(body string) *skills.SkillRegistry {
+		registry := skills.NewSkillRegistry()
+		registry.Register(&skills.Skill{Name: "review", Content: body})
+		return registry
+	}
+	tool := SkillToolForRegistry(makeSkills("parent"))
+	for _, tc := range []struct {
+		ctx  context.Context
+		want string
+	}{{t.Context(), "parent"}, {WithSkillRegistry(t.Context(), makeSkills("child")), "child"}} {
+		got, err := tool.ExecuteCtx(tc.ctx, `{"skill":"review"}`)
+		if got != tc.want || err != nil {
+			t.Fatalf("skill %q, error %v", got, err)
+		}
 	}
 }

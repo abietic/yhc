@@ -16,6 +16,7 @@ import (
 // InspectionAdministrationConfig contains only the local, side-effect-free
 // owners needed by diagnostics and extension CLI projections.
 type InspectionAdministrationConfig struct {
+	RuntimeProfile          *plugins.RuntimeProfile
 	CWD                     string
 	TranscriptDir           string
 	Model                   string
@@ -45,8 +46,7 @@ func NewInspectionAdministrationEngine(config InspectionAdministrationConfig) *Q
 	}
 	toolRegistry := config.ToolRegistry
 	if toolRegistry == nil {
-		toolRegistry = tools.NewRegistry()
-		tools.RegisterDefaults(toolRegistry)
+		toolRegistry = config.RuntimeProfile.Factories().NewTools()
 	}
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil
@@ -56,6 +56,7 @@ func NewInspectionAdministrationEngine(config InspectionAdministrationConfig) *Q
 
 	eng := &QueryEngine{
 		config: QueryEngineConfig{
+			RuntimeProfile:          config.RuntimeProfile,
 			SessionID:               "inspection",
 			ThreadID:                "inspection",
 			RootSessionID:           "inspection",

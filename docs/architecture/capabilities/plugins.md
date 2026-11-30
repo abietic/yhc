@@ -1,13 +1,123 @@
 # Plugins
 
 **Status:** current
-**Wiring:** discovery and prompt-command contributions are active; other contribution types are disconnected
-**Last verified:** 2026-08-07
+**Wiring:** CLI hosts assemble compiled modules and explicitly installed packages from user configuration.
+**Last verified:** 2026-11-30
 
 > **Ownership:** This file owns plugin discovery, manifest capabilities, local
 > plugin management, and the actual production wiring boundary. Skill behavior,
 > command dispatch, hooks, and MCP runtime semantics remain in their subsystem
 > owners.
+
+## Composing a Go host
+
+A host can add a tool, change how project skills load, or provide a model runtime by
+passing a compiled profile to `cmd.ExecuteWithProfile`. An embedded engine accepts
+the same profile in `QueryEngineConfig.RuntimeProfile`. With the default profile,
+the host installs the built-in tools, commands, skills, hooks and model runtime.
+
+For example, this module adds a host-specific tool to every new tool registry.
+`reviewTool` is the host's own `func() tools.ToolImpl`. Its implementation goes
+through the normal tool selection and permission checks.
+
+```go
+profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+    Name: "review",
+    Requires: []string{"yhc.tools"},
+    Configure: func(f *plugins.RuntimeFactories) error {
+        previous := f.NewTools
+        f.NewTools = func() *tools.Registry {
+            registry := previous()
+            registry.Register(reviewTool())
+            return registry
+        }
+        return nil
+    },
+})
+if err != nil {
+    return err
+}
+return cmd.ExecuteWithProfile(ctx, profile)
+```
+
+`NewRuntimeProfile` resolves named dependencies in `Requires` before invoking
+a module. Among ready modules it follows declaration order. A module can wrap
+the previous factory. To replace a whole built-in module, edit the slice returned
+by `BuiltinRuntimeModules` and pass it to `ComposeRuntimeProfile`. A host that
+reads configuration before assembly can call `ComposeSelectedRuntimeProfile` to
+skip disabled modules on the first construction. Composition
+rejects duplicate names, missing dependencies, cycles, missing factories and
+configuration errors.
+Factories create fresh owners for each host or session that needs them. Existing
+explicit engine dependencies take precedence. A child inherits the profile and
+the parent's tool scope. Cross-directory resume reloads skills and shell hooks
+for the restored directory. The inspection CLI constructs the registries it
+needs without constructing a provider.
+
+Modules can introduce a new service without changing the engine or adding a
+field to the built-in factory table. For example, a review module can export a key named
+`ReviewPolicy` with service type `func() Policy` using `NewRuntimeService`.
+Its module calls `ReviewPolicy.Provide(f, newPolicy)`. A consuming module declares
+the provider module in `Requires` and obtains its factory with `ReviewPolicy.Get(*f)`.
+Each profile owns its bindings. A duplicate binding or a missing service returns
+an error to the module. See [the typed service interface](../../../engine/plugins/runtime_service.go).
+
+These modules are trusted Go code linked into the host binary. The separate
+`plugin.json` discovery path below handles files in user and project directories.
+The profile and its factory closures live for the host process. Session files
+retain their existing format. See [the Go host interface](../../../engine/plugins/runtime_profile.go)
+and [the cross-project resume test](../../../engine/runtime_profile_test.go).
+
+## Configuring a host
+
+The CLI reads `~/.claude/plugin-profile.json`. With no profile it installs the
+usual modules and discovers the usual command directories. Configuration is
+user-owned across projects. Use `yhc plugins list` to see the module names
+compiled into this binary, the enabled packages and the current command sources.
+
+```sh
+yhc plugins install ./review
+yhc plugins disable review
+yhc plugins enable review
+yhc plugins disable yhc.workflows
+yhc plugins validate --output-format json
+yhc plugins uninstall review
+```
+
+Install registers the absolute directory by reference and enables it. Use a
+directory whose contents you trust. Hooks can run shell commands and MCP
+declarations can start local processes or connect to a server. The CLI checks
+the candidate before saving and leaves package source files in place on
+uninstall. The registration reserves its manifest name across projects, including
+while disabled. Removing it restores ordinary discovery for that name. Different
+CLI builds use the settings for the modules compiled into each binary.
+
+The equivalent configuration contains the names of the modules to change and
+the packages to load. The package key is its lowercase manifest name.
+
+```json
+{
+  "plugin_profile": {
+    "version": 1,
+    "modules": {"yhc.workflows": false},
+    "packages": {"review": {"path": "/opt/yhc/review", "enabled": true}}
+  }
+}
+```
+
+| Selection | Effect when disabled |
+|---|---|
+| `yhc.tools` | Omits the built-in model tool inventory. |
+| `yhc.commands` | Keeps session exit and plugin reload controls. |
+| `yhc.skills` | Omits skill discovery and the model-facing Skill tool. |
+| `yhc.hooks` | Omits project and installed-package shell hooks. |
+| `yhc.models` | Model-backed entrypoints report that their provider module is disabled. Plugin management remains available. |
+| `yhc.workflows` | Removes the bundled prompt-command pack at the next command reload. |
+
+An enabled Go module must have all of its declared dependencies enabled.
+Module choices, skills, hooks and MCP declarations are captured when the host
+starts. Restart the host to apply changes to these capabilities. Prompt
+commands can refresh in an existing session with `/reload-plugins`.
 
 ## Discovery Model
 
@@ -36,29 +146,24 @@ during construction.
 ```mermaid
 flowchart LR
     accTitle: Plugin command generation wiring
-    accDescr: Embedded and configured commands form one validated generation, while plugin skill, hook, and MCP registration helpers remain disconnected.
-    Bundle["embedded workflow pack"] --> Loader["BuildCommandGeneration"]
+    accDescr: The host loads the selected Go modules and installed packages. Commands from packages, discovery roots and the bundled pack share a validated generation.
+    Settings["user plugin profile"] --> Modules["compiled module factories"]
+    Settings --> Installed["explicitly installed packages"]
+    Installed --> Runtime["skills, shell hooks, MCP servers"]
+    Installed --> Loader["command candidate"]
     Roots["user/project plugin roots"] --> Loader
-    Loader --> Candidate["commands + sources + diagnostics + digest"]
-    Candidate --> Registry["Registry.ReplacePromptCommandGeneration"]
-    Registry --> Inputs["all QueryEngine command entrypoints"]
-    Candidate -. loader exists .-> Skills["RegisterSkills"]
-    Candidate -. loader exists .-> Hooks["RegisterShellHooks"]
-    Candidate -. loader exists .-> MCP["RegisterMCPServers"]
+    Bundle["bundled workflows"] --> Loader
+    Loader --> Registry["engine command registry"]
 ```
 
-## Actual Production Wiring
+## Runtime contributions
 
-| Contribution | Loader support | Bootstrap/reload wiring |
+| Contribution | Active source | Lifecycle |
 |---|---|---|
-| prompt commands | `Commands` / `RegisterCommands` | **Wired.** Engine startup and `/reload-plugins` validate configured commands together with the bundled workflow pack and atomically replace the engine-owned prompt-command generation. |
-| skills | `RegisterSkills` | **Not wired.** Engine skill bootstrap loads user/project skill directories directly and never calls the plugin loader method. |
-| shell hooks | `RegisterShellHooks` | **Not wired.** Engine startup loads `.claude/hooks.json` / `.eino-agent/hooks.json` directly and never merges plugin hooks. |
-| MCP server declarations | `RegisterMCPServers` | **Not wired.** Engine MCP bootstrap does not call the plugin loader method. |
-
-This distinction is observable: a plugin command can appear and reload in a
-production session, while a skill, hook, or MCP declaration in the same
-manifest does not enter that session through plugin bootstrap.
+| Prompt command | Installed packages and discovered manifests | Engine startup or `/reload-plugins`; invalid candidates leave the live generation intact. |
+| Skill | Installed packages, including conventional `skills/` content | The host captures file contents under the package root. The session registry exposes `<package>:<skill>`. |
+| Shell hook | Installed packages | Supported `PreToolUse`, `PostToolUse` and `UserPromptSubmit` command hooks follow the project's hooks in the existing executor. |
+| MCP server | Installed packages | The normal MCP manager prepares `<package>-<server>` with the session's execution binding. Inventory inspection reads configuration without connecting. |
 
 Plugin command names are qualified as `<plugin>:<command>`. File-backed prompt
 paths use one portable local-path rule: slash and backslash relatives are
@@ -83,39 +188,16 @@ data, and collisions leave the previous complete generation and its
 revision/digest/source metadata live. An invalid higher-precedence source
 never downgrades to a lower-precedence duplicate.
 
-The library-only `RegisterSkills` path reopens each plugin through its
-configured parent root and requires the same directory identity captured by
-`Loader.Load`. Explicit and conventional `skills/` content is traversed and
-read through that child root, then merged into the target registry only after
-the complete batch succeeds. This closes partial registration on authority
-failure without making plugin skills production-active.
+The installed skill loader reopens each package through its configured
+parent and verifies the directory identity captured during discovery.
+Unregistered manifests in discovery directories contribute prompt commands.
+Their other manifest entries can appear in inventory as declaration counts.
 
-`/reload-plugins` reports the accepted revision, short digest, bundled-pack and
-configured-plugin contribution counts, health, and diagnostics. `/mcp`,
-`/skills`, and `/hooks`
-may display the same plugin manifest counts, but those contribution types
-remain disconnected from plugin bootstrap; generation metadata is inventory,
-not a false activation claim.
-
-The administration CLI projects the same candidate and registry boundaries:
-`plugins list` reports candidate health plus the local live generation;
-`plugins validate` builds the complete configured/bundled candidate and runs
-the same final collision checks without mutation; and `plugins reload`
-atomically replaces only the short-lived inspection host generation. Its
-structured result declares `process_scope=inspection-host`; it does not reload
-another running agent process or persist enable/disable state. Install,
-uninstall, enable, disable, and marketplace commands remain absent.
-
-## Local Management
-
-`plugins.Manager` provides local-directory install, uninstall, and reconcile.
-It copies a validated source into its managed install directory and records the
-source path for reconcile. These APIs are library surfaces; no production CLI
-entrypoint constructs `plugins.Manager`. P32 file authority does not turn this
-helper into a complete installation, trust, signature, or update lifecycle.
-
-Marketplace/update helpers exist in the package, but they are not part of the
-engine plugin-command bootstrap described above.
+`plugins list` and `plugins validate` check command candidates, installed
+package contributions and MCP name conflicts in the current project.
+`plugins reload` replaces the generation in the inspection process and
+reports `process_scope=inspection-host`. Use `/reload-plugins` in the running
+session to replace its own generation.
 
 ## Code References
 
@@ -150,8 +232,10 @@ engine plugin-command bootstrap described above.
 }
 ```
 
-In current production wiring, `/review:security` is installed. The `audit`
-skill is root-authorized and parseable by `RegisterSkills`, but plugin
-bootstrap does not call it. If `commands/security.md` links outside the plugin
-directory, candidate validation fails and the previous complete command
-generation stays live.
+After installing this directory, the host exposes `/review:security` and
+the skill `review:audit` (for a skill named `audit` in its front matter).
+If the command file is replaced with an escaping link, reloading reports
+the failure and preserves the last accepted command body.
+
+See [installed package composition](../../../engine/plugins/installed_profile.go)
+and [CLI selection changes](../../../cmd/yhc/cmd/plugin_selection.go).

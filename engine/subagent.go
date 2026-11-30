@@ -19,6 +19,7 @@ import (
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/memdir"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/transcript"
@@ -32,6 +33,7 @@ import (
 // with isolated conversation state. The parent tool call blocks until the sub-agent
 // query loop completes (synchronous within the caller's goroutine).
 type SubAgentExecutor struct {
+	RuntimeProfile         *plugins.RuntimeProfile
 	ChatModel              model.BaseChatModel
 	ToolRegistry           *tools.Registry
 	CWD                    string
@@ -948,7 +950,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 	if strings.TrimSpace(opts.Isolation) == "worktree" && skillRegistry != nil {
 		var err error
-		skillRegistry, err = skillRegistry.ForProjectDirectory(cwd)
+		skillRegistry, err = e.RuntimeProfile.Factories().WorktreeSkills(skillRegistry, cwd)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"subagent: load worktree project skills: %w",
@@ -988,7 +990,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	systemPrompt := e.buildSystemPrompt(opts.SubagentType, opts.SystemPromptSuffix, cwd, promptTools)
 
 	// Create isolated hooks for the sub-agent.
-	hookExec := hooks.NewExecutor()
+	hookExec := e.RuntimeProfile.Factories().NewHooks()
 
 	// Wire the parent's CanUseTool so permission denials propagate back.
 	var canUseTool CanUseToolFn
@@ -1037,6 +1039,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		return nil, fmt.Errorf("derive child execution bindings: %w", err)
 	}
 	engineCfg := QueryEngineConfig{
+		RuntimeProfile:              e.RuntimeProfile,
 		SessionID:                   opts.SessionID,
 		ThreadID:                    opts.ThreadID,
 		ParentSessionID:             opts.ParentSessionID,

@@ -39,7 +39,7 @@ and message metadata; none of those fields is copied into the presentation.
 
 [`buildACPReplayProjection`](../../../../server/acp/replay.go#L41) consumes
 only the public projection and builds the complete update list before
-    delivery. The existing [`LoadSession`](../../../../server/acp/agent.go#L2528)
+    delivery. The existing [`LoadSession`](../../../../server/acp/agent.go)
 path still restores a separate unregistered QueryEngine from the transcript,
 delivers replay/configuration/mode/commands, commits staging, registers the
 Session, starts hooks, and only then responds. Load runs no model call and

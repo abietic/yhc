@@ -21,9 +21,9 @@ import (
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/containment"
 	promptctx "github.com/abietic/yhc/engine/context"
-	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/identity"
@@ -33,6 +33,7 @@ import (
 )
 
 type runtimeFlags struct {
+	profile                *plugins.RuntimeProfile
 	provider               string
 	model                  string
 	modelProfile           string
@@ -70,12 +71,13 @@ type rootOptions struct {
 func newRootCommand() *cobra.Command {
 	options := &rootOptions{mouse: true, outputFormat: string(outputFormatText)}
 	root := &cobra.Command{
-		Use:           identity.CommandName + " [prompt]",
-		Short:         identity.ProductLongName + ", an AI coding assistant",
-		Long:          "An AI coding assistant with access to tools. Starts an interactive TUI by default; use exec or -p for non-interactive execution.",
-		Args:          maximumNArgs(1),
-		SilenceErrors: true,
-		SilenceUsage:  true,
+		Use:               identity.CommandName + " [prompt]",
+		Short:             identity.ProductLongName + ", an AI coding assistant",
+		Long:              "An AI coding assistant with access to tools. Starts an interactive TUI by default; use exec or -p for non-interactive execution.",
+		Args:              maximumNArgs(1),
+		SilenceErrors:     true,
+		PersistentPreRunE: bindPluginProfile,
+		SilenceUsage:      true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRoot(cmd, args, options)
 		},
@@ -172,6 +174,7 @@ func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 }
 
 func (flags *runtimeFlags) captureExplicit(cmd *cobra.Command) {
+	flags.profile = commandRuntimeProfile(cmd)
 	flags.maxTurnsSet = cmd.Flags().Changed("max-turns")
 	flags.toolsSet = cmd.Flags().Changed("tools")
 	flags.sandboxSet = cmd.Flags().Changed("sandbox")
@@ -209,6 +212,21 @@ func Execute() error {
 // ExecuteContext constructs a fresh command tree and runs it with ctx.
 func ExecuteContext(ctx context.Context) error {
 	return newRootCommand().ExecuteContext(ctx)
+}
+
+// ExecuteWithProfile runs the normal CLI with a host's compiled-in modules.
+func ExecuteWithProfile(ctx context.Context, profile *plugins.RuntimeProfile) error {
+	return ExecuteContext(context.WithValue(ctx, runtimeProfileKey{}, profile))
+}
+
+type runtimeProfileKey struct{}
+
+func commandRuntimeProfile(cmd *cobra.Command) *plugins.RuntimeProfile {
+	if cmd.Context() == nil {
+		return nil
+	}
+	profile, _ := cmd.Context().Value(runtimeProfileKey{}).(*plugins.RuntimeProfile)
+	return profile
 }
 
 func runRoot(cmd *cobra.Command, args []string, options *rootOptions) error {
@@ -1188,6 +1206,9 @@ func buildEngineConfigForCWD(
 		stderr = io.Discard
 	}
 
+	if err := flags.profile.ValidateInstalledMCP(cwd); err != nil {
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, nil, err
+	}
 	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, nil, fmt.Errorf("load config: %w", err)
@@ -1210,7 +1231,8 @@ func buildEngineConfigForCWD(
 	}
 
 	fallbackModel := resolveFallbackModel(appConfig, flags)
-	runtime, err := provider.NewConfiguredRuntime(ctx, provider.ConfiguredRuntimeOptions{
+	factories := flags.profile.Factories()
+	runtime, err := factories.NewModelRuntime(ctx, provider.ConfiguredRuntimeOptions{
 		Sources:              configSources,
 		ExplicitModelProfile: flags.modelProfile,
 		ExplicitLegacyFields: explicitLegacyRuntimeFields(flags),
@@ -1271,8 +1293,7 @@ func buildEngineConfigForCWD(
 		return engine.QueryEngineConfig{}, provCfg, appConfig, err
 	}
 
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg := factories.NewTools()
 	var toolSelection *tools.ToolSelection
 	if flags.toolsSet {
 		parsed := tools.ParseToolSelection(flags.tools)
@@ -1286,7 +1307,7 @@ func buildEngineConfigForCWD(
 		systemPrompt = appConfig.CustomSystemPrompt
 	}
 
-	hookExec := hooks.NewExecutor()
+	hookExec := factories.NewHooks()
 
 	// Create notification manager with default handlers.
 	notifyMgr := notify.NewNotificationManager()
@@ -1295,6 +1316,7 @@ func buildEngineConfigForCWD(
 	catalogPath, legacyCatalogPath := session.DefaultCatalogPaths()
 
 	engineCfg := engine.QueryEngineConfig{
+		RuntimeProfile:           flags.profile,
 		CWD:                      cwd,
 		CustomSystemPrompt:       systemPrompt,
 		MaxTurns:                 maxTurns,

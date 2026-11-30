@@ -45,6 +45,7 @@ func runServeACP(cmd *cobra.Command, flags runtimeFlags, disableLongSessionServi
 
 	environment := resolveACPEnvironmentOptions()
 	agent, err := acpserver.NewAgent(acpserver.Config{
+		RuntimeProfile:                flags.profile,
 		ProviderFlag:                  flags.provider,
 		ModelFlag:                     flags.model,
 		ModelProfileFlag:              flags.modelProfile,
