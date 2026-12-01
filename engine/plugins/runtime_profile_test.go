@@ -212,7 +212,7 @@ func TestRuntimeProfileWithModulesPreservesRecipesAndDependencies(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := profile.ModuleNames(); !slices.Equal(names, []string{"yhc.tools", "yhc.commands", "yhc.skills", "yhc.hooks", "yhc.models", PromptSuggestionsModule, BackgroundModule, "yhc.project-graph", "yhc.permission", "yhc.jsonl", "yhc.bounded-graph", "yhc.read-only", "yhc.jsonl-sync", "base", "consumer"}) {
+	if names := profile.ModuleNames(); !slices.Equal(names, []string{"yhc.tools", "yhc.commands", "yhc.skills", "yhc.hooks", "yhc.models", PromptSuggestionsModule, BackgroundModule, "yhc.project-graph", "yhc.permission", "yhc.jsonl", "yhc.bounded-graph", "yhc.read-only", "yhc.jsonl-sync", "yhc.context", "yhc.compaction", "yhc.budget-only", "yhc.partial-compact", "base", "consumer"}) {
 		t.Fatalf("ModuleNames = %v", names)
 	}
 	if same, err := profile.WithModules(map[string]bool{"yhc.workflows": false, "base": true}); err != nil || same != profile {

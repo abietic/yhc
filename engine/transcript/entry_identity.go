@@ -335,6 +335,9 @@ func (r *Recorder) trackOneMessageIdentityLocked(
 // transcript identity for the exact in-memory message pointer. It never
 // derives identity from display content and never reports a legacy fallback.
 func (r *Recorder) LatestMessageEntryIdentity(message *schema.Message) (MessageEntryIdentity, bool) {
+	if r != nil && r.journal != nil {
+		return r.journal.LatestMessageEntryIdentity(message)
+	}
 	if r == nil || message == nil {
 		return MessageEntryIdentity{}, false
 	}
@@ -356,6 +359,9 @@ func (r *Recorder) RebindPromptRecords(
 	source []*schema.Message,
 	target []*schema.Message,
 ) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RebindPromptRecords(source, target)
+	}
 	if r == nil || len(source) == 0 || len(target) == 0 {
 		return nil
 	}

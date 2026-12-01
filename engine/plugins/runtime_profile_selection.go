@@ -124,7 +124,7 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 	}
 	active := maps.Clone(nextEnabled)
 	for _, m := range p.modules {
-		if m.core != nil && m.Name != core.Query && m.Name != core.Permission && m.Name != core.Persistence {
+		if m.core != nil && !slices.Contains(core.names(), m.Name) {
 			active[m.Name] = false
 		}
 	}

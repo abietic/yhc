@@ -1,7 +1,7 @@
 # Sessions
 
 **Status:** current
-**Last verified:** 2026-10-26
+**Last verified:** 2026-12-01
 
 > **Ownership:** This file owns session discovery, inspection, resume, branch,
 > export, immutable replay selection, restore staging, metadata including the
@@ -12,6 +12,8 @@
 > belongs in [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md).
 
 ## Current Boundary
+
+Session creation, inspection, export, replay, resume and fork use the backend selected by `core.persistence`. See the [session backend diagram and configuration example](../runtime/core-module-composition.md).
 
 `engine/session` is an orchestration and catalog layer over transcript files.
 A conversation Session is discoverable because its JSONL transcript exists,

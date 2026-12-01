@@ -24,26 +24,32 @@ var (
 )
 
 type transcriptCursorState struct {
-	path         string
-	snapshotSize int64
-	boundary     transcript.MessagePageBoundary
-	fileInfo     os.FileInfo
-	seenRecords  map[string]int64
-	nextToken    string
+	path            string
+	snapshotSize    int64
+	boundary        transcript.MessagePageBoundary
+	fileInfo        os.FileInfo
+	storageRevision string
+	seenRecords     map[string]int64
+	nextToken       string
 }
 
 type transcriptPager struct {
 	mu sync.Mutex
 
-	path   string
-	states map[string]transcriptCursorState
-	order  []string
+	path     string
+	loadPage func(transcript.MessagePageRequest) (*transcript.MessagePageResult, error)
+	states   map[string]transcriptCursorState
+	order    []string
 }
 
-func newTranscriptPager(path string) *transcriptPager {
+func newStorageTranscriptPager(
+	path string,
+	loadPage func(transcript.MessagePageRequest) (*transcript.MessagePageResult, error),
+) *transcriptPager {
 	return &transcriptPager{
-		path:   strings.TrimSpace(path),
-		states: make(map[string]transcriptCursorState),
+		path:     strings.TrimSpace(path),
+		loadPage: loadPage,
+		states:   make(map[string]transcriptCursorState),
 	}
 }
 
@@ -71,8 +77,12 @@ func (p *transcriptPager) page(cursor string, limit int) (TranscriptPageResponse
 		request.SnapshotSize = state.snapshotSize
 		request.Boundary = state.boundary
 		request.ExpectedFile = state.fileInfo
+		request.ExpectedRevision = state.storageRevision
 	}
-	page, err := transcript.LoadMessagePage(request)
+	if p.loadPage == nil {
+		return TranscriptPageResponse{}, errTranscriptUnavailable
+	}
+	page, err := p.loadPage(request)
 	if err != nil {
 		if cursor == "" && errors.Is(err, os.ErrNotExist) {
 			return TranscriptPageResponse{Messages: []SnapshotMessage{}}, nil
@@ -80,6 +90,9 @@ func (p *transcriptPager) page(cursor string, limit int) (TranscriptPageResponse
 		return TranscriptPageResponse{}, err
 	}
 
+	if page == nil {
+		return TranscriptPageResponse{}, errTranscriptUnavailable
+	}
 	seen := cloneTranscriptSeenRecords(state.seenRecords)
 	if seen == nil {
 		seen = make(map[string]int64, len(page.Entries))
@@ -97,11 +110,12 @@ func (p *transcriptPager) page(cursor string, limit int) (TranscriptPageResponse
 	}
 	if page.HasMore {
 		next := transcriptCursorState{
-			path:         p.path,
-			snapshotSize: page.SnapshotSize,
-			boundary:     page.Next,
-			fileInfo:     page.FileInfo,
-			seenRecords:  seen,
+			path:            p.path,
+			snapshotSize:    page.SnapshotSize,
+			boundary:        page.Next,
+			fileInfo:        page.FileInfo,
+			storageRevision: page.Revision,
+			seenRecords:     seen,
 		}
 		var cursorErr error
 		if cursor == "" {
@@ -130,7 +144,10 @@ func (p *transcriptPager) latest(limit int) ([]SnapshotMessage, error) {
 	if p == nil || p.path == "" {
 		return nil, errTranscriptUnavailable
 	}
-	page, err := transcript.LoadMessagePage(transcript.MessagePageRequest{
+	if p.loadPage == nil {
+		return nil, errTranscriptUnavailable
+	}
+	page, err := p.loadPage(transcript.MessagePageRequest{
 		Path:  p.path,
 		Limit: normalizeTranscriptPageLimit(limit),
 		Scope: transcript.MessagePageScopeAudit,
@@ -140,6 +157,9 @@ func (p *transcriptPager) latest(limit int) ([]SnapshotMessage, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if page == nil {
+		return nil, errTranscriptUnavailable
 	}
 	return snapshotTranscriptEntries(page.Entries, nil)
 }

@@ -392,8 +392,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	if cwd == "" {
 		cwd = e.AgentWorktreeBindingSnapshot().SourceDir
 	}
-	recorder, recorderErr := transcript.NewRecorderFromFactory(
-		e.RuntimeProfile.PersistenceProvider(),
+	recorder, recorderErr := e.RuntimeProfile.StorageProvider().OpenRecorder(
 		opts.SessionID,
 		opts.TranscriptDir,
 	)
@@ -401,7 +400,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		return fmt.Errorf("subagent: create %s execution admission recorder: %w", executionKind, recorderErr)
 	}
 	roleRoutingEnabled := e.modelRoleAdmissionEnabled()
-	if _, err := os.Stat(recorder.Path()); err == nil {
+	if _, err := recorder.Stat(); err == nil {
 		loaded, loadErr := recorder.LoadFull()
 		if loadErr != nil {
 			return fmt.Errorf(
@@ -576,18 +575,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		}
 	}
 
-	if err := os.MkdirAll(opts.TranscriptDir, 0o700); err != nil {
-		return fmt.Errorf(
-			"subagent: prepare %s execution admission: %w",
-			executionKind,
-			err,
-		)
-	}
-	reservation, err := os.OpenFile(
-		recorder.Path(),
-		os.O_CREATE|os.O_EXCL|os.O_WRONLY,
-		0o600,
-	)
+	err := recorder.Reserve()
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf(
@@ -601,20 +589,12 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 			err,
 		)
 	}
-	if err := reservation.Close(); err != nil {
-		_ = os.Remove(recorder.Path())
-		return fmt.Errorf(
-			"subagent: close %s execution admission reservation: %w",
-			executionKind,
-			err,
-		)
-	}
 
 	created := true
 	defer func() {
 		_ = recorder.Close()
 		if created {
-			_ = os.Remove(recorder.Path())
+			_ = recorder.Remove()
 		}
 	}()
 	if err := recorder.Replace(initialMessages); err != nil {

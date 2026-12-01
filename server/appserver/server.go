@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 
 	enginesession "github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/internal/buildinfo"
 )
 
@@ -48,6 +49,7 @@ type Config struct {
 	WorkspaceHandleTTL time.Duration
 	SessionCatalogPath string
 	DiscoveryCWD       string
+	Storage            enginesession.Storage
 	Now                func() time.Time
 }
 
@@ -81,6 +83,7 @@ type Server struct {
 	authority              string
 	sessionCatalogPath     string
 	discoveryCWD           string
+	storage                enginesession.Storage
 	durableTranscripts     map[string]*transcriptPager
 	durableTranscriptOrder []string
 	ctx                    context.Context
@@ -140,6 +143,10 @@ func New(config Config) (*Server, error) {
 			return nil, fmt.Errorf("resolve app-server discovery workspace: %w", err)
 		}
 	}
+	storage := config.Storage
+	if storage == nil {
+		storage = enginesession.NewJSONLStorage(transcript.NewRecorder)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		id:                 uuid.NewString(),
@@ -161,6 +168,7 @@ func New(config Config) (*Server, error) {
 		webAssets:          config.WebAssets,
 		sessionCatalogPath: catalogPath,
 		discoveryCWD:       discoveryCWD,
+		storage:            storage,
 		durableTranscripts: make(map[string]*transcriptPager),
 		ctx:                ctx,
 		cancel:             cancel,
@@ -793,6 +801,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	owned, err := newSession(
 		s.ctx,
 		s.factory,
+		s.storage,
 		s.id,
 		CreateSessionRequest{CWD: capability.cwd, Title: capability.label},
 		nil,

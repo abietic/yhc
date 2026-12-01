@@ -274,6 +274,7 @@ func runTUI(
 ) error {
 	resumeSource, err := prepareConfiguredSessionResume(
 		ctx,
+		flags.profile,
 		resumeID,
 		confirmLegacyStopped,
 	)
@@ -420,7 +421,7 @@ func envFlagEnabled(name identity.RuntimeEnvName) bool {
 }
 
 func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) error {
-	resumeSource, err := prepareConfiguredSessionResume(ctx, resumeID, false)
+	resumeSource, err := prepareConfiguredSessionResume(ctx, flags.profile, resumeID, false)
 	if err != nil {
 		return err
 	}
@@ -1375,6 +1376,7 @@ func goalCapabilityConfig(appConfig *config.Config) *engine.GoalCapabilityConfig
 
 func prepareConfiguredSessionResume(
 	ctx context.Context,
+	profile *plugins.RuntimeProfile,
 	resumeID string,
 	confirmLegacyStopped bool,
 ) (*session.SessionInfo, error) {
@@ -1386,7 +1388,8 @@ func prepareConfiguredSessionResume(
 	if cwdErr != nil {
 		return nil, fmt.Errorf("resume session %s: resolve current directory: %w", resumeID, cwdErr)
 	}
-	info, err := session.AdmitDefaultSessionResume(ctx, cwd, resumeID)
+	storage := profile.StorageProvider()
+	info, err := session.AdmitDefaultSessionResumeWithStorage(ctx, storage, cwd, resumeID)
 	if err == nil {
 		return &info, nil
 	}
@@ -1413,7 +1416,7 @@ func prepareConfiguredSessionResume(
 	) {
 		return nil, fmt.Errorf("resume session %s: %w", resumeID, importErr)
 	}
-	info, err = session.AdmitDefaultSessionResume(ctx, cwd, resumeID)
+	info, err = session.AdmitDefaultSessionResumeWithStorage(ctx, storage, cwd, resumeID)
 	if err != nil {
 		return nil, fmt.Errorf("resume session %s after import: %w", resumeID, err)
 	}

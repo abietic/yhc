@@ -9,7 +9,7 @@ import (
 )
 
 // Exercise configuration binding in a fresh CLI process, then resume its JSONL
-// in another process after removing all three profile overrides.
+// in another process after removing the profile overrides.
 func TestInstalledCoreModulesAcrossCLIExecAndResume(t *testing.T) {
 	s, script, files := loadFixture(t, "permission-rejection")
 	root, repo := scenarioRepo(t, files)
@@ -21,7 +21,7 @@ func TestInstalledCoreModulesAcrossCLIExecAndResume(t *testing.T) {
 	defer provider.server.Close()
 
 	pkg := t.TempDir()
-	if err := os.WriteFile(filepath.Join(pkg, "plugin.json"), []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Write"],"transcript":"sync"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(pkg, "plugin.json"), []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Write"],"transcript":"sync","context":"budget-only","compaction":"partial"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root, "home", ".claude")
@@ -29,7 +29,7 @@ func TestInstalledCoreModulesAcrossCLIExecAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "plugin-profile.json")
-	settings := fmt.Sprintf(`{"plugin_profile":{"version":1,"packages":{"review":{"path":%q,"enabled":true}},"core":{"query":"package.review.query","permission":"package.review.permission","persistence":"package.review.persistence"}}}`, pkg)
+	settings := fmt.Sprintf(`{"plugin_profile":{"version":1,"packages":{"review":{"path":%q,"enabled":true}},"core":{"query":"package.review.query","permission":"package.review.permission","persistence":"package.review.persistence","context":"package.review.context","compaction":"package.review.compaction"}}}`, pkg)
 	if err := os.WriteFile(path, []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}

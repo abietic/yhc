@@ -18,7 +18,7 @@ func (e *QueryEngine) newTranscriptRecorder(sessionID, dir string) (*transcript.
 	e.mu.Lock()
 	profile := e.config.RuntimeProfile
 	e.mu.Unlock()
-	return transcript.NewRecorderFromFactory(profile.PersistenceProvider(), sessionID, dir)
+	return profile.StorageProvider().OpenRecorder(sessionID, dir)
 }
 
 // ResumeSessionInfo resumes a row selected by the paginated picker. The M6.3

@@ -62,7 +62,7 @@ func (s *Server) handleListDurableSessions(w http.ResponseWriter, r *http.Reques
 	if discoveryCWD == "" {
 		discoveryCWD = "."
 	}
-	page, err := enginesession.QuerySessions(s.durableSessionQuery(discoveryCWD, limit, cursor, search))
+	page, err := s.storage.Query(s.durableSessionQuery(discoveryCWD, limit, cursor, search))
 	if err != nil {
 		writeError(
 			w,
@@ -147,7 +147,7 @@ func (s *Server) admitDurableSession(
 	if err != nil {
 		return enginesession.SessionInfo{}, err
 	}
-	return enginesession.AdmitSessionResume(ctx, enginesession.ResumeAdmissionRequest{
+	return s.storage.AdmitResume(ctx, enginesession.ResumeAdmissionRequest{
 		SessionID:         discovered.SessionID,
 		CWD:               discovered.CWD,
 		CatalogPath:       s.sessionCatalogPath,
@@ -192,7 +192,7 @@ func (s *Server) resolveDurableSession(sessionID string) (*enginesession.Session
 	var candidate *enginesession.SessionInfo
 	cursor := ""
 	for {
-		page, err := enginesession.QuerySessions(s.durableSessionQuery(
+		page, err := s.storage.Query(s.durableSessionQuery(
 			discoveryCWD, durableTranscriptPageSize, cursor, sessionID,
 		))
 		if err != nil {
@@ -221,6 +221,17 @@ func (s *Server) resolveDurableSession(sessionID string) (*enginesession.Session
 }
 
 func (s *Server) durableTranscriptPager(info enginesession.SessionInfo) (*transcriptPager, error) {
+	locator := info.TranscriptPath
+	if locator == "" {
+		recorder, err := s.storage.OpenRecorder(info.SessionID, info.TranscriptDir)
+		if err != nil {
+			return nil, err
+		}
+		locator = recorder.Path()
+		if err := recorder.Close(); err != nil {
+			return nil, err
+		}
+	}
 	stableKey := info.StableKey()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -230,7 +241,7 @@ func (s *Server) durableTranscriptPager(info enginesession.SessionInfo) (*transc
 	if pager := s.durableTranscripts[stableKey]; pager != nil {
 		return pager, nil
 	}
-	pager := newTranscriptPager(info.TranscriptPath)
+	pager := newStorageTranscriptPager(locator, s.storage.LoadMessagePage)
 	s.durableTranscripts[stableKey] = pager
 	s.durableTranscriptOrder = append(s.durableTranscriptOrder, stableKey)
 	for len(s.durableTranscriptOrder) > maxDurableTranscriptPagers {

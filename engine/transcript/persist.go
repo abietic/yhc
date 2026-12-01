@@ -28,6 +28,7 @@ import (
 type Recorder struct {
 	SessionID string
 	Dir       string
+	journal   Journal
 
 	mu                       sync.Mutex
 	file                     *os.File
@@ -302,6 +303,9 @@ type PromptRecordBinding struct {
 func (r *Recorder) PromptRecordBindings(
 	messages []*schema.Message,
 ) []PromptRecordBinding {
+	if r != nil && r.journal != nil {
+		return r.journal.PromptRecordBindings(messages)
+	}
 	if r == nil || len(messages) == 0 {
 		return nil
 	}
@@ -353,7 +357,11 @@ func NewRecorderFromFactory(factory RecorderFactory, sessionID, dir string) (*Re
 	if factory == nil {
 		return NewRecorder(sessionID, dir), nil
 	}
-	recorder := factory(sessionID, dir)
+	return ValidateRecorder(factory(sessionID, dir), sessionID, dir)
+}
+
+// ValidateRecorder rejects a missing handle or a handle belonging to another session.
+func ValidateRecorder(recorder *Recorder, sessionID, dir string) (*Recorder, error) {
 	if recorder == nil {
 		return nil, errors.New("transcript recorder factory returned nil")
 	}
@@ -365,6 +373,9 @@ func NewRecorderFromFactory(factory RecorderFactory, sessionID, dir string) (*Re
 
 // Path returns the on-disk transcript path for the current session.
 func (r *Recorder) Path() string {
+	if r != nil && r.journal != nil {
+		return r.journal.Path()
+	}
 	if r == nil || r.SessionID == "" || r.Dir == "" {
 		return ""
 	}
@@ -391,6 +402,9 @@ func (r *Recorder) LoadFull() (*LoadResult, error) {
 // LoadFullContext is LoadFull with cancellation propagated through private
 // media resolution.
 func (r *Recorder) LoadFullContext(ctx context.Context) (*LoadResult, error) {
+	if r != nil && r.journal != nil {
+		return r.journal.LoadFullContext(ctx)
+	}
 	if r == nil {
 		return &LoadResult{}, nil
 	}
@@ -427,6 +441,9 @@ func activeTranscriptMessageSources(entries []recordEntry) []*schema.Message {
 // media. Ref-backed prompts are represented as user messages containing only
 // their text projection and are paired with PromptRecords.
 func (r *Recorder) LoadRefProjection() (*LoadResult, error) {
+	if r != nil && r.journal != nil {
+		return r.journal.LoadRefProjection()
+	}
 	if r == nil {
 		return &LoadResult{}, nil
 	}
@@ -911,6 +928,9 @@ func (r *Recorder) RecordLifecycleBoundaryWithUsage(
 	usage UsageSummary,
 	usageKnown bool,
 ) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordLifecycleBoundaryWithUsage(kind, messages, replacements, fileStates, usage, usageKnown)
+	}
 	if r == nil {
 		return nil
 	}
@@ -1011,17 +1031,14 @@ func cloneFileStates(states map[string]FileState) map[string]FileState {
 
 // Replace rewrites the transcript with the provided messages.
 func (r *Recorder) Replace(messages []*schema.Message) error {
-	if r == nil {
-		return nil
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.replaceLocked(messages, nil)
+	return r.ReplaceWithReplacements(messages, nil)
 }
 
 // Record appends messages to the transcript.
 func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
+	if r != nil && r.journal != nil {
+		return r.journal.Record(messages, isAssistant)
+	}
 	if r == nil || len(messages) == 0 {
 		return nil
 	}
@@ -1057,6 +1074,9 @@ func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
 // the engine's incremental checkpoint path so normal turns remain append-only
 // without repeating the full active context at every checkpoint.
 func (r *Recorder) RecordMessages(messages []*schema.Message) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordMessages(messages)
+	}
 	if r == nil || len(messages) == 0 {
 		return nil
 	}
@@ -1087,6 +1107,9 @@ func (r *Recorder) RecordMessages(messages []*schema.Message) error {
 // RecordAuxiliaryUsage durably appends one provider-usage delta without
 // persisting the auxiliary request or response as conversation content.
 func (r *Recorder) RecordAuxiliaryUsage(usage UsageSummary) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordAuxiliaryUsage(usage)
+	}
 	if r == nil {
 		return nil
 	}
@@ -1129,6 +1152,9 @@ func (r *Recorder) RecordUserPrompt(
 	record promptrecord.Record,
 	message *schema.Message,
 ) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordUserPrompt(record, message)
+	}
 	return r.recordUserPrompt(record, message, "")
 }
 
@@ -1139,6 +1165,9 @@ func (r *Recorder) RecordRuntimeUserPrompt(
 	message *schema.Message,
 	runtimeItemID string,
 ) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordRuntimeUserPrompt(record, message, runtimeItemID)
+	}
 	runtimeItemID = strings.TrimSpace(runtimeItemID)
 	if !validRuntimeItemDeliveryID(runtimeItemID) {
 		return errors.New("durable user prompt has invalid runtime item identity")
@@ -1196,6 +1225,9 @@ func userPromptPointer(record promptrecord.Record) *promptrecord.Record {
 // RecordContentReplacements appends a content-replacement entry to the transcript.
 // Mirrors reference sessionStorage.ts:insertContentReplacement.
 func (r *Recorder) RecordContentReplacements(replacements []Replacement) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordContentReplacements(replacements)
+	}
 	if r == nil || len(replacements) == 0 {
 		return nil
 	}
@@ -1217,6 +1249,9 @@ func (r *Recorder) RecordContentReplacements(replacements []Replacement) error {
 // ReplaceWithReplacements rewrites the transcript with messages plus content-replacement records.
 // Used during checkpoint to preserve both conversation state and replacement decisions.
 func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replacements []Replacement) error {
+	if r != nil && r.journal != nil {
+		return r.journal.ReplaceWithReplacements(messages, replacements)
+	}
 	if r == nil {
 		return nil
 	}
@@ -1317,6 +1352,9 @@ func messageKind(msg *schema.Message) string {
 
 // Flush ensures all buffered writes are persisted.
 func (r *Recorder) Flush() error {
+	if r != nil && r.journal != nil {
+		return r.journal.Flush()
+	}
 	if r == nil {
 		return nil
 	}
@@ -1332,6 +1370,9 @@ func (r *Recorder) Flush() error {
 // engines may keep a Recorder open; short-lived launch persistence should close
 // it explicitly.
 func (r *Recorder) Close() error {
+	if r != nil && r.journal != nil {
+		return r.journal.Close()
+	}
 	if r == nil {
 		return nil
 	}
@@ -1387,6 +1428,9 @@ func (r *Recorder) confirmSyncedPath() error {
 // Strict recorders sync the containing directory before acknowledging the final path.
 // The same acknowledgement may be requested again when retrying a committed fork.
 func (r *Recorder) ConfirmPublication() error {
+	if r != nil && r.journal != nil {
+		return r.journal.ConfirmPublication()
+	}
 	if !r.syncEachEntry {
 		return nil
 	}
@@ -1400,6 +1444,9 @@ func (r *Recorder) ConfirmPublication() error {
 // Used for recording session-level state (model, CWD, git-branch, custom-title, etc.).
 // Mirrors the reference's metadata recording in session storage.
 func (r *Recorder) RecordMetadata(key, value string) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordMetadata(key, value)
+	}
 	if r == nil || key == "" {
 		return nil
 	}
@@ -1423,6 +1470,9 @@ func (r *Recorder) RecordMetadata(key, value string) error {
 // Records which files have been read/edited/written at this point, enabling
 // reconstruction of FileStateCache on resume.
 func (r *Recorder) RecordFileHistorySnapshot(files map[string]FileState) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordFileHistorySnapshot(files)
+	}
 	if r == nil || len(files) == 0 {
 		return nil
 	}
@@ -1632,6 +1682,9 @@ func syncDirectory(path string) error {
 // AtomicReplace rewrites the transcript atomically using a temp file + rename.
 // This prevents corruption if the process crashes during write.
 func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
+	if r != nil && r.journal != nil {
+		return r.journal.AtomicReplace(messages)
+	}
 	if r == nil {
 		return nil
 	}
@@ -1810,6 +1863,9 @@ func (r *Recorder) BranchProjectionWithState(
 	messages []BranchMessage,
 	state BranchState,
 ) (*Recorder, error) {
+	if r != nil && r.journal != nil {
+		return r.journal.BranchProjectionWithState(newSessionID, messages, state)
+	}
 	if r == nil {
 		return nil, errors.New("cannot branch from nil recorder")
 	}
@@ -1825,6 +1881,9 @@ func (r *Recorder) BranchProjectionToWithState(
 	messages []BranchMessage,
 	state BranchState,
 ) (*Recorder, error) {
+	if r != nil && r.journal != nil {
+		return r.journal.BranchProjectionToWithState(target, messages, state)
+	}
 	if r == nil {
 		return nil, errors.New("cannot branch from nil recorder")
 	}

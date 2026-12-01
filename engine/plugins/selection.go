@@ -196,7 +196,7 @@ func validateSelection(selection *Selection) error {
 	if selection.Version != 1 {
 		return fmt.Errorf("plugins: unsupported plugin profile version %d", selection.Version)
 	}
-	for _, name := range []string{selection.Core.Query, selection.Core.Permission, selection.Core.Persistence} {
+	for _, name := range selection.Core.names() {
 		if name != "" {
 			if err := validateSelectionName(name); err != nil {
 				return fmt.Errorf("plugins: invalid core provider %q: %w", name, err)

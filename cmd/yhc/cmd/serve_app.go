@@ -108,6 +108,7 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		WebAssets:          appWebAssets(options.web),
 		SessionCatalogPath: catalogPath,
 		DiscoveryCWD:       workspaceCWD,
+		Storage:            options.runtime.profile.StorageProvider(),
 	})
 	if err != nil {
 		return err

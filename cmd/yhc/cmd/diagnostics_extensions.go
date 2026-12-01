@@ -384,7 +384,7 @@ func newPluginsCommand() *cobra.Command {
 		newPluginsListCommand(options),
 		newPluginsValidateCommand(options),
 		newPluginsReloadCommand(options),
-		newPluginSelectionCommand("select", "role", "Select the query, permission, or persistence provider", options),
+		newPluginSelectionCommand("select", "role", "Select a core runtime provider", options),
 		newPluginSelectionCommand("install", "directory", "Enable a trusted local package from its current directory", options),
 		newPluginSelectionCommand("uninstall", "name", "Remove a local package registration", options),
 		newPluginSelectionCommand("enable", "name", "Enable an installed package or host module", options),
@@ -895,7 +895,7 @@ func formatPluginInspection(title string, result pluginInspectionOutput) string 
 		)
 	}
 	if result.Core != nil {
-		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence)
+		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction)
 	}
 	for _, role := range slices.Sorted(maps.Keys(result.CoreOptions)) {
 		fmt.Fprintf(&output, "\n  %s options: %s", role, strings.Join(result.CoreOptions[role], ", "))

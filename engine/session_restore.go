@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -15,7 +13,7 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/engine/transcript"
+
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
 )
@@ -240,12 +238,14 @@ func (e *QueryEngine) restoreSessionAgents(
 		return nil, nil
 	}
 	discovered, discoveryWarnings := discoverDurableProjectGraphChildren(
+		e.config.RuntimeProfile.StorageProvider(),
 		e.agentRunner.DurableTranscriptDir(),
 		durableChildParent{
 			sessionID: sessionID,
 			threadID:  threadID,
 			agentID:   metadata.AgentID,
 		},
+		maxDurableChildTranscriptScan,
 	)
 	agentIDs := append([]string(nil), metadata.AgentIDs...)
 	discoveredByAgent := make(map[string]durableChildTranscript, len(discovered))
@@ -531,17 +531,7 @@ func orphanedDurableChildSnapshot(child durableChildTranscript) tools.RunningAge
 }
 
 func discoverDurableProjectGraphChildren(
-	transcriptDir string,
-	root durableChildParent,
-) ([]durableChildTranscript, []string) {
-	return discoverDurableProjectGraphChildrenWithLimit(
-		transcriptDir,
-		root,
-		maxDurableChildTranscriptScan,
-	)
-}
-
-func discoverDurableProjectGraphChildrenWithLimit(
+	storage session.Storage,
 	transcriptDir string,
 	root durableChildParent,
 	scanLimit int,
@@ -553,69 +543,24 @@ func discoverDurableProjectGraphChildrenWithLimit(
 	if scanLimit <= 0 {
 		return nil, []string{"durable child Session scan limit must be positive"}
 	}
-	entries, err := os.ReadDir(transcriptDir)
+	files, warnings, err := storage.RecoveryCandidates(transcriptDir, scanLimit)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, []string{"could not scan durable child Sessions: " + err.Error()}
-	}
-	warnings := make([]string, 0)
-	type childTranscriptFile struct {
-		sessionID string
-		modified  time.Time
-	}
-	files := make([]childTranscriptFile, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".jsonl") {
-			continue
-		}
-		sessionID := strings.TrimSuffix(name, ".jsonl")
-		if sessionID == "" || sessionID == "." || sessionID == ".." ||
-			filepath.Base(sessionID) != sessionID ||
-			strings.ContainsAny(sessionID, `/\`) {
-			continue
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"ignored non-regular durable child Session %s",
-				sessionID,
-			))
-			continue
-		}
-		info, infoErr := entry.Info()
-		if infoErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"ignored unreadable durable child Session %s",
-				sessionID,
-			))
-			continue
-		}
-		files = append(files, childTranscriptFile{
-			sessionID: sessionID,
-			modified:  info.ModTime(),
-		})
-	}
-	sort.Slice(files, func(i, j int) bool {
-		if files[i].modified.Equal(files[j].modified) {
-			return files[i].sessionID < files[j].sessionID
-		}
-		return files[i].modified.After(files[j].modified)
-	})
-	if len(files) > scanLimit {
-		warnings = append(warnings, fmt.Sprintf(
-			"durable child Session scan exceeded %d transcripts; orphan discovery inspected the newest bounded set",
-			scanLimit,
-		))
-		files = files[:scanLimit]
 	}
 
 	candidates := make([]durableChildTranscript, 0, len(files))
 	for _, file := range files {
-		sessionID := file.sessionID
-		recorder := transcript.NewRecorder(sessionID, transcriptDir)
+		sessionID := file.SessionID
+		recorder, recorderErr := storage.OpenRecorder(sessionID, transcriptDir)
+		if recorderErr != nil {
+			warnings = append(warnings, fmt.Sprintf(
+				"ignored unreadable durable child Session %s: %v",
+				sessionID, recorderErr,
+			))
+			continue
+		}
 		loaded, loadErr := recorder.LoadFull()
+		loadErr = errors.Join(loadErr, recorder.Close())
 		if loadErr != nil {
 			warnings = append(warnings, fmt.Sprintf(
 				"ignored corrupt durable child Session %s: %v",

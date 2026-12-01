@@ -306,7 +306,7 @@ func TestPromptSuggestionQueueAndExecutionControlCancelWithoutWaitingForProvider
 					return &suggestionQueueEngine{queueSessionEngine: queue, generate: generate}, nil
 				}
 				return &suggestionControlEngine{executionSettingsEngine: &executionSettingsEngine{fakeSessionEngine: newFakeSessionEngine(input, false), mode: permission.ModeDefault}, generate: generate}, nil
-			}, "suggestion-test", CreateSessionRequest{CWD: t.TempDir()}, nil, 128, time.Now())
+			}, nil, "suggestion-test", CreateSessionRequest{CWD: t.TempDir()}, nil, 128, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}

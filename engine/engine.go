@@ -384,11 +384,15 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	}
 	// Administration uses a synthetic ID until a real session is addressed.
 	// Its placeholder must not construct a host-owned persistence provider.
-	var recorderFactory transcript.RecorderFactory
-	if !construction.administration {
-		recorderFactory = config.RuntimeProfile.PersistenceProvider()
+	var recorder *transcript.Recorder
+	var err error
+	if construction.administration {
+		recorder = transcript.NewRecorder(config.SessionID, config.TranscriptDir)
+	} else {
+		recorder, err = config.RuntimeProfile.StorageProvider().OpenRecorder(
+			config.SessionID, config.TranscriptDir,
+		)
 	}
-	recorder, err := transcript.NewRecorderFromFactory(recorderFactory, config.SessionID, config.TranscriptDir)
 	if err != nil {
 		return nil, fmt.Errorf("create session transcript recorder: %w", err)
 	}
@@ -436,6 +440,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	if agentRunner == nil {
 		agentRunner = tools.NewAgentRunner(4)
 	}
+	agentRunner.SetTranscriptOpener(config.RuntimeProfile.StorageProvider().OpenRecorder)
 	deletionGate := config.sessionDeletionGate
 	if deletionGate == nil {
 		deletionGate = &sessionDeletionGate{}
@@ -4568,7 +4573,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		)
 	}
 
-	resumed, err := session.ResumeSession(ctx, opts)
+	resumed, err := e.config.RuntimeProfile.StorageProvider().Resume(ctx, opts)
 	if err != nil {
 		return nil, err
 	}

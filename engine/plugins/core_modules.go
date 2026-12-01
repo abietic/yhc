@@ -6,6 +6,8 @@ import (
 
 	"github.com/cloudwego/eino/compose"
 
+	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -38,9 +40,15 @@ type PersistenceProvider = transcript.RecorderFactory
 
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.
 type CoreSelection struct {
+	Context     string `json:"context,omitempty"`
+	Compaction  string `json:"compaction,omitempty"`
 	Query       string `json:"query,omitempty"`
 	Permission  string `json:"permission,omitempty"`
 	Persistence string `json:"persistence,omitempty"`
+}
+
+func (s CoreSelection) names() []string {
+	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction}
 }
 
 // Set selects one role by its configuration name.
@@ -49,6 +57,10 @@ func (s *CoreSelection) Set(role, name string) error {
 		return fmt.Errorf("invalid core provider %q: %w", name, err)
 	}
 	switch role {
+	case "context":
+		s.Context = name
+	case "compaction":
+		s.Compaction = name
 	case "query":
 		s.Query = name
 	case "permission":
@@ -62,6 +74,12 @@ func (s *CoreSelection) Set(role, name string) error {
 }
 
 func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
+	if next.Context != "" {
+		s.Context = next.Context
+	}
+	if next.Compaction != "" {
+		s.Compaction = next.Compaction
+	}
 	if next.Query != "" {
 		s.Query = next.Query
 	}
@@ -74,12 +92,15 @@ func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
 	return s
 }
 
-var defaultCore = CoreSelection{Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl"}
+var defaultCore = CoreSelection{Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl"}
 
 type coreProviders struct {
+	preparation compact.ContextPreparation
+	compaction  compact.CompactionPolicy
 	query       TraversalProvider
 	permission  PermissionProvider
 	persistence PersistenceProvider
+	storage     session.Storage
 }
 
 type coreModule struct {
@@ -100,7 +121,40 @@ func NewPermissionModule(name string, provide PermissionProvider) RuntimeModule 
 
 // NewPersistenceModule registers a per-session recorder factory.
 func NewPersistenceModule(name string, provide PersistenceProvider) RuntimeModule {
-	return RuntimeModule{Name: name, core: &coreModule{role: "persistence", coreProviders: coreProviders{persistence: provide}}}
+	if provide == nil {
+		return NewSessionStorageModule(name, nil)
+	}
+	module := NewSessionStorageModule(name, session.NewJSONLStorage(provide))
+	module.core.persistence = provide
+	return module
+}
+
+// NewSessionStorageModule binds reads, writes and fork publication to one backend.
+func NewSessionStorageModule(name string, store session.Storage) RuntimeModule {
+	if store != nil {
+		store = boundStorage{store}
+	}
+	return RuntimeModule{Name: name, core: &coreModule{role: "persistence", coreProviders: coreProviders{storage: store}}}
+}
+
+type boundStorage struct{ session.Storage }
+
+func (s boundStorage) OpenRecorder(id, dir string) (*transcript.Recorder, error) {
+	recorder, err := s.Storage.OpenRecorder(id, dir)
+	if err != nil {
+		return nil, err
+	}
+	return transcript.ValidateRecorder(recorder, id, dir)
+}
+
+// NewContextModule registers preparation of model-visible history.
+func NewContextModule(name string, prepare compact.ContextPreparation) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "context", coreProviders: coreProviders{preparation: prepare}}}
+}
+
+// NewCompactionModule registers automatic, manual and overflow transformations.
+func NewCompactionModule(name string, policy compact.CompactionPolicy) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "compaction", coreProviders: coreProviders{compaction: policy}}}
 }
 
 func builtinCoreModules() []RuntimeModule {
@@ -118,11 +172,15 @@ func builtinCoreModules() []RuntimeModule {
 			return nil
 		}),
 		NewPersistenceModule("yhc.jsonl-sync", transcript.NewSyncRecorder),
+		NewContextModule(defaultCore.Context, compact.StandardContext{}),
+		NewCompactionModule(defaultCore.Compaction, compact.StandardCompaction{}),
+		NewContextModule("yhc.budget-only", compact.BudgetOnlyContext{}),
+		NewCompactionModule("yhc.partial-compact", compact.PartialCompaction{}),
 	}
 }
 
 func (c *coreModule) valid() bool {
-	return c.query != nil || c.permission != nil || c.persistence != nil || c.nativePermission
+	return c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission
 }
 
 // resolveCore validates every selected role before any module callback runs.
@@ -153,7 +211,19 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 	if err != nil {
 		return coreProviders{}, err
 	}
-	return coreProviders{query: query.query, permission: permission.permission, persistence: persistence.persistence}, nil
+	preparation, err := lookup("context", selection.Context)
+	if err != nil {
+		return coreProviders{}, err
+	}
+	compaction, err := lookup("compaction", selection.Compaction)
+	if err != nil {
+		return coreProviders{}, err
+	}
+	return coreProviders{
+		query: query.query, permission: permission.permission,
+		persistence: persistence.persistence, storage: persistence.storage,
+		preparation: preparation.preparation, compaction: compaction.compaction,
+	}, nil
 }
 
 func (p *RuntimeProfile) compiled() *RuntimeProfile {
@@ -163,6 +233,13 @@ func (p *RuntimeProfile) compiled() *RuntimeProfile {
 	return p
 }
 
+func (p *RuntimeProfile) ContextProvider() compact.ContextPreparation {
+	return p.compiled().providers.preparation
+}
+
+func (p *RuntimeProfile) CompactionProvider() compact.CompactionPolicy {
+	return p.compiled().providers.compaction
+}
 func (p *RuntimeProfile) CoreSelection() CoreSelection         { return p.compiled().core }
 func (p *RuntimeProfile) TraversalProvider() TraversalProvider { return p.compiled().providers.query }
 func (p *RuntimeProfile) PermissionProvider() PermissionProvider {
@@ -170,8 +247,23 @@ func (p *RuntimeProfile) PermissionProvider() PermissionProvider {
 }
 
 func (p *RuntimeProfile) PersistenceProvider() PersistenceProvider {
-	return p.compiled().providers.persistence
+	providers := p.compiled().providers
+	if providers.persistence != nil {
+		return providers.persistence
+	}
+	// RecorderFactory predates error-returning opens. Legacy callers observe a
+	// failed open as a rejected nil recorder. Runtime entrypoints use StorageProvider.
+	return func(id, dir string) *transcript.Recorder {
+		recorder, err := providers.storage.OpenRecorder(id, dir)
+		if err != nil {
+			return nil
+		}
+		return recorder
+	}
 }
+
+// StorageProvider returns the single backend bound to this host profile.
+func (p *RuntimeProfile) StorageProvider() session.Storage { return p.compiled().providers.storage }
 
 // CoreOptions lists the enabled implementations that each role can select.
 func (p *RuntimeProfile) CoreOptions() map[string][]string {

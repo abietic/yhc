@@ -773,6 +773,13 @@ func firstNonEmpty(values ...string) string {
 // session ID by scanning session files for parent_session_id metadata.
 // This is a lightweight scan that reads only the first few KB of each file.
 func ListBranches(parentSessionID, dir string) ([]string, error) {
+	return listBranchesWithFactory(parentSessionID, dir, nil)
+}
+
+func listBranchesWithFactory(
+	parentSessionID, dir string,
+	factory transcript.RecorderFactory,
+) ([]string, error) {
 	if parentSessionID == "" {
 		return nil, errors.New("parent session ID must not be empty")
 	}
@@ -785,7 +792,6 @@ func ListBranches(parentSessionID, dir string) ([]string, error) {
 		return nil, fmt.Errorf("read session dir: %w", err)
 	}
 
-	// The parent metadata pattern we're searching for.
 	parentPattern := fmt.Sprintf(`"meta_key":"parent_session_id","meta_value":"%s"`, parentSessionID)
 	parentPatternSpaced := fmt.Sprintf(`"meta_key": "parent_session_id", "meta_value": "%s"`, parentSessionID)
 
@@ -800,9 +806,11 @@ func ListBranches(parentSessionID, dir string) ([]string, error) {
 			continue // Don't list the parent itself.
 		}
 
-		// Read a small portion of the file to check for parent metadata.
-		path := filepath.Join(dir, name)
-		data, err := readFileHead(path, 32*1024) // 32KB should cover metadata entries
+		recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, dir)
+		if err != nil {
+			continue
+		}
+		data, err := readFileHead(recorder.Path(), 32*1024)
 		if err != nil {
 			continue
 		}

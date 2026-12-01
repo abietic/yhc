@@ -218,7 +218,7 @@ func runHeadlessGoal(ctx context.Context, options headlessGoalOptions) error {
 			ExitUsage,
 		)
 	}
-	resumeSource, err := prepareConfiguredSessionResume(ctx, options.Resume, false)
+	resumeSource, err := prepareConfiguredSessionResume(ctx, options.Runtime.profile, options.Resume, false)
 	if err != nil {
 		return renderHeadlessGoalFailure(
 			format,

@@ -182,7 +182,7 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 	if err != nil {
 		return renderHeadlessFailure(format, options, err, "usage_error", ExitUsage)
 	}
-	resumeSource, err := prepareConfiguredSessionResume(ctx, options.Resume, false)
+	resumeSource, err := prepareConfiguredSessionResume(ctx, options.Runtime.profile, options.Resume, false)
 	if err != nil {
 		return renderHeadlessFailure(
 			format,

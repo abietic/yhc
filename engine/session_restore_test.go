@@ -724,8 +724,10 @@ func TestProjectGraphOrphanDiscoveryRejectsNonRegularAndConflictingLineage(t *te
 	}
 
 	discovered, warnings := discoverDurableProjectGraphChildren(
+		session.NewJSONLStorage(nil),
 		childDir,
 		durableChildParent{sessionID: "selected", threadID: "selected-thread"},
+		maxDurableChildTranscriptScan,
 	)
 	if len(discovered) != 0 ||
 		!containsSessionWarning(warnings, "non-regular") ||
@@ -762,8 +764,10 @@ func TestProjectGraphDuplicateAgentIdentityRejectsEveryCandidate(t *testing.T) {
 	}
 
 	discovered, warnings := discoverDurableProjectGraphChildren(
+		session.NewJSONLStorage(nil),
 		childDir,
 		durableChildParent{sessionID: "selected", threadID: "selected-thread"},
+		maxDurableChildTranscriptScan,
 	)
 	if len(discovered) != 0 ||
 		!containsSessionWarning(warnings, "ignored all") ||
@@ -795,8 +799,10 @@ func TestProjectGraphNegativeAdmissionGenerationFailsClosed(t *testing.T) {
 	}
 
 	discovered, warnings := discoverDurableProjectGraphChildren(
+		session.NewJSONLStorage(nil),
 		childDir,
 		durableChildParent{sessionID: "selected", threadID: "selected-thread"},
+		maxDurableChildTranscriptScan,
 	)
 	if len(discovered) != 0 ||
 		!containsSessionWarning(warnings, "invalid ProjectGraph child Session negative-generation") ||
@@ -1026,7 +1032,8 @@ func TestProjectGraphBoundedDiscoveryKeepsNewestTranscript(t *testing.T) {
 		}
 	}
 
-	discovered, warnings := discoverDurableProjectGraphChildrenWithLimit(
+	discovered, warnings := discoverDurableProjectGraphChildren(
+		session.NewJSONLStorage(nil),
 		childDir,
 		durableChildParent{sessionID: "selected", threadID: "selected-thread"},
 		1,

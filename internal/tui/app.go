@@ -1447,8 +1447,16 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
 			return a, nil
 		}
+		eng := a.engine
 		return a, func() tea.Msg {
-			result, err := session.InspectRecent(msg.info, 4)
+			if eng == nil || eng.SessionService() == nil {
+				return resumeSessionPreviewLoadedMsg{
+					key:        msg.key,
+					generation: msg.generation,
+					err:        fmt.Errorf("session service is unavailable"),
+				}
+			}
+			result, err := eng.SessionService().InspectRecent(msg.info, 4)
 			return resumeSessionPreviewLoadedMsg{key: msg.key, generation: msg.generation, result: result, err: err}
 		}
 
@@ -1462,8 +1470,17 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
 			return a, nil
 		}
+		eng := a.engine
 		return a, func() tea.Msg {
-			result, err := session.InspectFull(msg.info)
+			if eng == nil || eng.SessionService() == nil {
+				return resumeSessionTranscriptLoadedMsg{
+					info:       msg.info,
+					key:        msg.key,
+					generation: msg.generation,
+					err:        fmt.Errorf("session service is unavailable"),
+				}
+			}
+			result, err := eng.SessionService().InspectFull(msg.info)
 			return resumeSessionTranscriptLoadedMsg{info: msg.info, key: msg.key, generation: msg.generation, result: result, err: err}
 		}
 

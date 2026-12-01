@@ -125,6 +125,9 @@ func ValidateGoalUsageRecord(record GoalUsageRecord) error {
 // RecordGoalUsage appends and fsyncs one exact Goal provider-usage record.
 // The successful return is the usage-ledger commit point.
 func (r *Recorder) RecordGoalUsage(record GoalUsageRecord) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RecordGoalUsage(record)
+	}
 	if r == nil {
 		return errors.New("goal usage record requires a transcript recorder")
 	}

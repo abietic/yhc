@@ -146,7 +146,7 @@ flags is necessary provenance but not rollback capability.
 | Complete fsynced boundary | [`QueryEngine.recordTranscriptBoundary`](../../../../engine/engine.go), [`Recorder.RecordLifecycleBoundaryWithUsage`](../../../../engine/transcript/persist.go#L852) |
 | Active replay selection | [`loadTranscriptFileContextMode`](../../../../engine/transcript/persist.go#L398) |
 | Construction and Session restore | [`NewQueryEngine`](../../../../engine/engine.go), [`QueryEngine.resumeSessionWithOptionsForTurn`](../../../../engine/engine.go), [`QueryEngine.reconstructFileStateCache`](../../../../engine/engine.go) |
-| Compatibility rewrite behavior | [`Recorder.ReplaceWithReplacements`](../../../../engine/transcript/persist.go#L1179), [`Recorder.prepareRewriteEntriesLocked`](../../../../engine/transcript/entry_identity.go#L434) |
+| Compatibility rewrite behavior | [`Recorder.ReplaceWithReplacements`](../../../../engine/transcript/persist.go#L1179), [`Recorder.prepareRewriteEntriesLocked`](../../../../engine/transcript/entry_identity.go#L440) |
 | Existing lifecycle proof | [`TestQueryEngineNormalCheckpointsAppendMessagesWithoutFullStateDuplication`](../../../../engine/engine_transcript_test.go), [`TestCompactBoundaryRestoresSnapshotAndAuxiliaryState`](../../../../engine/transcript/persist_test.go#L465), [`TestCommandExecutorCompactAppendsExactlyOneDurableBoundary`](../../../../engine/command_executor_test.go#L1030) |
 | Current architecture owner | [`transcripts.md`](../../../architecture/state/transcripts.md) |
 | Accepted repair contract | [`p34-file-state-checkpoint-repair.md`](../../plans/p34-file-state-checkpoint-repair.md) |

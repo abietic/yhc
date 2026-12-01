@@ -125,6 +125,13 @@ type ExportedToolCall struct {
 // ExportSession exports a session in the requested format.
 // The output is consistent regardless of the calling context (TUI, headless, ACP).
 func ExportSession(opts ExportOptions) (*ExportResult, error) {
+	return exportSessionWithFactory(opts, nil)
+}
+
+func exportSessionWithFactory(
+	opts ExportOptions,
+	factory transcript.RecorderFactory,
+) (*ExportResult, error) {
 	if opts.SessionID == "" {
 		return nil, errors.New("session ID must not be empty")
 	}
@@ -135,7 +142,10 @@ func ExportSession(opts ExportOptions) (*ExportResult, error) {
 	}
 
 	// Load the full session transcript.
-	rec := transcript.NewRecorder(opts.SessionID, dir)
+	rec, err := transcript.NewRecorderFromFactory(factory, opts.SessionID, dir)
+	if err != nil {
+		return nil, fmt.Errorf("create session recorder: %w", err)
+	}
 	loadResult, err := rec.LoadRefProjection()
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)

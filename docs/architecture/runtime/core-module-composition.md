@@ -1,9 +1,9 @@
-# 查询、权限与持久化的模块装配
+# 查询、权限、会话存储与上下文策略的模块装配
 
 **Status:** current
 **Last verified:** 2026-12-01
 
-> **Ownership:** 一个宿主如何选择查询遍历、工具权限和会话记录器，以及这个选择在运行时何处生效。
+> **Ownership:** 一个宿主如何选择查询遍历、工具权限、会话存储、上下文准备和压缩策略，以及这个选择在运行时何处生效。
 
 DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 把这条规则放进 Go 的宿主配置。下面以一次只读审查会话为例。
 
@@ -11,14 +11,18 @@ DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 
 
 ```mermaid
 flowchart LR
-    accTitle: 宿主装配三个核心角色
+    accTitle: 宿主装配五个核心角色
     accDescr: 用户配置从内置或第三方 Go 模块中为各角色选择一个实现，父子会话继承相同配置。
     F["~/.claude/plugin-profile.json"] --> R["RuntimeProfile<br/>校验角色、可用性和依赖"]
     B["内置模块 / 已安装包声明的策略"] --> R
     G["宿主链接的第三方 Go 模块"] --> R
     R --> Q["query<br/>创建遍历驱动"]
     R --> P["permission<br/>裁决工具操作"]
-    R --> S["persistence<br/>创建会话记录器"]
+    R --> S["persistence<br/>绑定会话存储"]
+    R --> H["context · 准备模型输入"]
+    R --> K["compaction · 选择压缩方式"]
+    H --> E
+    K --> E
     Q --> E["QueryEngine"]
     P --> E
     S --> E
@@ -33,6 +37,8 @@ flowchart LR
 | `query` | `yhc.project-graph` · 原有 Eino ProjectGraph | `yhc.bounded-graph` · 每次图执行最多 256 个遍历步。一个模型回合可能经过多个节点。 |
 | `permission` | `yhc.permission` · 原有规则、模式和审批 | `yhc.read-only` · 拒绝没有可信只读声明的工具调用，通过后继续原有权限检查。 |
 | `persistence` | `yhc.jsonl` · 原有 JSONL 提交与同步时机 | `yhc.jsonl-sync` · 每次追加记录后同步文件，首次需要时同步父目录，增加写入延迟。 |
+| `context` | `yhc.context` · 工具输出预算、snip、微压缩、折叠 | `yhc.budget-only` · 应用同样的输出预算，保留其后的历史交给压缩策略处理。 |
+| `compaction` | `yhc.compaction` · 原有自动、手动和溢出处理 | `yhc.partial-compact` · 自动摘要时优先尝试只总结较旧的前缀，保留近期消息。 |
 
 ## 配置示例
 
@@ -51,7 +57,7 @@ flowchart LR
 }
 ```
 
-也可以逐项切换，下一次启动读入选择。查看 `result.core` 可核对实际生效的三个名字。
+也可以逐项切换，下一次启动读入选择。查看 `result.core` 可核对实际生效的模块名。
 
 ```sh
 yhc plugins select query yhc.bounded-graph
@@ -93,6 +99,53 @@ sequenceDiagram
 
 两个内置遍历实现使用同一套 ProjectGraph 节点，恢复时继续校验历史会话的版本与阶段。两种记录器共享 JSONL 格式和会话路径。[跨进程用例](../../../scripts/e2e/core_modules_test.go)先用第三方策略拒绝写入，再以默认配置恢复同一会话，检查模型收到原来的拒绝结果。
 
+## 一段历史如何经过同一个后端
+
+```mermaid
+flowchart LR
+    accTitle: 一个宿主选定一个会话后端
+    accDescr: 同一份配置把六个入口绑定到一个后端。fork 的源与目标共用它，JSONL 和逐条同步可以互相读取。
+    A["写入"] --> J["当前会话 Journal"]
+    J --> S["core.persistence 选定的 Storage"]
+    B["查看 · 最近消息 / 全文 / 分页"] --> S
+    C["导出 · 引用投影"] --> S
+    D["回放 · 有版本的快照"] --> S
+    E["恢复 · 准入及活动上下文"] --> S
+    F["fork · 父、子与失败清理"] --> S
+    S --> L["默认 JSONL"]
+    S --> G["同宿主注册的 Go 后端"]
+```
+
+例如团队选择 `yhc.jsonl-sync` 后创建会话，另一进程选回 `yhc.jsonl` 仍能恢复它。两个模块共享记录格式。新 Go 后端通过 `NewSessionStorageModule` 注册，在 `OpenRecorder` 中可以用 `transcript.NewRecorderWithJournal` 绑定自己的读写实现。页游标要绑定同一快照，fork 要核对父会话、子会话和操作标识。WorkBoard、私有媒体和租约各有自己的本地所有者。[存储接口](../../../engine/session/storage.go) · [六入口测试](../../../engine/session_storage_profile_test.go)
+
+## 只改变上下文准备或摘要方式
+
+```sh
+yhc plugins select context yhc.budget-only
+yhc plugins select compaction yhc.partial-compact
+# 随时恢复原来的准备和摘要方式
+yhc plugins select context yhc.context
+yhc plugins select compaction yhc.compaction
+```
+
+```mermaid
+flowchart TD
+    accTitle: 每轮准备和压缩的选择顺序
+    accDescr: 先在最近的生命周期边界取历史，按预算处理并解析路由，选择性裁剪，再经 hook、自动压缩和容量检查进入模型。
+    H["当前活动历史"] --> B["context · 工具输出预算"]
+    B --> R["宿主 · 确认模型与上下文窗口"]
+    R --> P["context · 默认 snip → 微压缩 → 折叠"]
+    P --> G["宿主 · 路由守卫与 PreCompact hook"]
+    G --> A["compaction · 自动摘要"]
+    A --> X["宿主 · 发布边界或检查硬上限"]
+    X --> M["模型调用"]
+    M -->|实际返回 413| O["compaction · 先尝试折叠，再尝试反应式压缩"]
+    U["用户执行 /compact"] --> C["compaction · 手动摘要"]
+    C --> T["宿主 · 成功写入边界后替换活动历史"]
+```
+
+例如一段较长的历史中有一次工具调用。`yhc.budget-only` 会保留该工具的调用和结果，单条过长输出仍受预算约束。`yhc.partial-compact` 在达到自动摘要阈值、已有摘要模型且能找到分割点时先总结前半段；原有完整摘要与确定性后备路径仍可用。[模型实际输入测试](../../../engine/query_history_pressure_test.go) · [策略接口](../../../engine/compact/policy.go)
+
 ## 安装团队的审查策略包
 
 一个团队可以在本地目录中发布如下 `plugin.json`。安装后，`result.core_options` 会列出包提供的角色。只有选中的实现参与下一次会话。
@@ -103,7 +156,9 @@ sequenceDiagram
   "coreProviders": {
     "maxGraphSteps": 64,
     "denyTools": ["Bash", "Write", "Edit"],
-    "transcript": "sync"
+    "transcript": "sync",
+    "context": "budget-only",
+    "compaction": "partial"
   }
 }
 ```
@@ -113,6 +168,8 @@ yhc plugins install ./review
 yhc plugins select query package.review.query
 yhc plugins select permission package.review.permission
 yhc plugins select persistence package.review.persistence
+yhc plugins select context package.review.context
+yhc plugins select compaction package.review.compaction
 yhc plugins validate --output-format json
 ```
 
@@ -145,6 +202,8 @@ yhc plugins validate --output-format json
 | 扩展点 | 实现时要保留的契约 |
 |---|---|
 | `NewTraversalModule` | 包装图执行时传递上下文、运行标识和全部 Eino 选项，让取消、检查点和恢复继续生效。 |
+| `NewSessionStorageModule` | 提供读写、准入、分页及 fork 操作。返回的记录器必须属于请求的会话和目录。 |
+| `NewContextModule` / `NewCompactionModule` | 可嵌入 `compact.StandardContext` 或 `compact.StandardCompaction`，仅覆盖需要改变的阶段。 |
 | `NewPersistenceModule` | 按传入的会话 ID 和目录创建独立记录器。需要外部确认时，可用 `NewRecorderWithOptions` 提供幂等的 `AfterSync`。确认失败后数据可能已经落盘，同一 fork 重试会再次确认。 |
 
 接口和可运行示例见[模块契约](../../../engine/plugins/core_modules.go)、[装配测试](../../../engine/plugins/core_modules_test.go)和[持久化测试](../../../engine/persistence_provider_test.go)。

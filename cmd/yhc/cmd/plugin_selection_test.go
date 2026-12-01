@@ -130,7 +130,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 	run("select", "permission", "yhc.read-only")
 	run("select", "persistence", "yhc.jsonl-sync")
 	run("disable", "yhc.workflows")
-	want := plugins.CoreSelection{Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
+	want := plugins.CoreSelection{Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
 	for _, verb := range []string{"list", "validate"} {
 		var result pluginInspectionOutput
 		if err := json.Unmarshal(run(verb).Result, &result); err != nil || result.Core == nil || *result.Core != want {
@@ -158,7 +158,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	prepareInspectionCLIProject(t)
 	dir := t.TempDir()
-	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"transcript":"sync"}}`)
+	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"transcript":"sync","context":"budget-only","compaction":"partial"}}`)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +186,8 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	for _, role := range []string{"query", "permission", "persistence"} {
 		run("select", role, "package.review."+role)
 	}
+	run("select", "context", "package.review.context")
+	run("select", "compaction", "package.review.compaction")
 	run("validate")
 	saved, err := plugins.ReadSelection(config.UserPluginProfilePath())
 	if err != nil {
@@ -217,5 +219,7 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	run("select", "permission", "yhc.permission")
 	run("select", "query", "yhc.project-graph")
 	run("select", "persistence", "yhc.jsonl")
+	run("select", "context", "yhc.context")
+	run("select", "compaction", "yhc.compaction")
 	run("uninstall", "review")
 }

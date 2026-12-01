@@ -586,7 +586,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	}
 	a.mu.Unlock()
 
-	resumeSource, err := admitACPSessionResume(ctx, sessionID, cwd)
+	resumeSource, err := a.admitACPSessionResume(ctx, sessionID, cwd)
 	if err != nil {
 		return acpsdk.ResumeSessionResponse{}, err
 	}
@@ -1103,7 +1103,7 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 	if p.Cursor != nil {
 		cursor = *p.Cursor
 	}
-	page, err := session.QuerySessions(session.SessionQuery{
+	page, err := a.config.RuntimeProfile.StorageProvider().Query(session.SessionQuery{
 		Scope:                    session.SessionScopeCWD,
 		CWD:                      cwd,
 		TranscriptDir:            acpSessionTranscriptDir(cwd),
@@ -2617,12 +2617,12 @@ func acpLegacySessionImportRequiredRequestError(
 	return acpsdk.NewRequestError(CodeLegacySessionImportRequired, "legacy_session_import_required", map[string]any{"sessionId": string(sessionID)})
 }
 
-func admitACPSessionResume(
+func (a *Agent) admitACPSessionResume(
 	ctx context.Context,
 	sessionID acpsdk.SessionId,
 	cwd string,
 ) (session.SessionInfo, error) {
-	info, err := session.AdmitDefaultSessionResume(ctx, cwd, string(sessionID))
+	info, err := session.AdmitDefaultSessionResumeWithStorage(ctx, a.config.RuntimeProfile.StorageProvider(), cwd, string(sessionID))
 	if errors.Is(err, session.ErrLegacySessionImportRequired) {
 		return session.SessionInfo{},
 			acpLegacySessionImportRequiredRequestError(sessionID)
@@ -2670,11 +2670,11 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	}
 	a.mu.Unlock()
 
-	resumeSource, err := admitACPSessionResume(ctx, sessionID, cwd)
+	resumeSource, err := a.admitACPSessionResume(ctx, sessionID, cwd)
 	if err != nil {
 		return acpsdk.LoadSessionResponse{}, err
 	}
-	snapshot, err := session.LoadSessionReplaySnapshot(
+	snapshot, err := a.config.RuntimeProfile.StorageProvider().Replay(
 		ctx,
 		session.ResumeOptions{
 			SessionID:  resumeSource.SessionID,
@@ -2797,7 +2797,7 @@ func (a *Agent) DeleteSession(ctx context.Context, p acpsdk.DeleteSessionRequest
 			acpSessionRootConflictRequestError(sessionID)
 	}
 	transcriptDir := acpSessionTranscriptDir(root)
-	if _, err := session.DeleteSession(session.DeleteOptions{
+	if _, err := a.config.RuntimeProfile.StorageProvider().Delete(session.DeleteOptions{
 		SessionID: string(sessionID),
 		Dir:       transcriptDir,
 	}); err != nil {
@@ -2975,7 +2975,7 @@ func (a *Agent) restoreEngineForSession(
 	sessionID acpsdk.SessionId,
 	cwd string,
 ) (*engine.QueryEngine, *session.ResumedSession, error) {
-	source, err := admitACPSessionResume(ctx, sessionID, cwd)
+	source, err := a.admitACPSessionResume(ctx, sessionID, cwd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2983,7 +2983,7 @@ func (a *Agent) restoreEngineForSession(
 	// an engine because QueryEngine.Close persists a checkpoint; closing an
 	// engine after a failed restore must not create or rewrite the requested
 	// transcript.
-	if _, err := session.ResumeSession(ctx, session.ResumeOptions{
+	if _, err := a.config.RuntimeProfile.StorageProvider().Resume(ctx, session.ResumeOptions{
 		SessionID:        source.SessionID,
 		SessionDir:       source.TranscriptDir,
 		ProjectDir:       source.CWD,

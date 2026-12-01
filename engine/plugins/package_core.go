@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -19,6 +20,8 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		return nil, nil
 	}
 	var spec struct {
+		Context       string   `json:"context"`
+		Compaction    string   `json:"compaction"`
 		MaxGraphSteps *int     `json:"maxGraphSteps"`
 		DenyTools     []string `json:"denyTools"`
 		Transcript    string   `json:"transcript"`
@@ -60,6 +63,18 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 			return nil, fmt.Errorf("package %q: unknown transcript policy %q", pkg.Name, spec.Transcript)
 		}
 		modules = append(modules, NewPersistenceModule(prefix+"persistence", transcript.NewSyncRecorder))
+	}
+	if spec.Context != "" {
+		if spec.Context != "budget-only" {
+			return nil, fmt.Errorf("package %q: unknown context policy %q", pkg.Name, spec.Context)
+		}
+		modules = append(modules, NewContextModule(prefix+"context", compact.BudgetOnlyContext{}))
+	}
+	if spec.Compaction != "" {
+		if spec.Compaction != "partial" {
+			return nil, fmt.Errorf("package %q: unknown compaction policy %q", pkg.Name, spec.Compaction)
+		}
+		modules = append(modules, NewCompactionModule(prefix+"compaction", compact.PartialCompaction{}))
 	}
 	if len(modules) == 0 {
 		return nil, fmt.Errorf("package %q declares no core provider", pkg.Name)

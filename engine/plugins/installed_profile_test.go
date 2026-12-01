@@ -271,3 +271,22 @@ func TestInstalledPackageDependenciesOrderHooksAndRejectInvalidGeneration(t *tes
 		t.Fatal("accepted a disabled dependency")
 	}
 }
+
+func TestInstalledContextOnlySelectionLoadsPackage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"review","coreProviders":{"context":"budget-only","compaction":"partial"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var base *RuntimeProfile
+	for _, role := range []string{"context", "compaction"} {
+		selected := Selection{Version: 1, Packages: map[string]SelectedPackage{"review": {Path: dir, Enabled: true}}}
+		id := "package.review." + role
+		if err := selected.Core.Set(role, id); err != nil {
+			t.Fatal(err)
+		}
+		profile, err := base.CommandProfile("", selected)
+		if err != nil || !profile.ModuleEnabled(id) {
+			t.Fatalf("%s selection: %v", role, err)
+		}
+	}
+}

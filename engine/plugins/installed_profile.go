@@ -15,7 +15,7 @@ import (
 // by command generations. Inspection never executes installed hooks or servers.
 func (p *RuntimeProfile) CommandProfile(path string, selection Selection) (*RuntimeProfile, error) {
 	var packages []*Plugin
-	for _, id := range []string{selection.Core.Query, selection.Core.Permission, selection.Core.Persistence} {
+	for _, id := range selection.Core.names() {
 		if strings.HasPrefix(id, "package.") {
 			var err error
 			packages, err = loadInstalledPackages(selection)
