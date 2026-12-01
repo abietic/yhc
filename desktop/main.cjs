@@ -157,6 +157,7 @@ async function startBackend() {
   launchEnvironment.YHC_DESKTOP_BROWSER_NPX = launcher?.cli || '';
   launchEnvironment.YHC_DESKTOP_BROWSER_FLOATING = process.platform === 'darwin' ? '1' : '0';
   launchEnvironment.YHC_DESKTOP_BROWSER_DRIVER = path.join(browserRuntime, 'browser-use', 'cli.cjs');
+  launchEnvironment.YHC_DESKTOP_CHROME_PREVIEW = process.platform === 'darwin' ? path.join(browserRuntime, 'browser-use', 'chrome-preview.cjs') : '';
   launchEnvironment.YHC_DESKTOP_TEXTEDIT_HELPER = textEditAvailable ? textEditHelper : '';
   launchEnvironment.YHC_DESKTOP_TEXTEDIT_DRIVER = textEditAvailable ? path.join(browserRuntime, 'native-use', 'textedit-server.cjs') : '';
   const chromium = [
@@ -722,12 +723,13 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
     const base = process.platform === 'win32' ? process.env.LOCALAPPDATA : app.getPath('appData');
     const selection = await dialog.showOpenDialog(mainWindow, {
       title: 'Choose the Chrome profile with Playwright Extension installed',
-      message: 'Use a trusted profile. The extension selects tabs; browser-level access can include cookies from this profile.',
+      message: 'Choose a trusted profile. The extension lets you select tabs and can access browser-level data such as cookies.' + (process.platform === 'darwin' ? ' A floating preview will show the selected tab.' : ''),
       defaultPath: path.join(base || app.getPath('home'), ...(roots[process.platform] || [])),
       buttonLabel: 'Use this profile', properties: ['openDirectory', 'showHiddenFiles'],
     });
     assertTrustedFrame(event);
     if (!selection.canceled && selection.filePaths[0]) {
+      if (owner && owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
       const profile = selection.filePaths[0];
       validateProfile(profile);
       // Chrome may defer writing Preferences until a fresh profile closes.
@@ -748,13 +750,26 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   assertTrustedFrame(event);
   const {id, kind, state, floating} = reply;
   const selected = owner && owner === floatingPreview.ownerFor(sessionID);
-  if (action === 'watch' && (!selected || !floating || !id || value !== id || state !== 'active')) {
+  const chromeReady = kind === 'chrome' && state === 'ready' && floating === true;
+  if (action === 'watch' && (!selected || !floating || !id || value !== id || (state !== 'active' && !chromeReady))) {
     throw new Error('Refresh the selected preview.');
   }
   const viewable = kind === 'preview' || kind === 'textedit';
-  if (selected && (action === 'preview' || action === 'textedit') && floating) owner.awaiting = id;
+  if (selected && ['preview', 'textedit', 'chrome'].includes(action) && floating) owner.awaiting = id;
   const changeControl = action === 'pause' || action === 'resume';
   if (changeControl && (!viewable || !selected || state !== 'active')) throw new Error('Refresh the current preview.');
+  if (chromeReady) {
+    if (selected && (action === 'watch' || owner.awaiting === id)) {
+      try {
+        const status = await browserControl(reply.directory, 'status', undefined, 'chrome');
+        await floatingPreview.open(owner, reply, status);
+      } catch {
+        if (action === 'watch') throw new Error('Chrome preview unavailable. Refresh and try again.');
+      }
+    }
+    return {id, kind, state, floating, origin:reply.origin, page:reply.page};
+  }
+  if (selected && kind === 'chrome' && id && state === 'unavailable' && floatingPreview.bound(id)) floatingPreview.close();
   if (viewable && state === 'active') {
     let status;
     try { status = await browserControl(reply.directory, changeControl ? action : 'status', value, kind); }

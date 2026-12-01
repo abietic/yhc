@@ -27,8 +27,9 @@ function validPage(page, origin) {
 function validReply(value, kind = 'preview') {
   if (!value || typeof value !== 'object' || !['active', 'pausing', 'paused'].includes(value.state)) return false;
   if (!validBinding(value)) return false;
+  if (kind === 'chrome') return value.kind === 'chrome' && value.state === 'active' && value.epoch === 0;
   if (kind === 'textedit') return value.kind === 'textedit';
-  if (value.kind === 'textedit' || typeof value.origin !== 'string') return false;
+  if (value.kind === 'textedit' || value.kind === 'chrome' || typeof value.origin !== 'string') return false;
   try {
     const origin = new URL(value.origin);
     if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port ||
@@ -102,6 +103,7 @@ function validPreview(value, binding, kind) {
 
 async function browserControl(controlDir, action, binding, kind = 'preview') {
   if (!['status', 'pause', 'resume'].includes(action)) throw new Error('Invalid control action.');
+  if (kind === 'chrome' && action !== 'status') throw new Error('Chrome preview is view-only.');
   const request = { action };
   if (action !== 'status') {
     if (!validBinding(binding)) throw new Error('pause and resume require a current session and epoch');
@@ -116,7 +118,7 @@ async function browserControl(controlDir, action, binding, kind = 'preview') {
       state !== (action === 'pause' ? 'paused' : 'active'))) {
     throw new Error('Unexpected browser control acknowledgement.');
   }
-  return kind === 'textedit' ? {kind, state, session, epoch} : {state, origin, page, session, epoch};
+  return kind === 'textedit' || kind === 'chrome' ? {kind, state, session, epoch} : {state, origin, page, session, epoch};
 }
 
 async function previewFrame(controlDir, binding, kind = 'preview') {
@@ -124,9 +126,11 @@ async function previewFrame(controlDir, binding, kind = 'preview') {
   const reply = JSON.parse(await exchange(controlDir, JSON.stringify({ action: 'preview', binding }), MAX_PREVIEW_RESPONSE_BYTES));
   if (reply?.error) throw new Error('Preview unavailable. Refresh before continuing.');
   if (!validPreview(reply, binding, kind)) throw new Error('preview returned an invalid response');
-  if (kind === 'textedit') {
+  if (kind === 'textedit' || kind === 'chrome') {
     const {state, session, epoch, document, width, height, jpeg} = reply;
-    return {kind, state, session, epoch, document, width, height, jpeg, marker:null, lastAction:reply.lastAction === 'append' ? 'append' : null};
+    const frame = {kind, state, session, epoch, document, width, height, jpeg, marker:null};
+    if (kind === 'textedit') frame.lastAction = reply.lastAction === 'append' ? 'append' : null;
+    return frame;
   }
   return reply;
 }

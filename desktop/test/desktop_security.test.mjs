@@ -120,7 +120,7 @@ test('platform package resources match each staged desktop backend name', async 
 
   assert.deepEqual(build.extraResources, [
     { from: 'floating-preview', to: 'chat-browser/floating-preview', filter: ['index.html','style.css','view.js','preload.cjs'] },
-    { from: 'browser-use', to: 'chat-browser/browser-use', filter: ['cli.cjs', 'lib.cjs'] },
+    { from: 'browser-use', to: 'chat-browser/browser-use', filter: ['cli.cjs', 'lib.cjs', 'chrome-preview.cjs'] },
     { from: 'browser_control.cjs', to: 'chat-browser/browser_control.cjs' },
     {
       from: 'node_modules/playwright-core',

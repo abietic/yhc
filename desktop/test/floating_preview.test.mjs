@@ -37,15 +37,16 @@ function fixture() {
     isDestroyed() { return !!this.destroyed; }
   }
   const binding = {session:'driver',epoch:0,state:'active',origin:'http://127.0.0.1:3456',page:'/'};
+  const controls = [];
   let capture = async () => ({...binding, jpeg:'fixture'});
   const main = { getBounds: () => ({x:0,y:0,width:900,height:800}) };
   const host = createFloatingPreview({ BrowserWindow: Window, getMainWindow: () => main,
     screen: () => ({getDisplayMatching: () => ({workArea:{x:0,y:0,width:1000,height:800}})}),
     assets:'/fixture/floating-preview', ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},
-    browserControl: async (_dir, action) => action === 'status' ? binding : ({...binding,epoch:1,state:'paused'}),
+    browserControl: async (_dir, action) => { controls.push(action); return action === 'status' ? binding : ({...binding,epoch:1,state:'paused'}); },
     previewFrame: (...args)=>capture(...args), previewInput: async()=>{}, releasePreviewInput: async (dir, owner)=>{ releases.push({dir,owner}); } });
   const call = (name,win,...args) => handlers.get('preview:'+name)({sender:win.webContents,senderFrame:win.webContents.mainFrame},...args);
-  return {windows,host,call,binding,releases,setCapture(fn){ capture=fn; }};
+  return {windows,host,call,binding,releases,controls,setCapture(fn){ capture=fn; }};
 }
 
 test('watch is nonactivating, late frames and other senders cannot follow the next chat', async () => {
@@ -114,6 +115,24 @@ test('pausing a TextEdit document leaves the panel passive and rejects keyboard 
   assert.equal(win.isFocusable(), false);
   assert.equal(win.isFocused(), false);
   await assert.rejects(f.call('input', win, {session:'driver', epoch:1}, {kind:'text', text:'test'}));
+  await f.call('hide', win);
+  assert.deepEqual(f.releases, []);
+});
+
+test('signed-in Chrome stays a passive viewer and refreshes its frame identity after a stale frame', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  const reply = {id:'chrome', kind:'chrome', directory:'/fixture/socket'};
+  const status = {...f.binding};
+  await f.host.open(owner, reply, status);
+  const win = f.windows[0];
+  assert.equal(win.options.focusable, false);
+  assert.equal(win.visible, true);
+  await assert.rejects(f.call('control', win, 'pause', status), /view-only/);
+  await assert.rejects(f.call('input', win, status, {kind:'text', text:'draft'}));
+  f.setCapture(async () => { throw new Error('tab changed'); });
+  await assert.rejects(f.call('frame', win), /fresh preview/);
+  assert.deepEqual(f.controls, ['status']);
   await f.call('hide', win);
   assert.deepEqual(f.releases, []);
 });

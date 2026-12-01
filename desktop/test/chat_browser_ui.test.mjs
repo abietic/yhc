@@ -10,6 +10,7 @@ test('chat browser validates response ownership and ports', () => {
   assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000', page: '/?secret' }), { state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000' });
   assert.deepEqual(chatBrowserStatus({ state: 'unavailable', id: 'stale' }), { state: 'unavailable', id: 'stale' });
   assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true, origin: 'file:///private/document.txt' }), { state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true });
+  assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' });
   assert.equal(parsePreviewPort('080'), null); assert.equal(parsePreviewPort('3000x'), null); assert.equal(parsePreviewPort('65536'), null); assert.equal(parsePreviewPort('4173'), 4173);
 });
 
@@ -72,6 +73,29 @@ test('show preview uses only the current floating browser binding', async () => 
   assert.deepEqual(calls.at(-1), ['select','B']);
   view.destroy();
   assert.deepEqual(calls.at(-1), ['select','']);
+});
+
+test('a ready Chrome connection exposes its passive floating preview without a takeover control', async () => {
+  const { nodes, document, window } = fixture();
+  const calls = [];
+  const bridge = {
+    selectPreviewChat: async id => calls.push(['select', id]),
+    chatBrowser: async (action, chat, id) => {
+      calls.push([action, chat, id]);
+      return {id:'chrome', kind:'chrome', state:'ready', floating:true};
+    },
+  };
+  const view = createChatBrowserView({bridge, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  await view.refresh();
+  assert.equal(nodes.get('chat-browser-watch').hidden, false);
+  assert.equal(nodes.get('chat-browser-control').hidden, true);
+  nodes.get('chat-browser-watch').click(); await settled();
+  assert.deepEqual(calls.at(-1), ['watch', 'A', 'chrome']);
+  bridge.chatBrowser = async () => { throw new Error('preview unavailable'); };
+  nodes.get('chat-browser-watch').click(); await settled();
+  assert.equal(view.status.state, 'ready');
+  assert.equal(nodes.get('chat-browser-watch').hidden, false);
+  assert.match(nodes.get('chat-browser-status').textContent, /Show preview to retry/);
 });
 
 test('TextEdit stays opt-in, never sends a path, and pauses the agent from its own document', async () => {
