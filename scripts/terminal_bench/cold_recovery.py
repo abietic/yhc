@@ -74,6 +74,17 @@ def bounded_command(argv, payload=b"", timeout=20):
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            except PermissionError as denied:
+                # Darwin may return EPERM when the only member is an exited leader.
+                # Reap it, then probe without signaling a potentially reused group.
+                if process.poll() is None:
+                    raise
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise denied
         if process.poll() is None:
             process.wait(timeout=5)
         for stream in (process.stdin, process.stdout, process.stderr):
