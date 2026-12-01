@@ -18,7 +18,7 @@ test('preset pins the extension connection and copies one profile-specific serve
   const config = chromeTabTemplate(profilePath('Profile 2'), launcher);
   const entry = config.mcpServers['existing-tabs'];
   assert.equal(entry.command, launcher.node);
-  assert.deepEqual(entry.args, [launcher.cli, '--yes', '@playwright/mcp@0.0.86', '--extension',
+  assert.deepEqual(entry.args, [launcher.cli, '--yes', '@playwright/mcp@0.0.86', '--extension', '--background',
     '--browser', 'chrome', '--user-data-dir', path.dirname(profilePath('Profile 2')), '--profile-dir-name', 'Profile 2', '--session-name', 'YHC']);
   assert.equal(entry.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN, '');
   assert.equal(entry.env.PLAYWRIGHT_MCP_USER_DATA_DIR, '');

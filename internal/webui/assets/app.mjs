@@ -96,6 +96,7 @@ let sessionCreationNoticeReceipt = null;
 let sharedSettings = null;
 let settingsProjectionRequest = 0;
 let interactionSignature = '';
+let chatBrowserView = null;
 const primaryModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 const $ = (id) => document.getElementById(id);
@@ -242,6 +243,7 @@ function dispatch(action, scrollMode = 'preserve') {
   }
   if (persistenceEnabled) persist();
   render();
+  if (before.activeID !== state.activeID) void chatBrowserView?.refresh();
   if (before.activeID !== state.activeID || scrollMode === 'bottom') {
     timeline.scrollTop = activeSession(state) ? timeline.scrollHeight : 0;
     return;
@@ -419,6 +421,7 @@ function render() {
   renderLegacyImport(current);
   renderQueuedPrompts(current);
   goalView.updateContext();
+  chatBrowserView?.show();
 
   const loadEarlier = $('load-earlier');
   loadEarlier.hidden = !current?.transcriptHasMore;
@@ -2684,6 +2687,17 @@ async function bootstrapApp() {
     const { createBrowserTakeoverView } = await import('./browser_takeover.mjs');
     const view = createBrowserTakeoverView({ bridge: window.yhcDesktop, document, window });
     window.addEventListener('pagehide', view.destroy, { once: true });
+  }
+  if (surface === 'desktop' && typeof window.yhcDesktop?.chatBrowser === 'function') {
+    const { createChatBrowserView } = await import('./chat_browser.mjs');
+    chatBrowserView = createChatBrowserView({
+      bridge: window.yhcDesktop,
+      document,
+      window,
+      sessionID: () => activeSession(state)?.live ? state.activeID : '',
+      isCurrent: () => Boolean(activeSession(state)?.live) && !agentConversationView.isOpen(),
+    });
+    window.addEventListener('pagehide', () => chatBrowserView?.destroy(), { once: true });
   }
   if (surface === 'desktop' && typeof window.yhcDesktop?.speech === 'function') {
     void mountNativeSpeech();

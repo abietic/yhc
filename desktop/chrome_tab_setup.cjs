@@ -59,7 +59,7 @@ function chromeTabTemplate(profile, launcher) {
     mcpServers: {
       'existing-tabs': {
         command: launcher.node,
-        args: [launcher.cli, '--yes', '@playwright/mcp@0.0.86', '--extension', '--browser', 'chrome',
+        args: [launcher.cli, '--yes', '@playwright/mcp@0.0.86', '--extension', '--background', '--browser', 'chrome',
           '--user-data-dir', path.dirname(profile), '--profile-dir-name', path.basename(profile), '--session-name', 'YHC'],
         // The selected profile and interactive extension flow take precedence over ambient MCP settings.
         env: {

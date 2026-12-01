@@ -354,7 +354,7 @@ dependencies:
     license: "MIT"
     decision: allow
   - package: "cross-spawn"
-    version: "7.0.6"
+    version: "7.1.2"
     license: "MIT"
     decision: allow
   - package: "debug"

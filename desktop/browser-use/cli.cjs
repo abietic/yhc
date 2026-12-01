@@ -1,8 +1,7 @@
 'use strict';
 
-const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
-const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
-const { CallToolRequestSchema, ListToolsRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
+// Playwright ships the MCP server it uses in this versioned, exported bundle.
+const { Server, StdioServerTransport, CallToolRequestSchema, ListToolsRequestSchema } = require('playwright-core/lib/utilsBundle');
 const { BrowserUseSession, control } = require('./lib.cjs');
 
 function option(argv, name) {
@@ -27,6 +26,7 @@ async function serve(argv) {
   });
   try {
     await session.start();
+    if (argv.includes('--open-home')) await session.open('/');
     const server = new Server(
       { name: 'yhc-browser-use', version: '0.1.0' },
       { capabilities: { tools: {} } },
@@ -37,6 +37,7 @@ async function serve(argv) {
         { name: 'observe', description: 'Observe actionable elements and receive versioned references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
         { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
         { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
+        { name: 'drag', description: 'Drag inside an observed canvas using CSS pixels relative to that canvas.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, start_x: { type: 'number' }, start_y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' } }, required: ['session', 'version', 'ref', 'start_x', 'start_y', 'end_x', 'end_y'], additionalProperties: false } },
         { name: 'screenshot', description: 'Capture the approved local page while local control is active.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
         { name: 'close', description: 'Close this non-recoverable browser session.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
       ],
@@ -49,6 +50,7 @@ async function serve(argv) {
           case 'observe': return text(await session.observe(signal));
           case 'click': return text(await session.click(args.session, args.version, args.ref, signal));
           case 'type': return text(await session.type(args.session, args.version, args.ref, args.text, signal));
+          case 'drag': return text(await session.drag(args.session, args.version, args.ref, args.start_x, args.start_y, args.end_x, args.end_y, signal));
           case 'screenshot': {
             const shot = await session.screenshot(signal);
             return { content: [{ type: 'image', data: shot.data, mimeType: shot.mimeType }] };
