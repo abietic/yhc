@@ -15,7 +15,7 @@ import (
 
 func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 	dir := t.TempDir()
-	host := DesktopBrowserLaunch{Node: filepath.Join(dir, "node"), Npx: filepath.Join(dir, "npx-cli.js"), Preview: filepath.Join(dir, "cli.cjs"), TextEdit: filepath.Join(dir, "textedit"), TextEditDriver: filepath.Join(dir, "textedit-driver.cjs")}
+	host := DesktopBrowserLaunch{Node: filepath.Join(dir, "node"), Npx: filepath.Join(dir, "npx-cli.js"), Preview: filepath.Join(dir, "cli.cjs"), TextEdit: filepath.Join(dir, "textedit"), TextEditDriver: filepath.Join(dir, "textedit-driver.cjs"), ChromePreview: filepath.Join(dir, "chrome-preview.cjs")}
 	cfg, err := host.config(chatBrowserRequest{Kind: "preview", Port: 4173}, dir)
 	if runtime.GOOS == "windows" {
 		if err == nil {
@@ -48,9 +48,25 @@ func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 		t.Fatal("TextEdit requires macOS")
 	}
 	profile := filepath.Join(dir, "Chrome Data", "Profile 2")
+	host.FloatingPreview = false
 	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)
-	if err != nil || len(cfg.Args) < 5 || cfg.Args[0] != host.Npx || cfg.Args[3] != "--extension" || cfg.Args[4] != "--background" || cfg.Env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] != "" {
+	if err != nil || len(cfg.Args) < 5 || cfg.Args[0] != host.Npx || cfg.Args[3] != "--extension" || cfg.Args[4] != "--background" || cfg.Env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] != "" || cfg.Env["PLAYWRIGHT_MCP_INIT_PAGE"] != "" || cfg.Env["PLAYWRIGHT_MCP_INIT_SCRIPT"] != "" || cfg.Env["YHC_CHROME_PREVIEW_DIR"] != "" {
 		t.Fatalf("bad Chrome config: %+v, %v", cfg, err)
+	}
+	host.FloatingPreview = true
+	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)
+	if runtime.GOOS == "darwin" {
+		expected := []string{host.Npx, "--yes", "@playwright/mcp@0.0.86", "--extension", "--background", "--browser", "chrome", "--user-data-dir", filepath.Dir(profile), "--profile-dir-name", filepath.Base(profile), "--session-name", "YHC", "--init-page", host.ChromePreview}
+		if err != nil || !slices.Equal(cfg.Args, expected) || cfg.Env["YHC_CHROME_PREVIEW_DIR"] != dir || !host.floating("chrome") {
+			t.Fatalf("bad Chrome preview config: %+v, %v", cfg, err)
+		}
+	} else if err != nil || slices.Contains(cfg.Args, "--init-page") || cfg.Env["YHC_CHROME_PREVIEW_DIR"] != "" || host.floating("chrome") {
+		t.Fatalf("unexpected Chrome preview config: %+v, %v", cfg, err)
+	}
+	host.ChromePreview = "relative-preview.cjs"
+	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)
+	if err != nil || slices.Contains(cfg.Args, "--init-page") || cfg.Env["YHC_CHROME_PREVIEW_DIR"] != "" || host.floating("chrome") {
+		t.Fatalf("relative Chrome preview must not be enabled: %+v, %v", cfg, err)
 	}
 	for _, request := range []chatBrowserRequest{{Kind: "preview", Port: 65536}, {Kind: "preview", Port: 80}, {Kind: "preview", Port: 42, Profile: profile}, {Kind: "preview", Port: 42, Document: document}, {Kind: "chrome", Profile: "-flag"}, {Kind: "chrome", Profile: profile, Port: 123}, {Kind: "chrome", Profile: profile, Document: document}, {Kind: "textedit", Document: filepath.Join(dir, "not-text.md")}, {Kind: "textedit", Document: "relative.txt"}, {Kind: "textedit", Document: document, Port: 42}, {Kind: "other"}} {
 		if _, err := host.config(request, dir); err == nil {

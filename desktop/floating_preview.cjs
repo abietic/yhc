@@ -15,7 +15,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const old = current;
     current = undefined;
     if (!old) return;
-    const released = old.paused && old.kind !== 'textedit' ? releasePreviewInput(old.directory, old.binding).catch(() => {}) : undefined;
+    const released = old.paused && old.kind !== 'textedit' && old.kind !== 'chrome' ? releasePreviewInput(old.directory, old.binding).catch(() => {}) : undefined;
     if (!old.window.isDestroyed()) old.window.destroy();
     return released;
   }
@@ -58,7 +58,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     }
     record.binding = { session: status.session, epoch: status.epoch };
     const paused = status.state === 'paused';
-    if (record.kind === 'textedit') {
+    if (record.kind === 'textedit' || record.kind === 'chrome') {
       record.paused = paused;
       return;
     }
@@ -85,7 +85,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const area = screen().getDisplayMatching(getMainWindow().getBounds()).workArea;
     const initial = bounds({ x:area.x, y:area.y, width:area.width - 16, height:area.height - 16 }, false);
     const window = new BrowserWindow({
-      ...initial, title:reply.kind === 'textedit' ? 'YHC · TextEdit' : 'YHC · Project preview', type:'panel', frame:false, show:false,
+      ...initial, title:reply.kind === 'textedit' ? 'YHC · TextEdit' : reply.kind === 'chrome' ? 'YHC · Signed-in Chrome' : 'YHC · Project preview', type:'panel', frame:false, show:false,
       alwaysOnTop:true, focusable:false, acceptFirstMouse:true, resizable:false, fullscreenable:false, skipTaskbar:true,
       backgroundColor:'#1a1d21', webPreferences: {
         preload:path.join(assets, 'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false,
@@ -103,7 +103,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
       check(r);
       // A pause/return may have completed while the renderer loaded.
       if (r.binding.epoch === status.epoch) present(r, status, focus);
-      if (r.kind === 'textedit' || !(focus && r.paused)) window.showInactive();
+      if (r.kind === 'textedit' || r.kind === 'chrome' || !(focus && r.paused)) window.showInactive();
     } catch (error) {
       if (current === r) close();
       throw error;
@@ -132,6 +132,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
   });
   ipcMain.handle('preview:control', async (event, action, binding) => {
     const r = sender(event);
+    if (r.kind === 'chrome') throw new Error('Signed-in Chrome preview is view-only.');
     if (!['pause', 'resume'].includes(action) || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Refresh the preview before changing control.');
     }
@@ -141,7 +142,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
   });
   ipcMain.handle('preview:input', async (event, binding, input) => {
     const r = sender(event);
-    if (r.kind === 'textedit' || !r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
+    if (r.kind === 'textedit' || r.kind === 'chrome' || !r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Take over the current preview first.');
     }
     await previewInput(r.directory, binding, input);
