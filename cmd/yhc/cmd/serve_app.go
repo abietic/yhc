@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -23,11 +24,12 @@ import (
 var appServerEngineInitializationMu sync.Mutex
 
 type serveAppOptions struct {
-	runtime     runtimeFlags
-	listen      string
-	eventBuffer int
-	maxSessions int
-	web         bool
+	runtime          runtimeFlags
+	listen           string
+	eventBuffer      int
+	maxSessions      int
+	web              bool
+	exitOnStdinClose bool
 }
 
 func newServeAppCommand() *cobra.Command {
@@ -47,6 +49,7 @@ func newServeAppCommand() *cobra.Command {
 	command.Flags().IntVar(&options.eventBuffer, "event-buffer", 1024, "Per-session replay event capacity")
 	command.Flags().IntVar(&options.maxSessions, "max-sessions", 32, "Maximum live Desktop sessions")
 	command.Flags().BoolVar(&options.web, "web", false, "Serve the same-origin browser client")
+	command.Flags().BoolVar(&options.exitOnStdinClose, "exit-on-stdin-close", false, "Shut down when the hosting process closes standard input")
 	return command
 }
 
@@ -130,6 +133,14 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 
 	serverCtx, cancelServer := context.WithCancel(cmd.Context())
 	defer cancelServer()
+	if options.exitOnStdinClose {
+		// Desktop is the only writer. The OS closes the pipe even if Electron
+		// dies before its quit handlers can ask the server to stop.
+		go func() {
+			_, _ = io.Copy(io.Discard, cmd.InOrStdin())
+			cancelServer()
+		}()
+	}
 	shutdownDone := make(chan error, 1)
 	go func() {
 		<-serverCtx.Done()
