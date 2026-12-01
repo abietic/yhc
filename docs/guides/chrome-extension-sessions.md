@@ -11,7 +11,9 @@
 
 安装微软 Playwright Extension，在目标 Chrome Profile 登录并打开目标页。在 YHC Desktop 的当前项目对话点 **Use Chrome**，通过系统选择器选这个 Profile 的目录（例如 `Default` 或 `Profile 2`）。在扩展连接页核对目标标签并点 **Allow**。连接后，当前对话在后台操作获准的标签，你可以继续在另一页工作。若扩展返回可识别的网址，面板显示首次选中页的站点和路径，省略查询参数与片段。扩展中的标签组决定后续可操作的页面，浏览器级数据仍取决于所用 Profile。
 
-仅需验收本机项目时，在同一面板输入开发服务端口并点 **Open preview**。预览使用单独窗口，**Take over** 后可以手动操作，**Return control** 后代理需重新观察。每条对话独立连接一个浏览器，**Disconnect** 会撤掉该对话的浏览器工具；关闭对话会回收连接。此入口按次授权，无需写入项目配置。两种模式需要本机 Node 和 npm；隔离预览支持 macOS 和 Linux，Windows 可使用 Chrome 扩展模式。
+验收本机项目时，在同一面板输入开发服务端口并点 **Open preview**。macOS Desktop 在后台运行独立 Chromium，用置顶浮窗显示当前页面和最近一次代理操作的位置。看进度时可以继续在其他应用打字。点 **Take over** 后浮窗放大，可以在同一页面点击、滚动和输入。点 **Return control** 后代理需要重新观察。关闭浮窗会隐藏画面，在原对话点 **Show preview** 可重新打开，页面里的草稿仍在。如果隐藏时由你接管，代理会继续等待交还控制。切换对话会关闭原对话的浮窗。
+
+Linux Desktop 使用独立可见窗口接管。每条对话独立连接一个浏览器，**Disconnect** 撤掉这条对话的浏览器工具，关闭对话会回收连接。两种模式都需要本机 Node 和 npm。Windows 可使用 Chrome 扩展模式。
 
 ## 连接工作 Profile
 

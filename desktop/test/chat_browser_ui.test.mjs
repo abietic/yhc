@@ -3,7 +3,7 @@ import test from 'node:test';
 import { chatBrowserStatus, createChatBrowserView, parsePreviewPort } from '../../internal/webui/assets/chat_browser.mjs';
 
 class Element { constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.value = '3000'; this.listeners = new Map(); } addEventListener(k, f) { this.listeners.set(k, f); } click() { this.listeners.get('click')?.(); } }
-function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {} } }; }
+function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-watch', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {} } }; }
 async function settled() { await new Promise(resolve => setImmediate(resolve)); }
 
 test('chat browser validates response ownership and ports', () => {
@@ -46,4 +46,29 @@ test('failure and destroy discard old browser receipts', async () => {
   const failed = createChatBrowserView({ bridge: { chatBrowser: () => Promise.reject(new Error('cancelled')) }, document, window, sessionID: () => 'A', isCurrent: () => true });
   nodes.get('chat-browser-chrome').click(); await settled();
   assert.equal(failed.status.state, 'unavailable'); assert.equal(nodes.get('chat-browser-chrome').disabled, false);
+});
+
+
+test('show preview uses only the current floating browser binding', async () => {
+  const { nodes, document, window } = fixture();
+  const calls = [];
+  const bridge = {
+    selectPreviewChat: async id => calls.push(['select', id]),
+    chatBrowser: async (action, chat, id) => {
+      calls.push([action, chat, id]);
+      return { id:'bound', kind:'preview', state:'active', session:'driver', epoch:0, floating:true };
+    },
+  };
+  let id = 'A';
+  const view = createChatBrowserView({bridge, document, window, sessionID:()=>id, isCurrent:()=>true});
+  await view.refresh();
+  const button = nodes.get('chat-browser-watch');
+  assert.equal(button.hidden, false);
+  button.click(); await settled();
+  assert.deepEqual(calls.at(-1), ['watch','A','bound']);
+  id = 'B'; view.show();
+  assert.equal(button.hidden, true);
+  assert.deepEqual(calls.at(-1), ['select','B']);
+  view.destroy();
+  assert.deepEqual(calls.at(-1), ['select','']);
 });

@@ -19,7 +19,10 @@ import (
 
 // DesktopBrowserLaunch is supplied by the host when starting its backend.
 // A renderer can select a port or a profile, never a command or environment.
-type DesktopBrowserLaunch struct{ Node, Preview, Npx, Chromium string }
+type DesktopBrowserLaunch struct {
+	Node, Preview, Npx, Chromium string
+	FloatingPreview              bool
+}
 
 const chatBrowserServer = "yhc-chat-browser"
 
@@ -31,11 +34,12 @@ type chatBrowserRequest struct {
 }
 
 type chatBrowserBinding struct {
-	ID     string `json:"id,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	State  string `json:"state"`
-	Origin string `json:"origin,omitempty"`
-	Page   string `json:"page,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	State    string `json:"state"`
+	Origin   string `json:"origin,omitempty"`
+	Page     string `json:"page,omitempty"`
+	Floating bool   `json:"floating,omitempty"`
 	// Returned only to the trusted Desktop host for the private control socket.
 	Directory string `json:"directory,omitempty"`
 }
@@ -46,6 +50,10 @@ type sessionBrowser struct {
 	done         chan struct{}
 	connected    bool   // published by closing done
 	origin, page string // initially selected Chrome target, published with connected
+}
+
+func (host DesktopBrowserLaunch) floating(kind string) bool {
+	return kind == "preview" && host.FloatingPreview && runtime.GOOS == "darwin"
 }
 
 func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp.ServerConfig, error) {
@@ -62,6 +70,9 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 			return cfg, errors.New("local preview requires macOS or Linux")
 		}
 		cfg.Args = []string{host.Preview, "serve", "--origin", "http://127.0.0.1:" + strconv.Itoa(req.Port), "--control-dir", dir, "--open-home"}
+		if host.floating(req.Kind) {
+			cfg.Args = append(cfg.Args, "--floating-preview")
+		}
 		cfg.Env = map[string]string{"BROWSER_USE_CHROMIUM_EXECUTABLE": host.Chromium}
 	case "chrome":
 		base := filepath.Base(req.Profile)
@@ -205,8 +216,11 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 	// slot before returning, so the operator can still see or cancel setup.
 	ctx, cancel := context.WithTimeout(owned.rootCtx, 2*time.Minute)
 	binding = &sessionBrowser{
-		chatBrowserBinding: chatBrowserBinding{ID: id, Kind: req.Kind, State: "connecting", Directory: dir},
-		cancel:             cancel, done: make(chan struct{}),
+		chatBrowserBinding: chatBrowserBinding{
+			ID: id, Kind: req.Kind, State: "connecting", Directory: dir,
+			Floating: s.desktopBrowser.floating(req.Kind),
+		},
+		cancel: cancel, done: make(chan struct{}),
 	}
 	owned.chatBrowser = binding
 	owned.wg.Add(1)

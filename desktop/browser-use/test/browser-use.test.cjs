@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
 const { BrowserUseSession, control } = require('../lib.cjs');
-const { browserControl } = require('../../browser_control.cjs');
+const { browserControl, previewFrame, previewInput, releasePreviewInput } = require('../../browser_control.cjs');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
@@ -218,6 +218,166 @@ test('reports a redacted control status and requires a current binding for trans
   await assert.rejects(() => browserControl(controlDir, 'resume', status), /rejected/);
   const resumed = await browserControl(controlDir, 'resume', paused);
   assert.equal(resumed.state, 'active');
+});
+
+test('streams bounded passive frames and accepts only paused, current preview input', async (t) => {
+  const previewServer = await listen((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<input autofocus aria-label="Draft"><button>Save</button><output>waiting</output><script>addEventListener("wheel", event => document.querySelector("output").textContent = "wheel " + Math.round(event.clientX) + "," + Math.round(event.clientY))</script>');
+  });
+  const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-control-'));
+  const preview = new BrowserUseSession(previewOrigin, directory, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: true,
+  });
+  t.after(async () => {
+    await preview.close();
+    await new Promise(resolve => previewServer.close(resolve));
+  });
+  await preview.start();
+  await preview.open('/');
+  const active = await browserControl(directory, 'status');
+  const initial = await previewFrame(directory, active);
+  assert.equal(initial.state, 'active');
+  assert.ok(initial.width > 0 && initial.height > 0);
+  assert.ok(Buffer.from(initial.jpeg, 'base64').byteLength > 100);
+  assert.ok(Buffer.from(initial.jpeg, 'base64').byteLength <= 1024 * 1024);
+  assert.equal(initial.marker, null);
+  await assert.rejects(
+    () => previewInput(directory, active, { kind: 'text', text: 'not paused', document: initial.document }),
+    /rejected/i,
+  );
+  const observed = await preview.observe();
+  const input = observed.elements.find(element => element.tag === 'input');
+  await previewFrame(directory, active);
+  await preview.type(observed.session, observed.version, input.ref, 'agent draft');
+  const marked = await previewFrame(directory, active);
+  assert.deepEqual(marked.marker?.kind, 'type');
+  const paused = await browserControl(directory, 'pause', active);
+  const pausedFrame = await previewFrame(directory, paused);
+  assert.equal(pausedFrame.state, 'paused');
+  await previewInput(directory, paused, { kind: 'text', text: '-operator', document: pausedFrame.document });
+  assert.equal(await preview.page.locator('input').inputValue(), 'agent draft-operator');
+  const unicode = '😀'.repeat(2048);
+  await previewInput(directory, paused, { kind: 'text', text: unicode, document: pausedFrame.document });
+  assert.ok((await preview.page.locator('input').inputValue()).endsWith(unicode));
+  await previewInput(directory, paused, { kind: 'wheel', x: 31, y: 29, deltaY: 1, document: pausedFrame.document });
+  await preview.page.locator('output').getByText('wheel 31,29').waitFor();
+  await assert.rejects(
+    () => previewInput(directory, paused, { kind: 'click', x: pausedFrame.width, y: 0, document: pausedFrame.document }),
+    /rejected/i,
+  );
+  await preview.page.goto(previewOrigin + '/');
+  await assert.rejects(
+    () => previewInput(directory, paused, { kind: 'key', key: 'Enter', document: pausedFrame.document }),
+    /rejected/i,
+  );
+  await assert.rejects(() => previewFrame(directory, active), /unavailable|invalid|rejected/i);
+  const resumed = await browserControl(directory, 'resume', paused);
+  assert.equal(resumed.state, 'active');
+});
+
+test('does not present a frame captured before a same-origin navigation', async (t) => {
+  const previewServer = await listen((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<output>Preview fixture</output>');
+  });
+  const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-navigation-'));
+  const preview = new BrowserUseSession(previewOrigin, directory, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: true,
+  });
+  t.after(async () => {
+    await preview.close();
+    await new Promise(resolve => previewServer.close(resolve));
+  });
+  await preview.start();
+  await preview.open('/');
+  const active = await browserControl(directory, 'status');
+  const screenshot = preview.page.screenshot.bind(preview.page);
+  t.mock.method(preview.page, 'screenshot', async options => {
+    const frame = await screenshot(options);
+    await preview.page.goto(previewOrigin + '/next');
+    return frame;
+  });
+  await assert.rejects(() => previewFrame(directory, active), /unavailable|rejected/i);
+});
+
+test('resume closes preview input admission and drains accepted input', async (t) => {
+  const previewServer = await listen((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<input autofocus aria-label="Draft">');
+  });
+  const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-resume-'));
+  const preview = new BrowserUseSession(previewOrigin, directory, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: true,
+  });
+  t.after(async () => {
+    await preview.close();
+    await new Promise(resolve => previewServer.close(resolve));
+  });
+  await preview.start();
+  await preview.open('/');
+  const active = await browserControl(directory, 'status');
+  const paused = await browserControl(directory, 'pause', active);
+  const frame = await previewFrame(directory, paused);
+  let entered;
+  let release;
+  const delayed = new Promise(resolve => { entered = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  const insertText = preview.page.keyboard.insertText.bind(preview.page.keyboard);
+  t.mock.method(preview.page.keyboard, 'insertText', async value => { entered(); await hold; return insertText(value); });
+  const accepted = previewInput(directory, paused, { kind: 'text', text: 'kept', document: frame.document });
+  await delayed;
+  const resume = browserControl(directory, 'resume', paused);
+  await assert.rejects(
+    () => previewInput(directory, paused, { kind: 'text', text: 'new', document: frame.document }),
+    /rejected/i,
+  );
+  await assert.rejects(() => browserControl(directory, 'resume', paused), /rejected/i);
+  release();
+  await accepted;
+  const resumed = await resume;
+  assert.equal(resumed.state, 'active');
+  assert.equal(await preview.page.locator('input').inputValue(), 'kept');
+
+  const again = await browserControl(directory, 'pause', resumed);
+  let unblock;
+  preview.inputTail = new Promise(resolve => { unblock = resolve; });
+  const pending = preview.previewInput(again, {kind:'text', text:'discard', document:frame.document});
+  const rejected = assert.rejects(pending, /stale/);
+  const released = releasePreviewInput(directory, again);
+  await new Promise((resolve, reject) => {
+    const deadline = Date.now() + 3000;
+    const check = () => {
+      if (preview.epoch !== again.epoch) resolve();
+      else if (Date.now() >= deadline) reject(new Error('release did not revoke input'));
+      else setTimeout(check, 5);
+    };
+    check();
+  });
+  await assert.rejects(() => control(directory, 'resume'), /transition/);
+  unblock();
+  await Promise.all([released, rejected]);
+  assert.equal(await preview.page.locator('input').inputValue(), 'kept');
+  const fresh = await browserControl(directory, 'status');
+  assert.equal(fresh.state, 'paused');
+  assert.equal(await control(directory, 'resume'), 'resumed');
+});
+
+test('does not expose the floating-preview transport from a headed session', async () => {
+  const headed = new BrowserUseSession('http://127.0.0.1:4173', '/private/tmp/yhc-unstarted-headed-preview', {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+  });
+  await assert.rejects(() => headed.previewFrame({ session: headed.session, epoch: 0 }), /unavailable/);
+  await assert.rejects(
+    () => headed.previewInput({ session: headed.session, epoch: 0 }, { kind: 'text', text: 'x', document: 0 }),
+    /paused local control/,
+  );
 });
 
 test('pause revokes an in-flight queue and resume requires fresh observation', async () => {
