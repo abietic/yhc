@@ -31,6 +31,51 @@ func (p *RuntimeProfile) WorkbenchPanels() []WorkbenchPanel {
 	return cloneWorkbenchPanels(p.compiled().panels)
 }
 
+// WorkbenchPanelReader returns a side-effect-free reader for a profile bound
+// to plugin settings. Each call reads the current package selection and panel
+// descriptors without rebuilding factories or opening runtime services.
+func (p *RuntimeProfile) WorkbenchPanelReader() func() ([]WorkbenchPanel, error) {
+	if p == nil || p.settingsPath == "" {
+		return nil
+	}
+	base := p.base
+	if base == nil {
+		base = p
+	}
+	return func() ([]WorkbenchPanel, error) {
+		return base.readWorkbenchPanels(p.settingsPath)
+	}
+}
+
+func (p *RuntimeProfile) readWorkbenchPanels(path string) ([]WorkbenchPanel, error) {
+	selection, err := ReadSelection(path)
+	if err != nil {
+		return nil, err
+	}
+	packages, err := readInstalledPackages(selection, readWorkbenchPackage)
+	if err != nil {
+		return nil, err
+	}
+	source, err := p.withPackageCore(packages)
+	if err != nil {
+		return nil, err
+	}
+	profile := source.compiled()
+	enabled, err := profile.selectModules(profile.localModuleFlags(selection))
+	if err != nil {
+		return nil, err
+	}
+	core := profile.core.overlay(selection.Core)
+	if _, err := resolveCore(profile.modules, enabled, core); err != nil {
+		return nil, err
+	}
+	active, err := activeRuntimeModules(profile.modules, enabled, core)
+	if err != nil {
+		return nil, err
+	}
+	return composeWorkbenchPanels(profile.modules, active, packages)
+}
+
 func cloneWorkbenchPanels(panels []WorkbenchPanel) []WorkbenchPanel {
 	cloned := make([]WorkbenchPanel, len(panels))
 	for i, panel := range panels {

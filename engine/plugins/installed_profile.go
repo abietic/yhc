@@ -38,13 +38,7 @@ func (p *RuntimeProfile) commandProfile(path string, selection Selection, packag
 	if err != nil {
 		return nil, err
 	}
-	local := make(map[string]bool)
-	for _, name := range source.ModuleNames() {
-		if enabled, exists := selection.Modules[name]; exists {
-			local[name] = enabled
-		}
-	}
-	selected, err := source.withSelection(local, selection.Core)
+	selected, err := source.withSelection(source.localModuleFlags(selection), selection.Core)
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +58,16 @@ func (p *RuntimeProfile) commandProfile(path string, selection Selection, packag
 	}
 	next.panels = panels
 	return &next, nil
+}
+
+func (p *RuntimeProfile) localModuleFlags(selection Selection) map[string]bool {
+	local := make(map[string]bool)
+	for _, module := range p.compiled().modules {
+		if enabled, exists := selection.Modules[module.Name]; exists {
+			local[module.Name] = enabled
+		}
+	}
+	return local
 }
 
 // CommandSelection reads the current package selection for an explicit host.
@@ -224,11 +228,11 @@ func addInstalledServer(servers map[string]*mcp.MCPServerConfig, server *mcp.MCP
 // graph. If the graph was already invalid, removing a broken package remains
 // available as a recovery operation. The next launch still validates the graph.
 func CheckPackageRemoval(current, candidate Selection) error {
-	_, issues := NewLoaderWithOptions(LoaderOptions{Selection: candidate}).selectedPackages()
+	_, issues := NewLoaderWithOptions(LoaderOptions{Selection: candidate}).selectedPackages(validatedLocalPackage)
 	if !hasDiagnosticErrors(issues) {
 		return nil
 	}
-	_, previous := NewLoaderWithOptions(LoaderOptions{Selection: current}).selectedPackages()
+	_, previous := NewLoaderWithOptions(LoaderOptions{Selection: current}).selectedPackages(validatedLocalPackage)
 	if hasDiagnosticErrors(previous) {
 		return nil
 	}

@@ -59,7 +59,7 @@ import { createAgentExecutionDetailView, executionDetailEligibility } from './ag
 import { createAgentConversationView } from './agent_conversation.mjs';
 import { applyAppearance, createSettingsView } from './settings_view.mjs';
 import { homeConfigurationSummary, recentWorkbenchSessions } from './workbench_home.mjs';
-import { createWorkbenchPanelRegistry } from './workbench_panels.mjs';
+import { createWorkbenchPanelRefresh, createWorkbenchPanelRegistry } from './workbench_panels.mjs';
 import {
   buildIdentityViewModel,
   interactionViewModel,
@@ -98,6 +98,7 @@ let sharedSettings = null;
 let settingsProjectionRequest = 0;
 let interactionSignature = '';
 let chatBrowserView = null;
+let workbenchPanelRefresh;
 const primaryModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 const $ = (id) => document.getElementById(id);
@@ -1031,13 +1032,19 @@ function activateInspectorPanel(panel) {
   if (inspectorView === 'tasks') void loadTasks();
 }
 
-async function bootstrapWorkbenchPanels() {
-  try {
-    const response = await api('listWorkbenchPanels');
-    workbenchPanels.replaceContributed(response?.panels);
-  } catch {
-    // Earlier backends have no optional catalog. The native tabs are already usable.
-  }
+function bootstrapWorkbenchPanels() {
+  workbenchPanelRefresh = createWorkbenchPanelRefresh({
+    request: () => api('listWorkbenchPanels'),
+    apply: (panels) => {
+      if (workbenchPanels.replaceContributed(panels)) {
+        workbenchPanels.render(activeSession(state));
+      }
+    },
+    document,
+    window,
+    active: () => backendAvailable(state),
+  });
+  workbenchPanelRefresh.start();
 }
 
 async function loadTasks() {
@@ -2646,6 +2653,7 @@ function sessionScopedError(error, sessionID) {
 }
 
 function handleBackendExit() {
+  workbenchPanelRefresh?.stop();
   nativeSpeech?.stop();
   for (const id of [...streams.keys()]) stopStream(id);
   completeConfirmation(false);
@@ -2760,7 +2768,7 @@ async function bootstrapApp() {
   persistenceEnabled = true;
   persist();
   render();
-  void bootstrapWorkbenchPanels();
+  bootstrapWorkbenchPanels();
   document.documentElement.dataset.yhcBootstrap = 'ready';
 }
 
@@ -2911,7 +2919,12 @@ document.addEventListener('keydown', (event) => {
 });
 window.addEventListener('resize', handleViewportResize);
 window.addEventListener('pagehide', (event) => {
-  if (!event.persisted) workbenchPanels.dispose();
+  if (event.persisted) {
+    workbenchPanelRefresh?.suspend();
+    return;
+  }
+  workbenchPanelRefresh?.stop();
+  workbenchPanels.dispose();
 });
 
 render();

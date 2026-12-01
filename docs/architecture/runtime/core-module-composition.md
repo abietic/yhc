@@ -92,35 +92,42 @@ yhc plugins uninstall session-browser
 
 ### 给工作台增加会话面板
 
-完整工作台的检查器默认包含 Activity、Tasks 和 Changes。安装[示例插件](../../../examples/plugins/session-facts/plugin.json)后，下次启动 Desktop 或 `yhc serve app --web` 会增加 **Session facts** 标签。打开或切换会话即可查看工作区、会话 ID、状态和模型。
+完整工作台默认显示 Activity、Tasks 和 Changes。保持 Desktop 或配对后的 Web 工作台打开，在同一用户配置下从仓库根目录运行以下命令。
 
 ```sh
 yhc plugins install ./examples/plugins/session-facts
 yhc plugins list --output-format json
 ```
 
-在 `result.workbench_panels` 中找到 `package.session-facts` 的 `overview`。一个包可以声明多块面板，各自选择并排列 `workspace`、`session_id`、`status`、`model`。身份由所有者和本地 ID 共同确定，因此两个包可以各自提供名为 `overview` 的面板。
+打开检查器里的 **Session facts**，切换会话即可查看工作区、会话 ID、状态和模型。`result.workbench_panels` 给出所有者 `package.session-facts` 和本地 ID `overview`。两个包可以各自提供 `overview`。同一包内每个面板的 ID 必须唯一。[示例清单](../../../examples/plugins/session-facts/plugin.json)
 
 ```mermaid
-flowchart LR
-    accTitle: 从插件声明到检查器标签
-    accDescr: 后端启动时按依赖顺序汇总启用模块和已安装包，桌面和浏览器共享同一面板目录，工作台按当前会话投影所选字段。
-    G["已启用 Go 模块"] --> P["启动时的面板目录"]
-    F["已安装并启用的包"] --> P
-    P --> A["已认证的 GET /v1/workbench/panels"]
-    A --> R["工作台标签注册表"]
-    B["Activity · Tasks · Changes"] --> R
-    R --> V["当前选中的面板"]
-    S["当前会话状态"] --> V
+sequenceDiagram
+    accTitle: 工作台如何更新已打开的面板
+    accDescr: 可见窗口请求面板目录。后端检查配置和清单，返回新目录或上一份有效目录。会话继续使用现有引擎。
+    participant U as CLI 或清单编辑器
+    participant F as 插件配置与清单
+    participant A as 已认证的面板接口
+    participant W as Desktop 或 Web
+    U->>F: 启停插件或修改面板
+    W->>A: 请求面板目录
+    A->>F: 读取选择和已启用包的声明
+    alt 目录有效
+        A-->>W: 完整目录
+        W->>W: 按所有者和 ID 更新标签
+    else 读取或校验失败
+        A-->>W: 上次有效目录，stale=true
+    end
 ```
 
-| 操作 | 何时生效 |
+| 继续操作 | 在当前窗口观察 |
 |---|---|
-| 切换会话 | 当前面板随工作台状态更新，查看数据不会发起模型调用。 |
-| `yhc plugins disable session-facts` | 下次启动后端时移除该包全部面板。用 `enable` 可重新启用。 |
-| `yhc plugins uninstall session-facts` | 删除包的注册记录。已运行的后端保留启动时的目录。 |
+| `yhc plugins disable session-facts` | 该包的标签消失。原先选中它时回到 Activity，正在编辑的草稿保留。 |
+| `yhc plugins enable session-facts` | 标签重新出现。修改示例清单中的 `title` 或调整 `fields` 的顺序，当前标签随之更新。 |
+| 暂时写入非法清单，再修复 | 保留上次有效目录，修复后自动采用新声明。可运行 `yhc plugins validate --output-format json` 查看诊断。 |
+| `yhc plugins uninstall session-facts` | 移除该包的标签。已打开的会话继续工作。 |
 
-Go 模块在 `RuntimeModule.WorkbenchPanels` 上声明同样的字段。工作台只消费面板描述；插件提供的文字通过文本节点显示，API 请求与审批继续由宿主管理。
+可见窗口在一次请求结束约五秒后发起下次检查，隐藏期间暂停，回到窗口时再次检查。后端在一秒内复用读取结果。单个清单热读上限为 8 MiB，超限时保留上次有效目录。热更新限于已配置的面板声明。Go 模块通过 `RuntimeModule.WorkbenchPanels` 声明面板，新 Go 代码仍须编译进宿主。工具、权限、模型和 MCP 连接保留各自的生命周期。
 
 ### 模型返回过载时
 

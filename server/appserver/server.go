@@ -58,7 +58,7 @@ type Config struct {
 
 // Server owns every live Desktop runtime admitted by this process.
 type Server struct {
-	workbenchPanels        []plugins.WorkbenchPanel
+	workbenchPanels        workbenchPanelCatalog
 	desktopBrowser         DesktopBrowserLaunch
 	mu                     sync.RWMutex
 	closeOnce              sync.Once
@@ -155,7 +155,7 @@ func New(config Config) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		id:                 uuid.NewString(),
-		workbenchPanels:    config.WorkbenchProfile.WorkbenchPanels(),
+		workbenchPanels:    newWorkbenchPanelCatalog(config.WorkbenchProfile),
 		desktopBrowser:     config.DesktopBrowser,
 		token:              token,
 		startedAt:          now().UTC(),
@@ -764,12 +764,6 @@ var webAssetPaths = map[string]string{
 	"/transport.mjs":              "assets/transport.mjs",
 	"/vendor/marked.esm.js":       "assets/vendor/marked.esm.js",
 	"/view_models.mjs":            "assets/view_models.mjs",
-}
-
-func (s *Server) handleWorkbenchPanels(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, struct {
-		Panels []plugins.WorkbenchPanel `json:"panels"`
-	}{Panels: s.workbenchPanels})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {

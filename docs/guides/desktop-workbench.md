@@ -32,8 +32,9 @@ client keeps its workbench. See the [presentation profile example](../architectu
 To show the selected session’s workspace, ID, status and model, install the
 [Session facts example](../../examples/plugins/session-facts/plugin.json) with
 `yhc plugins install ./examples/plugins/session-facts` from the repository root.
-Restart the backend and open **Session facts** in the inspector. The same panel
-appears in the paired browser workbench. See the
+Keep the workbench open. **Session facts** appears in the inspector on the next
+refresh, normally within a few seconds. Run `yhc plugins disable session-facts`
+to remove it from the open Desktop and paired browser workbenches. See the
 [panel lifecycle](../architecture/runtime/core-module-composition.md#给工作台增加会话面板).
 
 ## Prerequisites

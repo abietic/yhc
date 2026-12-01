@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createWorkbenchPanelRegistry } from '../../internal/webui/assets/workbench_panels.mjs';
+import {
+  createWorkbenchPanelRefresh,
+  createWorkbenchPanelRegistry,
+} from '../../internal/webui/assets/workbench_panels.mjs';
 
 class ClassList {
   constructor(node) { this.node = node; }
@@ -28,9 +31,20 @@ class Node {
     this.type = '';
   }
 
+  get nextElementSibling() {
+    if (!this.parentNode) return null;
+    const siblings = this.parentNode.childNodes;
+    return siblings[siblings.indexOf(this) + 1] || null;
+  }
   append(...nodes) { nodes.forEach(node => this.appendChild(node)); }
-  appendChild(node) { this.childNodes.push(node); node.parentNode = this; return node; }
+  appendChild(node) {
+    node.remove();
+    this.childNodes.push(node);
+    node.parentNode = this;
+    return node;
+  }
   insertBefore(node, reference) {
+    node.remove();
     const index = this.childNodes.indexOf(reference);
     if (index < 0) return this.appendChild(node);
     this.childNodes.splice(index, 0, node);
@@ -181,4 +195,142 @@ test('missing values are unavailable and dispose detaches contributed handlers',
   assert.equal(tab.parentNode, null);
   assert.equal(tab.onclick, null);
   assert.equal(tab.onkeydown, null);
+});
+
+test('catalog keeps equal panels mounted, updates retained identities, and ignores malformed snapshots', () => {
+  const state = fixture();
+  const first = [...contributed(), {
+    owner: 'example.plugin', id: 'secondary', title: 'Secondary', fields: ['status'],
+  }];
+  assert.equal(state.registry.replaceContributed(first), true);
+  const firstTab = state.tablist.childNodes.at(-2);
+  firstTab.onclick();
+  firstTab.focus();
+  state.registry.render({ id: 'one', workspace_label: '/repo', status: 'running', execution: {} });
+  const before = state.inspector.childNodes.find(node => node.className === 'contributed-panel');
+  assert.equal(state.registry.replaceContributed(first), false);
+  assert.equal(state.tablist.childNodes.at(-2), firstTab);
+
+  const updated = [
+    { ...first[1], title: 'Moved' },
+    { ...first[0], title: 'Renamed', fields: ['workspace'] },
+  ];
+  assert.equal(state.registry.replaceContributed(updated), true);
+  assert.equal(state.tablist.childNodes.at(-1), firstTab);
+  assert.equal(firstTab.textContent, 'Renamed');
+  assert.equal(state.document.activeElement, firstTab);
+  state.registry.render({ id: 'one', workspace_label: '/repo', status: 'running', execution: {} });
+  assert.equal(before.childNodes[0].childNodes.map(node => node.textContent).join(','), 'Workspace,/repo');
+  assert.equal(state.registry.replaceContributed(updated), false, 'reordered catalog reaches a stable identity');
+  firstTab.onkeydown({ key: 'ArrowRight', preventDefault() {} });
+  assert.equal(state.document.activeElement, state.native[0].button, 'keyboard follows the new visual order');
+
+  assert.equal(state.registry.replaceContributed([{ ...updated[0] }, { ...updated[0] }]), false);
+  assert.equal(state.tablist.childNodes.at(-1), firstTab);
+});
+
+class EventTarget {
+  constructor() { this.listeners = new Map(); this.hidden = false; }
+  addEventListener(name, listener) { this.listeners.set(name, listener); }
+  removeEventListener(name, listener) {
+    if (this.listeners.get(name) === listener) this.listeners.delete(name);
+  }
+  emit(name) { this.listeners.get(name)?.(); }
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((next, fail) => { resolve = next; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+test('live catalog refresh waits for completion, respects visibility and stops cleanly', async () => {
+  const document = new EventTarget();
+  const window = new EventTarget();
+  const timers = [];
+  const pending = [];
+  const applied = [];
+  const refresh = createWorkbenchPanelRefresh({
+    document, window,
+    request: () => { const next = deferred(); pending.push(next); return next.promise; },
+    apply: panels => applied.push(panels),
+    setTimer: callback => { timers.push(callback); return callback; },
+    clearTimer: callback => { const index = timers.indexOf(callback); if (index >= 0) timers.splice(index, 1); },
+  });
+  refresh.start();
+  window.emit('pageshow');
+  assert.equal(pending.length, 1, 'does not overlap initial request');
+  pending.shift().resolve({ panels: [{ id: 'one' }], live_updates: true });
+  await Promise.resolve(); await Promise.resolve();
+  assert.deepEqual(applied, [[{ id: 'one' }]]);
+  assert.equal(timers.length, 1);
+
+  document.hidden = true;
+  document.emit('visibilitychange');
+  assert.equal(timers.length, 0);
+  document.hidden = false;
+  document.emit('visibilitychange');
+  assert.equal(pending.length, 1);
+  pending.shift().resolve({ panels: [], live_updates: true });
+  await Promise.resolve(); await Promise.resolve();
+  refresh.suspend();
+  assert.equal(timers.length, 0, 'BFCache suspension clears the recurring timer');
+  window.emit('pageshow');
+  assert.equal(pending.length, 1);
+  refresh.stop();
+  pending.shift().resolve({ panels: [{ id: 'late' }], live_updates: true });
+  await Promise.resolve(); await Promise.resolve();
+  assert.deepEqual(applied, [[{ id: 'one' }], []], 'late response cannot mutate stopped workbench');
+});
+
+test('static catalog or 404 stops updates, transient failures retry', async () => {
+  for (const terminal of [{ panels: [] }, Object.assign(new Error('gone'), { status: 404 })]) {
+    const document = new EventTarget();
+    const window = new EventTarget();
+    const timers = [];
+    let calls = 0;
+    const refresh = createWorkbenchPanelRefresh({
+      document, window,
+      request: async () => {
+        if (++calls === 1) throw new Error('temporary');
+        if (terminal instanceof Error) throw terminal;
+        return terminal;
+      },
+      apply: () => {},
+      setTimer: callback => { timers.push(callback); return callback; },
+      clearTimer: () => {},
+    });
+    await refresh.start();
+    assert.equal(timers.length, 1);
+    timers.shift()();
+    await Promise.resolve(); await Promise.resolve();
+    document.emit('visibilitychange');
+    window.emit('pageshow');
+    assert.equal(calls, 2);
+    assert.equal(timers.length, 0);
+    refresh.stop();
+  }
+});
+
+test('discard a response from before suspension and read again on return', async () => {
+  const document = new EventTarget();
+  const window = new EventTarget();
+  const before = deferred();
+  let calls = 0;
+  const applied = [];
+  const refresh = createWorkbenchPanelRefresh({
+    document, window,
+    request: () => ++calls === 1 ? before.promise : Promise.resolve({ panels: ['fresh'] }),
+    apply: panels => applied.push(panels),
+  });
+  const first = refresh.start();
+  refresh.suspend();
+  window.emit('pageshow');
+  assert.equal(calls, 1);
+  before.resolve({ panels: ['obsolete'] });
+  await first;
+  assert.deepEqual(applied, [['fresh']]);
+  assert.equal(calls, 2);
+  refresh.stop();
 });

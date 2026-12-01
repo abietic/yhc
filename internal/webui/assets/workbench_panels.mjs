@@ -36,6 +36,23 @@ function validPanel(panel) {
     new Set(panel.fields).size === panel.fields.length;
 }
 
+function samePanel(left, right) {
+  return left.owner === right.owner && left.id === right.id &&
+    left.title === right.title && left.fields.length === right.fields.length &&
+    left.fields.every((field, index) => field === right.fields[index]);
+}
+
+function validSnapshot(descriptors) {
+  if (!Array.isArray(descriptors) || !descriptors.every(validPanel)) return false;
+  const identities = new Set();
+  return descriptors.every((panel) => {
+    const identity = panelKey(panel.owner, panel.id);
+    if (identities.has(identity)) return false;
+    identities.add(identity);
+    return true;
+  });
+}
+
 export function createWorkbenchPanelRegistry({
   document,
   tablist,
@@ -69,7 +86,8 @@ export function createWorkbenchPanelRegistry({
     panel.button.onclick = () => select(panel.key);
     panel.button.onkeydown = (event) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      const ordered = [...panels.values()];
+      const ordered = [...panels.values()].filter(item => item.kind === 'native')
+        .concat(Array.from(contributed, key => panels.get(key)));
       const index = ordered.findIndex(candidate => candidate.key === panel.key);
       let next = index;
       if (event.key === 'ArrowLeft') next = (index + ordered.length - 1) % ordered.length;
@@ -91,56 +109,80 @@ export function createWorkbenchPanelRegistry({
     if (!selected) selected = key;
   };
 
-  const clearContributed = () => {
-    for (const key of contributed) {
-      const panel = panels.get(key);
-      if (panel) {
-        panel.button.onclick = null;
-        panel.button.onkeydown = null;
-      }
-      panel?.button.remove();
-      panel?.view.remove();
-      panels.delete(key);
-    }
-    contributed.clear();
+  const removePanel = (key) => {
+    const panel = panels.get(key);
+    panel.button.onclick = null;
+    panel.button.onkeydown = null;
+    panel.button.remove();
+    panel.view.remove();
+    panels.delete(key);
+    contributed.delete(key);
   };
 
   const replaceContributed = (descriptors) => {
-    if (disposed) return;
-    const safe = Array.isArray(descriptors) ? descriptors.filter(validPanel) : [];
+    if (disposed || !validSnapshot(descriptors)) return false;
+    const existing = Array.from(contributed, key => panels.get(key));
+    if (descriptors.length === existing.length &&
+        descriptors.every((descriptor, index) => samePanel(descriptor, existing[index]))) return false;
     const previous = panels.get(selected);
     const restoreFocus = previous?.kind === 'contributed' &&
       (previous.button === document.activeElement || previous.view.contains(document.activeElement));
-    clearContributed();
-    for (const descriptor of safe) {
-      const key = panelKey(descriptor.owner, descriptor.id);
-      if (panels.has(key)) continue;
-      const button = document.createElement('button');
-      const view = document.createElement('section');
-      const identity = panelDOMIdentity(descriptor.owner, descriptor.id);
-      button.type = 'button';
-      button.className = 'inspector-tab';
-      button.id = 'contributed-panel-tab-' + identity;
-      button.setAttribute('role', 'tab');
-      button.setAttribute('aria-controls', 'contributed-panel-view-' + identity);
-      button.setAttribute('aria-selected', 'false');
-      button.tabIndex = -1;
-      button.textContent = descriptor.title;
-      button.dataset.owner = descriptor.owner;
-      button.dataset.panelId = descriptor.id;
-      view.id = 'contributed-panel-view-' + identity;
-      view.className = 'contributed-panel';
-      view.setAttribute('role', 'tabpanel');
-      view.setAttribute('aria-labelledby', button.id);
-      view.hidden = true;
-      tablist.append(button);
-      inspector.insertBefore(view, inspector.querySelector('#activity-view'));
-      const panel = { key, id: descriptor.id, owner: descriptor.owner, fields: [...descriptor.fields],
-        kind: 'contributed', button, view };
-      bind(panel);
-      contributed.add(key);
+    const nextKeys = new Set(descriptors.map(panel => panelKey(panel.owner, panel.id)));
+    for (const key of contributed) {
+      if (!nextKeys.has(key)) removePanel(key);
     }
-    if (previous?.kind === 'contributed') select(selected, restoreFocus);
+    for (const descriptor of descriptors) {
+      const key = panelKey(descriptor.owner, descriptor.id);
+      let panel = panels.get(key);
+      if (!panel) {
+        const button = document.createElement('button');
+        const view = document.createElement('section');
+        const identity = panelDOMIdentity(descriptor.owner, descriptor.id);
+        button.type = 'button';
+        button.className = 'inspector-tab';
+        button.id = 'contributed-panel-tab-' + identity;
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-controls', 'contributed-panel-view-' + identity);
+        button.setAttribute('aria-selected', 'false');
+        button.tabIndex = -1;
+        button.dataset.owner = descriptor.owner;
+        button.dataset.panelId = descriptor.id;
+        view.id = 'contributed-panel-view-' + identity;
+        view.className = 'contributed-panel';
+        view.setAttribute('role', 'tabpanel');
+        view.setAttribute('aria-labelledby', button.id);
+        view.hidden = true;
+        panel = { key, id: descriptor.id, owner: descriptor.owner, kind: 'contributed', button, view };
+        bind(panel);
+        inspector.insertBefore(view, inspector.querySelector('#activity-view'));
+      }
+      if (panel.title !== descriptor.title) {
+        panel.title = descriptor.title;
+        panel.button.textContent = descriptor.title;
+      }
+      if (!panel.fields || panel.fields.length !== descriptor.fields.length ||
+          descriptor.fields.some((field, i) => field !== panel.fields[i])) {
+        panel.fields = [...descriptor.fields];
+        panel.values = undefined;
+      }
+    }
+    contributed.clear();
+    let nextButton = null;
+    for (const key of Array.from(nextKeys).reverse()) {
+      const { button } = panels.get(key);
+      if (button.parentNode !== tablist || button.nextElementSibling !== nextButton) {
+        tablist.insertBefore(button, nextButton);
+      }
+      nextButton = button;
+    }
+    for (const key of nextKeys) contributed.add(key);
+    if (previous?.kind === 'contributed' && !panels.has(previous.key)) {
+      select(nativePrefix + 'activity', restoreFocus);
+    } else if (restoreFocus && previous.button !== document.activeElement &&
+               !previous.view.contains(document.activeElement)) {
+      previous.button.focus();
+    }
+    return true;
   };
 
   const render = (session) => {
@@ -171,7 +213,7 @@ export function createWorkbenchPanelRegistry({
 
   const dispose = () => {
     if (disposed) return;
-    clearContributed();
+    for (const key of contributed) removePanel(key);
     for (const panel of panels.values()) {
       panel.button.onclick = null;
       panel.button.onkeydown = null;
@@ -180,4 +222,69 @@ export function createWorkbenchPanelRegistry({
   };
 
   return { registerNative, replaceContributed, render, select, dispose, selected: () => selected };
+}
+
+// createWorkbenchPanelRefresh keeps the optional catalog outside the turn and
+// session event paths. It owns at most one request and one future timer.
+export function createWorkbenchPanelRefresh({
+  request,
+  apply,
+  document,
+  window,
+  active = () => true,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  intervalMS = 5_000,
+} = {}) {
+  if (typeof request !== 'function' || typeof apply !== 'function' || !document || !window) {
+    throw new TypeError('workbench panel refresh dependencies required');
+  }
+  let running = false;
+  let disposed = false;
+  let suspended = false;
+  let timer = null;
+  let generation = 0;
+
+  const clear = () => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  };
+  const eligible = () => !disposed && !suspended && !document.hidden && active();
+  const invalidate = () => { generation++; clear(); };
+  const stop = () => {
+    disposed = true;
+    invalidate();
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pageshow', onPageShow);
+  };
+  const refresh = async () => {
+    if (running || !eligible()) return;
+    clear();
+    running = true;
+    const current = generation;
+    try {
+      const response = await request();
+      if (current === generation && eligible() && Array.isArray(response?.panels)) {
+        apply(response.panels);
+        if (response.live_updates !== true) stop();
+      }
+    } catch (error) {
+      if (current === generation && error?.status === 404) stop();
+    } finally {
+      running = false;
+      if (eligible()) {
+        if (current !== generation) void refresh();
+        else timer = setTimer(() => { timer = null; void refresh(); }, intervalMS);
+      }
+    }
+  };
+  const onVisibility = () => { if (document.hidden) invalidate(); else void refresh(); };
+  const onPageShow = () => { suspended = false; void refresh(); };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pageshow', onPageShow);
+  return {
+    start: refresh,
+    stop,
+    suspend() { suspended = true; invalidate(); },
+  };
 }

@@ -299,7 +299,7 @@ func (l *Loader) discover() (
 		}
 		_ = source.Close()
 	}
-	installed, issues := l.selectedPackages()
+	installed, issues := l.selectedPackages(validatedLocalPackage)
 	diagnostics = append(diagnostics, issues...)
 	for _, pkg := range installed {
 		next[pluginKey(pkg.Name)] = pkg
@@ -327,7 +327,7 @@ func (l *Loader) skipsAutomaticPlugin(dir string) bool {
 	return false
 }
 
-func (l *Loader) selectedPackages() ([]*Plugin, []commands.PluginDiagnostic) {
+func (l *Loader) selectedPackages(read func(string) (*Plugin, error)) ([]*Plugin, []commands.PluginDiagnostic) {
 	var selected []*Plugin
 	var diagnostics []commands.PluginDiagnostic
 	for _, name := range slices.Sorted(maps.Keys(l.selection.Packages)) {
@@ -335,7 +335,7 @@ func (l *Loader) selectedPackages() ([]*Plugin, []commands.PluginDiagnostic) {
 		if !pkg.Enabled {
 			continue
 		}
-		plugin, err := validatedLocalPackage(pkg.Path)
+		plugin, err := read(pkg.Path)
 		if err == nil && pluginKey(plugin.Name) != name {
 			err = fmt.Errorf("selected package %q declares plugin name %q", name, plugin.Name)
 		}
@@ -361,6 +361,45 @@ func (l *Loader) selectedPackages() ([]*Plugin, []commands.PluginDiagnostic) {
 		return nil, []commands.PluginDiagnostic{{Severity: "error", Code: "installed_dependency", Message: err.Error()}}
 	}
 	return ordered, nil
+}
+
+func readWorkbenchPackage(dir string) (*Plugin, error) {
+	authority, err := openStandalonePluginAuthority(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer authority.Close()
+	const maxLiveManifestSize = 8 << 20
+	data, err := authority.readStableRegularFile("plugin.json", maxLiveManifestSize)
+	if err != nil {
+		return nil, fmt.Errorf("read manifest: %w", err)
+	}
+	var manifest struct {
+		Name             string          `json:"name"`
+		RequiresPackages []string        `json:"requiresPackages,omitempty"`
+		WorkbenchPanels  json.RawMessage `json:"workbenchPanels,omitempty"`
+		CoreProviders    json.RawMessage `json:"coreProviders,omitempty"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("parse manifest: %w", err)
+	}
+	if manifest.Name == "" {
+		manifest.Name = authority.identity.entryName
+	}
+	if err := validateSelectionName(pluginKey(manifest.Name)); err != nil {
+		return nil, err
+	}
+	panels, err := parseManifestWorkbenchPanels(manifest.WorkbenchPanels)
+	if err != nil {
+		return nil, fmt.Errorf("parse manifest workbench panels: %w", err)
+	}
+	return &Plugin{
+		Name:             manifest.Name,
+		Directory:        authority.displayDir,
+		RequiresPackages: manifest.RequiresPackages,
+		workbenchPanels:  panels,
+		coreProviders:    manifest.CoreProviders,
+	}, nil
 }
 
 func (l *Loader) loadPlugin(dir string) (*Plugin, error) {

@@ -122,21 +122,9 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 	if err != nil {
 		return nil, err
 	}
-	active := maps.Clone(nextEnabled)
-	for _, m := range p.modules {
-		if m.core != nil && !slices.Contains(core.names(), m.Name) {
-			active[m.Name] = false
-		}
-	}
-	for _, module := range p.modules {
-		if !active[module.Name] {
-			continue
-		}
-		for _, required := range module.Requires {
-			if !active[required] {
-				return nil, fmt.Errorf("enabled runtime module %q requires disabled module %q", module.Name, required)
-			}
-		}
+	active, err := activeRuntimeModules(p.modules, nextEnabled, core)
+	if err != nil {
+		return nil, err
 	}
 	panels, err := composeWorkbenchPanels(p.modules, active, nil)
 	if err != nil {
@@ -198,6 +186,26 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 		enabled:   nextEnabled,
 		active:    active, panels: panels, core: core, providers: providers,
 	}, nil
+}
+
+func activeRuntimeModules(modules []RuntimeModule, enabled map[string]bool, core CoreSelection) (map[string]bool, error) {
+	active := maps.Clone(enabled)
+	for _, module := range modules {
+		if module.core != nil && !slices.Contains(core.names(), module.Name) {
+			active[module.Name] = false
+		}
+	}
+	for _, module := range modules {
+		if !active[module.Name] {
+			continue
+		}
+		for _, required := range module.Requires {
+			if !active[required] {
+				return nil, fmt.Errorf("enabled runtime module %q requires disabled module %q", module.Name, required)
+			}
+		}
+	}
+	return active, nil
 }
 
 func configureDisabledRuntimeModule(name string, factories *RuntimeFactories) {

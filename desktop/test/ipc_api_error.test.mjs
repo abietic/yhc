@@ -471,3 +471,25 @@ test('renderer supports an older bridge without apiResult', async () => {
     });
   });
 });
+
+test('a stalled panel catalog aborts on Desktop and Web so the next refresh can run', async () => {
+  const pendingFetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const hostClock = controlledTimers();
+  const { bridge } = hostFixture(pendingFetch, hostClock);
+  const pending = bridge.apiResult('listWorkbenchPanels');
+  assert.equal(hostClock.timers[0].delay, 15_000);
+  hostClock.fire();
+  assert.deepEqual(await pending, { ok: false, error: { message: 'desktop backend request failed' } });
+  assert.equal(hostClock.timers[0].cleared, true);
+
+  const webClock = controlledTimers();
+  await withBrowserTransport(pendingFetch, webClock, async (transport) => {
+    const request = transport.api('listWorkbenchPanels');
+    assert.equal(webClock.timers[0].delay, 15_000);
+    webClock.fire();
+    await assert.rejects(request, /aborted/);
+    assert.equal(webClock.timers[0].cleared, true);
+  });
+});

@@ -128,3 +128,194 @@ func TestDiscoveredCommandsIgnoreUninstalledWorkbenchPanels(t *testing.T) {
 		t.Fatalf("uninstalled package should contribute its command only: %+v", pkg)
 	}
 }
+
+func TestWorkbenchPanelReaderRefreshesOnlyPanelMetadata(t *testing.T) {
+	root := t.TempDir()
+	settingsPath := filepath.Join(root, "settings.json")
+	packageDir := filepath.Join(root, "facts")
+	writeManifest := func(panels string, extra string) {
+		t.Helper()
+		if err := os.MkdirAll(packageDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		content := `{"name":"facts","workbenchPanels":` + panels + extra + `}`
+		if err := os.WriteFile(filepath.Join(packageDir, "plugin.json"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeManifest(`[{"id":"info","title":"Info","fields":["workspace"]}]`, "")
+	selection := Selection{Version: 1, Packages: map[string]SelectedPackage{
+		"facts": {Path: packageDir, Enabled: true},
+	}}
+	if err := UpdateSelection(settingsPath, func(current *Selection) error {
+		*current = selection
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	configured := 0
+	base, err := NewRuntimeProfile(RuntimeModule{
+		Name: "linked-panels",
+		Configure: func(*RuntimeFactories) error {
+			configured++
+			return nil
+		},
+		WorkbenchPanels: []WorkbenchPanel{{ID: "linked", Title: "Linked", Fields: []string{"status"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := base.ConfigureInstalled(settingsPath, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRead := configured
+	reader := profile.WorkbenchPanelReader()
+	if reader == nil {
+		t.Fatal("bound profile has no panel reader")
+	}
+	read := func(want []WorkbenchPanel) {
+		t.Helper()
+		got, err := reader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("panels = %#v, want %#v", got, want)
+		}
+		if configured != beforeRead {
+			t.Fatalf("panel reader reran Configure: %d, want %d", configured, beforeRead)
+		}
+	}
+	read([]WorkbenchPanel{
+		{Owner: "module.linked-panels", ID: "linked", Title: "Linked", Fields: []string{"status"}},
+		{Owner: "package.facts", ID: "info", Title: "Info", Fields: []string{"workspace"}},
+	})
+	if err := UpdateSelection(settingsPath, func(current *Selection) error {
+		current.Packages["facts"] = SelectedPackage{Path: packageDir, Enabled: false}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read([]WorkbenchPanel{{Owner: "module.linked-panels", ID: "linked", Title: "Linked", Fields: []string{"status"}}})
+	if err := UpdateSelection(settingsPath, func(current *Selection) error {
+		current.Packages["facts"] = SelectedPackage{Path: packageDir, Enabled: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeManifest(`[{"id":"info","title":"Changed","fields":["model"]}]`, `,"commands":"not an array"`)
+	read([]WorkbenchPanel{
+		{Owner: "module.linked-panels", ID: "linked", Title: "Linked", Fields: []string{"status"}},
+		{Owner: "package.facts", ID: "info", Title: "Changed", Fields: []string{"model"}},
+	})
+	if err := UpdateSelection(settingsPath, func(current *Selection) error {
+		current.Modules["linked-panels"] = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read([]WorkbenchPanel{{Owner: "package.facts", ID: "info", Title: "Changed", Fields: []string{"model"}}})
+	writeManifest(`[{"id":"Bad","title":"Broken","fields":["model"]}]`, "")
+	if got, err := reader(); err == nil || got != nil {
+		t.Fatalf("broken refreshed manifest = %#v, %v", got, err)
+	}
+	if configured != beforeRead {
+		t.Fatalf("failed panel reader reran Configure: %d, want %d", configured, beforeRead)
+	}
+}
+
+func TestWorkbenchPanelReaderIsOnlyAvailableForBoundProfiles(t *testing.T) {
+	var nilProfile *RuntimeProfile
+	if nilProfile.WorkbenchPanelReader() != nil {
+		t.Fatal("nil profile exposes a panel reader")
+	}
+	profile, err := NewRuntimeProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.WorkbenchPanelReader() != nil {
+		t.Fatal("unbound profile exposes a panel reader")
+	}
+}
+
+func TestWorkbenchPanelReaderRejectsDirectoryManifestWithoutOpeningIt(t *testing.T) {
+	root := t.TempDir()
+	settingsPath := filepath.Join(root, "settings.json")
+	profile, err := NewRuntimeProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := profile.ConfigureInstalled(settingsPath, defaultSelection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(root, "facts")
+	if err := os.MkdirAll(filepath.Join(pluginDir, "plugin.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateSelection(settingsPath, func(selection *Selection) error {
+		selection.Packages["facts"] = SelectedPackage{Path: pluginDir, Enabled: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := bound.WorkbenchPanelReader()
+	if got, err := reader(); err == nil || got != nil {
+		t.Fatalf("directory manifest = %#v, %v", got, err)
+	}
+}
+
+func TestWorkbenchPanelReaderPreservesHostCoreDefaults(t *testing.T) {
+	const name = "custom.renderer"
+	mod := NewDesktopRendererModule(name, DesktopRendererSessions)
+	mod.WorkbenchPanels = []WorkbenchPanel{{ID: "details", Title: "Details", Fields: []string{"status"}}}
+	base, err := NewRuntimeProfile(mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err = base.WithCore(CoreSelection{DesktopRenderer: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	bound, err := base.ConfigureInstalled(path, defaultSelection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := bound.WorkbenchPanelReader()
+	if got, err := read(); err != nil || len(got) != 1 || got[0].Owner != "module."+name {
+		t.Fatalf("inherited renderer panel = %+v, %v", got, err)
+	}
+	if err := UpdateSelection(path, func(sel *Selection) error {
+		sel.Core.DesktopRenderer = "yhc.workbench"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read(); err != nil || len(got) != 0 {
+		t.Fatalf("panel from inactive linked renderer = %+v, %v", got, err)
+	}
+	if len(bound.WorkbenchPanels()) != 1 {
+		t.Fatal("refresh changed the running host profile")
+	}
+}
+
+func TestLiveManifestSizeLimit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plugin.json")
+	if err := os.WriteFile(path, []byte("1234"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := openStandalonePluginAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.Close()
+	if _, err := auth.readStableRegularFile("plugin.json", 3); err == nil {
+		t.Fatal("accepted manifest over the limit")
+	}
+	if data, err := auth.readStableRegularFile("plugin.json", 4); err != nil || string(data) != "1234" {
+		t.Fatalf("read at limit: %q, %v", data, err)
+	}
+}

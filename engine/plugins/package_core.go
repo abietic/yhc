@@ -183,7 +183,11 @@ func packageToolNames(pkg, field string, names []string) (map[string]bool, error
 }
 
 func loadInstalledPackages(selection Selection) ([]*Plugin, error) {
-	packages, issues := NewLoaderWithOptions(LoaderOptions{Selection: selection}).selectedPackages()
+	return readInstalledPackages(selection, validatedLocalPackage)
+}
+
+func readInstalledPackages(selection Selection, read func(string) (*Plugin, error)) ([]*Plugin, error) {
+	packages, issues := NewLoaderWithOptions(LoaderOptions{Selection: selection}).selectedPackages(read)
 	if hasDiagnosticErrors(issues) {
 		return nil, &GenerationError{Diagnostics: issues}
 	}

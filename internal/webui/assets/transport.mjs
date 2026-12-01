@@ -11,7 +11,7 @@ const EXECUTION_FIELDS = new Set([
   'reasoning_effort',
   'permission_mode',
 ]);
-const SETTINGS_REQUEST_TIMEOUT_MS = 15_000;
+const LOCAL_METADATA_TIMEOUT_MS = 15_000;
 const SETTINGS_TIMEOUT_MESSAGE = 'Settings request timed out. Reload before saving.';
 
 function settingsTimeoutError() {
@@ -378,8 +378,8 @@ function browserTransport() {
     const requestPath = new URL(pathname, window.location.origin).pathname;
     const settingsRequest = ((operation === 'getSettings' || operation === 'updateSettings') && requestPath === '/v1/settings') ||
       ((operation === 'getPermissionSettings' || operation === 'updatePermissionSettings') && requestPath === '/v1/permission-settings');
-    const controller = settingsRequest ? new AbortController() : null;
-    const timeout = controller ? setTimeout(() => controller.abort(), SETTINGS_REQUEST_TIMEOUT_MS) : null;
+    const controller = (settingsRequest || requestPath === '/v1/workbench/panels') ? new AbortController() : null;
+    const timeout = controller ? setTimeout(() => controller.abort(), LOCAL_METADATA_TIMEOUT_MS) : null;
     try {
       const response = await fetch(pathname, {
         method,
@@ -393,7 +393,7 @@ function browserTransport() {
       }
       return response.status === 204 ? null : await response.json();
     } catch (error) {
-      if (controller?.signal.aborted) throw settingsTimeoutError();
+      if (settingsRequest && controller?.signal.aborted) throw settingsTimeoutError();
       throw error;
     } finally {
       if (timeout !== null) clearTimeout(timeout);

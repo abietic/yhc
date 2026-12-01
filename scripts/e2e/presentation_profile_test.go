@@ -111,78 +111,86 @@ func TestWorkbenchPanelsFollowInstalledPackageLifecycle(t *testing.T) {
 	_, _, files := loadFixture(t, "permission-rejection")
 	root, repo := scenarioRepo(t, files)
 	binary := e2eBinary(t)
-	pkg, err := filepath.Abs(filepath.Join("..", "..", "examples", "plugins", "session-facts"))
+	pkg := t.TempDir()
+	valid, err := os.ReadFile(filepath.Join("..", "..", "examples", "plugins", "session-facts", "plugin.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	read := func(host presentationBootstrap, enabled bool) {
+	writeManifest := func(contents []byte) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host.URL+"/v1/workbench/panels", nil)
-		if err != nil {
+		if err := os.WriteFile(filepath.Join(pkg, "plugin.json"), contents, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+host.Token)
+	}
+	writeManifest(valid)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	host, stop := startPresentationServer(ctx, t, binary, root, repo)
+	defer stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, host.URL+"/v1/workbench/panels", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() *http.Response {
+		t.Helper()
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			t.Fatalf("catalog returned HTTP %d", res.StatusCode)
-		}
-		var response struct {
-			Panels []struct {
-				Owner, ID, Title string
-				Fields           []string
-			}
-		}
-		if err := json.NewDecoder(res.Body).Decode(&response); err != nil || response.Panels == nil {
-			t.Fatalf("invalid panel catalog: %v", err)
-		}
-		if !enabled {
-			if len(response.Panels) != 0 {
-				t.Fatal("inactive package contributed a panel")
-			}
-			return
-		}
-		if len(response.Panels) != 1 {
-			t.Fatalf("panel count = %d", len(response.Panels))
-		}
-		p := response.Panels[0]
-		if p.Owner != "package.session-facts" || p.ID != "overview" || p.Title != "Session facts" || !slices.Equal(p.Fields, []string{"workspace", "session_id", "status", "model"}) {
-			t.Fatalf("wrong installed panel: %+v", p)
-		}
+		return res
 	}
-	checkNew := func(enabled bool) {
+	unauthorized := get()
+	_ = unauthorized.Body.Close()
+	if unauthorized.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated catalog status = %d", unauthorized.StatusCode)
+	}
+	req.Header.Set("Authorization", "Bearer "+host.Token)
+	expect := func(title string, stale bool) {
 		t.Helper()
-		host, stop := startPresentationServer(ctx, t, binary, root, repo)
-		defer stop()
-		read(host, enabled)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var reply struct {
+				LiveUpdates bool `json:"live_updates"`
+				Stale       bool
+				Panels      []struct {
+					Owner, ID, Title string
+					Fields           []string
+				}
+			}
+			res := get()
+			err := json.NewDecoder(res.Body).Decode(&reply)
+			_ = res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK || !reply.LiveUpdates || reply.Panels == nil {
+				t.Fatalf("invalid live catalog response: status=%d live=%v err=%v", res.StatusCode, reply.LiveUpdates, err)
+			}
+			if reply.Stale == stale {
+				if title == "" && len(reply.Panels) == 0 {
+					return
+				}
+				if title != "" && len(reply.Panels) == 1 {
+					p := reply.Panels[0]
+					if p.Owner == "package.session-facts" && p.ID == "overview" && p.Title == title && slices.Equal(p.Fields, []string{"workspace", "session_id", "status", "model"}) {
+						return
+					}
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expected title %q stale=%v, got %+v", title, stale, reply)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
-	checkNew(false)
+	expect("", false)
 	runPluginCommand(t, root, repo, binary, "install", pkg)
-	active, stop := startPresentationServer(ctx, t, binary, root, repo)
-	defer stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, active.URL+"/v1/workbench/panels", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = res.Body.Close()
-	if res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated catalog status = %d", res.StatusCode)
-	}
-	read(active, true)
+	expect("Session facts", false)
+	writeManifest([]byte("{"))
+	expect("Session facts", true)
+	writeManifest([]byte(strings.Replace(string(valid), "Session facts", "Updated facts", 1)))
+	expect("Updated facts", false)
 	runPluginCommand(t, root, repo, binary, "disable", "session-facts")
-	checkNew(false)
-	read(active, true)
+	expect("", false)
 	runPluginCommand(t, root, repo, binary, "enable", "session-facts")
-	checkNew(true)
+	expect("Updated facts", false)
 	runPluginCommand(t, root, repo, binary, "uninstall", "session-facts")
-	checkNew(false)
+	expect("", false)
 }

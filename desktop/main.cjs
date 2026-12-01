@@ -44,7 +44,7 @@ const { desktopOperation, requireSessionID } = require('./request.cjs');
 const BOOTSTRAP_TIMEOUT_MS = 10_000;
 const MAX_BOOTSTRAP_BYTES = 1 << 20;
 const PROVIDER_PROFILE_NAME = 'provider-profile.v1.json';
-const SETTINGS_REQUEST_TIMEOUT_MS = 15_000;
+const LOCAL_METADATA_TIMEOUT_MS = 15_000;
 const SETTINGS_TIMEOUT_MESSAGE = 'Settings request timed out. Reload before saving.';
 
 let backend = null;
@@ -415,8 +415,8 @@ async function backendRequest(pathname, method = 'GET', body) {
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const requestPath = new URL(pathname, bootstrap.url).pathname;
   const isSettingsRequest = requestPath === '/v1/settings' || requestPath === '/v1/permission-settings';
-  const controller = isSettingsRequest ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), SETTINGS_REQUEST_TIMEOUT_MS) : null;
+  const controller = (isSettingsRequest || requestPath === '/v1/workbench/panels') ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), LOCAL_METADATA_TIMEOUT_MS) : null;
   try {
     const response = await fetch(`${bootstrap.url}${pathname}`, {
       method,
@@ -440,7 +440,7 @@ async function backendRequest(pathname, method = 'GET', body) {
     }
     return response.status === 204 ? null : await response.json();
   } catch (error) {
-    if (controller?.signal.aborted) {
+    if (isSettingsRequest && controller?.signal.aborted) {
       const timeoutError = new Error(SETTINGS_TIMEOUT_MESSAGE);
       settingsTimeoutErrors.add(timeoutError);
       throw timeoutError;
