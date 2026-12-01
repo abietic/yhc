@@ -24,9 +24,11 @@ function validPage(page, origin) {
   return url.origin === origin && url.pathname === page && !url.search && !url.hash;
 }
 
-function validReply(value) {
+function validReply(value, kind = 'preview') {
   if (!value || typeof value !== 'object' || !['active', 'pausing', 'paused'].includes(value.state)) return false;
-  if (!validBinding(value) || typeof value.origin !== 'string') return false;
+  if (!validBinding(value)) return false;
+  if (kind === 'textedit') return value.kind === 'textedit';
+  if (value.kind === 'textedit' || typeof value.origin !== 'string') return false;
   try {
     const origin = new URL(value.origin);
     if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port ||
@@ -88,8 +90,8 @@ function validPreviewInput(input) {
   return input.kind === 'key' && typeof input.key === 'string' && inputKeys.has(input.key);
 }
 
-function validPreview(value, binding) {
-  if (!value || typeof value !== 'object' || !validReply(value) || value.state !== 'active' && value.state !== 'paused') return false;
+function validPreview(value, binding, kind) {
+  if (!value || typeof value !== 'object' || !validReply(value, kind) || value.state !== 'active' && value.state !== 'paused') return false;
   if (value.session !== binding.session || value.epoch !== binding.epoch || !Number.isSafeInteger(value.document) || value.document < 0 ||
       !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height) || value.width < 1 || value.width > 4096 || value.height < 1 || value.height > 4096 ||
       typeof value.jpeg !== 'string' || value.jpeg.length === 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value.jpeg) || Buffer.byteLength(value.jpeg, 'base64') > 1024 * 1024) return false;
@@ -98,7 +100,7 @@ function validPreview(value, binding) {
   return true;
 }
 
-async function browserControl(controlDir, action, binding) {
+async function browserControl(controlDir, action, binding, kind = 'preview') {
   if (!['status', 'pause', 'resume'].includes(action)) throw new Error('Invalid control action.');
   const request = { action };
   if (action !== 'status') {
@@ -108,20 +110,24 @@ async function browserControl(controlDir, action, binding) {
   const output = await exchange(controlDir, JSON.stringify(request));
   const reply = JSON.parse(output);
   if (reply?.error) throw new Error('Request rejected; refresh the current browser status.');
-  if (!validReply(reply)) throw new Error('browser-use control returned an invalid response');
+  if (!validReply(reply, kind)) throw new Error('browser-use control returned an invalid response');
   const { state, origin, page, session, epoch } = reply;
   if (action !== 'status' && (session !== binding.session || epoch !== binding.epoch + 1 ||
       state !== (action === 'pause' ? 'paused' : 'active'))) {
     throw new Error('Unexpected browser control acknowledgement.');
   }
-  return { state, origin, page, session, epoch };
+  return kind === 'textedit' ? {kind, state, session, epoch} : {state, origin, page, session, epoch};
 }
 
-async function previewFrame(controlDir, binding) {
+async function previewFrame(controlDir, binding, kind = 'preview') {
   if (!validBinding(binding)) throw new Error('preview requires a current session and epoch');
   const reply = JSON.parse(await exchange(controlDir, JSON.stringify({ action: 'preview', binding }), MAX_PREVIEW_RESPONSE_BYTES));
   if (reply?.error) throw new Error('Preview unavailable. Refresh before continuing.');
-  if (!validPreview(reply, binding)) throw new Error('preview returned an invalid response');
+  if (!validPreview(reply, binding, kind)) throw new Error('preview returned an invalid response');
+  if (kind === 'textedit') {
+    const {state, session, epoch, document, width, height, jpeg} = reply;
+    return {kind, state, session, epoch, document, width, height, jpeg, marker:null, lastAction:reply.lastAction === 'append' ? 'append' : null};
+  }
   return reply;
 }
 

@@ -70,6 +70,18 @@ async function createArtifactFixture(platform, arch = 1) {
       fs.writeFileSync(target, 'browser resource');
     }
   }
+  if (platform === 'darwin') {
+    const helper = Buffer.alloc(32);
+    helper.writeUInt32LE(0xfeedfacf, 0);
+    helper.writeUInt32LE(arch === 3 ? 0x0100000c : 0x01000007, 4);
+    for (const directory of [path.dirname(sourceBackend), path.dirname(packagedBackend)]) {
+      fs.writeFileSync(path.join(directory, 'yhc-textedit'), helper, {mode:0o755});
+    }
+    for (const directory of [projectDir, path.join(resources, 'chat-browser')]) {
+      fs.mkdirSync(path.join(directory, 'native-use'), {recursive:true});
+      fs.writeFileSync(path.join(directory, 'native-use', 'textedit-server.cjs'), 'fixture');
+    }
+  }
   for (const filename of REQUIRED_ARCHIVE_FILES) {
     const content = filename === 'package.json'
       ? JSON.stringify({

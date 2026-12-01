@@ -162,15 +162,23 @@ desktop-backend-windows-amd64: build/desktop/windows-amd64/yhc.exe
 desktop-stage-host:
 	$(MAKE) desktop-stage-$(HOST_GOOS)-$(HOST_GOARCH)
 
-desktop-stage-darwin-amd64: build/desktop/darwin-amd64/yhc
-	@mkdir -p $(DESKTOP_STAGE_DIR)
-	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
-	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc
+build/desktop/darwin-amd64/yhc-textedit: SWIFT_ARCH := x86_64
+build/desktop/darwin-arm64/yhc-textedit: SWIFT_ARCH := arm64
+build/desktop/darwin-amd64/yhc-textedit build/desktop/darwin-arm64/yhc-textedit: desktop/native-use/TextEditWindow.swift
+	@mkdir -p $(dir $@)
+	xcrun --sdk macosx swiftc -parse-as-library -O -target $(SWIFT_ARCH)-apple-macosx14.0 $< -o $@
 
-desktop-stage-darwin-arm64: build/desktop/darwin-arm64/yhc
+desktop-stage-darwin-amd64: build/desktop/darwin-amd64/yhc build/desktop/darwin-amd64/yhc-textedit
 	@mkdir -p $(DESKTOP_STAGE_DIR)
 	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
 	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc
+	install -m 0755 build/desktop/darwin-amd64/yhc-textedit $(DESKTOP_STAGE_DIR)/yhc-textedit
+
+desktop-stage-darwin-arm64: build/desktop/darwin-arm64/yhc build/desktop/darwin-arm64/yhc-textedit
+	@mkdir -p $(DESKTOP_STAGE_DIR)
+	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
+	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc
+	install -m 0755 build/desktop/darwin-arm64/yhc-textedit $(DESKTOP_STAGE_DIR)/yhc-textedit
 
 desktop-stage-linux-amd64: build/desktop/linux-amd64/yhc
 	@mkdir -p $(DESKTOP_STAGE_DIR)

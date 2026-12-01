@@ -80,6 +80,7 @@ function hostFixture(fetch, timers = globalThis) {
   `, context);
   let bridge;
   vm.runInNewContext(readFileSync(preloadPath, 'utf8'), {
+    process: {argv:[]},
     require: (name) => {
       assert.equal(name, 'electron', 'sandboxed preload must use only Electron');
       return {
@@ -88,7 +89,7 @@ function hostFixture(fetch, timers = globalThis) {
             assert.equal(name, 'yhcDesktop');
             assert.equal(Object.isFrozen(value), true);
             bridge = Object.fromEntries(Object.entries(value).map(([key, invoke]) => [
-              key, (...args) => copyBoundary(() => invoke(...args)),
+              key, typeof invoke === 'function' ? (...args) => copyBoundary(() => invoke(...args)) : invoke,
             ]));
           },
         },

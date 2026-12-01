@@ -3,12 +3,13 @@ import test from 'node:test';
 import { chatBrowserStatus, createChatBrowserView, parsePreviewPort } from '../../internal/webui/assets/chat_browser.mjs';
 
 class Element { constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.value = '3000'; this.listeners = new Map(); } addEventListener(k, f) { this.listeners.set(k, f); } click() { this.listeners.get('click')?.(); } }
-function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-watch', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {} } }; }
+function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-textedit', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-watch', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {} } }; }
 async function settled() { await new Promise(resolve => setImmediate(resolve)); }
 
 test('chat browser validates response ownership and ports', () => {
   assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000', page: '/?secret' }), { state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000' });
   assert.deepEqual(chatBrowserStatus({ state: 'unavailable', id: 'stale' }), { state: 'unavailable', id: 'stale' });
+  assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true, origin: 'file:///private/document.txt' }), { state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true });
   assert.equal(parsePreviewPort('080'), null); assert.equal(parsePreviewPort('3000x'), null); assert.equal(parsePreviewPort('65536'), null); assert.equal(parsePreviewPort('4173'), 4173);
 });
 
@@ -71,4 +72,25 @@ test('show preview uses only the current floating browser binding', async () => 
   assert.deepEqual(calls.at(-1), ['select','B']);
   view.destroy();
   assert.deepEqual(calls.at(-1), ['select','']);
+});
+
+test('TextEdit stays opt-in, never sends a path, and pauses the agent from its own document', async () => {
+  const { nodes, document, window } = fixture();
+  const calls = [];
+  const bridge = { textEditSupported:true, chatBrowser: async (action, chat, value) => {
+    calls.push({action, chat, value});
+    return action === 'textedit' ? {state:'active', kind:'textedit', id:'document', session:'native', epoch:0, floating:true} :
+      {state:'paused', kind:'textedit', id:'document', session:'native', epoch:1, floating:true};
+  } };
+  const view = createChatBrowserView({bridge, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  assert.equal(nodes.get('chat-browser-textedit').hidden, false);
+  nodes.get('chat-browser-textedit').click(); await settled();
+  assert.deepEqual(calls[0], {action:'textedit', chat:'A', value:undefined});
+  assert.match(nodes.get('chat-browser-detail').textContent, /TextEdit/);
+  nodes.get('chat-browser-control').click(); await settled();
+  assert.deepEqual(calls[1], {action:'pause', chat:'A', value:{session:'native', epoch:0}});
+  assert.equal(nodes.get('chat-browser-control').textContent, 'Resume agent');
+  const unsupported = fixture();
+  createChatBrowserView({bridge:{chatBrowser:async()=>({state:'none'})}, document:unsupported.document, window:unsupported.window, sessionID:()=> 'A', isCurrent:()=>true});
+  assert.equal(unsupported.nodes.get('chat-browser-textedit').hidden, true);
 });

@@ -444,6 +444,9 @@ jobs:
       - name: Run Desktop checks
         run: make desktop-check
 
+      - name: Exercise the TextEdit MCP protocol
+        run: node --test desktop/native-use/test/textedit-server.test.cjs
+
       - name: Audit shipped Node dependency graph
         working-directory: desktop
         run: npm audit --audit-level=high
@@ -522,6 +525,12 @@ jobs:
       - name: Build and verify native unpacked package
         shell: bash
         run: make SHELL=bash ${{ matrix.target }}
+
+      - name: Check native TextEdit file selection
+        if: runner.os == 'macOS'
+        env:
+          YHC_TEXTEDIT_HELPER: desktop/resources/bin/yhc-textedit
+        run: node --test desktop/native-use/test/textedit-server.test.cjs
 
   required:
     name: Required gates

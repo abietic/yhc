@@ -15,6 +15,8 @@
 
 Linux Desktop 使用独立可见窗口接管。每条对话独立连接一个浏览器，**Disconnect** 撤掉这条对话的浏览器工具，关闭对话会回收连接。两种模式都需要本机 Node 和 npm。Windows 可使用 Chrome 扩展模式。
 
+同一面板也可以在 macOS 14 及以上版本共享一份已经打开的纯文本文档。点 **Use TextEdit** 选择文件后即可查看后台追加的结果。[TextEdit 共享与暂停操作](../../desktop/native-use/README.md#在工作台共享一个-textedit-窗口)
+
 ## 连接工作 Profile
 
 1. 在用于工作的 Chrome Profile 中，按微软说明安装 **Playwright Extension**。打开目标页面并登录。在该 Profile 的 `chrome://version` 复制完整的 **Profile Path**。同名的 `Profile 2` 可以位于不同的用户数据目录。
