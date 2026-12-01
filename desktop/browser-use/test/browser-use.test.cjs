@@ -279,9 +279,9 @@ test('streams bounded passive frames and accepts only paused, current preview in
 });
 
 test('does not present a frame captured before a same-origin navigation', async (t) => {
-  const previewServer = await listen((request, response) => {
+  const previewServer = await listen((_request, response) => {
     response.setHeader('content-type', 'text/html');
-    response.end(`<output>${request.url}</output>`);
+    response.end('<output>Preview fixture</output>');
   });
   const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-navigation-'));
