@@ -23,6 +23,9 @@ func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 	} else if err != nil || cfg.Command != host.Node || cfg.CWD != dir || cfg.Args[0] != host.Preview || cfg.Args[3] != "http://127.0.0.1:4173" {
 		t.Fatalf("bad preview config: %+v, %v", cfg, err)
 	}
+	if runtime.GOOS != "windows" && (cfg.Env["TMPDIR"] != dir || cfg.Env["XDG_RUNTIME_DIR"] != dir) {
+		t.Fatal("preview sockets escaped private runtime directory")
+	}
 	profile := filepath.Join(dir, "Chrome Data", "Profile 2")
 	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)
 	if err != nil || cfg.Args[0] != host.Npx || cfg.Env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] != "" {

@@ -51,7 +51,7 @@ type sessionBrowser struct {
 func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp.ServerConfig, error) {
 	cfg := mcp.ServerConfig{Command: host.Node, Type: "stdio", CWD: dir}
 	if !filepath.IsAbs(host.Node) {
-		return cfg, errors.New("Node.js with npm is required; install it and restart Desktop")
+		return cfg, errors.New("install Node.js and npm, then restart Desktop")
 	}
 	switch req.Kind {
 	case "preview":
@@ -75,6 +75,13 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 		}
 	default:
 		return cfg, errors.New("unknown browser target")
+	}
+	if runtime.GOOS != "windows" {
+		// Keep Playwright's local sockets inside this session even if Desktop
+		// inherited a nested macOS TMPDIR or a shared runtime directory.
+		cfg.Env["TMPDIR"] = dir
+		cfg.Env["XDG_RUNTIME_DIR"] = dir
+		cfg.Env["PWTEST_SOCKETS_DIR"] = ""
 	}
 	return cfg, nil
 }
@@ -165,7 +172,11 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "browser_setup", "choose the project port")
 		return
 	}
-	dir, err := os.MkdirTemp("", "yhc-b-")
+	temporaryRoot := ""
+	if runtime.GOOS != "windows" {
+		temporaryRoot = "/tmp"
+	}
+	dir, err := os.MkdirTemp(temporaryRoot, "yhc-b-")
 	if err != nil {
 		writeError(w, 503, "browser_setup", "private browser directory unavailable")
 		return
