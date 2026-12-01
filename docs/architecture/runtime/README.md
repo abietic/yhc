@@ -1,7 +1,7 @@
 # Runtime Architecture
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-01
 
 > **Ownership:** change-oriented index for turn execution, context, recovery, queues, Agents, and limits
 
@@ -10,7 +10,7 @@ compaction, or sub-agent behavior. A
 [`QueryEngine`](../../../engine/engine.go) validates one durable
 `project_graph/v1` pin, then invokes the shared canonical lifecycle through the
 single ProjectGraph owner. Direct [`Query`](../../../engine/query.go) uses
-the same compiled Graph. Historical Legacy and unpinned transcripts retain
+the same traversal provider and defaults to the shared compiled Graph. Historical Legacy and unpinned transcripts retain
 diagnostic metadata but have no executor and fail closed on continuation. The
 former imperative loop and fixture-only ADK adapters have been retired and are
 not live fallbacks. The TUI and transports project the production runtime; they
@@ -20,6 +20,7 @@ do not own it.
 
 | Change | Start here | Check next |
 |---|---|---|
+| Select a traversal, model-visible tool policy, permission policy or transcript recorder | [Core module composition · 配置示例与时序图](core-module-composition.md) · [Cordis 进度](cordis-progress.md) | [compiled plugins](../capabilities/plugins.md) |
 | Turn ordering, events, terminal reasons | [query engine](query-engine.md) | [typed errors](typed-errors.md), [input queue](input-queue.md) |
 | Provider call options, streaming, tool dispatch | [model and tool execution](model-and-tool-execution.md) | [tool registry](../capabilities/tool-registry.md), [model providers](../platform/model-providers.md) |
 | System/user context or attachments | [context assembly](context-assembly.md) | [prefetch](prefetch.md), [memory directory](../state/memory-directory.md) |

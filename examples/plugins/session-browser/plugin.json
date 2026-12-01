@@ -1,0 +1,8 @@
+{
+  "name": "session-browser",
+  "version": "1.0.0",
+  "coreProviders": {
+    "tui": "plain",
+    "desktopRenderer": "sessions"
+  }
+}

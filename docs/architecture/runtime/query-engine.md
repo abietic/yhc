@@ -24,9 +24,8 @@ synchronous `RunAgent` pins
 `background_child`. Neither stage is root-selectable. Async continuation
 honors a supported ProjectGraph pin; a retired or unpinned child fails
 admission, while a foreground child resumed through `SendMessage` remains on
-its foreground Graph pin. There is no
-`QueryEngineConfig`, CLI, or public kernel
-selector. Direct `Query` calls use the same ProjectGraph owner. TUI, plain, headless,
+its foreground Graph pin. The host selects a traversal provider for the admitted ProjectGraph stage.
+Direct `Query` accepts the same runtime profile. See the [configuration and turn diagrams](core-module-composition.md). TUI, plain, headless,
 ACP, and child Agents use the `QueryEngine` boundary. See
 [`architecture/runtime/README.md`](README.md) for the runtime index and
 [`architecture/README.md`](../README.md) for entrypoints.
@@ -269,7 +268,7 @@ background services, MCP connections, and owned agent runners.
 `queryWithKernel` initializes the query-local repeated-call guard and
 dependencies, calls ProjectGraph, then emits completed command-lifecycle events
 after the terminal decision. Public `Query` and `QueryEngine` both resolve the
-shared compiled `projectGraphQueryKernel`. The deleted imperative traversal has
+selected traversal provider, which defaults to the shared compiled `projectGraphQueryKernel`. The deleted imperative traversal has
 no compatibility executor.
 `runCanonicalRoundPreparation`,
 `runCanonicalModelRound`, `runCanonicalAfterModelRound`,
@@ -397,7 +396,7 @@ capability proofs and the Legacy imperative loop have been retired:
 | Boundary | Current behavior | Production status |
 |---|---|---|
 | Kernel validation | New root Sessions pin `project_graph/v1` with `full`; direct `Query` uses the same owner. Existing supported Graph metadata wins across resume. `legacy/v1`, missing versions, invalid stages, and unknown versions fail closed without model/tool execution, session mutation, or transcript rewrite. | Active through all `QueryEngine` entrypoints. There is no environment, CLI, public, `QueryEngineConfig`, or test-only stage selector. The historical durable JSON key is parsed into the neutral ProjectGraph stage type for transcript compatibility. |
-| Typed project Graph | One process-shared compiled internal `compose.Runnable` owns `freeze → prepare → model → reconcile → tool/reconcile → finalize`. Prepare and reconcile return typed branch decisions; finalization cancels the live round and flushes its transcript. | Active for direct `Query`, all supported root Sessions, child Sessions, and deterministic fixtures. |
+| Typed project Graph | The default process-shared compiled internal `compose.Runnable` owns `freeze → prepare → model → reconcile → tool/reconcile → finalize`. Prepare and reconcile return typed branch decisions; finalization cancels the live round and flushes its transcript. | Active for direct `Query`, all supported root Sessions, child Sessions, and deterministic fixtures. |
 | Shared live runtime | `canonicalQueryRuntime` is constructed once per invocation and stays in the invocation context. The durable session-scoped `RuntimeInputCoordinator` is reached only through that context; Compose local state stores its plain revision, never the live owner. Compose local state otherwise contains only cloned input, calls, messages, branch tags, counters, and trace values. | Concurrent Runnable invocations do not share hooks, budgets, cancellation, recovery, or mutable state; the coordinator serializes one session's durable input ledger. |
 | Canonical lifecycle | Five functions own preparation, model, after-model, tool, and after-tool policy. Compact/recovery, stop controls, runtime-input safe points, context reinjection, max-turn decisions, and terminal cleanup therefore have one execution path. | Active beneath the single ProjectGraph traversal; `queryLoop` and `legacyQueryKernel` are deleted. |
 | Canonical model round | `runCanonicalModelRound` owns immutable request preparation, complete-footprint route admission, reasoning intent, retry/fallback attempt coordination, `ProcessStream`, and model-error mapping. Its only `StreamingToolExecutor` is structurally deferred: it classifies and commits or rejects the complete stream, then is discarded without a dispatch callback. | One model-facing owner; attempt events are process-local projection, not Graph or transcript state. No shadow request, kernel replay, selectable immediate mode, permission/hook callback, or tool execution exists in this boundary. |

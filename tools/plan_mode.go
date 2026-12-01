@@ -179,6 +179,10 @@ func generatePlanRequestID(agentName string) string {
 // - Output includes plan content, file path, hasTaskTool, and team approval state
 // - allowedPrompts retained as non-authoritative implementation metadata
 func ExitPlanModeTool() ToolImpl {
+	return exitPlanModeTool(hasToolInRegistry)
+}
+
+func exitPlanModeTool(hasTool func(string) bool) ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: exitPlanModeToolName,
@@ -312,7 +316,7 @@ Request ID: %s`, filePath, requestID), nil
 			// Reference: ExitPlanModeV2Tool.ts lines 316-417
 
 			// Check if Agent tool is available (for team hint)
-			hasTaskTool := hasToolInRegistry("Agent")
+			hasTaskTool := hasTool("Agent")
 
 			if plan == "" || strings.TrimSpace(plan) == "" {
 				return "User has approved exiting plan mode. You can now proceed.", nil
@@ -376,11 +380,7 @@ func savePlanFile(path, content string) error {
 
 // hasToolInRegistry checks if a tool name exists in the default registry.
 func hasToolInRegistry(name string) bool {
-	if DefaultRegistry == nil {
-		return false
-	}
-	_, exists := DefaultRegistry.tools[name]
-	return exists
+	return loadDefaultRegistry().Resolve(name).Registered
 }
 
 // IsTeammateMode returns true if running as a teammate (sub-agent in a team).

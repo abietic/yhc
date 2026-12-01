@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -17,7 +18,7 @@ func TestP135c3ProjectGraphFinalizesExactlyOnceAndFailsClosed(t *testing.T) {
 
 	var finalizerCalls atomic.Int32
 	sentinel := errors.New("finalizer failed")
-	build := func(finalizerErr error) *projectGraphQueryKernel {
+	build := func(finalizerErr error) compose.Runnable[projectGraphKernelInput, projectGraphKernelResult] {
 		t.Helper()
 		runnable, err := buildProjectGraphKernel(
 			context.Background(),
@@ -62,11 +63,11 @@ func TestP135c3ProjectGraphFinalizesExactlyOnceAndFailsClosed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build project graph: %v", err)
 		}
-		return &projectGraphQueryKernel{runnable: runnable}
+		return runnable
 	}
 
 	success := build(nil)
-	result, err := success.runnable.Invoke(
+	result, err := success.Invoke(
 		context.Background(),
 		projectGraphKernelInput{RunID: "success"},
 	)
@@ -81,7 +82,7 @@ func TestP135c3ProjectGraphFinalizesExactlyOnceAndFailsClosed(t *testing.T) {
 	}
 
 	failed := build(sentinel)
-	if _, err := failed.runnable.Invoke(
+	if _, err := failed.Invoke(
 		context.Background(),
 		projectGraphKernelInput{RunID: "failure"},
 	); !errors.Is(err, sentinel) {

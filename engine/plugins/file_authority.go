@@ -200,6 +200,51 @@ func (a *pluginFileAuthority) readRegularFile(
 	return data, nil
 }
 
+// readStableRegularFile rejects non-regular paths before opening them and
+// checks that the opened file still matches the inspected identity. It is for
+// polling metadata, where opening a FIFO could otherwise wait indefinitely.
+func (a *pluginFileAuthority) readStableRegularFile(declared string, limit int64) ([]byte, error) {
+	normalized, err := normalizePluginLocalPath(declared)
+	if err != nil {
+		return nil, err
+	}
+	expected, err := a.root.Stat(filepath.FromSlash(normalized))
+	if err != nil {
+		return nil, err
+	}
+	if !expected.Mode().IsRegular() {
+		return nil, fmt.Errorf("plugins: path %q is not a regular file", declared)
+	}
+	if expected.Size() > limit {
+		return nil, fmt.Errorf("plugins: metadata %q exceeds %d bytes", declared, limit)
+	}
+	file, err := a.root.OpenFile(filepath.FromSlash(normalized), metadataReadFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	actual, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !actual.Mode().IsRegular() || !os.SameFile(expected, actual) {
+		return nil, fmt.Errorf("plugins: path %q changed while opening", declared)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	current, err := a.root.Stat(filepath.FromSlash(normalized))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != expected.Size() || !os.SameFile(expected, current) ||
+		current.Size() != expected.Size() || !current.ModTime().Equal(expected.ModTime()) {
+		return nil, fmt.Errorf("plugins: metadata %q changed during read", declared)
+	}
+	return data, nil
+}
+
 func (a *pluginFileAuthority) openDirectory(
 	declared string,
 	expected os.FileInfo,

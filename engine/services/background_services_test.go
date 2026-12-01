@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/scheduling"
 )
 
 func TestSessionMemoryServiceThresholdsAndPersistence(t *testing.T) {
@@ -232,6 +233,37 @@ func TestBackgroundServicesShutdownCancelsAndJoinsMemoryUpdate(t *testing.T) {
 	case <-finished:
 	default:
 		t.Fatal("shutdown returned before model worker observed cancellation")
+	}
+}
+
+func TestBackgroundServicesPolicyVetoPreservesIdleShutdown(t *testing.T) {
+	var calls atomic.Int32
+	seen := map[scheduling.Activity]int{}
+	service := NewBackgroundServices(BackgroundServicesConfig{
+		ModelFn: func(context.Context, string, []string) (string, error) {
+			calls.Add(1)
+			return "unexpected", nil
+		},
+		MemoryDir:     t.TempDir(),
+		TranscriptDir: t.TempDir(),
+		SessionID:     "vetoed",
+		Policy: scheduling.Policy{Allow: func(activity scheduling.Activity) bool {
+			seen[activity]++
+			return false
+		}},
+	})
+	service.Start()
+	for range 5 {
+		service.RecordToolCall([]string{"message"})
+	}
+	service.RecordTurn([]string{"one", "two", "three"})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.Shutdown(ctx); err != nil {
+		t.Fatalf("idle vetoed service did not shut down: %v", err)
+	}
+	if seen[scheduling.MemoryUpdate] != 1 || seen[scheduling.Extraction] != 1 || seen[scheduling.Dream] != 1 || calls.Load() != 0 {
+		t.Fatalf("scheduling decisions=%v provider calls=%d", seen, calls.Load())
 	}
 }
 

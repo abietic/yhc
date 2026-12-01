@@ -1,7 +1,7 @@
 # Desktop Workbench
 
 **Status:** current
-**Last verified:** 2026-10-30
+**Last verified:** 2026-12-01
 
 > **Ownership:** how an operator builds, starts, uses, and recovers the local
 > YHC Electron workbench. Runtime and protocol detail belong to the
@@ -10,7 +10,7 @@
 ## Outcome
 
 The Desktop workbench puts session navigation beside the conversation, with
-Activity and Changes available on demand. It starts a loopback YHC app-server, keeps the renderer out
+Activity, Tasks and Changes available on demand. It starts a loopback YHC app-server, keeps the renderer out
 of direct filesystem and process access, and sends normal coding turns through
 the existing `QueryEngine` only after the user submits a prompt. While one Turn
 is active, the same composer can durably queue later text prompts without
@@ -22,6 +22,20 @@ review shared settings or open the existing secure credential flow first, then
 choose a workspace when you explicitly start work. The Web companion can show
 host-managed guidance but cannot manage local credentials or choose a native
 workspace.
+
+The default Desktop renderer is the full workbench. To browse saved sessions
+in a read-only window, run `yhc plugins select desktopRenderer yhc.sessions`
+and restart Desktop. Restore the workbench with
+`yhc plugins select desktopRenderer yhc.workbench` and restart. The browser
+client keeps its workbench. See the [presentation profile example](../architecture/runtime/core-module-composition.md#切换终端和桌面界面).
+
+To show the selected session’s workspace, ID, status and model, install the
+[Session facts example](../../examples/plugins/session-facts/plugin.json) with
+`yhc plugins install ./examples/plugins/session-facts` from the repository root.
+Keep the workbench open. **Session facts** appears in the inspector on the next
+refresh, normally within a few seconds. Run `yhc plugins disable session-facts`
+to remove it from the open Desktop and paired browser workbenches. See the
+[panel lifecycle](../architecture/runtime/core-module-composition.md#给工作台增加会话面板).
 
 ## Prerequisites
 

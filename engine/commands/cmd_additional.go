@@ -13,3 +13,26 @@ func registerAdditionalCommands(r *Registry) {
 		},
 	})
 }
+
+// NewControlRegistry keeps the command-generation control and session exit available.
+func NewControlRegistry() *Registry {
+	r := NewRegistry()
+	registerQuit(r)
+	registerAdditionalCommands(r)
+	return r
+}
+
+func registerQuit(r *Registry) {
+	r.mustRegister(&Command{
+		Name:        "quit",
+		Aliases:     []string{"exit"},
+		Description: "Exit the session",
+		Usage:       "/quit",
+		legacyExecute: func(ctx *CommandContext, args string) (*CommandResult, error) {
+			return &CommandResult{
+				Output: "Goodbye!",
+				Action: ActionQuit,
+			}, nil
+		},
+	})
+}

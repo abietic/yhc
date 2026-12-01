@@ -40,7 +40,7 @@ func newSessionsRecoverHistoryCommand(options *sessionsCommandOptions) *cobra.Co
 						return usageErrorf("source and target Session must use the same logical root")
 					}
 					var err error
-					source, err = enginesession.AdmitSessionResume(ctx, enginesession.ResumeAdmissionRequest{SessionID: args[0], CWD: cwd, CatalogPath: catalog, LegacyCatalogPath: legacy})
+					source, err = commandRuntimeProfile(cmd).StorageProvider().AdmitResume(ctx, enginesession.ResumeAdmissionRequest{SessionID: args[0], CWD: cwd, CatalogPath: catalog, LegacyCatalogPath: legacy})
 					return err
 				}, func(ctx context.Context, service *engine.SessionService) (sessionAdministrationOutput, error) {
 					receipt, err := service.ImportWorkspaceHistory(ctx, source, request)

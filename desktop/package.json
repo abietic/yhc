@@ -31,6 +31,7 @@
       "chrome_tab_setup.cjs",
       "lifecycle.cjs",
       "provider_setup.cjs",
+      "renderer.cjs",
       "request.cjs",
       "speech.cjs",
       "preload.cjs",
@@ -72,6 +73,10 @@
       {
         "from": "../internal/webui/assets",
         "to": "webui"
+      },
+      {
+        "from": "renderers",
+        "to": "desktop-renderers"
       },
       {
         "from": "../LICENSE",

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+    <title>YHC Sessions</title>
+    <link rel="stylesheet" href="./sessions.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Saved sessions</h1>
+        <button id="refresh" type="button">Refresh</button>
+      </header>
+      <p id="status" role="status">Loading sessions…</p>
+      <ul id="sessions" aria-label="Saved sessions"></ul>
+      <button id="more" type="button" hidden>Load more</button>
+    </main>
+    <script type="module" src="./sessions.mjs"></script>
+  </body>
+</html>

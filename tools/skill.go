@@ -45,13 +45,19 @@ func InitSkills(projectDir string) error {
 // SkillTool returns a tool implementation that allows the agent to invoke
 // registered skills by name with optional argument substitution.
 func SkillTool() ToolImpl {
-	return SkillToolForRegistry(DefaultSkillRegistry)
+	tool := SkillToolForRegistry(DefaultSkillRegistry)
+	tool.Execute = executeSkill
+	tool.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		return executeSkillWithRegistry(input, SkillRegistryFromCtx(ctx))
+	}
+	return tool
 }
 
 // SkillToolForRegistry builds the model-visible skill description for one
-// engine while execution still resolves the current registry from context.
+// engine. A child execution context can supply its own scoped registry.
 func SkillToolForRegistry(registry *skills.SkillRegistry) ToolImpl {
 	return ToolImpl{
+		RegistrationOwner: builtinToolOwner,
 		Info: &schema.ToolInfo{
 			Name: "Skill",
 			Desc: skillToolDescription(registry),
@@ -60,9 +66,12 @@ func SkillToolForRegistry(registry *skills.SkillRegistry) ToolImpl {
 				"arguments": {Type: schema.Object, Desc: "Optional positional arguments for runtime placeholder substitution in skill content"},
 			}),
 		},
-		Execute: executeSkill,
+		Execute: func(input string) (string, error) { return executeSkillWithRegistry(input, registry) },
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			return executeSkillWithRegistry(input, SkillRegistryFromCtx(ctx))
+			if scoped, ok := ctx.Value(skillRegistryCtxKey{}).(*skills.SkillRegistry); ok {
+				return executeSkillWithRegistry(input, scoped)
+			}
+			return executeSkillWithRegistry(input, registry)
 		},
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true

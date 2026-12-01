@@ -517,7 +517,7 @@ type workbenchSettingsStore struct {
 
 func openWorkbenchSettingsStore(path string, create bool) (*workbenchSettingsStore, error) {
 	filename := filepath.Base(path)
-	if !filepath.IsAbs(path) || (filename != "settings.json" && filename != "settings.local.json") {
+	if !filepath.IsAbs(path) || (filename != "settings.json" && filename != "settings.local.json" && filename != pluginProfileFilename) {
 		return nil, ErrSettingsUnsafePath
 	}
 	directory := filepath.Dir(path)

@@ -49,7 +49,7 @@ function controlledTimers() {
   };
 }
 
-function hostFixture(fetch, timers = globalThis) {
+function hostFixture(fetch, timers = globalThis, renderer = 'workbench') {
   const handlers = new Map();
   const sender = {};
   const electron = {
@@ -72,11 +72,15 @@ function hostFixture(fetch, timers = globalThis) {
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     fixtureSender: sender,
+    fixtureRenderer: renderer,
   });
   vm.runInContext(readFileSync(mainPath, 'utf8'), context, { filename: 'main.cjs' });
   vm.runInContext(`
     bootstrap = { url: 'http://fixture.invalid', token: 'fixture-only-token' };
     mainWindow = { isDestroyed: () => false, webContents: fixtureSender };
+    const mounted = rendererPath(fixtureRenderer);
+    windowRendererPaths.set(mainWindow, mounted);
+    fixtureSender.mainFrame = { url: pathToFileURL(mounted).href };
   `, context);
   let bridge;
   vm.runInNewContext(readFileSync(preloadPath, 'utf8'), {
@@ -96,7 +100,7 @@ function hostFixture(fetch, timers = globalThis) {
         ipcRenderer: {
           invoke: (channel, ...args) => copyBoundary(() => {
             assert.equal(typeof handlers.get(channel), 'function', channel);
-            return handlers.get(channel)({ sender }, ...args);
+            return handlers.get(channel)({ sender, senderFrame: sender.mainFrame }, ...args);
           }),
         },
       };
@@ -142,6 +146,26 @@ function failureResponse(code = 'settings_conflict', status = 409) {
     json: async () => ({ error: { message, code, private_detail: 'private-sentinel' } }),
   };
 }
+
+test('only the mounted sessions frame may read the saved-session catalog', async () => {
+  const requests = [];
+  const { bridge, handlers, sender } = hostFixture(async (url, options) => {
+    requests.push([new URL(url).pathname, options.method]);
+    return { ok: true, status: 200, json: async () => ({ sessions: [] }) };
+  }, globalThis, 'sessions');
+  assert.deepEqual(await bridge.api('listDurableSessions', { limit: 50 }), { sessions: [] });
+  assert.deepEqual(requests, [['/v1/durable-sessions', 'GET']]);
+  await assert.rejects(bridge.api('createSession'), /unavailable in this Desktop renderer/);
+  await assert.rejects(bridge.api('listWorkbenchPanels'), /unavailable in this Desktop renderer/);
+  await assert.rejects(bridge.apiResult('updateSettings'), /unavailable in this Desktop renderer/);
+  await assert.rejects(bridge.selectWorkspace(), /unavailable in this Desktop renderer/);
+  await assert.rejects(bridge.selectPreviewChat(''), /unavailable in this Desktop renderer/);
+  const list = handlers.get('app:api');
+  assert.throws(() => list({ sender, senderFrame: { ...sender.mainFrame } }, 'listDurableSessions'), /Untrusted Desktop frame/);
+  sender.mainFrame.url = 'about:blank';
+  assert.throws(() => list({ sender, senderFrame: sender.mainFrame }, 'listDurableSessions'), /Untrusted Desktop frame/);
+  assert.equal(requests.length, 1);
+});
 
 test('renderer retains HTTP error code and status across IPC and contextBridge', async () => {
   const { bridge } = hostFixture(async () => failureResponse());
@@ -445,5 +469,27 @@ test('renderer supports an older bridge without apiResult', async () => {
     assert.deepEqual(await transport.api('listSessions', { limit: 10 }), {
       operation: 'listSessions', payload: { limit: 10 },
     });
+  });
+});
+
+test('a stalled panel catalog aborts on Desktop and Web so the next refresh can run', async () => {
+  const pendingFetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const hostClock = controlledTimers();
+  const { bridge } = hostFixture(pendingFetch, hostClock);
+  const pending = bridge.apiResult('listWorkbenchPanels');
+  assert.equal(hostClock.timers[0].delay, 15_000);
+  hostClock.fire();
+  assert.deepEqual(await pending, { ok: false, error: { message: 'desktop backend request failed' } });
+  assert.equal(hostClock.timers[0].cleared, true);
+
+  const webClock = controlledTimers();
+  await withBrowserTransport(pendingFetch, webClock, async (transport) => {
+    const request = transport.api('listWorkbenchPanels');
+    assert.equal(webClock.timers[0].delay, 15_000);
+    webClock.fire();
+    await assert.rejects(request, /aborted/);
+    assert.equal(webClock.timers[0].cleared, true);
   });
 });

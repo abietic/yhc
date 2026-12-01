@@ -23,6 +23,7 @@ type Bootstrap struct {
 	Token           string        `json:"token"`
 	PID             int           `json:"pid"`
 	WebURL          string        `json:"web_url,omitempty"`
+	DesktopRenderer string        `json:"desktop_renderer,omitempty"`
 	Build           BuildIdentity `json:"build"`
 }
 

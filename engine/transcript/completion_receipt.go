@@ -112,6 +112,9 @@ func appendLoadedAgentCompletionReceipt(
 func (r *Recorder) RuntimeItemDeliveryCoverage(
 	ids []string,
 ) (map[string]struct{}, error) {
+	if r != nil && r.journal != nil {
+		return r.journal.RuntimeItemDeliveryCoverage(ids)
+	}
 	targets := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if id = strings.TrimSpace(id); id != "" {

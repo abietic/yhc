@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/internal/buildinfo"
 	"github.com/abietic/yhc/internal/identity"
 	"github.com/abietic/yhc/tools"
@@ -39,6 +40,7 @@ func (h DefaultMCPToolHook) PostToolCall(_ context.Context, toolName string, res
 
 // Config holds configuration for the MCP server mode.
 type Config struct {
+	RuntimeProfile *plugins.RuntimeProfile
 	// CWD is the working directory for tool execution.
 	CWD string
 	// ToolHook is an optional hook for observing tool execution.
@@ -136,8 +138,16 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 
 	// Build tool registry with all defaults.
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg, err := cfg.RuntimeProfile.NewToolRegistry()
+	if err != nil {
+		return err
+	}
+	modules := []plugins.ScopeModule{{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error { return plugins.SessionToolsService.Provide(s, reg) }}}
+	scope, err := plugins.OpenScope(append(modules, cfg.RuntimeProfile.ToolServerModules()...)...)
+	if err != nil {
+		return fmt.Errorf("activate MCP server plugins: %w", err)
+	}
+	defer scope.Close()
 
 	hook := cfg.ToolHook
 	if hook == nil {
@@ -199,7 +209,15 @@ func Serve(ctx context.Context, cfg Config) error {
 		toolName := info.Name
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			ctx = runtime.bind(ctx)
-			return executeTool(ctx, toolImpl, toolName, policy, hook, req)
+			return executeRegisteredTool(
+				ctx,
+				toolImpl,
+				toolName,
+				policy,
+				cfg.RuntimeProfile.PermissionProvider(),
+				hook,
+				req,
+			)
 		})
 	}
 
@@ -218,9 +236,17 @@ func standaloneMCPToolExposable(impl tools.ToolImpl) bool {
 		(impl.Execute != nil || impl.ExecuteCtx != nil)
 }
 
-// executeTool dispatches a CallToolRequest to the appropriate tool implementation.
+// executeRegisteredTool dispatches a CallToolRequest to the appropriate tool implementation.
 // It enforces the permission policy and logs tool invocations.
-func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, policy standalonePermissionPolicy, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+func executeRegisteredTool(
+	ctx context.Context,
+	impl tools.ToolImpl,
+	toolName string,
+	policy standalonePermissionPolicy,
+	provider plugins.PermissionProvider,
+	hook MCPToolHook,
+	req *sdkmcp.CallToolRequest,
+) (*sdkmcp.CallToolResult, error) {
 	// Enforce permission policy.
 	if !policy.valid() {
 		log.Printf("[mcp] denied %s (invalid standalone permission policy)", toolName)
@@ -239,6 +265,17 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, poli
 				&sdkmcp.TextContent{Text: fmt.Sprintf("tool %q is not allowed in strict permission mode (read-only tools only)", toolName)},
 			},
 		}, nil
+	}
+	if provider != nil {
+		if impl.Info == nil || impl.Info.Name != toolName {
+			return standaloneRuntimePermissionDenied(toolName, fmt.Errorf("tool identity is not registry-verified"))
+		}
+		if err := provider(ctx, plugins.PermissionAction{
+			Tool:     toolName,
+			ReadOnly: impl.Capabilities.Declared && impl.IsReadOnly,
+		}); err != nil {
+			return standaloneRuntimePermissionDenied(toolName, err)
+		}
 	}
 
 	// Marshal arguments back to JSON string for the tool executor.
@@ -285,6 +322,16 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, poli
 	return &sdkmcp.CallToolResult{
 		Content: []sdkmcp.Content{
 			&sdkmcp.TextContent{Text: result},
+		},
+	}, nil
+}
+
+func standaloneRuntimePermissionDenied(toolName string, err error) (*sdkmcp.CallToolResult, error) {
+	log.Printf("[mcp] denied %s (runtime permission provider: %v)", toolName, err)
+	return &sdkmcp.CallToolResult{
+		IsError: true,
+		Content: []sdkmcp.Content{
+			&sdkmcp.TextContent{Text: fmt.Sprintf("tool %q is not allowed by runtime permission provider: %v", toolName, err)},
 		},
 	}, nil
 }

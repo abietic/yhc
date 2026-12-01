@@ -128,6 +128,14 @@ type SessionMetadata struct {
 // optionally truncates old messages. Mirrors the reference loadConversationForResume
 // + processResumedConversation behavior.
 func ResumeSession(ctx context.Context, opts ResumeOptions) (*ResumedSession, error) {
+	return resumeSessionWithFactory(ctx, opts, nil)
+}
+
+func resumeSessionWithFactory(
+	ctx context.Context,
+	opts ResumeOptions,
+	factory transcript.RecorderFactory,
+) (*ResumedSession, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -142,7 +150,10 @@ func ResumeSession(ctx context.Context, opts ResumeOptions) (*ResumedSession, er
 	}
 
 	// Step 2: Load transcript messages from disk.
-	recorder := transcript.NewRecorder(sessionID, sessionDir)
+	recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, sessionDir)
+	if err != nil {
+		return nil, fmt.Errorf("create session recorder: %w", err)
+	}
 	transcriptPath := recorder.Path()
 	if transcriptPath == "" {
 		return nil, errors.New("session transcript path is empty")

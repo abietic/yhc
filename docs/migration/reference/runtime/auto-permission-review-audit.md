@@ -134,7 +134,7 @@ authorization envelope.
 ## Current Eino-Agent execution path
 
 The production owner is
-[`QueryEngine.wrapCanUseTool`](../../../../engine/engine.go#L1946), invoked after
+[`QueryEngine.wrapCanUseTool`](../../../../engine/engine.go), invoked after
 pre-tool input processing at
 [`executeToolCall`](../../../../engine/tool_execution.go#L32). Its current order
 is:

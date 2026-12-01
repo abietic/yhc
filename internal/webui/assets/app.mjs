@@ -59,6 +59,7 @@ import { createAgentExecutionDetailView, executionDetailEligibility } from './ag
 import { createAgentConversationView } from './agent_conversation.mjs';
 import { applyAppearance, createSettingsView } from './settings_view.mjs';
 import { homeConfigurationSummary, recentWorkbenchSessions } from './workbench_home.mjs';
+import { createWorkbenchPanelRefresh, createWorkbenchPanelRegistry } from './workbench_panels.mjs';
 import {
   buildIdentityViewModel,
   interactionViewModel,
@@ -97,9 +98,25 @@ let sharedSettings = null;
 let settingsProjectionRequest = 0;
 let interactionSignature = '';
 let chatBrowserView = null;
+let workbenchPanelRefresh;
 const primaryModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 const $ = (id) => document.getElementById(id);
+const workbenchPanels = createWorkbenchPanelRegistry({
+  document,
+  inspector: $('inspector'),
+  tablist: document.querySelector('.inspector-tabs'),
+  onSelect: activateInspectorPanel,
+});
+workbenchPanels.registerNative({
+  id: 'activity', button: $('activity-tab'), view: $('activity-view'),
+});
+workbenchPanels.registerNative({
+  id: 'tasks', button: $('tasks-tab'), view: $('tasks-view'),
+});
+workbenchPanels.registerNative({
+  id: 'review', button: $('review-tab'), view: $('review-view'),
+});
 const timeline = $('timeline');
 const timelineRenderer = createTimelineRenderer(timeline, renderMessage);
 const goalView = createGoalView({
@@ -415,6 +432,7 @@ function render() {
   renderSessionList();
   renderActivity(current);
   renderTasks(current);
+  workbenchPanels.render(current);
   agentConversationView.render(current, backendReady);
   renderReview(current);
   renderInteraction(current);
@@ -998,15 +1016,9 @@ function formatReviewTime(value) {
   });
 }
 
-function showInspectorView(view) {
-  inspectorView = ['activity', 'tasks', 'review'].includes(view) ? view : 'activity';
-  for (const name of ['activity', 'tasks', 'review']) {
-    const selected = inspectorView === name;
-    $(`${name}-view`).hidden = !selected;
-    $(`${name}-tab`).classList.toggle('active', selected);
-    $(`${name}-tab`).setAttribute('aria-selected', String(selected));
-    $(`${name}-tab`).tabIndex = selected ? 0 : -1;
-  }
+function activateInspectorPanel(panel) {
+  inspectorView = panel.kind === 'native' ? panel.id : '';
+  $('activity-count').hidden = panel.kind !== 'native';
   render();
   const current = activeSession(state);
   if (
@@ -1018,6 +1030,21 @@ function showInspectorView(view) {
     void loadReview();
   }
   if (inspectorView === 'tasks') void loadTasks();
+}
+
+function bootstrapWorkbenchPanels() {
+  workbenchPanelRefresh = createWorkbenchPanelRefresh({
+    request: () => api('listWorkbenchPanels'),
+    apply: (panels) => {
+      if (workbenchPanels.replaceContributed(panels)) {
+        workbenchPanels.render(activeSession(state));
+      }
+    },
+    document,
+    window,
+    active: () => backendAvailable(state),
+  });
+  workbenchPanelRefresh.start();
 }
 
 async function loadTasks() {
@@ -2626,6 +2653,7 @@ function sessionScopedError(error, sessionID) {
 }
 
 function handleBackendExit() {
+  workbenchPanelRefresh?.stop();
   nativeSpeech?.stop();
   for (const id of [...streams.keys()]) stopStream(id);
   completeConfirmation(false);
@@ -2740,6 +2768,7 @@ async function bootstrapApp() {
   persistenceEnabled = true;
   persist();
   render();
+  bootstrapWorkbenchPanels();
   document.documentElement.dataset.yhcBootstrap = 'ready';
 }
 
@@ -2791,12 +2820,9 @@ $('load-earlier').onclick = () => {
     loadTranscript(current.id).catch(showError);
   }
 };
-$('activity-tab').onclick = () => showInspectorView('activity');
-$('tasks-tab').onclick = () => showInspectorView('tasks');
 $('refresh-tasks').onclick = () => void loadTasks();
 $('task-search').oninput = () => { agentDetailView.close(); renderTasks(activeSession(state)); };
 $('task-kind').onchange = () => { agentDetailView.close(); renderTasks(activeSession(state)); };
-$('review-tab').onclick = () => showInspectorView('review');
 $('refresh-review').onclick = () => void loadReview();
 $('ignore-whitespace').onchange = () => void loadReview();
 $('prompt').oninput = () => updateDraft($('prompt').value);
@@ -2891,20 +2917,15 @@ document.addEventListener('keydown', (event) => {
     event.stopPropagation();
   }
 });
-const inspectorTabs = ['activity', 'tasks', 'review'];
-inspectorTabs.forEach((view, index) => {
-  $(`${view}-tab`).onkeydown = (event) => {
-    let target;
-    if (event.key === 'ArrowLeft') target = (index + inspectorTabs.length - 1) % inspectorTabs.length;
-    if (event.key === 'ArrowRight') target = (index + 1) % inspectorTabs.length;
-    if (event.key === 'Home') target = 0;
-    if (event.key === 'End') target = inspectorTabs.length - 1;
-    if (target !== undefined) {
-      event.preventDefault(); showInspectorView(inspectorTabs[target]); $(`${inspectorTabs[target]}-tab`).focus();
-    }
-  };
-});
 window.addEventListener('resize', handleViewportResize);
+window.addEventListener('pagehide', (event) => {
+  if (event.persisted) {
+    workbenchPanelRefresh?.suspend();
+    return;
+  }
+  workbenchPanelRefresh?.stop();
+  workbenchPanels.dispose();
+});
 
 render();
 bootstrapApp().catch((error) => {

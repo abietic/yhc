@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,15 +24,18 @@ import (
 //
 // Reference: src/utils/plugins/ (~50 files)
 type Plugin struct {
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	Directory   string            `json:"directory"`
-	Enabled     bool              `json:"enabled"`
-	Skills      []PluginSkill     `json:"skills,omitempty"`
-	Commands    []PluginCommand   `json:"commands,omitempty"`
-	Hooks       []PluginHook      `json:"hooks,omitempty"`
-	MCPServers  []PluginMCPServer `json:"mcpServers,omitempty"`
+	coreProviders    json.RawMessage
+	workbenchPanels  []WorkbenchPanel
+	Name             string            `json:"name"`
+	RequiresPackages []string          `json:"requiresPackages,omitempty"`
+	Version          string            `json:"version"`
+	Description      string            `json:"description"`
+	Directory        string            `json:"directory"`
+	Enabled          bool              `json:"enabled"`
+	Skills           []PluginSkill     `json:"skills,omitempty"`
+	Commands         []PluginCommand   `json:"commands,omitempty"`
+	Hooks            []PluginHook      `json:"hooks,omitempty"`
+	MCPServers       []PluginMCPServer `json:"mcpServers,omitempty"`
 
 	directoryIdentity    pluginDirectoryIdentity
 	materializedCommands []materializedPluginCommand
@@ -78,14 +83,17 @@ type PluginMCPServer struct {
 
 // PluginManifest is the plugin.json file format.
 type PluginManifest struct {
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	Skills      []PluginSkill     `json:"skills,omitempty"`
-	Commands    []PluginCommand   `json:"commands,omitempty"`
-	Hooks       []PluginHook      `json:"hooks,omitempty"`
-	MCPServers  []PluginMCPServer `json:"mcpServers,omitempty"`
-	Options     []PluginOption    `json:"options,omitempty"`
+	CoreProviders    json.RawMessage   `json:"coreProviders,omitempty"`
+	WorkbenchPanels  json.RawMessage   `json:"workbenchPanels,omitempty"`
+	Name             string            `json:"name"`
+	RequiresPackages []string          `json:"requiresPackages,omitempty"`
+	Version          string            `json:"version"`
+	Description      string            `json:"description"`
+	Skills           []PluginSkill     `json:"skills,omitempty"`
+	Commands         []PluginCommand   `json:"commands,omitempty"`
+	Hooks            []PluginHook      `json:"hooks,omitempty"`
+	MCPServers       []PluginMCPServer `json:"mcpServers,omitempty"`
+	Options          []PluginOption    `json:"options,omitempty"`
 }
 
 // Loader discovers and loads plugins from configured directories.
@@ -93,6 +101,7 @@ type Loader struct {
 	dirs                    []string
 	disableBundledWorkflows bool
 	bundledWorkflowData     []byte
+	selection               Selection
 	mu                      sync.RWMutex
 	plugins                 map[string]*Plugin
 }
@@ -145,8 +154,9 @@ func NewLoaderWithOptions(opts LoaderOptions) *Loader {
 	}
 	return &Loader{
 		dirs:                    append([]string(nil), opts.Dirs...),
-		disableBundledWorkflows: opts.DisableBundledWorkflows,
+		disableBundledWorkflows: opts.DisableBundledWorkflows || !moduleEnabled(opts.Selection, "yhc.workflows"),
 		bundledWorkflowData:     append([]byte(nil), bundledData...),
+		selection:               cloneSelection(opts.Selection),
 		plugins:                 make(map[string]*Plugin),
 	}
 }
@@ -212,6 +222,9 @@ func (l *Loader) discover() (
 				continue
 			}
 			pluginDir := filepath.Join(dir, entry.Name())
+			if l.skipsAutomaticPlugin(pluginDir) {
+				continue
+			}
 			entryInfo, err := entry.Info()
 			if err != nil || !entryInfo.IsDir() {
 				if err == nil {
@@ -242,7 +255,7 @@ func (l *Loader) discover() (
 				})
 				continue
 			}
-			plugin, err := l.loadPluginFromAuthority(authority)
+			plugin, err := l.readPackage(authority, true)
 			_ = authority.Close()
 			if err != nil {
 				diagnostics = append(diagnostics, commands.PluginDiagnostic{
@@ -252,6 +265,9 @@ func (l *Loader) discover() (
 					Code:     "load_manifest",
 					Message:  err.Error(),
 				})
+				continue
+			}
+			if plugin == nil {
 				continue
 			}
 			for _, materialized := range plugin.materializedCommands {
@@ -283,7 +299,107 @@ func (l *Loader) discover() (
 		}
 		_ = source.Close()
 	}
+	installed, issues := l.selectedPackages(validatedLocalPackage)
+	diagnostics = append(diagnostics, issues...)
+	for _, pkg := range installed {
+		next[pluginKey(pkg.Name)] = pkg
+	}
 	return next, diagnostics
+}
+
+func moduleEnabled(selection Selection, name string) bool {
+	enabled, configured := selection.Modules[name]
+	return !configured || enabled
+}
+
+func cloneSelection(selection Selection) Selection {
+	selection.Modules = maps.Clone(selection.Modules)
+	selection.Packages = maps.Clone(selection.Packages)
+	return selection
+}
+
+func (l *Loader) skipsAutomaticPlugin(dir string) bool {
+	for _, pkg := range l.selection.Packages {
+		if filepath.Clean(dir) == pkg.Path {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Loader) selectedPackages(read func(string) (*Plugin, error)) ([]*Plugin, []commands.PluginDiagnostic) {
+	var selected []*Plugin
+	var diagnostics []commands.PluginDiagnostic
+	for _, name := range slices.Sorted(maps.Keys(l.selection.Packages)) {
+		pkg := l.selection.Packages[name]
+		if !pkg.Enabled {
+			continue
+		}
+		plugin, err := read(pkg.Path)
+		if err == nil && pluginKey(plugin.Name) != name {
+			err = fmt.Errorf("selected package %q declares plugin name %q", name, plugin.Name)
+		}
+		if err != nil {
+			diagnostics = append(diagnostics, commands.PluginDiagnostic{
+				Source: pkg.Path, Plugin: name, Severity: "error", Code: "load_selected_package", Message: err.Error(),
+			})
+			continue
+		}
+		selected = append(selected, plugin)
+	}
+	if len(diagnostics) > 0 {
+		return nil, diagnostics
+	}
+	ordered, err := dependencyOrder(selected, func(pkg *Plugin) (string, []string) {
+		deps := make([]string, len(pkg.RequiresPackages))
+		for i, dep := range pkg.RequiresPackages {
+			deps[i] = pluginKey(dep)
+		}
+		return pluginKey(pkg.Name), deps
+	})
+	if err != nil {
+		return nil, []commands.PluginDiagnostic{{Severity: "error", Code: "installed_dependency", Message: err.Error()}}
+	}
+	return ordered, nil
+}
+
+func readWorkbenchPackage(dir string) (*Plugin, error) {
+	authority, err := openStandalonePluginAuthority(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer authority.Close()
+	const maxLiveManifestSize = 8 << 20
+	data, err := authority.readStableRegularFile("plugin.json", maxLiveManifestSize)
+	if err != nil {
+		return nil, fmt.Errorf("read manifest: %w", err)
+	}
+	var manifest struct {
+		Name             string          `json:"name"`
+		RequiresPackages []string        `json:"requiresPackages,omitempty"`
+		WorkbenchPanels  json.RawMessage `json:"workbenchPanels,omitempty"`
+		CoreProviders    json.RawMessage `json:"coreProviders,omitempty"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("parse manifest: %w", err)
+	}
+	if manifest.Name == "" {
+		manifest.Name = authority.identity.entryName
+	}
+	if err := validateSelectionName(pluginKey(manifest.Name)); err != nil {
+		return nil, err
+	}
+	panels, err := parseManifestWorkbenchPanels(manifest.WorkbenchPanels)
+	if err != nil {
+		return nil, fmt.Errorf("parse manifest workbench panels: %w", err)
+	}
+	return &Plugin{
+		Name:             manifest.Name,
+		Directory:        authority.displayDir,
+		RequiresPackages: manifest.RequiresPackages,
+		workbenchPanels:  panels,
+		coreProviders:    manifest.CoreProviders,
+	}, nil
 }
 
 func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
@@ -295,9 +411,39 @@ func (l *Loader) loadPlugin(dir string) (*Plugin, error) {
 	return l.loadPluginFromAuthority(authority)
 }
 
+// InspectLocalPackage verifies a package with the same file authority used for
+// runtime loading and returns its canonical name for a persistent selection.
+func InspectLocalPackage(dir string) (string, error) {
+	pkg, err := validatedLocalPackage(dir)
+	if err != nil {
+		return "", err
+	}
+	return pluginKey(pkg.Name), nil
+}
+
+func validatedLocalPackage(dir string) (*Plugin, error) {
+	pkg, err := NewLoader().loadPlugin(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateSelectionName(pluginKey(pkg.Name)); err != nil {
+		return nil, err
+	}
+	for _, cmd := range pkg.materializedCommands {
+		if cmd.err != nil {
+			return nil, cmd.err
+		}
+	}
+	return pkg, nil
+}
+
 func (l *Loader) loadPluginFromAuthority(
 	authority *pluginFileAuthority,
 ) (*Plugin, error) {
+	return l.readPackage(authority, false)
+}
+
+func (l *Loader) readPackage(authority *pluginFileAuthority, automatic bool) (*Plugin, error) {
 	data, err := authority.readRegularFile("plugin.json")
 	if err != nil {
 		return nil, fmt.Errorf("read manifest: %w", err)
@@ -311,6 +457,17 @@ func (l *Loader) loadPluginFromAuthority(
 	if manifest.Name == "" {
 		manifest.Name = authority.identity.entryName
 	}
+	if _, selected := l.selection.Packages[pluginKey(manifest.Name)]; automatic && selected {
+		return nil, nil
+	}
+
+	var panels []WorkbenchPanel
+	if !automatic {
+		panels, err = parseManifestWorkbenchPanels(manifest.WorkbenchPanels)
+		if err != nil {
+			return nil, fmt.Errorf("parse manifest workbench panels: %w", err)
+		}
+	}
 
 	plugin := &Plugin{
 		Name:              manifest.Name,
@@ -318,6 +475,9 @@ func (l *Loader) loadPluginFromAuthority(
 		Description:       manifest.Description,
 		Directory:         authority.displayDir,
 		Enabled:           true,
+		RequiresPackages:  manifest.RequiresPackages,
+		coreProviders:     manifest.CoreProviders,
+		workbenchPanels:   panels,
 		Skills:            manifest.Skills,
 		Commands:          manifest.Commands,
 		Hooks:             manifest.Hooks,
@@ -414,6 +574,9 @@ func Validate(dir string) error {
 	if manifest.Name == "" {
 		return fmt.Errorf("plugin name is required")
 	}
+	if _, err := parseManifestWorkbenchPanels(manifest.WorkbenchPanels); err != nil {
+		return fmt.Errorf("invalid workbenchPanels: %w", err)
+	}
 	return nil
 }
 
@@ -446,7 +609,11 @@ func (l *Loader) RegisterShellHooks(config *hooks.ShellHookConfig) error {
 	if l == nil || config == nil {
 		return nil
 	}
-	for _, plugin := range l.List() {
+	return registerPackageShellHooks(config, l.List())
+}
+
+func registerPackageShellHooks(config *hooks.ShellHookConfig, packages []*Plugin) error {
+	for _, plugin := range packages {
 		if plugin == nil || !plugin.Enabled {
 			continue
 		}

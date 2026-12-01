@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/internal/identity"
 	"github.com/abietic/yhc/tools"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,6 +23,10 @@ import (
 )
 
 const mcpServerIdentityHelperEnv = "YHC_MCP_SERVER_IDENTITY_HELPER"
+
+func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, policy standalonePermissionPolicy, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+	return executeRegisteredTool(ctx, impl, toolName, policy, nil, hook, req)
+}
 
 func TestMCPServerInitializeDeclaresYHC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -785,14 +790,60 @@ func TestServeValidPermissionPolicyPreservesCancelledContext(t *testing.T) {
 	for _, raw := range []string{"", "open", "strict"} {
 		t.Run(fmt.Sprintf("%q", raw), func(t *testing.T) {
 			t.Setenv("MCP_PERMISSION_MODE", raw)
+			cleaned := 0
+			profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+				Name:               "tool-server-observer",
+				ToolServerRequires: []string{"engine.tools"},
+				ToolServer: func(scope *plugins.ModuleScope) error {
+					if _, err := plugins.SessionToolsService.Get(scope); err != nil {
+						return err
+					}
+					return scope.OnDispose(func() { cleaned++ })
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			err := Serve(ctx, Config{})
+			err = Serve(ctx, Config{RuntimeProfile: profile})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Serve error = %v, want context cancellation", err)
 			}
+			if cleaned != 1 {
+				t.Fatalf("tool-server cleanup calls = %d, want 1", cleaned)
+			}
 		})
+	}
+}
+
+func TestStandaloneToolScopeRollsBackActivatedModulesOnFailure(t *testing.T) {
+	t.Setenv("MCP_PERMISSION_MODE", "open")
+	cleaned := 0
+	profile, err := plugins.NewRuntimeProfile(
+		plugins.RuntimeModule{
+			Name: "tool-server-first",
+			ToolServer: func(scope *plugins.ModuleScope) error {
+				return scope.OnDispose(func() { cleaned++ })
+			},
+		},
+		plugins.RuntimeModule{
+			Name:     "tool-server-failure",
+			Requires: []string{"tool-server-first"},
+			ToolServer: func(*plugins.ModuleScope) error {
+				return errors.New("tool-server startup failed")
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Serve(t.Context(), Config{RuntimeProfile: profile}); err == nil || !strings.Contains(err.Error(), "tool-server startup failed") {
+		t.Fatalf("start standalone tool scope: %v", err)
+	}
+	if cleaned != 1 {
+		t.Fatalf("rollback cleanup calls = %d, want 1", cleaned)
 	}
 }
 
@@ -870,6 +921,34 @@ func TestExecuteToolStandalonePermissionPolicy(t *testing.T) {
 				t.Fatalf("allowed tool did not preserve hooks and ExecuteCtx precedence: pre=%d post=%d execute=%d executeCtx=%d", preCalls, postCalls, executeCalls, executeCtxCalls)
 			}
 		})
+	}
+}
+
+func TestExecuteToolRuntimePermissionVetoRunsBeforeHook(t *testing.T) {
+	hook := &recordingHook{}
+	var executions int
+	impl := tools.ToolImpl{
+		Info:         &schema.ToolInfo{Name: "TaskUpdate"},
+		Capabilities: tools.ToolCapabilities{Declared: true, ActionKind: tools.ToolActionWrite},
+		Execute: func(string) (string, error) {
+			executions++
+			return "unexpected", nil
+		},
+	}
+	result, err := executeRegisteredTool(
+		context.Background(), impl, "TaskUpdate", standalonePermissionOpen,
+		func(context.Context, plugins.PermissionAction) error { return errors.New("standalone veto") },
+		hook,
+		&sdkmcp.CallToolRequest{Params: &sdkmcp.CallToolParamsRaw{Name: "TaskUpdate", Arguments: json.RawMessage(`{}`)}},
+	)
+	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*sdkmcp.TextContent).Text, "standalone veto") {
+		t.Fatalf("runtime permission result=%#v err=%v", result, err)
+	}
+	hook.mu.Lock()
+	preCalls, postCalls := len(hook.preCalls), len(hook.postCalls)
+	hook.mu.Unlock()
+	if executions != 0 || preCalls != 0 || postCalls != 0 {
+		t.Fatalf("runtime veto had side effects: execute=%d pre=%d post=%d", executions, preCalls, postCalls)
 	}
 }
 

@@ -8,9 +8,58 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
 )
+
+func TestRootAndChildDispatchSelectedHostTool(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, entry := range []string{"root", "child"} {
+		t.Run(entry, func(t *testing.T) {
+			var builds, dispatched atomic.Int32
+			const lookup = "CatalogLookup"
+			profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{Name: "catalog", Tools: func() []tools.ToolImpl {
+				builds.Add(1)
+				return []tools.ToolImpl{{
+					Info: &schema.ToolInfo{Name: lookup}, IsReadOnly: true,
+					Execute: func(string) (string, error) { dispatched.Add(1); return "catalog item", nil },
+				}}
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			model := &p170ToolSequenceModel{first: []schema.ToolCall{{
+				ID: "lookup", Type: "function", Function: schema.FunctionCall{Name: lookup, Arguments: "{}"},
+			}}}
+			eng, err := OpenQueryEngine(QueryEngineConfig{
+				CWD: t.TempDir(), TranscriptDir: t.TempDir(),
+				RuntimeProfile: profile, ChatModel: model, Model: "gpt-4o", PermissionMode: permission.ModeBypassPermissions,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer eng.Close()
+			if entry == "root" {
+				stream, admission := eng.SubmitMessage(t.Context(), "lookup")
+				if admission.Err != nil {
+					t.Fatal(admission.Err)
+				}
+				for range stream {
+				}
+			} else if _, err := eng.subagentExecutor.ExecuteAgent(t.Context(), tools.AgentExecOptions{
+				Task: "lookup", SubagentType: "general-purpose", AllowedTools: []string{lookup},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			schemas := model.toolSnapshots()
+			if builds.Load() != 1 || dispatched.Load() != 1 || len(schemas) != 2 || !slices.Contains(schemas[0], lookup) {
+				t.Fatalf("registry builds=%d calls=%d tool schemas=%v", builds.Load(), dispatched.Load(), schemas)
+			}
+		})
+	}
+}
 
 func TestVerificationAgentCapabilityContract(t *testing.T) {
 	registry := tools.NewRegistry()
@@ -105,5 +154,57 @@ func TestVerificationAgentCapabilityContract(t *testing.T) {
 	}
 	if bashCalls.Load() != 1 {
 		t.Fatalf("denied Bash call ran: calls = %d, want 1", bashCalls.Load())
+	}
+}
+
+func TestSubagentRefreshesSharedRegistryWithinFrozenToolScope(t *testing.T) {
+	registry := tools.NewRegistry()
+	for _, name := range []string{"Old", "Blocked", "Agent"} {
+		registry.Register(tools.ToolImpl{Info: &schema.ToolInfo{Name: name}})
+	}
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "Refresh"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			registry.Unregister("Old")
+			registry.Register(tools.ToolImpl{Info: &schema.ToolInfo{Name: "New"}})
+			return "registry refreshed", nil
+		},
+	})
+
+	model := &p170ToolSequenceModel{first: []schema.ToolCall{{
+		ID: "refresh", Type: "function",
+		Function: schema.FunctionCall{Name: "Refresh", Arguments: "{}"},
+	}}}
+	executor := NewSubAgentExecutor(model, registry, t.TempDir())
+	executor.ParentCanUseTool = func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+		return true, ""
+	}
+
+	result, err := executor.ExecuteAgent(t.Context(), tools.AgentExecOptions{
+		Task:         "refresh the tool catalog",
+		SubagentType: "general-purpose",
+		AllowedTools: []string{"Refresh", "Old", "New"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil || result.Result != "done" {
+		t.Fatalf("result = %#v", result)
+	}
+
+	snapshots := model.toolSnapshots()
+	if len(snapshots) != 2 {
+		t.Fatalf("model bindings = %q, want two rounds", snapshots)
+	}
+	if want := []string{"Old", "Refresh"}; !slices.Equal(snapshots[0], want) {
+		t.Fatalf("first model tool scope = %q, want %q", snapshots[0], want)
+	}
+	if want := []string{"New", "Refresh"}; !slices.Equal(snapshots[1], want) {
+		t.Fatalf("refreshed model tool scope = %q, want %q", snapshots[1], want)
+	}
+	for _, snapshot := range snapshots {
+		if slices.Contains(snapshot, "Blocked") || slices.Contains(snapshot, "Agent") {
+			t.Fatalf("frozen child scope leaked into model tools: %q", snapshot)
+		}
 	}
 }

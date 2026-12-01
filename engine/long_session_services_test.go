@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -147,6 +148,7 @@ func TestP242bQueuedLongSessionCallRechecksProviderBoundaryAtDispatch(
 		root,
 		"queued-before-goal",
 		compact.NewMemoryStore(filepath.Join(root, "memory"), 10),
+		scheduling.Policy{},
 		func(
 			ctx context.Context,
 			chatModel model.BaseChatModel,

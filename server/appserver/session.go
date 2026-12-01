@@ -134,6 +134,7 @@ type session struct {
 func newSession(
 	ctx context.Context,
 	factory EngineFactory,
+	store enginesession.Storage,
 	serverID string,
 	input CreateSessionRequest,
 	admitted *enginesession.SessionInfo,
@@ -191,7 +192,10 @@ func newSession(
 	if title == "" {
 		title = baseName(cwd)
 	}
-	s := &session{id: sessionID, threadID: threadID, cwd: cwd, title: title, workspaceLabel: workspaceLabel(cwd), createdAt: now, updatedAt: now, status: "idle", engine: runtime, lease: lease, events: newEventLog(eventBuffer), activity: newActivityLog(), permissions: permissions, transcript: newTranscriptPager(runtime.TranscriptPath()), rootCtx: sessionCtx, rootCancel: sessionCancel, runtimeWake: make(chan struct{}, 1), closeDone: make(chan struct{})}
+	if store == nil {
+		store = enginesession.NewJSONLStorage(nil)
+	}
+	s := &session{id: sessionID, threadID: threadID, cwd: cwd, title: title, workspaceLabel: workspaceLabel(cwd), createdAt: now, updatedAt: now, status: "idle", engine: runtime, lease: lease, events: newEventLog(eventBuffer), activity: newActivityLog(), permissions: permissions, transcript: newStorageTranscriptPager(runtime.TranscriptPath(), store.LoadMessagePage), rootCtx: sessionCtx, rootCancel: sessionCancel, runtimeWake: make(chan struct{}, 1), closeDone: make(chan struct{})}
 	s.startAsyncHookPump()
 	s.publishSynthetic("session.created", "", map[string]any{"workspace_label": s.workspaceLabel, "resumed": input.Resume})
 	return s, nil

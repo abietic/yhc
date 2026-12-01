@@ -14,6 +14,7 @@ import (
 	engineconfig "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/provider"
+	"github.com/abietic/yhc/engine/recovery"
 )
 
 type modelProjectionPolicy string
@@ -49,6 +50,7 @@ type modelAttemptCoordinator struct {
 	budget           *execution.ModelAttemptBudget
 	newID            func() string
 	startedAt        time.Time
+	switchAllowed    bool
 }
 
 type activeModelAttempt struct {
@@ -72,6 +74,7 @@ func newModelAttemptCoordinator(
 		projection:     modelProjectionCommitOnFirstOutput,
 		visited:        make(map[string]struct{}),
 		newID:          newID,
+		switchAllowed:  params.RuntimeProfile.ModelRecoveryProvider().Allows(recovery.SwitchRoute),
 	}
 	if strings.EqualFold(
 		strings.TrimSpace(params.commandEntrypoint),
@@ -233,6 +236,9 @@ func (c *modelAttemptCoordinator) next(
 		return nil, false
 	}
 	for c.nextCandidate < len(c.candidates) {
+		if c.nextCandidate > 0 && !c.switchAllowed {
+			return nil, false
+		}
 		candidate := c.candidates[c.nextCandidate]
 		c.nextCandidate++
 		profile := modelFailoverCandidateIdentity(candidate)
@@ -384,6 +390,7 @@ func (c *modelAttemptCoordinator) nextSwitchCandidate(
 	yield func(QueryEvent),
 ) (modelFailoverCandidate, bool) {
 	if c == nil || !c.enabled ||
+		!c.switchAllowed ||
 		attempt == nil ||
 		failure != execution.ModelFailureOverloaded ||
 		ctx.Err() != nil {

@@ -223,7 +223,7 @@ func TestAgentTranscriptPageClosedAndOptionalReaderFailClosed(t *testing.T) {
 func TestAgentTranscriptPageReadSerializesWithClose(t *testing.T) {
 	e := agentTranscriptPageFixture()
 	e.entered, e.release = make(chan struct{}), make(chan struct{})
-	owned, err := newSession(context.Background(), func(context.Context, EngineOptions) (SessionEngine, error) { return e, nil }, "transcript-server", CreateSessionRequest{SessionID: "owned-session", CWD: t.TempDir()}, nil, 128, time.Now())
+	owned, err := newSession(context.Background(), func(context.Context, EngineOptions) (SessionEngine, error) { return e, nil }, nil, "transcript-server", CreateSessionRequest{SessionID: "owned-session", CWD: t.TempDir()}, nil, 128, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 # Desktop Workbench Architecture
 
 **Status:** current
-**Last verified:** 2026-10-11
+**Last verified:** 2026-12-01
 
 > **Ownership:** current Desktop composition, session activation ordering,
 > runtime-queue ownership, renderer/server trust boundaries, and user-visible
@@ -15,6 +15,22 @@ creates a loopback `server/appserver.Server`; the Electron main process starts
 that command, owns the bearer bootstrap capability, and exposes a narrow IPC
 operation set. The renderer gets typed JSON through preload IPC and cannot
 directly open files, spawn the backend, or hold the loopback credential.
+
+The backend may include a `desktop_renderer` identifier in its startup line.
+An omitted identifier selects the workbench. Electron resolves the identifier
+to a bundled page, binds its main frame to the window, and checks that binding
+on IPC. The sessions page may only list durable sessions. Closing and reopening
+a window reuses the running backend's selection. See the
+[renderer catalog](../../desktop/renderer.cjs) and [configuration example](runtime/core-module-composition.md#切换终端和桌面界面).
+
+The full Desktop and Web workbenches share an inspector tab registry. The
+authenticated `GET /v1/workbench/panels` route reads the current panel declarations for hosts bound to a settings file.
+Visible windows refresh the catalog independently of the engine. The server
+shares reads across clients and retains the last complete catalog when a
+manifest is invalid. Embedded hosts without a settings binding serve their
+static catalog. Contributed tabs project selected fields from the current client
+session. The built-in Activity, Tasks and Changes tabs retain their own data
+sources. See the [panel example and lifecycle](runtime/core-module-composition.md#给工作台增加会话面板).
 
 `server/appserver` owns live Desktop session admission and projection. It is
 the only bridge from the transport to `QueryEngine`; `QueryEngine` continues to

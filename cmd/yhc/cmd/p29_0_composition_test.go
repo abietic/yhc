@@ -57,8 +57,8 @@ func TestP290CLIRuntimeCompositionRootsStayUnified(t *testing.T) {
 	if !p290FunctionCalls(functions["buildEngineConfig"], "", "buildEngineConfigForCWD") {
 		t.Fatal("buildEngineConfig no longer delegates to the shared CWD-aware composition owner")
 	}
-	if !p290FunctionCalls(functions["buildEngineConfigForCWD"], "provider", "NewConfiguredRuntime") {
-		t.Fatal("buildEngineConfigForCWD no longer owns provider.NewConfiguredRuntime composition")
+	if !p290FunctionCalls(functions["buildEngineConfigForCWD"], "factories", "NewModelRuntime") {
+		t.Fatal("buildEngineConfigForCWD no longer owns configured model runtime composition")
 	}
 }
 

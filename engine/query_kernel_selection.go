@@ -43,7 +43,7 @@ const (
 )
 
 type sessionQueryKernelSelection struct {
-	kernel          queryKernel
+	kind            queryKernelKind
 	version         string
 	stage           queryKernelStage
 	incompatibility string
@@ -54,6 +54,9 @@ type stagedProjectGraphQueryKernel struct {
 	delegate queryKernel
 	stage    queryKernelStage
 	registry *tools.Registry
+	// Historical stage admission also checks the surface before any optional
+	// visibility policy. Hiding schemas cannot relax a persisted stage.
+	nativeStageTools func() []*schema.ToolInfo
 }
 
 func (stagedProjectGraphQueryKernel) kind() queryKernelKind {
@@ -75,6 +78,15 @@ func (kernel stagedProjectGraphQueryKernel) validateModelRound(
 	if toolUseContext != nil && toolUseContext.Options != nil {
 		modelVisibleTools = toolUseContext.Options.Tools
 	}
+	if kernel.nativeStageTools != nil {
+		if err := kernel.validateTools(kernel.nativeStageTools()); err != nil {
+			return err
+		}
+	}
+	return kernel.validateTools(modelVisibleTools)
+}
+
+func (kernel stagedProjectGraphQueryKernel) validateTools(modelVisibleTools []*schema.ToolInfo) error {
 	if incompatibility := projectGraphStageIncompatibility(
 		kernel.stage,
 		modelVisibleTools,
@@ -127,37 +139,52 @@ func (e *QueryEngine) queryKernelForTurn(ctx context.Context) (queryKernel, erro
 	if selection.err != nil {
 		return nil, selection.err
 	}
-	if selection.kernel == nil {
+	if selection.kind != queryKernelProjectGraph {
 		return nil, fmt.Errorf(
 			"session query kernel %q is unavailable",
 			selection.version,
 		)
 	}
-	if selection.kernel.kind() == queryKernelProjectGraph {
-		if projectGraphCheckpointErr != nil && durableInterruptsEnabled {
-			return nil, fmt.Errorf(
-				"session project graph checkpoint is unavailable: %w",
-				projectGraphCheckpointErr,
-			)
-		}
-		if incompatibility := projectGraphStageIncompatibility(
-			selection.stage,
-			e.modelVisibleTools(),
-			e.toolRegistry,
-		); incompatibility != "" {
-			return nil, fmt.Errorf(
-				"session query kernel %q is incompatible with the current tool surface: %s",
-				selection.version,
-				incompatibility,
-			)
-		}
-		return stagedProjectGraphQueryKernel{
-			delegate: selection.kernel,
-			stage:    selection.stage,
-			registry: e.toolRegistry,
-		}, nil
+	if projectGraphCheckpointErr != nil && durableInterruptsEnabled {
+		return nil, fmt.Errorf(
+			"session project graph checkpoint is unavailable: %w",
+			projectGraphCheckpointErr,
+		)
 	}
-	return selection.kernel, nil
+	kernel := stagedProjectGraphQueryKernel{stage: selection.stage, registry: e.toolRegistry}
+	stageTools := e.modelVisibleTools
+	switch selection.stage {
+	case queryKernelStageReadOnly, queryKernelStageLocalTools, queryKernelStageNoTools:
+		if e.config.RuntimeProfile.ToolVisibilityProvider() != nil {
+			stageTools = func() []*schema.ToolInfo { return e.projectTools(tools.ToolPoolOptions{SkipPrompts: true}) }
+			kernel.nativeStageTools = stageTools
+		}
+	}
+	if err := kernel.validateTools(stageTools()); err != nil {
+		return nil, err
+	}
+	configured, err := e.projectGraphQueryKernelForProfile()
+	if err != nil {
+		return nil, err
+	}
+	kernel.delegate = configured
+	return kernel, nil
+}
+
+// projectGraphQueryKernelForProfile compiles a host-selected graph at most
+// once per engine. It runs only after turn admission, so administration and
+// rejected staging do not instantiate third-party traversal modules.
+func (e *QueryEngine) projectGraphQueryKernelForProfile() (queryKernel, error) {
+	e.traversalKernelOnce.Do(func() {
+		e.traversalKernel, e.traversalKernelErr = projectGraphQueryKernelForProfile(
+			context.Background(),
+			e.config.RuntimeProfile,
+		)
+	})
+	if e.traversalKernelErr != nil {
+		return nil, fmt.Errorf("compile configured project graph traversal: %w", e.traversalKernelErr)
+	}
+	return e.traversalKernel, nil
 }
 
 func isNewSessionEscapeCommand(isCommand bool, prompt string) bool {
@@ -190,21 +217,8 @@ func initialSessionQueryKernelSelection(
 		)
 	}
 
-	kernel, err := productionProjectGraphQueryKernel()
-	if err != nil {
-		return sessionQueryKernelSelection{
-			version:         queryKernelVersionProjectGraph,
-			stage:           queryKernelStageFull,
-			incompatibility: "project_graph_compile_failed",
-			err: fmt.Errorf(
-				"compile session query kernel %q: %w",
-				queryKernelVersionProjectGraph,
-				err,
-			),
-		}
-	}
 	return sessionQueryKernelSelection{
-		kernel:  kernel,
+		kind:    queryKernelProjectGraph,
 		version: queryKernelVersionProjectGraph,
 		stage:   queryKernelStageFull,
 	}
@@ -240,20 +254,8 @@ func initialForegroundChildSessionQueryKernelSelection(
 			),
 		}
 	}
-	kernel, err := productionProjectGraphQueryKernel()
-	if err != nil {
-		return sessionQueryKernelSelection{
-			version: queryKernelVersionProjectGraph,
-			stage:   queryKernelStageForegroundChild,
-			err: fmt.Errorf(
-				"compile foreground child %s query kernel: %w",
-				queryKernelVersionProjectGraph,
-				err,
-			),
-		}
-	}
 	return sessionQueryKernelSelection{
-		kernel:  kernel,
+		kind:    queryKernelProjectGraph,
 		version: queryKernelVersionProjectGraph,
 		stage:   queryKernelStageForegroundChild,
 	}
@@ -310,21 +312,8 @@ func persistedSessionQueryKernelSelection(
 				),
 			}
 		}
-		kernel, err := productionProjectGraphQueryKernel()
-		if err != nil {
-			return sessionQueryKernelSelection{
-				version:         queryKernelVersionProjectGraph,
-				stage:           stage,
-				incompatibility: strings.TrimSpace(incompatibility),
-				err: fmt.Errorf(
-					"restore %s query kernel: %w",
-					queryKernelVersionProjectGraph,
-					err,
-				),
-			}
-		}
 		return sessionQueryKernelSelection{
-			kernel:          kernel,
+			kind:            queryKernelProjectGraph,
 			version:         queryKernelVersionProjectGraph,
 			stage:           stage,
 			incompatibility: strings.TrimSpace(incompatibility),

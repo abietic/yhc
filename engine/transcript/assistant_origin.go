@@ -142,6 +142,9 @@ func (r *Recorder) StageAssistantOrigin(
 	message *schema.Message,
 	origin providerorigin.Origin,
 ) error {
+	if r != nil && r.journal != nil {
+		return r.journal.StageAssistantOrigin(message, origin)
+	}
 	if r == nil {
 		return nil
 	}
@@ -416,6 +419,9 @@ func (r *assistantOriginResolver) ResolveAssistantOrigin(
 }
 
 func (r *Recorder) AssistantOriginResolver() providerorigin.BindingResolver {
+	if r != nil && r.journal != nil {
+		return r.journal.AssistantOriginResolver()
+	}
 	resolver := &assistantOriginResolver{
 		byMessage:   make(map[*schema.Message]assistantOriginSnapshot),
 		byLogicalID: make(map[string]struct{}),
@@ -447,6 +453,9 @@ func (r *Recorder) AssistantOriginResolver() providerorigin.BindingResolver {
 func (r *Recorder) AssistantOrigin(
 	message *schema.Message,
 ) (providerorigin.Origin, bool) {
+	if r != nil && r.journal != nil {
+		return r.journal.AssistantOrigin(message)
+	}
 	if r == nil || message == nil {
 		return providerorigin.Origin{}, false
 	}
@@ -463,6 +472,9 @@ func (r *Recorder) RebindAssistantOrigins(
 	source []*schema.Message,
 	target []*schema.Message,
 ) error {
+	if r != nil && r.journal != nil {
+		return r.journal.RebindAssistantOrigins(source, target)
+	}
 	if r == nil || len(source) == 0 || len(target) == 0 {
 		return nil
 	}

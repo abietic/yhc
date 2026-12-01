@@ -890,8 +890,7 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 		CommandEntrypoint: commands.EntrypointPlain,
 	})
 	t.Cleanup(eng.Close)
-	if eng.queryKernelSelection.kernel == nil ||
-		eng.queryKernelSelection.kernel.kind() != queryKernelProjectGraph {
+	if eng.queryKernelSelection.kind != queryKernelProjectGraph {
 		t.Fatalf("source session kernel = %#v", eng.queryKernelSelection)
 	}
 

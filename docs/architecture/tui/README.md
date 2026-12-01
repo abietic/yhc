@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-01
 
 **Ownership:** this document owns TUI component boundaries and data flow;
 behavioral details belong to the linked contracts.
@@ -11,7 +11,11 @@ behavioral details belong to the linked contracts.
 
 The engine owns bounded runtime truth. The Bubble Tea
 [`App`](../../../internal/tui/app.go) owns presentation and interaction
-state. A rendered row, dialog, cached view, or queued preview must never become
+state. The CLI selects the terminal application when starting or resuming an
+interactive session. The default is Bubble Tea. A linked module can wrap its
+model while the host retains engine and terminal cleanup. See the
+[presentation roles and example](../runtime/core-module-composition.md#切换终端和桌面界面).
+A rendered row, dialog, cached view, or queued preview must never become
 the only record of a runtime fact.
 
 ## Contract Index

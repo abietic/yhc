@@ -54,6 +54,9 @@ type BranchOptions struct {
 	Clock func() time.Time
 	// Context cancels source validation and private media copying.
 	Context context.Context
+	// RecorderFactory creates source and child recorders. Nil preserves the
+	// historical JSONL recorder for direct session-package callers.
+	RecorderFactory transcript.RecorderFactory
 }
 
 // BranchResult contains the results of a successful branch operation.
@@ -106,7 +109,10 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	}
 
 	// Create the source recorder and branch using the transcript-level Branch.
-	sourceRec := transcript.NewRecorder(opts.SourceSessionID, dir)
+	sourceRec, err := transcript.NewRecorderFromFactory(opts.RecorderFactory, opts.SourceSessionID, dir)
+	if err != nil {
+		return nil, fmt.Errorf("create source session recorder: %w", err)
+	}
 	sourcePath := sourceRec.Path()
 	if sourcePath == "" {
 		return nil, fmt.Errorf("cannot resolve source session path for %s", opts.SourceSessionID)
@@ -164,7 +170,10 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 			promptBindings[binding.MessageIndex] = binding
 		}
 	}
-	targetRec := transcript.NewRecorder(newID, dir)
+	targetRec, err := transcript.NewRecorderFromFactory(opts.RecorderFactory, newID, dir)
+	if err != nil {
+		return nil, fmt.Errorf("create target session recorder: %w", err)
+	}
 	if result, ok, existingErr := existingForkResult(
 		targetRec,
 		opts.SourceSessionID,
@@ -287,8 +296,8 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 		mediaInstalled = true
 	}
 
-	newRec, err := sourceRec.BranchProjectionWithState(
-		newID,
+	newRec, err := sourceRec.BranchProjectionToWithState(
+		targetRec,
 		selected,
 		transcript.BranchState{
 			Replacements:  loaded.Replacements,
@@ -603,6 +612,9 @@ func existingForkResult(
 	if err := validateForkPromptMapping(sourcePrompts, loaded.PromptRecords); err != nil {
 		return nil, false, err
 	}
+	if err := recorder.ConfirmPublication(); err != nil {
+		return nil, false, err
+	}
 	return &BranchResult{
 		NewSessionID:    recorder.SessionID,
 		ParentSessionID: parentSessionID,
@@ -761,6 +773,13 @@ func firstNonEmpty(values ...string) string {
 // session ID by scanning session files for parent_session_id metadata.
 // This is a lightweight scan that reads only the first few KB of each file.
 func ListBranches(parentSessionID, dir string) ([]string, error) {
+	return listBranchesWithFactory(parentSessionID, dir, nil)
+}
+
+func listBranchesWithFactory(
+	parentSessionID, dir string,
+	factory transcript.RecorderFactory,
+) ([]string, error) {
 	if parentSessionID == "" {
 		return nil, errors.New("parent session ID must not be empty")
 	}
@@ -773,7 +792,6 @@ func ListBranches(parentSessionID, dir string) ([]string, error) {
 		return nil, fmt.Errorf("read session dir: %w", err)
 	}
 
-	// The parent metadata pattern we're searching for.
 	parentPattern := fmt.Sprintf(`"meta_key":"parent_session_id","meta_value":"%s"`, parentSessionID)
 	parentPatternSpaced := fmt.Sprintf(`"meta_key": "parent_session_id", "meta_value": "%s"`, parentSessionID)
 
@@ -788,9 +806,11 @@ func ListBranches(parentSessionID, dir string) ([]string, error) {
 			continue // Don't list the parent itself.
 		}
 
-		// Read a small portion of the file to check for parent metadata.
-		path := filepath.Join(dir, name)
-		data, err := readFileHead(path, 32*1024) // 32KB should cover metadata entries
+		recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, dir)
+		if err != nil {
+			continue
+		}
+		data, err := readFileHead(recorder.Path(), 32*1024)
 		if err != nil {
 			continue
 		}

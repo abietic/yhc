@@ -32,6 +32,13 @@ var WebFetchSideModel model.BaseChatModel
 
 type webFetchModelCtxKey struct{}
 
+type webFetchBinding struct{ model model.BaseChatModel }
+
+// WithHostWebFetchModel binds even an empty model, isolating this host from process defaults.
+func WithHostWebFetchModel(ctx context.Context, m model.BaseChatModel) context.Context {
+	return context.WithValue(ctx, webFetchModelCtxKey{}, webFetchBinding{model: m})
+}
+
 // WithWebFetchModel returns a context carrying the WebFetch side model.
 func WithWebFetchModel(ctx context.Context, m model.BaseChatModel) context.Context {
 	return context.WithValue(ctx, webFetchModelCtxKey{}, m)
@@ -40,6 +47,9 @@ func WithWebFetchModel(ctx context.Context, m model.BaseChatModel) context.Conte
 // WebFetchModelFromCtx returns the per-engine WebFetch model from context,
 // falling back to WebFetchSideModel if not set.
 func WebFetchModelFromCtx(ctx context.Context) model.BaseChatModel {
+	if scoped, ok := ctx.Value(webFetchModelCtxKey{}).(webFetchBinding); ok {
+		return scoped.model
+	}
 	if m, ok := ctx.Value(webFetchModelCtxKey{}).(model.BaseChatModel); ok && m != nil {
 		return m
 	}

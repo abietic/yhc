@@ -264,7 +264,7 @@ func TestAgentExecutionDetailAdmissionAndBrowserOrigin(t *testing.T) {
 func TestAgentExecutionDetailReadSerializesWithRealClose(t *testing.T) {
 	e := agentDetailFixture()
 	e.entered, e.release = make(chan struct{}), make(chan struct{})
-	owned, err := newSession(context.Background(), func(context.Context, EngineOptions) (SessionEngine, error) { return e, nil }, "detail-server", CreateSessionRequest{SessionID: "owned-session", CWD: t.TempDir()}, nil, 128, time.Now())
+	owned, err := newSession(context.Background(), func(context.Context, EngineOptions) (SessionEngine, error) { return e, nil }, nil, "detail-server", CreateSessionRequest{SessionID: "owned-session", CWD: t.TempDir()}, nil, 128, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

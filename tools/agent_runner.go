@@ -465,6 +465,7 @@ type RunningAgent struct {
 	lifecycleRecorder  AgentLifecycleRecorder
 	worktreeLifecycle  AgentWorktreeLifecycle
 	worktreeOwner      worktree.Owner
+	transcriptOpener   func(sessionID, dir string) (*transcript.Recorder, error)
 	terminalDurable    bool
 	predispatch        bool
 	completionLegacy   bool
@@ -539,6 +540,7 @@ type AgentRunner struct {
 	closed                   bool
 	maxAgents                int
 	outputDir                string
+	transcriptOpener         func(sessionID, dir string) (*transcript.Recorder, error)
 	afterResumeLookupForTest func()
 	launchingAgents          map[string]*agentLaunchReservation
 	lifecycleAdmission       func() bool
@@ -558,6 +560,20 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		outputDir:       defaultAgentOutputDir(),
 		launchingAgents: make(map[string]*agentLaunchReservation),
 	}
+}
+
+// SetTranscriptOpener selects the recorder used to inspect persisted
+// sub-agent transcripts. Agent metadata, output, and sidecars retain their
+// existing filesystem ownership.
+func (r *AgentRunner) SetTranscriptOpener(
+	opener func(sessionID, dir string) (*transcript.Recorder, error),
+) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.transcriptOpener = opener
 }
 
 // defaultAgentOutputDir uses the user cache namespace instead of
@@ -1186,6 +1202,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: prepare output dir: %w", err)
 	}
 	outputDir := r.outputDir
+	opener := r.transcriptOpener
 	r.launchingAgents[agentID] = &agentLaunchReservation{
 		Generation:      1,
 		ParentSessionID: opts.ParentSessionID,
@@ -1193,6 +1210,21 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	r.executionWG.Add(1)
 	r.mu.Unlock()
 
+	opts.TranscriptDir = filepath.Join(outputDir, "transcripts")
+	handle, err := openAgentTranscript(opener, sessionID, opts.TranscriptDir)
+	if err != nil {
+		cancel()
+		r.finishAgentLaunchReservation(agentID)
+		r.executionWG.Done()
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("open launch transcript: %w", err)
+	}
+	transcriptPath := handle.Path()
+	if err := handle.Close(); err != nil {
+		cancel()
+		r.finishAgentLaunchReservation(agentID)
+		r.executionWG.Done()
+		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("close launch transcript handle: %w", err)
+	}
 	owner := worktree.Owner{
 		Kind:            worktree.OwnerAgent,
 		ID:              agentID,
@@ -1219,7 +1251,6 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	if worktreeResult != nil {
 		opts.CWD = worktreeResult.Path
 	}
-	opts.TranscriptDir = filepath.Join(outputDir, "transcripts")
 	initialMessages := append([]*schema.Message(nil), opts.ResumeMessages...)
 	initialMessages = append(initialMessages, &schema.Message{
 		Role:    schema.User,
@@ -1232,10 +1263,6 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 	storedOpts.AgentID = agentID
 	storedOpts.Generation = 1
 	storedOpts.ResumeMessages = nil
-	transcriptPath := transcript.NewRecorder(
-		sessionID,
-		opts.TranscriptDir,
-	).Path()
 	running := &RunningAgent{
 		ID:                agentID,
 		SessionID:         sessionID,
@@ -1253,6 +1280,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		StartedAt:         time.Now(),
 		OutputFile:        filepath.Join(outputDir, agentID+".out"),
 		TranscriptPath:    transcriptPath,
+		transcriptOpener:  opener,
 		Options:           storedOpts,
 		Worktree:          cloneAgentWorktreeResult(worktreeResult),
 		cancel:            cancel,
@@ -2964,7 +2992,8 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 		}),
 		StartedAt:         now,
 		OutputFile:        firstNonEmpty(metadata.OutputFile, r.agentOutputPathLocked(agentID)),
-		TranscriptPath:    firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(resumeOpts.SessionID, r.agentTranscriptDirLocked()).Path()),
+		TranscriptPath:    metadata.TranscriptPath,
+		transcriptOpener:  r.transcriptOpener,
 		Options:           storedOpts,
 		WorktreePath:      metadata.WorktreePath,
 		WorktreeBranch:    metadata.WorktreeBranch,
@@ -3628,8 +3657,13 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 			metadata.TranscriptDir = r.agentTranscriptDirLocked()
 		}
 	}
-	recorder := transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir)
-	if _, err := os.Stat(recorder.Path()); err != nil {
+	recorder, err := r.openTranscriptLocked(metadata.SessionID, metadata.TranscriptDir)
+	if err != nil {
+		return persistedAgentMetadata{}, nil, fmt.Errorf("open persisted transcript: %w", err)
+	}
+	metadata.TranscriptPath = recorder.Path()
+	defer recorder.Close() //nolint:errcheck
+	if _, err := recorder.Stat(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return persistedAgentMetadata{}, nil, fmt.Errorf("missing persisted transcript")
 		}
@@ -3643,6 +3677,21 @@ func (r *AgentRunner) loadEvictedAgentStateLocked(agentID string) (persistedAgen
 		return persistedAgentMetadata{}, nil, fmt.Errorf("missing persisted transcript messages")
 	}
 	return metadata, cloneSchemaMessages(loaded.Messages), nil
+}
+
+func (r *AgentRunner) openTranscriptLocked(id, dir string) (*transcript.Recorder, error) {
+	return openAgentTranscript(r.transcriptOpener, id, dir)
+}
+
+func openAgentTranscript(opener func(string, string) (*transcript.Recorder, error), id, dir string) (*transcript.Recorder, error) {
+	if opener == nil {
+		return transcript.NewRecorder(id, dir), nil
+	}
+	recorder, err := opener(id, dir)
+	if err != nil {
+		return nil, err
+	}
+	return transcript.ValidateRecorder(recorder, id, dir)
 }
 
 // LoadPersistedAgentSnapshot reads launch/terminal metadata and transcript from
@@ -3679,7 +3728,7 @@ func (r *AgentRunner) LoadPersistedAgentSnapshot(agentID string) (RunningAgent, 
 		StartedAt:        metadata.StartedAt,
 		CompletedAt:      metadata.CompletedAt,
 		OutputFile:       metadata.OutputFile,
-		TranscriptPath:   firstNonEmpty(metadata.TranscriptPath, transcript.NewRecorder(metadata.SessionID, metadata.TranscriptDir).Path()),
+		TranscriptPath:   metadata.TranscriptPath,
 		Options:          options,
 		WorktreePath:     metadata.WorktreePath,
 		WorktreeBranch:   metadata.WorktreeBranch,
@@ -3763,7 +3812,10 @@ func (a *RunningAgent) persistDurableState() error {
 		return fmt.Errorf("persist agent metadata: create metadata dir: %w", err)
 	}
 	sessionID := firstNonEmpty(a.SessionID, a.ID)
-	recorder := transcript.NewRecorder(sessionID, transcriptDir)
+	recorder, err := openAgentTranscript(a.transcriptOpener, sessionID, transcriptDir)
+	if err != nil {
+		return fmt.Errorf("persist agent transcript: open: %w", err)
+	}
 	defer recorder.Close() //nolint:errcheck
 	if a.TranscriptPath == "" {
 		a.TranscriptPath = recorder.Path()
@@ -3831,7 +3883,7 @@ func persistAgentTranscriptState(
 	if recorder == nil || recorder.Path() == "" {
 		return nil
 	}
-	if _, err := os.Stat(recorder.Path()); errors.Is(err, os.ErrNotExist) {
+	if _, err := recorder.Stat(); errors.Is(err, os.ErrNotExist) {
 		return recorder.Replace(messages)
 	} else if err != nil {
 		return err

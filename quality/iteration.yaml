@@ -15,6 +15,7 @@ modules:
   tool-runtime:
     priority: 100
     production_paths:
+      - include: examples/plugins/**
       - include: tools/**
         exclude: [tools/**/*_test.go, tools/**/testdata/**]
     test_paths: [tools/**/*_test.go, tools/**/testdata/**]
