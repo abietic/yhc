@@ -126,11 +126,11 @@ func newResumeCommand() *cobra.Command {
 	confirmLegacyStopped := false
 	command := &cobra.Command{
 		Use:   "resume <session-id>",
-		Short: "Resume a previous session in the TUI",
+		Short: "Resume a previous session in the configured terminal interface",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags.captureExplicit(cmd)
-			return runTUI(
+			return runInteractiveTerminal(
 				cmd.Context(),
 				*flags,
 				mouse,
@@ -257,12 +257,24 @@ func runRoot(cmd *cobra.Command, args []string, options *rootOptions) error {
 		if options.outputFormat != string(outputFormatText) {
 			return usageErrorf("--output-format is available only with --print or exec")
 		}
-		return runPlainREPL(ctx, options.runtime, options.resume)
+		return runPlainREPL(ctx, options.runtime, options.resume, false)
 	}
 	if options.outputFormat != string(outputFormatText) {
 		return usageErrorf("--output-format is available only with --print or exec")
 	}
-	return runTUI(ctx, options.runtime, options.mouse, options.resume, false)
+	return runInteractiveTerminal(ctx, options.runtime, options.mouse, options.resume, false)
+}
+
+func runInteractiveTerminal(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string, confirmLegacyStopped bool) error {
+	app := flags.profile.TUIApplication()
+	switch app.Driver {
+	case plugins.TerminalDriverBubbleTea:
+		return runTUI(ctx, flags, mouse, resumeID, confirmLegacyStopped, app.WrapModel)
+	case plugins.TerminalDriverPlain:
+		return runPlainREPL(ctx, flags, resumeID, confirmLegacyStopped)
+	default:
+		return fmt.Errorf("unsupported terminal application driver %q", app.Driver)
+	}
 }
 
 func runTUI(
@@ -271,6 +283,7 @@ func runTUI(
 	mouse bool,
 	resumeID string,
 	confirmLegacyStopped bool,
+	wrapModel func(tea.Model) tea.Model,
 ) error {
 	resumeSource, err := prepareConfiguredSessionResume(
 		ctx,
@@ -326,6 +339,14 @@ func runTUI(
 
 	app.SetEngine(eng)
 
+	var model tea.Model = app
+	if wrapModel != nil {
+		model = wrapModel(app)
+		if model == nil {
+			return errors.New("configured terminal application returned a nil model")
+		}
+	}
+
 	terminalOutput, err := tui.NewTerminalOutput(os.Stdout)
 	if err != nil {
 		return err
@@ -337,7 +358,7 @@ func runTUI(
 		tea.WithContext(ctx),
 		tea.WithOutput(tuiProgramOutput{Writer: terminalOutput, terminal: os.Stdout}),
 	}
-	p := tea.NewProgram(app, options...)
+	p := tea.NewProgram(model, options...)
 	app.SetProgram(p)
 
 	var notificationAdapter *tuiNotifyAdapter
@@ -420,8 +441,8 @@ func envFlagEnabled(name identity.RuntimeEnvName) bool {
 	return identity.EnvTruthy(name.Pair())
 }
 
-func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) error {
-	resumeSource, err := prepareConfiguredSessionResume(ctx, flags.profile, resumeID, false)
+func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string, confirmLegacyStopped bool) error {
+	resumeSource, err := prepareConfiguredSessionResume(ctx, flags.profile, resumeID, confirmLegacyStopped)
 	if err != nil {
 		return err
 	}

@@ -15,6 +15,22 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 )
 
+// A present renderer selector must name a driver. Null is distinct from an
+// omitted selector when a package contributes several roles.
+type presentationSelector string
+
+func (s *presentationSelector) UnmarshalJSON(raw []byte) error {
+	var name string
+	if err := json.Unmarshal(raw, &name); err != nil {
+		return err
+	}
+	if name == "" {
+		return fmt.Errorf("presentation selector must be a nonempty string")
+	}
+	*s = presentationSelector(name)
+	return nil
+}
+
 // Installed packages can contribute bounded policies using data alone. Only the
 // installed-package composition root turns these declarations into Go recipes.
 func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
@@ -22,7 +38,9 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		return nil, nil
 	}
 	var spec struct {
-		Scheduling *struct {
+		TUI             presentationSelector `json:"tui"`
+		DesktopRenderer presentationSelector `json:"desktopRenderer"`
+		Scheduling      *struct {
 			MaxConcurrentAgents *int                  `json:"maxConcurrentAgents"`
 			SkipActivities      []scheduling.Activity `json:"skipActivities"`
 		} `json:"scheduling"`
@@ -41,6 +59,19 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 	}
 	prefix := "package." + pluginKey(pkg.Name) + "."
 	var modules []RuntimeModule
+	if spec.TUI != "" {
+		app := TerminalApplication{Driver: string(spec.TUI)}
+		if !validTerminalApplication(app) {
+			return nil, fmt.Errorf("package %q: unknown tui application %q", pkg.Name, spec.TUI)
+		}
+		modules = append(modules, NewTUIModule(prefix+"tui", app))
+	}
+	if spec.DesktopRenderer != "" {
+		if !validDesktopRenderer(string(spec.DesktopRenderer)) {
+			return nil, fmt.Errorf("package %q: unknown desktop renderer %q", pkg.Name, spec.DesktopRenderer)
+		}
+		modules = append(modules, NewDesktopRendererModule(prefix+"desktopRenderer", string(spec.DesktopRenderer)))
+	}
 	if opts := spec.Scheduling; opts != nil {
 		var policy scheduling.Policy
 		if opts.MaxConcurrentAgents == nil && opts.SkipActivities == nil {

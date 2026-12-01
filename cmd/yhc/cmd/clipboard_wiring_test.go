@@ -20,7 +20,7 @@ func TestP273RunTUIInjectsExistingTerminalOutputIntoClipboardService(t *testing.
 		source,
 		"app.SetClipboardService(tui.NewClipboardService(ctx, terminalOutput))",
 	)
-	programIndex := strings.Index(source, "p := tea.NewProgram(app, options...)")
+	programIndex := strings.Index(source, "p := tea.NewProgram(model, options...)")
 	runIndex := strings.Index(source, "err = runTUIProgram(p, terminalOutput")
 	if outputIndex < 0 || injectionIndex < 0 || programIndex < 0 || runIndex < 0 {
 		t.Fatalf(

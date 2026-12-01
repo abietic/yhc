@@ -96,6 +96,10 @@ async function createArtifactFixture(platform, arch = 1) {
     fs.writeFileSync(packaged, content);
   }
 
+  for (const dir of [path.join(projectDir, 'renderers'), path.join(resources, 'desktop-renderers')]) {
+    fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'sessions', 'index.html'), '<main>Saved sessions</main>');
+  }
   writeChromaModule(repository);
   const backendBytes = chromaFixtureBinary(platform, 'v2.27.0', false, arch === 3 ? 'arm64' : 'amd64');
   fs.writeFileSync(sourceBackend, backendBytes, { mode: 0o755 });
@@ -219,6 +223,13 @@ test('rejects unexpected application archive files and metadata drift', async ()
       () => verifyPackagedArtifact(context),
       /packaged application version does not match/,
     );
+  });
+});
+
+test('rejects changes to the independently bundled sessions renderer', async () => {
+  await withArtifact('linux', ({ context, resources }) => {
+    fs.writeFileSync(path.join(resources, 'desktop-renderers', 'sessions', 'index.html'), 'wrong page');
+    assert.throws(() => verifyPackagedArtifact(context), /packaged Desktop renderers file differs: sessions\/index\.html/);
   });
 });
 

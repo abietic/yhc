@@ -14,6 +14,7 @@ function validBootstrap(overrides = {}) {
     url: 'http://127.0.0.1:31337',
     token: 'process-token',
     pid: 42,
+    desktop_renderer: 'sessions',
     web_url: 'http://127.0.0.1:31337/#pair=token',
     build: {
       version: '0.1.0',
@@ -33,6 +34,7 @@ test('backend bootstrap accepts one matching bounded build identity', () => {
     webURL: input.web_url,
     protocolVersion: 2,
     pid: 42,
+    desktopRenderer: 'sessions',
     build: {
       version: '0.1.0',
       commit: '0123456789ab',
@@ -61,6 +63,9 @@ test('backend bootstrap rejects missing, malformed, or mismatched build identity
     [validBootstrap({ build: { version: '0.1.0', commit: '0123456789ab', modified: 'false' } }), '0.1.0'],
     [validBootstrap({ build: { version: '0.1.0', commit: '0123456789ab', modified: false, dependencies: [] } }), '0.1.0'],
     [validBootstrap({ protocol_version: 1 }), '0.1.0'],
+    [validBootstrap({ desktop_renderer: '' }), '0.1.0'],
+    [validBootstrap({ desktop_renderer: 'remote' }), '0.1.0'],
+    [validBootstrap({ desktop_renderer: 1 }), '0.1.0'],
   ];
   for (const [value, shellVersion] of invalid) {
     assert.throws(

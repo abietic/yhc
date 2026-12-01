@@ -48,6 +48,47 @@ flowchart LR
 | `compaction` | `yhc.compaction` · 原有自动、手动和溢出处理 | `yhc.partial-compact` · 自动摘要时优先尝试只总结较旧的前缀，保留近期消息。 |
 | `modelRecovery` | `yhc.model-recovery` · 原有重试、回退和恢复顺序 | `yhc.fail-fast` · 首次失败就停止可选重试、回退或恢复。 |
 | `scheduling` | `yhc.scheduling` · 原有活动和 Agent 并发上限 4 | `yhc.serial-agents` · 一个根会话及其子代理共享一个 Agent 名额。 |
+| `tui` | `yhc.bubble-tea` · 全屏交互 | `yhc.plain` · 行式交互，也适用于 `yhc resume`。 |
+| `desktopRenderer` | `yhc.workbench` · 完整工作台 | `yhc.sessions` · 只读浏览已保存的会话。 |
+
+### 切换终端和桌面界面
+
+从仓库根目录安装[示例包](../../../examples/plugins/session-browser/plugin.json)。两个角色可以分别选择。
+
+```sh
+yhc plugins install ./examples/plugins/session-browser
+yhc plugins select tui package.session-browser.tui
+yhc plugins select desktopRenderer package.session-browser.desktopRenderer
+yhc plugins validate --output-format json
+yhc
+```
+
+终端显示 `Type a prompt or /exit`。重新启动 Desktop 后，窗口显示已保存的会话。只读目录按页读取持久化历史；主进程只向该页面开放历史查询。浏览器 Web 入口继续打开完整工作台。
+
+```mermaid
+flowchart TD
+    accTitle: 同一配置如何改变两个客户端
+    accDescr: 终端宿主根据角色装配应用。桌面后端返回渲染器标识，Electron 用它选择随包页面。窗口和后端进程始终由宿主管理。
+    P["用户 plugin profile"] --> T["tui"]
+    T --> CLI["yhc / yhc resume"]
+    CLI --> B["Bubble Tea 模型"]
+    CLI --> L["plain REPL"]
+    P --> D["desktopRenderer"]
+    D --> S["serve app · 启动握手"]
+    S --> H["Electron · 校验标识"]
+    H --> W["工作台"]
+    H --> R["只读会话目录"]
+```
+
+安装包在 manifest 里选择终端驱动和桌面页面。宿主链接的 Go 模块还可通过 `NewTUIModule` 的 `WrapModel` 包装 Bubble Tea 模型。包装器转发原模型的 `Init`、`Update` 与命令即可保留输入、审批和退出。可运行的[原生模型 PTY 示例](../../../cmd/yhc/cmd/presentation_profile_pty_unix_test.go)验证 Ctrl+D 后恢复终端并打印恢复会话的命令。
+
+恢复默认配置后即可卸载示例。已经启动的客户端在退出前继续使用启动时的选择。
+
+```sh
+yhc plugins select tui yhc.bubble-tea
+yhc plugins select desktopRenderer yhc.workbench
+yhc plugins uninstall session-browser
+```
 
 ### 模型返回过载时
 

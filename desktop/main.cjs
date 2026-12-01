@@ -3,6 +3,10 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const {
+  createRendererWindowLoader,
+  rendererPath: selectedRendererPath,
+} = require('./renderer.cjs');
 const browserRuntime = app.isPackaged ? path.join(process.resourcesPath, 'chat-browser') : __dirname;
 const { browserControl, previewFrame, previewInput, releasePreviewInput } = require(path.join(browserRuntime, 'browser_control.cjs'));
 const { createFloatingPreview } = require('./floating_preview.cjs');
@@ -56,6 +60,7 @@ const speechRequests = createSpeechRequests();
 const observedSenders = new Set();
 const stoppingBackends = new WeakSet();
 const settingsTimeoutErrors = new WeakSet();
+const windowRendererPaths = new WeakMap();
 const backendStopCoordinator = createBackendStopCoordinator({
   markStopping: (child) => stoppingBackends.add(child),
   unmarkStopping: (child) => stoppingBackends.delete(child),
@@ -327,7 +332,8 @@ function createWindow() {
   const trustedMicrophoneFrame = (sender, details) =>
     process.env.YHC_DESKTOP_RECORD_DRAFT === '1' &&
     sender === contents && mainWindow === targetWindow &&
-    details.isMainFrame && contents.getURL() === pathToFileURL(rendererPath()).href;
+    details.isMainFrame && windowRendererPaths.get(targetWindow) === rendererPath('workbench') &&
+    contents.getURL() === pathToFileURL(rendererPath('workbench')).href;
   contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
     permission === 'media' && details.mediaType === 'audio' &&
     trustedMicrophoneFrame(sender, details));
@@ -351,21 +357,21 @@ function createWindow() {
   return targetWindow;
 }
 
-function rendererPath() {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, 'webui', 'index.html')
-    : path.join(__dirname, '..', 'internal', 'webui', 'assets', 'index.html');
+function rendererPath(name) {
+  return selectedRendererPath({
+    name,
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    desktopPath: __dirname,
+  });
 }
 
-function loadRenderer(targetWindow) {
-  if (!targetWindow || mainWindow !== targetWindow || targetWindow.isDestroyed()) {
-    throw new Error('Desktop window is unavailable');
-  }
-  targetWindow.once('ready-to-show', () => {
-    if (mainWindow === targetWindow && !targetWindow.isDestroyed()) targetWindow.show();
-  });
-  return targetWindow.loadFile(rendererPath());
-}
+const loadRenderer = createRendererWindowLoader({
+  currentWindow: () => mainWindow,
+  pathFor: rendererPath,
+  record: (targetWindow, pathname) => windowRendererPaths.set(targetWindow, pathname),
+  ready: (targetWindow) => targetWindow.show(),
+});
 
 function getWindowRestoreCoordinator() {
   if (windowRestoreCoordinator) return windowRestoreCoordinator;
@@ -373,7 +379,7 @@ function getWindowRestoreCoordinator() {
     currentWindow: () => mainWindow,
     backendAvailable: () => Boolean(bootstrap),
     createWindow,
-    loadRenderer,
+    loadRenderer: (targetWindow) => loadRenderer(targetWindow, bootstrap?.desktopRenderer),
   });
   return windowRestoreCoordinator;
 }
@@ -382,9 +388,17 @@ function restoreMainWindow() {
   return getWindowRestoreCoordinator().restore();
 }
 
-function assertTrustedSender(event) {
+function assertTrustedFrame(event, operation) {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
     throw new Error('untrusted desktop IPC sender');
+  }
+  const mounted = windowRendererPaths.get(mainWindow);
+  if (!mounted || event.senderFrame !== event.sender.mainFrame ||
+      event.senderFrame?.url !== pathToFileURL(mounted).href) {
+    throw new Error('Untrusted Desktop frame.');
+  }
+  if (mounted !== rendererPath('workbench') && operation !== 'listDurableSessions') {
+    throw new Error('Operation unavailable in this Desktop renderer.');
   }
 }
 
@@ -588,7 +602,7 @@ function stopEventStream(sender, sessionID) {
 }
 
 ipcMain.handle('app:get-info', (event) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   return bootstrap
     ? {
       protocolVersion: bootstrap.protocolVersion,
@@ -600,15 +614,15 @@ ipcMain.handle('app:get-info', (event) => {
     : null;
 });
 ipcMain.handle('app:provider-status', (event) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   return managedProviderStatus;
 });
 ipcMain.handle('app:configure-provider', (event, input) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   return getProviderRestartCoordinator().configure(input);
 });
 ipcMain.handle('app:select-workspace', async (event) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory', 'createDirectory'],
   });
@@ -626,29 +640,21 @@ ipcMain.handle('app:select-workspace', async (event) => {
     workspace_label: workspace.workspace_label,
   });
 });
-function assertTrustedWorkbenchFrame(event) {
-  assertTrustedSender(event);
-  if (event.senderFrame !== event.sender.mainFrame ||
-      event.senderFrame.url !== pathToFileURL(rendererPath()).href) {
-    throw new Error('Untrusted Desktop frame.');
-  }
-}
-
 ipcMain.handle('app:setup-chrome-tab', async (event, action, profile) => {
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   if (action !== 'create' && action !== 'copy') throw new Error('Invalid Chrome tab setup action.');
   validateProfile(profile);
   let launcher = await findChromeLauncher();
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   if (!launcher) {
     const choice = await dialog.showOpenDialog(mainWindow, {
       title: 'Choose the Node.js executable from your Node and npm installation',
       properties: ['openFile', 'showHiddenFiles'],
     });
-    assertTrustedWorkbenchFrame(event);
+    assertTrustedFrame(event);
     if (choice.canceled || !choice.filePaths[0]) return { state: 'canceled' };
     launcher = await launcherForNode(choice.filePaths[0]);
-    assertTrustedWorkbenchFrame(event);
+    assertTrustedFrame(event);
     if (!launcher) return { state: 'node-missing' };
   }
   if (action === 'copy') {
@@ -660,7 +666,7 @@ ipcMain.handle('app:setup-chrome-tab', async (event, action, profile) => {
     buttonLabel: 'Create project configuration',
     properties: ['openDirectory'],
   });
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   if (result.canceled || !result.filePaths[0]) return { state: 'canceled' };
   try {
     return { state: await createChromeTabConfig(result.filePaths[0], profile, launcher) };
@@ -670,11 +676,11 @@ ipcMain.handle('app:setup-chrome-tab', async (event, action, profile) => {
 });
 
 ipcMain.handle('app:select-preview-chat', (event, chat) => {
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   floatingPreview.select(chat === '' ? '' : requireSessionID(chat));
 });
 ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   const endpoint = '/v1/sessions/' + encodeURIComponent(requireSessionID(sessionID)) + '/chat-browser';
   const owner = floatingPreview.ownerFor(sessionID);
   let reply;
@@ -690,7 +696,7 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
       defaultPath: path.join(base || app.getPath('home'), ...(roots[process.platform] || [])),
       buttonLabel: 'Use this profile', properties: ['openDirectory', 'showHiddenFiles'],
     });
-    assertTrustedWorkbenchFrame(event);
+    assertTrustedFrame(event);
     if (!selection.canceled && selection.filePaths[0]) {
       const profile = selection.filePaths[0];
       validateProfile(profile);
@@ -709,7 +715,7 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
     throw new Error('Invalid chat browser request.');
   }
   reply ??= await backendRequest(endpoint);
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   const {id, kind, state, floating} = reply;
   const selected = owner && owner === floatingPreview.ownerFor(sessionID);
   if (action === 'watch' && (!selected || !floating || !id || value !== id || state !== 'active')) {
@@ -747,7 +753,7 @@ async function selectedBrowserStatus() {
 }
 
 ipcMain.handle('app:browser-control', async (event, action, binding) => {
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   if (process.platform === 'win32') return { state: 'unsupported' };
   if (action === 'status') return selectedBrowserStatus();
   if (changingBrowserControl) throw new Error('A browser control request is already pending.');
@@ -758,13 +764,13 @@ ipcMain.handle('app:browser-control', async (event, action, binding) => {
         title: 'Choose the running browser’s control directory',
         properties: ['openDirectory', 'showHiddenFiles'],
       });
-      assertTrustedWorkbenchFrame(event);
+      assertTrustedFrame(event);
       if (result.canceled || !result.filePaths[0]) return selectedBrowserStatus();
       const directory = result.filePaths[0];
       const status = await browserControl(directory, 'status').catch(() => {
         throw new Error('Choose the private control directory of a running YHC browser.');
       });
-      assertTrustedWorkbenchFrame(event);
+      assertTrustedFrame(event);
       browserControlDir = directory;
       return status;
     }
@@ -778,20 +784,20 @@ ipcMain.handle('app:browser-control', async (event, action, binding) => {
 });
 
 ipcMain.handle('app:speech', (event, action, input, requestID) => {
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   return speechRequests.request(bootstrap, action, input, requestID);
 });
 ipcMain.handle('app:speech-cancel', (event, action, requestID) => {
-  assertTrustedWorkbenchFrame(event);
+  assertTrustedFrame(event);
   speechRequests.cancel(action, requestID);
 });
 
 ipcMain.handle('app:api', (event, operation, payload) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event, operation);
   return backendRequest(...rendererOperation(operation, payload));
 });
 ipcMain.handle('app:api-result', async (event, operation, payload) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event, operation);
   let request;
   try {
     request = rendererOperation(operation, payload);
@@ -806,15 +812,15 @@ ipcMain.handle('app:api-result', async (event, operation, payload) => {
   }
 });
 ipcMain.handle('app:events-start', (event, payload) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   return startEventStream(event.sender, payload);
 });
 ipcMain.handle('app:events-stop', (event, sessionID) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   stopEventStream(event.sender, sessionID);
 });
 ipcMain.handle('app:open-web', async (event) => {
-  assertTrustedSender(event);
+  assertTrustedFrame(event);
   if (!bootstrap?.webURL) return false;
   const pairing = await backendRequest('/v1/auth/browser-pairing', 'POST');
   const target = new URL(pairing?.web_url || '');
@@ -840,7 +846,7 @@ if (!hasSingleInstanceLock) {
     prepareWindow: createWindow,
     startBackend,
     backendAvailable: () => Boolean(bootstrap),
-    loadRenderer,
+    loadRenderer: (targetWindow) => loadRenderer(targetWindow, bootstrap?.desktopRenderer),
     stopBackend,
   })).catch(async () => {
       if (backend) {

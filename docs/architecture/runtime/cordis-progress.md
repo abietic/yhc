@@ -24,7 +24,8 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
 | 固定内核 | 会话恢复、检查点 | 存储可替换；引擎核对会话身份、图版本和历史阶段，提交恢复 | 原有重放与失败语义 |
 | 固定实现 | 输入队列、AgentRunner、Goal、WorkBoard | 子代理共享根会话调度范围。队列排序、Agent 执行、预算与任务状态由各自宿主管理 | 原有排队和任务状态模型 |
-| 固定协议 | 事件、TUI、ACP、桌面 | 前端消费引擎事件与状态；各入口维护自己的传输与展示 | 已发布的事件与回放协议 |
+| 可替换 | 终端应用、桌面渲染器 | `core.tui` 和 `core.desktopRenderer` 在各自宿主启动时独立装配 | 终端使用 Bubble Tea，桌面打开完整工作台 |
+| 固定协议 | 事件、回放、ACP 与界面宿主生命周期 | 引擎发布事件，终端宿主恢复终端模式，Electron 管理窗口、IPC 和后端进程 | 原有事件与回放协议、窗口与进程退出流程 |
 
 装配入口见[核心角色](../../../engine/plugins/core_modules.go)、[宿主工厂](../../../engine/plugins/runtime_profile.go)、[插件包贡献](../../../engine/plugins/loader.go)和[会话活动](../../../engine/plugins/session_services.go)。跨入口的职责见[运行架构总图](../README.md)。
 
@@ -111,6 +112,12 @@ sequenceDiagram
 
 选择与还原命令见[核心角色与示例](core-module-composition.md)。[跨进程回归](../../../scripts/e2e/core_modules_test.go)通过模拟上游核对实际调用次数和工具结果。
 
-### 界面层的后续方向
+## P4 界面装配
 
-YHC 的 TUI 仍由 Bubble Tea 入口启动，Desktop 仍由 Electron 壳启动并连接 AppServer。两者已有共同的引擎和事件契约。候选下一项是让界面宿主按配置装配视图、主题或渲染器。窗口与终端生命周期继续由各自入口管理。这一项处于设计建议阶段。[DSH 的 TUI 与 Desktop 分层对照](../../migration/reference/runtime/dsh-presentation-profiles.md)
+| 状态 | 用户可以做什么 | 生效边界 |
+|---|---|---|
+| 已交付 | 安装一个包，让 `yhc` 和 `yhc resume` 使用 plain，让 Desktop 浏览保存的会话 | 新终端进程、下次启动的 Desktop。显式 `--plain`、headless 和浏览器工作台保留各自入口。 |
+| 已交付 | 链接 Go 模块，为标准 Bubble Tea 会话提供自定义模型 | CLI 持有引擎、通知、输出与退出流程。Desktop 只装载宿主随包发布的页面。 |
+| 后续候选 | 在完整工作台内按包增加面板、主题或事件视图 | 当前选择的单位是整套界面。面板贡献接口和运行中热切换仍待设计。 |
+
+[安装、还原与装配图](core-module-composition.md#切换终端和桌面界面) · [DSH 参考快照](../../migration/reference/runtime/dsh-presentation-profiles.md)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/compose"
 
 	"github.com/abietic/yhc/engine/compact"
@@ -41,20 +42,37 @@ type PermissionProvider func(context.Context, PermissionAction) error
 // PersistenceProvider constructs a compatible session transcript recorder.
 type PersistenceProvider = transcript.RecorderFactory
 
+const (
+	TerminalDriverBubbleTea  = "bubble-tea"
+	TerminalDriverPlain      = "plain"
+	DesktopRendererWorkbench = "workbench"
+	DesktopRendererSessions  = "sessions"
+)
+
+// TerminalApplication describes a trusted terminal presentation. The host owns
+// program startup, shutdown and terminal restoration. A linked module may wrap
+// the Bubble Tea model before the host starts the program.
+type TerminalApplication struct {
+	Driver    string
+	WrapModel func(tea.Model) tea.Model
+}
+
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.
 type CoreSelection struct {
-	Scheduling     string `json:"scheduling,omitempty"`
-	ModelRecovery  string `json:"modelRecovery,omitempty"`
-	ToolVisibility string `json:"toolVisibility,omitempty"`
-	Context        string `json:"context,omitempty"`
-	Compaction     string `json:"compaction,omitempty"`
-	Query          string `json:"query,omitempty"`
-	Permission     string `json:"permission,omitempty"`
-	Persistence    string `json:"persistence,omitempty"`
+	TUI             string `json:"tui,omitempty"`
+	DesktopRenderer string `json:"desktopRenderer,omitempty"`
+	Scheduling      string `json:"scheduling,omitempty"`
+	ModelRecovery   string `json:"modelRecovery,omitempty"`
+	ToolVisibility  string `json:"toolVisibility,omitempty"`
+	Context         string `json:"context,omitempty"`
+	Compaction      string `json:"compaction,omitempty"`
+	Query           string `json:"query,omitempty"`
+	Permission      string `json:"permission,omitempty"`
+	Persistence     string `json:"persistence,omitempty"`
 }
 
 func (s CoreSelection) names() []string {
-	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery, s.Scheduling}
+	return []string{s.TUI, s.DesktopRenderer, s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery, s.Scheduling}
 }
 
 // Set selects one role by its configuration name.
@@ -63,6 +81,10 @@ func (s *CoreSelection) Set(role, name string) error {
 		return fmt.Errorf("invalid core provider %q: %w", name, err)
 	}
 	switch role {
+	case "tui":
+		s.TUI = name
+	case "desktopRenderer":
+		s.DesktopRenderer = name
 	case "scheduling":
 		s.Scheduling = name
 	case "modelRecovery":
@@ -86,6 +108,12 @@ func (s *CoreSelection) Set(role, name string) error {
 }
 
 func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
+	if next.TUI != "" {
+		s.TUI = next.TUI
+	}
+	if next.DesktopRenderer != "" {
+		s.DesktopRenderer = next.DesktopRenderer
+	}
 	if next.Scheduling != "" {
 		s.Scheduling = next.Scheduling
 	}
@@ -114,6 +142,7 @@ func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
 }
 
 var defaultCore = CoreSelection{
+	TUI: "yhc.bubble-tea", DesktopRenderer: "yhc.workbench",
 	Scheduling:     "yhc.scheduling",
 	ModelRecovery:  "yhc.model-recovery",
 	ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction",
@@ -121,15 +150,17 @@ var defaultCore = CoreSelection{
 }
 
 type coreProviders struct {
-	scheduling    *scheduling.Policy
-	modelRecovery recovery.Policy
-	visibility    func(string) bool
-	preparation   compact.ContextPreparation
-	compaction    compact.CompactionPolicy
-	query         TraversalProvider
-	permission    PermissionProvider
-	persistence   PersistenceProvider
-	storage       session.Storage
+	tui             TerminalApplication
+	desktopRenderer string
+	scheduling      *scheduling.Policy
+	modelRecovery   recovery.Policy
+	visibility      func(string) bool
+	preparation     compact.ContextPreparation
+	compaction      compact.CompactionPolicy
+	query           TraversalProvider
+	permission      PermissionProvider
+	persistence     PersistenceProvider
+	storage         session.Storage
 }
 
 type coreModule struct {
@@ -204,12 +235,37 @@ func NewSchedulingModule(name string, policy scheduling.Policy) RuntimeModule {
 	return RuntimeModule{Name: name, core: &coreModule{role: "scheduling", coreProviders: coreProviders{scheduling: &policy}}}
 }
 
+// NewTUIModule registers a linked terminal descriptor. It cannot own the
+// terminal because the CLI host owns recovery and cleanup.
+func NewTUIModule(name string, app TerminalApplication) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "tui", coreProviders: coreProviders{tui: app}}}
+}
+
+// NewDesktopRendererModule registers a packaged renderer identifier. Renderers
+// are restricted to files bundled by the Desktop host.
+func NewDesktopRendererModule(name, renderer string) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "desktopRenderer", coreProviders: coreProviders{desktopRenderer: renderer}}}
+}
+
+func validTerminalApplication(app TerminalApplication) bool {
+	return (app.Driver == TerminalDriverBubbleTea || app.Driver == TerminalDriverPlain) &&
+		(app.Driver != TerminalDriverPlain || app.WrapModel == nil)
+}
+
+func validDesktopRenderer(renderer string) bool {
+	return renderer == DesktopRendererWorkbench || renderer == DesktopRendererSessions
+}
+
 func builtinCoreModules() []RuntimeModule {
 	native := NewPermissionModule(defaultCore.Permission, nil)
 	native.core.nativePermission = true
 	visibility := NewToolVisibilityModule(defaultCore.ToolVisibility, nil)
 	visibility.core.nativeVisibility = true
 	return []RuntimeModule{
+		NewTUIModule(defaultCore.TUI, TerminalApplication{Driver: TerminalDriverBubbleTea}),
+		NewTUIModule("yhc.plain", TerminalApplication{Driver: TerminalDriverPlain}),
+		NewDesktopRendererModule(defaultCore.DesktopRenderer, DesktopRendererWorkbench),
+		NewDesktopRendererModule("yhc.sessions", DesktopRendererSessions),
 		NewSchedulingModule(defaultCore.Scheduling, scheduling.Policy{}),
 		NewSchedulingModule("yhc.serial-agents", scheduling.Policy{MaxConcurrentAgents: 1}),
 		NewModelRecoveryModule(defaultCore.ModelRecovery, func(recovery.Action) bool { return true }),
@@ -235,6 +291,12 @@ func builtinCoreModules() []RuntimeModule {
 }
 
 func (c *coreModule) valid() bool {
+	if c.role == "tui" {
+		return validTerminalApplication(c.tui)
+	}
+	if c.role == "desktopRenderer" {
+		return validDesktopRenderer(c.desktopRenderer)
+	}
 	if c.scheduling != nil {
 		return c.scheduling.MaxConcurrentAgents >= 0 && c.scheduling.MaxConcurrentAgents <= scheduling.DefaultAgentLimit
 	}
@@ -256,6 +318,14 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 			return nil, fmt.Errorf("module %q does not provide core %s", name, role)
 		}
 		return module, nil
+	}
+	tui, err := lookup("tui", selection.TUI)
+	if err != nil {
+		return coreProviders{}, err
+	}
+	desktop, err := lookup("desktopRenderer", selection.DesktopRenderer)
+	if err != nil {
+		return coreProviders{}, err
 	}
 	query, err := lookup("query", selection.Query)
 	if err != nil {
@@ -296,6 +366,7 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 		query:         query.query, permission: permission.permission,
 		persistence: persistence.persistence, storage: persistence.storage,
 		preparation: preparation.preparation, compaction: compaction.compaction,
+		tui: tui.tui, desktopRenderer: desktop.desktopRenderer,
 	}, nil
 }
 
@@ -325,6 +396,16 @@ func (p *RuntimeProfile) ModelRecoveryProvider() recovery.Policy {
 
 func (p *RuntimeProfile) SchedulingProvider() scheduling.Policy {
 	return *p.compiled().providers.scheduling
+}
+
+// TUIApplication returns the selected terminal descriptor for a host-owned run.
+func (p *RuntimeProfile) TUIApplication() TerminalApplication {
+	return p.compiled().providers.tui
+}
+
+// DesktopRenderer returns the selected trusted renderer identifier.
+func (p *RuntimeProfile) DesktopRenderer() string {
+	return p.compiled().providers.desktopRenderer
 }
 func (p *RuntimeProfile) CoreSelection() CoreSelection         { return p.compiled().core }
 func (p *RuntimeProfile) TraversalProvider() TraversalProvider { return p.compiled().providers.query }

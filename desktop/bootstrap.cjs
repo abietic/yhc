@@ -1,3 +1,4 @@
+const { desktopRenderer } = require('./renderer.cjs');
 const BUILD_FIELDS = new Set(['commit', 'modified', 'version']);
 const VERSION_PATTERN = /^[0-9][0-9A-Za-z.+-]{0,63}$/;
 const COMMIT_PATTERN = /^(?:unknown|[0-9a-f]{12})$/;
@@ -47,6 +48,12 @@ function parseBackendBootstrap(value, shellVersion) {
   ) {
     throw invalidBootstrap();
   }
+  let renderer;
+  try {
+    renderer = desktopRenderer(value.desktop_renderer);
+  } catch {
+    throw invalidBootstrap();
+  }
   return Object.freeze({
     url: value.url,
     token: value.token,
@@ -55,6 +62,7 @@ function parseBackendBootstrap(value, shellVersion) {
       : (typeof value.webURL === 'string' ? value.webURL : ''),
     protocolVersion: value.protocol_version,
     pid: value.pid,
+    desktopRenderer: renderer,
     build: parseBuildIdentity(value.build, shellVersion),
   });
 }

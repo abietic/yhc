@@ -23,6 +23,12 @@ choose a workspace when you explicitly start work. The Web companion can show
 host-managed guidance but cannot manage local credentials or choose a native
 workspace.
 
+The default Desktop renderer is the full workbench. To browse saved sessions
+in a read-only window, run `yhc plugins select desktopRenderer yhc.sessions`
+and restart Desktop. Restore the workbench with
+`yhc plugins select desktopRenderer yhc.workbench` and restart. The browser
+client keeps its workbench. See the [presentation profile example](../architecture/runtime/core-module-composition.md#切换终端和桌面界面).
+
 ## Prerequisites
 
 - macOS 13 (Ventura) or later for the Intel and Apple Silicon Desktop builds.

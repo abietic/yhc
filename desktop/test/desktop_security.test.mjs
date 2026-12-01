@@ -110,6 +110,7 @@ test('platform package resources match each staged desktop backend name', async 
     'chrome_tab_setup.cjs',
     'lifecycle.cjs',
     'provider_setup.cjs',
+    'renderer.cjs',
     'request.cjs',
     'speech.cjs',
     'preload.cjs',
@@ -127,6 +128,7 @@ test('platform package resources match each staged desktop backend name', async 
       filter: ['index.js', 'package.json', 'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'browsers.json', 'lib/**/*'],
     },
     { from: '../internal/webui/assets', to: 'webui' },
+    { from: 'renderers', to: 'desktop-renderers' },
     { from: '../LICENSE', to: 'licenses/YHC.LICENSE' },
     { from: '../NOTICE', to: 'licenses/YHC.NOTICE' },
     { from: '../internal/webui/assets/vendor/marked.LICENSE.txt', to: 'licenses/marked.LICENSE.txt' },
@@ -280,7 +282,7 @@ test('main process waits for observed backend exit before quitting or restarting
     source,
     /try \{\s*await stopBackend\(\);\s*\} catch \{[\s\S]*?backendStopFailurePrompt\(\)[\s\S]*?return;[\s\S]*?quitAllowed = true;/,
   );
-  assert.match(startup, /startDesktopHost\(\{[\s\S]*?loadRenderer,[\s\S]*?stopBackend,/);
+  assert.match(startup, /startDesktopHost\(\{[\s\S]*?loadRenderer: \(targetWindow\) => loadRenderer\(targetWindow, bootstrap\?\.desktopRenderer\),[\s\S]*?stopBackend,/);
   assert.match(
     startup,
     /\.catch\(async \(\) => \{[\s\S]*?if \(backend\) \{[\s\S]*?backendStopFailurePrompt\(\)[\s\S]*?return;[\s\S]*?quitAllowed = true;/,
@@ -300,14 +302,14 @@ test('macOS window restoration has one target-owned composition path', async () 
     source,
     /const targetWindow = new BrowserWindow\([\s\S]*?mainWindow = targetWindow;[\s\S]*?targetWindow\.once\('closed', \(\) => \{\s*if \(mainWindow === targetWindow\) \{\s*speechRequests\.cancelAll\(\);\s*mainWindow = null;/,
   );
-  assert.match(source, /function loadRenderer\(targetWindow\)/);
+  assert.match(source, /createRendererWindowLoader\(\{/);
   assert.match(
     source,
-    /if \(mainWindow === targetWindow && !targetWindow\.isDestroyed\(\)\) targetWindow\.show\(\);/,
+    /ready: \(targetWindow\) => targetWindow\.show\(\),/,
   );
   assert.match(
     source,
-    /createWindowRestoreCoordinator\(\{\s*currentWindow: \(\) => mainWindow,\s*backendAvailable: \(\) => Boolean\(bootstrap\),\s*createWindow,\s*loadRenderer,/,
+    /createWindowRestoreCoordinator\(\{\s*currentWindow: \(\) => mainWindow,\s*backendAvailable: \(\) => Boolean\(bootstrap\),\s*createWindow,\s*loadRenderer: \(targetWindow\) => loadRenderer\(targetWindow, bootstrap\?\.desktopRenderer\),/,
   );
   assert.match(
     source,
