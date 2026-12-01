@@ -154,8 +154,7 @@ function verifyBrowserResources(resources, projectDir) {
   }
 }
 
-function verifyBackend(resources, projectDir, platform) {
-  const filename = backendName(platform);
+function verifyBackend(resources, projectDir, platform, filename = backendName(platform)) {
   const source = path.join(projectDir, 'resources', 'bin', filename);
   const packaged = path.join(resources, 'bin', filename);
   requireRegularFile(source, 'staged backend');
@@ -180,6 +179,20 @@ function verifyPackagedArtifact(context) {
   verifyRendererAssets(path.resolve(projectDir, '..', 'internal', 'webui', 'assets'), path.join(resources, 'webui'), 'WebUI');
   verifyRendererAssets(path.join(projectDir, 'renderers'), path.join(resources, 'desktop-renderers'), 'Desktop renderers');
   verifyBackend(resources, projectDir, context.electronPlatformName);
+  if (context.electronPlatformName === 'darwin') {
+    verifyBackend(resources, projectDir, 'darwin', 'yhc-textedit');
+    const native = fs.readFileSync(path.join(resources, 'bin', 'yhc-textedit'));
+    const cpu = {1:0x01000007, 3:0x0100000c}[context.arch];
+    if (native.length < 32 || native.readUInt32LE(0) !== 0xfeedfacf || native.readUInt32LE(4) !== cpu) {
+      throw new Error('TextEdit helper architecture does not match the package');
+    }
+    const driver = 'native-use/textedit-server.cjs';
+    const packaged = path.join(resources, 'chat-browser', driver);
+    requireRegularFile(packaged, 'TextEdit driver');
+    if (!fs.readFileSync(path.join(projectDir, driver)).equals(fs.readFileSync(packaged))) {
+      throw new Error('Packaged TextEdit driver differs from source');
+    }
+  }
   verifyPackagedNotices(context);
 }
 

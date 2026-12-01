@@ -116,6 +116,8 @@
         "NSMicrophoneUsageDescription": "Record a draft for speech transcription when you select Record draft."
       },
       "extraResources": [
+        { "from": "native-use/textedit-server.cjs", "to": "chat-browser/native-use/textedit-server.cjs" },
+        { "from": "resources/bin/yhc-textedit", "to": "bin/yhc-textedit" },
         {
           "from": "resources/bin/yhc",
           "to": "bin/yhc"

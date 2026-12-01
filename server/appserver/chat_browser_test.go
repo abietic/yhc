@@ -15,7 +15,7 @@ import (
 
 func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 	dir := t.TempDir()
-	host := DesktopBrowserLaunch{Node: filepath.Join(dir, "node"), Npx: filepath.Join(dir, "npx-cli.js"), Preview: filepath.Join(dir, "cli.cjs")}
+	host := DesktopBrowserLaunch{Node: filepath.Join(dir, "node"), Npx: filepath.Join(dir, "npx-cli.js"), Preview: filepath.Join(dir, "cli.cjs"), TextEdit: filepath.Join(dir, "textedit"), TextEditDriver: filepath.Join(dir, "textedit-driver.cjs")}
 	cfg, err := host.config(chatBrowserRequest{Kind: "preview", Port: 4173}, dir)
 	if runtime.GOOS == "windows" {
 		if err == nil {
@@ -37,12 +37,22 @@ func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 			t.Fatalf("unexpected viewer capability: %v, %v", cfg.Args, err)
 		}
 	}
+	document := filepath.Join(dir, "approved.txt")
+	cfg, err = host.config(chatBrowserRequest{Kind: "textedit", Document: document}, dir)
+	if runtime.GOOS == "darwin" {
+		expected := []string{host.TextEditDriver, "--helper", host.TextEdit, "--document", document, "--control-dir", dir}
+		if err != nil || cfg.Command != host.Node || !slices.Equal(cfg.Args, expected) || !host.floating("textedit") {
+			t.Fatalf("bad TextEdit config: %+v, %v", cfg, err)
+		}
+	} else if err == nil {
+		t.Fatal("TextEdit requires macOS")
+	}
 	profile := filepath.Join(dir, "Chrome Data", "Profile 2")
 	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)
 	if err != nil || len(cfg.Args) < 5 || cfg.Args[0] != host.Npx || cfg.Args[3] != "--extension" || cfg.Args[4] != "--background" || cfg.Env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] != "" {
 		t.Fatalf("bad Chrome config: %+v, %v", cfg, err)
 	}
-	for _, request := range []chatBrowserRequest{{Kind: "preview", Port: 65536}, {Kind: "preview", Port: 80}, {Kind: "preview", Port: 42, Profile: profile}, {Kind: "chrome", Profile: "-flag"}, {Kind: "chrome", Profile: profile, Port: 123}, {Kind: "other"}} {
+	for _, request := range []chatBrowserRequest{{Kind: "preview", Port: 65536}, {Kind: "preview", Port: 80}, {Kind: "preview", Port: 42, Profile: profile}, {Kind: "preview", Port: 42, Document: document}, {Kind: "chrome", Profile: "-flag"}, {Kind: "chrome", Profile: profile, Port: 123}, {Kind: "chrome", Profile: profile, Document: document}, {Kind: "textedit", Document: filepath.Join(dir, "not-text.md")}, {Kind: "textedit", Document: "relative.txt"}, {Kind: "textedit", Document: document, Port: 42}, {Kind: "other"}} {
 		if _, err := host.config(request, dir); err == nil {
 			t.Fatalf("accepted %+v", request)
 		}

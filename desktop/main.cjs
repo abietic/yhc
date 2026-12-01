@@ -1,5 +1,7 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, screen } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -8,6 +10,8 @@ const {
   rendererPath: selectedRendererPath,
 } = require('./renderer.cjs');
 const browserRuntime = app.isPackaged ? path.join(process.resourcesPath, 'chat-browser') : __dirname;
+const textEditHelper = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, 'resources'), 'bin', 'yhc-textedit');
+const textEditAvailable = process.platform === 'darwin' && Number(require('node:os').release().split('.')[0]) >= 23 && fs.existsSync(textEditHelper);
 const { browserControl, previewFrame, previewInput, releasePreviewInput } = require(path.join(browserRuntime, 'browser_control.cjs'));
 const { createFloatingPreview } = require('./floating_preview.cjs');
 const { validateProfile, launcherForNode, findChromeLauncher, chromeTabEntryText, createChromeTabConfig } = require('./chrome_tab_setup.cjs');
@@ -153,6 +157,8 @@ async function startBackend() {
   launchEnvironment.YHC_DESKTOP_BROWSER_NPX = launcher?.cli || '';
   launchEnvironment.YHC_DESKTOP_BROWSER_FLOATING = process.platform === 'darwin' ? '1' : '0';
   launchEnvironment.YHC_DESKTOP_BROWSER_DRIVER = path.join(browserRuntime, 'browser-use', 'cli.cjs');
+  launchEnvironment.YHC_DESKTOP_TEXTEDIT_HELPER = textEditAvailable ? textEditHelper : '';
+  launchEnvironment.YHC_DESKTOP_TEXTEDIT_DRIVER = textEditAvailable ? path.join(browserRuntime, 'native-use', 'textedit-server.cjs') : '';
   const chromium = [
     process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     ...(process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] :
@@ -320,6 +326,7 @@ function createWindow() {
     backgroundColor: '#11131a',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: textEditAvailable ? ['--yhc-textedit'] : [],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -687,6 +694,29 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   if (action === 'preview') {
     if (!Number.isInteger(value) || value < 1 || value > 65535 || value === 80) throw new Error('Invalid project port.');
     reply = await backendRequest(endpoint, 'POST', {kind: 'preview', port: value});
+  } else if (action === 'textedit') {
+    if (!textEditAvailable || !owner || value !== undefined) throw new Error('Select a conversation on macOS 14 or later.');
+    const choice = await dialog.showOpenDialog(mainWindow, {
+      title: 'Share an open TextEdit document',
+      message: 'The agent can read and append to this plain text document. The floating preview shows its TextEdit window.',
+      buttonLabel: 'Share document', properties: ['openFile'], filters: [{name:'Plain text', extensions:['txt']}],
+    });
+    assertTrustedWorkbenchFrame(event);
+    if (!choice.canceled && choice.filePaths.length === 1) {
+      const document = choice.filePaths[0];
+      if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
+      if (!path.isAbsolute(document) || path.extname(document).toLowerCase() !== '.txt') throw new Error('Choose an open plain text document.');
+      let permission;
+      try { permission = (await promisify(execFile)(textEditHelper, ['--request-access'], {timeout:60_000, maxBuffer:1024})).stdout.trim(); }
+      catch { throw new Error('Could not check TextEdit access. Reopen the preview and try again.'); }
+      if (permission === 'accessibility-required' || permission === 'screen-recording-required') {
+        return {kind:'textedit', state:'unavailable', issue:permission};
+      }
+      if (permission !== 'ready') throw new Error('TextEdit access is unavailable.');
+      assertTrustedWorkbenchFrame(event);
+      if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
+      reply = await backendRequest(endpoint, 'POST', {kind:'textedit', document});
+    }
   } else if (action === 'chrome') {
     const roots = {darwin: ['Google', 'Chrome'], win32: ['Google', 'Chrome', 'User Data'], linux: ['google-chrome']};
     const base = process.platform === 'win32' ? process.env.LOCALAPPDATA : app.getPath('appData');
@@ -721,12 +751,13 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   if (action === 'watch' && (!selected || !floating || !id || value !== id || state !== 'active')) {
     throw new Error('Refresh the selected preview.');
   }
-  if (selected && action === 'preview' && floating) owner.awaiting = id;
+  const viewable = kind === 'preview' || kind === 'textedit';
+  if (selected && (action === 'preview' || action === 'textedit') && floating) owner.awaiting = id;
   const changeControl = action === 'pause' || action === 'resume';
-  if (changeControl && (kind !== 'preview' || state !== 'active')) throw new Error('Refresh the current preview.');
-  if (kind === 'preview' && state === 'active') {
+  if (changeControl && (!viewable || !selected || state !== 'active')) throw new Error('Refresh the current preview.');
+  if (viewable && state === 'active') {
     let status;
-    try { status = await browserControl(reply.directory, changeControl ? action : 'status', value); }
+    try { status = await browserControl(reply.directory, changeControl ? action : 'status', value, kind); }
     catch (error) {
       if (changeControl || action === 'watch') throw error;
       return {id, kind, state:'unavailable'};

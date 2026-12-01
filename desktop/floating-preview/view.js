@@ -55,6 +55,7 @@
     control.disabled = true;
   }
   function label(value) {
+    if (value.kind === 'textedit') return 'TextEdit';
     try {
       const url = new URL(value.origin);
       return url.host + (value.page && value.page !== '/' ? value.page : '');
@@ -67,7 +68,7 @@
       Number.isInteger(value.width) && value.width > 0 && value.width <= 4096 &&
       Number.isInteger(value.height) && value.height > 0 && value.height <= 4096 &&
       typeof value.jpeg === 'string' && value.jpeg.length > 0 && value.jpeg.length <= 1400000 &&
-      typeof value.origin === 'string' && (typeof value.page === 'string' || value.page === null);
+      (value.kind === 'textedit' || (typeof value.origin === 'string' && (typeof value.page === 'string' || value.page === null)));
   }
   function showMarker(value) {
     marker.classList.remove('visible');
@@ -87,16 +88,22 @@
     if (stopped || generation !== frameGeneration) return false;
     if (current && (current.session !== value.session || current.epoch !== value.epoch || current.document !== value.document)) revokeInput();
     current = value;
-    acceptingInput = value.state === 'paused';
+    const native = value.kind === 'textedit';
+    acceptingInput = value.state === 'paused' && !native;
     monitor.className = value.state;
     target.textContent = label(value);
-    status.textContent = value.state === 'paused' ? (inputNotice || 'You have control') : 'Agent has control';
-    control.textContent = value.state === 'paused' ? 'Return control' : 'Take over';
+    if (native) {
+      status.textContent = value.state === 'paused' ? 'Paused · edit in TextEdit' : 'Agent has control';
+      control.textContent = value.state === 'paused' ? 'Resume agent' : 'Pause agent';
+    } else {
+      status.textContent = value.state === 'paused' ? (inputNotice || 'You have control') : 'Agent has control';
+      control.textContent = value.state === 'paused' ? 'Return control' : 'Take over';
+    }
     control.disabled = controlBusy;
     empty.hidden = true;
     frame.src = source;
     frame.classList.add('ready');
-    const note = value.marker?.kind;
+    const note = native ? value.lastAction : value.marker?.kind;
     action.textContent = note ? 'Last action · ' + note : '';
     showMarker(value);
     return true;
@@ -191,7 +198,7 @@
     } finally { controlBusy = false; void poll(); }
   }
   screen.addEventListener('click', event => {
-    if (current?.state !== 'paused') return;
+    if (!acceptingInput || current?.state !== 'paused') return;
     const at = point(event);
     if (at) {
       composition.focus({ preventScroll: true });
@@ -199,7 +206,7 @@
     }
   });
   screen.addEventListener('wheel', event => {
-    if (current?.state !== 'paused') return;
+    if (!acceptingInput || current?.state !== 'paused') return;
     const at = point(event); if (!at) return;
     event.preventDefault();
     enqueue({ kind: 'wheel', ...at, deltaY: Math.max(-4096, Math.min(4096, event.deltaY)) });

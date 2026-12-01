@@ -21,16 +21,18 @@ import (
 // A renderer can select a port or a profile, never a command or environment.
 type DesktopBrowserLaunch struct {
 	Node, Preview, Npx, Chromium string
+	TextEdit, TextEditDriver     string
 	FloatingPreview              bool
 }
 
 const chatBrowserServer = "yhc-chat-browser"
 
 type chatBrowserRequest struct {
-	Kind    string `json:"kind"`
-	Port    int    `json:"port,omitempty"`
-	Profile string `json:"profile,omitempty"`
-	ID      string `json:"id,omitempty"`
+	Kind     string `json:"kind"`
+	Port     int    `json:"port,omitempty"`
+	Profile  string `json:"profile,omitempty"`
+	Document string `json:"document,omitempty"`
+	ID       string `json:"id,omitempty"`
 }
 
 type chatBrowserBinding struct {
@@ -53,7 +55,7 @@ type sessionBrowser struct {
 }
 
 func (host DesktopBrowserLaunch) floating(kind string) bool {
-	return kind == "preview" && host.FloatingPreview && runtime.GOOS == "darwin"
+	return (kind == "preview" || kind == "textedit") && host.FloatingPreview && runtime.GOOS == "darwin"
 }
 
 func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp.ServerConfig, error) {
@@ -63,7 +65,7 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 	}
 	switch req.Kind {
 	case "preview":
-		if !filepath.IsAbs(host.Preview) || req.Port < 1 || req.Port > 65535 || req.Port == 80 || req.Profile != "" || req.ID != "" {
+		if !filepath.IsAbs(host.Preview) || req.Port < 1 || req.Port > 65535 || req.Port == 80 || req.Profile != "" || req.Document != "" || req.ID != "" {
 			return cfg, errors.New("choose an explicit local development port")
 		}
 		if runtime.GOOS == "windows" {
@@ -76,7 +78,7 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 		cfg.Env = map[string]string{"BROWSER_USE_CHROMIUM_EXECUTABLE": host.Chromium}
 	case "chrome":
 		base := filepath.Base(req.Profile)
-		if !filepath.IsAbs(host.Npx) || !filepath.IsAbs(req.Profile) || filepath.Clean(req.Profile) != req.Profile || filepath.Dir(req.Profile) == req.Profile || strings.HasPrefix(base, "-") || strings.ContainsAny(req.Profile, "\x00\r\n") || req.Port != 0 || req.ID != "" {
+		if !filepath.IsAbs(host.Npx) || !filepath.IsAbs(req.Profile) || filepath.Clean(req.Profile) != req.Profile || filepath.Dir(req.Profile) == req.Profile || strings.HasPrefix(base, "-") || strings.ContainsAny(req.Profile, "\x00\r\n") || req.Port != 0 || req.Document != "" || req.ID != "" {
 			return cfg, errors.New("choose the Chrome profile directory")
 		}
 		cfg.Args = []string{host.Npx, "--yes", "@playwright/mcp@0.0.86", "--extension", "--background", "--browser", "chrome", "--user-data-dir", filepath.Dir(req.Profile), "--profile-dir-name", base, "--session-name", "YHC"}
@@ -84,6 +86,15 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 		for _, key := range []string{"EXTENSION_TOKEN", "CDP_ENDPOINT", "CDP_HEADERS", "CONFIG", "EXECUTABLE_PATH", "ISOLATED", "USER_DATA_DIR"} {
 			cfg.Env["PLAYWRIGHT_MCP_"+key] = ""
 		}
+	case "textedit":
+		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.TextEdit) || !filepath.IsAbs(host.TextEditDriver) ||
+			!filepath.IsAbs(req.Document) || filepath.Clean(req.Document) != req.Document ||
+			!strings.EqualFold(filepath.Ext(req.Document), ".txt") || strings.ContainsAny(req.Document, "\x00\r\n") ||
+			req.Port != 0 || req.Profile != "" || req.ID != "" {
+			return cfg, errors.New("select an approved plain TextEdit document on macOS")
+		}
+		cfg.Args = []string{host.TextEditDriver, "--helper", host.TextEdit, "--document", req.Document, "--control-dir", dir}
+		cfg.Env = map[string]string{}
 	default:
 		return cfg, errors.New("unknown browser target")
 	}
@@ -156,7 +167,7 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		if binding == nil || req.ID != binding.ID || req.Kind != "" || req.Port != 0 || req.Profile != "" {
+		if binding == nil || req.ID != binding.ID || req.Kind != "" || req.Port != 0 || req.Profile != "" || req.Document != "" {
 			writeError(w, 409, "browser_changed", "refresh the current browser")
 			return
 		}
