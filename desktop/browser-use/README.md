@@ -52,5 +52,5 @@ node "$YHC_BROWSER_CLI" resume --control-dir "$YHC_BROWSER_CONTROL_DIR"
 在源码根目录执行。测试使用本机随机端口和一次性浏览器上下文，分别核对写入次数、刷新后状态、跨域边界、失效引用、人工接管和断连清理。
 
 ```sh
-node --test desktop/browser-use/test/browser-use.test.cjs
+node --test desktop/browser-use/test/*.test.cjs
 ```

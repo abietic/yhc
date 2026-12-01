@@ -10,6 +10,7 @@ const {
 const REQUIRED_ARCHIVE_FILES = Object.freeze([
   'bootstrap.cjs',
   'chrome_tab_setup.cjs',
+  'floating_preview.cjs',
   'lifecycle.cjs',
   'main.cjs',
   'package.json',
@@ -136,6 +137,7 @@ function backendName(platform) {
 }
 
 const browserResources = [
+  'floating-preview/index.html', 'floating-preview/style.css', 'floating-preview/view.js', 'floating-preview/preload.cjs',
   'browser_control.cjs', 'browser-use/cli.cjs', 'browser-use/lib.cjs',
   ...['index.js', 'browsers.json', 'lib/coreBundle.js', 'lib/utilsBundle.js', 'package.json',
     'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'lib/utilsBundle.js.LICENSE', 'lib/serverRegistry.js.LICENSE',

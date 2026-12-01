@@ -1,10 +1,11 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, screen } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const browserRuntime = app.isPackaged ? path.join(process.resourcesPath, 'chat-browser') : __dirname;
-const { browserControl } = require(path.join(browserRuntime, 'browser_control.cjs'));
+const { browserControl, previewFrame, previewInput, releasePreviewInput } = require(path.join(browserRuntime, 'browser_control.cjs'));
+const { createFloatingPreview } = require('./floating_preview.cjs');
 const { validateProfile, launcherForNode, findChromeLauncher, chromeTabEntryText, createChromeTabConfig } = require('./chrome_tab_setup.cjs');
 const { createSpeechRequests } = require('./speech.cjs');
 const {
@@ -46,6 +47,10 @@ let providerRestartCoordinator = null;
 let windowRestoreCoordinator = null;
 let quitAllowed = false;
 let quitDecision = null;
+const floatingPreview = createFloatingPreview({
+  BrowserWindow, ipcMain, screen: () => screen, getMainWindow: () => mainWindow,
+  assets:path.join(browserRuntime, 'floating-preview'), browserControl, previewFrame, previewInput, releasePreviewInput,
+});
 const eventStreams = new Map();
 const speechRequests = createSpeechRequests();
 const observedSenders = new Set();
@@ -76,12 +81,14 @@ function resolveBackend() {
 }
 
 function notifyBackendExit(payload) {
+  floatingPreview.select('');
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('app:backend-exit', payload);
   }
 }
 
 function stopAllEventStreams() {
+  floatingPreview.select('');
   for (const entry of eventStreams.values()) entry.controller.abort();
   eventStreams.clear();
 }
@@ -139,6 +146,7 @@ async function startBackend() {
   const launcher = await findChromeLauncher();
   launchEnvironment.YHC_DESKTOP_BROWSER_NODE = launcher?.node || '';
   launchEnvironment.YHC_DESKTOP_BROWSER_NPX = launcher?.cli || '';
+  launchEnvironment.YHC_DESKTOP_BROWSER_FLOATING = process.platform === 'darwin' ? '1' : '0';
   launchEnvironment.YHC_DESKTOP_BROWSER_DRIVER = path.join(browserRuntime, 'browser-use', 'cli.cjs');
   const chromium = [
     process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
@@ -327,10 +335,15 @@ function createWindow() {
     callback(permission === 'media' && details.mediaTypes?.length === 1 &&
       details.mediaTypes[0] === 'audio' && trustedMicrophoneFrame(sender, details));
   });
+  contents.on('render-process-gone', () => { if (mainWindow === targetWindow) floatingPreview.select(''); });
+  contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (mainWindow === targetWindow && isMainFrame && !isInPlace) floatingPreview.select('');
+  });
   targetWindow.once('closed', () => {
     if (mainWindow === targetWindow) {
       speechRequests.cancelAll();
       mainWindow = null;
+      floatingPreview.select('');
     }
   });
   targetWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -656,9 +669,14 @@ ipcMain.handle('app:setup-chrome-tab', async (event, action, profile) => {
   }
 });
 
+ipcMain.handle('app:select-preview-chat', (event, chat) => {
+  assertTrustedWorkbenchFrame(event);
+  floatingPreview.select(chat === '' ? '' : requireSessionID(chat));
+});
 ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   assertTrustedWorkbenchFrame(event);
   const endpoint = '/v1/sessions/' + encodeURIComponent(requireSessionID(sessionID)) + '/chat-browser';
+  const owner = floatingPreview.ownerFor(sessionID);
   let reply;
   if (action === 'preview') {
     if (!Number.isInteger(value) || value < 1 || value > 65535 || value === 80) throw new Error('Invalid project port.');
@@ -685,20 +703,32 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
     }
   } else if (action === 'disconnect') {
     if (typeof value !== 'string' || !value || value.length > 128) throw new Error('Refresh the browser session first.');
+    if (owner && floatingPreview.bound(value)) floatingPreview.close();
     reply = await backendRequest(endpoint, 'DELETE', {id:value});
-  } else if (!['status','pause','resume'].includes(action)) {
+  } else if (!['status','pause','resume','watch'].includes(action)) {
     throw new Error('Invalid chat browser request.');
   }
   reply ??= await backendRequest(endpoint);
   assertTrustedWorkbenchFrame(event);
-  const {id, kind, state} = reply;
-  if (action === 'pause' || action === 'resume') {
-    if (kind !== 'preview' || state !== 'active') throw new Error('Refresh the current preview.');
-    return {id, kind, ...await browserControl(reply.directory, action, value)};
+  const {id, kind, state, floating} = reply;
+  const selected = owner && owner === floatingPreview.ownerFor(sessionID);
+  if (action === 'watch' && (!selected || !floating || !id || value !== id || state !== 'active')) {
+    throw new Error('Refresh the selected preview.');
   }
+  if (selected && action === 'preview' && floating) owner.awaiting = id;
+  const changeControl = action === 'pause' || action === 'resume';
+  if (changeControl && (kind !== 'preview' || state !== 'active')) throw new Error('Refresh the current preview.');
   if (kind === 'preview' && state === 'active') {
-    try { return {id, kind, ...await browserControl(reply.directory, 'status')}; }
-    catch { return {id, kind, state:'unavailable'}; }
+    let status;
+    try { status = await browserControl(reply.directory, changeControl ? action : 'status', value); }
+    catch (error) {
+      if (changeControl || action === 'watch') throw error;
+      return {id, kind, state:'unavailable'};
+    }
+    if (selected && floating && (changeControl || action === 'watch' || owner.awaiting === id || floatingPreview.bound(id))) {
+      await floatingPreview.open(owner, reply, status, action === 'pause' || (action === 'watch' && status.state === 'paused'));
+    }
+    return {id, kind, floating, ...status};
   }
   return {id, kind, state, origin:reply.origin, page:reply.page};
 });

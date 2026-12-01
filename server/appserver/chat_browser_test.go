@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,6 +26,16 @@ func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && (cfg.Env["TMPDIR"] != dir || cfg.Env["XDG_RUNTIME_DIR"] != dir) {
 		t.Fatal("preview sockets escaped private runtime directory")
+	}
+	if slices.Contains(cfg.Args, "--floating-preview") {
+		t.Fatal("legacy host received a windowless browser without a viewer")
+	}
+	host.FloatingPreview = true
+	if runtime.GOOS != "windows" {
+		cfg, err = host.config(chatBrowserRequest{Kind: "preview", Port: 4173}, dir)
+		if err != nil || slices.Contains(cfg.Args, "--floating-preview") != (runtime.GOOS == "darwin") {
+			t.Fatalf("unexpected viewer capability: %v, %v", cfg.Args, err)
+		}
 	}
 	profile := filepath.Join(dir, "Chrome Data", "Profile 2")
 	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)

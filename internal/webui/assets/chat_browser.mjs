@@ -5,6 +5,7 @@ const browserID = value => typeof value === 'string' && value.length > 0 && valu
 export function chatBrowserStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state)) return { state: 'unavailable' };
   const base = { state: value.state };
+  if (value.kind === 'preview' && value.floating === true) base.floating = true;
   if (value.kind === 'preview' || value.kind === 'chrome') base.kind = value.kind;
   if (browserID(value.id)) base.id = value.id;
   if (value.kind === 'chrome' && typeof value.origin === 'string' && /^https?:\/\/[^\s/?#@]+$/.test(value.origin)) base.origin = value.origin;
@@ -30,6 +31,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   const preview = document.getElementById('chat-browser-preview');
   const chrome = document.getElementById('chat-browser-chrome');
   const refreshButton = document.getElementById('chat-browser-refresh');
+  const watch = document.getElementById('chat-browser-watch');
   const control = document.getElementById('chat-browser-control');
   const disconnect = document.getElementById('chat-browser-disconnect');
   let owner = '';
@@ -47,6 +49,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   function sync() {
     const next = selected();
     if (next === owner) return next;
+    void bridge?.selectPreviewChat?.(next)?.catch(() => {});
     owner = next; generation++; busy = false; current = { state: 'none' }; message = '';
     return next;
   }
@@ -66,6 +69,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     const blocked = busy || Boolean(current.id) || connected();
     preview.disabled = blocked; chrome.disabled = blocked; port.disabled = blocked;
     refreshButton.disabled = busy;
+    watch.hidden = !current.floating || !live(); watch.disabled = busy || current.state === 'pausing';
     control.hidden = !live(); control.textContent = current.state === 'paused' ? 'Return control' : 'Take over'; control.disabled = busy || current.state === 'pausing';
     disconnect.hidden = !current.id; disconnect.disabled = busy;
   }
@@ -93,11 +97,12 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   preview.addEventListener('click', () => { const value = parsePreviewPort(port.value); if (value === null) { message = 'Enter a local preview non-default local port between 1 and 65535.'; show(); return; } void request('preview', value); });
   chrome.addEventListener('click', () => void request('chrome'));
   refreshButton.addEventListener('click', () => void refresh());
+  watch.addEventListener('click', () => void request('watch', current.id));
   control.addEventListener('click', () => void request(current.state === 'paused' ? 'resume' : 'pause', { session: current.session, epoch: current.epoch }));
   disconnect.addEventListener('click', () => void request('disconnect', current.id));
   const onVisible = () => { if (!document.hidden) void refresh(); };
   document.addEventListener?.('visibilitychange', onVisible); window?.addEventListener?.('focus', onVisible);
   if (supported()) timer = window?.setInterval?.(() => { if (!document.hidden && selected()) void refresh(); }, pollInterval);
   show();
-  return { refresh, show, sync, get status() { return current; }, destroy() { destroyed = true; generation++; if (timer !== null) window?.clearInterval?.(timer); document.removeEventListener?.('visibilitychange', onVisible); window?.removeEventListener?.('focus', onVisible); } };
+  return { refresh, show, sync, get status() { return current; }, destroy() { void bridge?.selectPreviewChat?.('')?.catch(() => {}); destroyed = true; generation++; if (timer !== null) window?.clearInterval?.(timer); document.removeEventListener?.('visibilitychange', onVisible); window?.removeEventListener?.('focus', onVisible); } };
 }

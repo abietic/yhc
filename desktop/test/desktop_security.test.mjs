@@ -106,6 +106,7 @@ test('platform package resources match each staged desktop backend name', async 
   assert.deepEqual(build.files, [
     'main.cjs',
     'bootstrap.cjs',
+    'floating_preview.cjs',
     'chrome_tab_setup.cjs',
     'lifecycle.cjs',
     'provider_setup.cjs',
@@ -117,6 +118,7 @@ test('platform package resources match each staged desktop backend name', async 
   assert.deepEqual([...build.files].sort(), REQUIRED_ARCHIVE_FILES);
 
   assert.deepEqual(build.extraResources, [
+    { from: 'floating-preview', to: 'chat-browser/floating-preview', filter: ['index.html','style.css','view.js','preload.cjs'] },
     { from: 'browser-use', to: 'chat-browser/browser-use', filter: ['cli.cjs', 'lib.cjs'] },
     { from: 'browser_control.cjs', to: 'chat-browser/browser_control.cjs' },
     {

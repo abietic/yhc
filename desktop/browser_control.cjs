@@ -5,8 +5,11 @@ const net = require('node:net');
 const path = require('node:path');
 
 const MAX_REQUEST_BYTES = 512;
+const MAX_PREVIEW_INPUT_BYTES = 32 * 1024;
 const MAX_RESPONSE_BYTES = 1024;
+const MAX_PREVIEW_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 5000;
+const inputKeys = new Set(['Enter', 'Tab', 'Shift+Tab', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape']);
 
 function validBinding(value) {
   return value && typeof value === 'object' &&
@@ -48,7 +51,8 @@ async function privateSocketPath(controlDir) {
   return socketPath;
 }
 
-async function exchange(controlDir, request) {
+async function exchange(controlDir, request, maximumResponseBytes = MAX_RESPONSE_BYTES, maximumRequestBytes = MAX_REQUEST_BYTES) {
+  if (Buffer.byteLength(request) > maximumRequestBytes) throw new Error('browser-use control request exceeds the size limit');
   const socketPath = await privateSocketPath(controlDir);
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ path: socketPath, allowHalfOpen: true });
@@ -66,13 +70,32 @@ async function exchange(controlDir, request) {
     socket.once('connect', () => socket.end(request));
     socket.on('data', data => {
       output += data;
-      if (Buffer.byteLength(output) > MAX_RESPONSE_BYTES) finish(new Error('browser-use control response exceeds the size limit'));
+      if (Buffer.byteLength(output) > maximumResponseBytes) finish(new Error('browser-use control response exceeds the size limit'));
     });
     socket.setEncoding('utf8');
     socket.once('end', () => finish(null, output.trim()));
     socket.once('close', () => finish(new Error('Browser control connection closed.')));
     socket.once('error', () => finish(new Error('Browser control unavailable.')));
   });
+}
+
+function validPreviewInput(input) {
+  if (!input || typeof input !== 'object' || !Number.isSafeInteger(input.document) || input.document < 0) return false;
+  const point = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  if (input.kind === 'click') return point(input.x) && point(input.y);
+  if (input.kind === 'wheel') return point(input.x) && point(input.y) && typeof input.deltaY === 'number' && Number.isFinite(input.deltaY) && Math.abs(input.deltaY) <= 4096;
+  if (input.kind === 'text') return typeof input.text === 'string' && input.text.length > 0 && input.text.length <= 4096;
+  return input.kind === 'key' && typeof input.key === 'string' && inputKeys.has(input.key);
+}
+
+function validPreview(value, binding) {
+  if (!value || typeof value !== 'object' || !validReply(value) || value.state !== 'active' && value.state !== 'paused') return false;
+  if (value.session !== binding.session || value.epoch !== binding.epoch || !Number.isSafeInteger(value.document) || value.document < 0 ||
+      !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height) || value.width < 1 || value.width > 4096 || value.height < 1 || value.height > 4096 ||
+      typeof value.jpeg !== 'string' || value.jpeg.length === 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value.jpeg) || Buffer.byteLength(value.jpeg, 'base64') > 1024 * 1024) return false;
+  if (value.marker !== null && (!value.marker || !['click', 'type', 'drag'].includes(value.marker.kind) ||
+      typeof value.marker.x !== 'number' || !Number.isFinite(value.marker.x) || typeof value.marker.y !== 'number' || !Number.isFinite(value.marker.y))) return false;
+  return true;
 }
 
 async function browserControl(controlDir, action, binding) {
@@ -94,6 +117,32 @@ async function browserControl(controlDir, action, binding) {
   return { state, origin, page, session, epoch };
 }
 
+async function previewFrame(controlDir, binding) {
+  if (!validBinding(binding)) throw new Error('preview requires a current session and epoch');
+  const reply = JSON.parse(await exchange(controlDir, JSON.stringify({ action: 'preview', binding }), MAX_PREVIEW_RESPONSE_BYTES));
+  if (reply?.error) throw new Error('Preview unavailable. Refresh before continuing.');
+  if (!validPreview(reply, binding)) throw new Error('preview returned an invalid response');
+  return reply;
+}
+
+async function releasePreviewInput(controlDir, binding) {
+  if (!validBinding(binding)) throw new Error('Invalid preview owner.');
+  const reply = JSON.parse(await exchange(controlDir, JSON.stringify({ action: 'release', binding })));
+  if (!validReply(reply) || reply.session !== binding.session || reply.epoch !== binding.epoch + 1 || reply.state !== 'paused') {
+    throw new Error('Preview no longer owns control.');
+  }
+}
+
+async function previewInput(controlDir, binding, input) {
+  if (!validBinding(binding) || !validPreviewInput(input)) throw new Error('Invalid preview input.');
+  const reply = JSON.parse(await exchange(controlDir, JSON.stringify({ action: 'input', binding, input }), MAX_RESPONSE_BYTES, MAX_PREVIEW_INPUT_BYTES));
+  if (reply?.error) throw new Error('Preview input was rejected. Refresh before continuing.');
+  if (!validReply(reply) || reply.session !== binding.session || reply.epoch !== binding.epoch || reply.state !== 'paused') {
+    throw new Error('Unexpected preview input acknowledgement.');
+  }
+  return reply;
+}
+
 async function control(controlDir, command) {
   if (!['pause', 'resume'].includes(command)) throw new Error('control command must be pause or resume');
   const reply = await exchange(path.resolve(controlDir), command);
@@ -102,4 +151,4 @@ async function control(controlDir, command) {
   return reply;
 }
 
-module.exports = { browserControl, control, MAX_REQUEST_BYTES };
+module.exports = { browserControl, control, previewFrame, previewInput, releasePreviewInput, validPreviewInput, MAX_REQUEST_BYTES, MAX_PREVIEW_INPUT_BYTES };
