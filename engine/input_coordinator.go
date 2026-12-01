@@ -17,6 +17,7 @@ import (
 
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
@@ -250,6 +251,7 @@ type RuntimeInputCoordinatorConfig struct {
 	Path           string
 	Clock          func() time.Time
 	DeliveryLookup func([]string) (map[string]struct{}, error)
+	QueueOrder     scheduling.QueueOrder
 	// DeferRecoveryPersistence keeps crash recovery in memory until the
 	// restore-staging owner commits.
 	DeferRecoveryPersistence bool
@@ -299,6 +301,7 @@ type RuntimeInputCoordinator struct {
 	recoveryPending   bool
 	notify            chan struct{}
 	goalNotify        chan struct{}
+	queueOrder        scheduling.QueueOrder
 }
 
 // NewRuntimeInputCoordinator constructs and recovers one coordinator. Delivered
@@ -329,6 +332,7 @@ func NewRuntimeInputCoordinator(
 		submitting:        make(map[string]struct{}),
 		notify:            make(chan struct{}, 1),
 		goalNotify:        make(chan struct{}, 1),
+		queueOrder:        config.QueueOrder,
 	}
 	for id := range deliveredIDs {
 		coordinator.delivered[id] = struct{}{}
@@ -875,13 +879,7 @@ func (c *RuntimeInputCoordinator) ClaimSafePoint(
 	if len(indexes) == 0 {
 		return nil, nil
 	}
-	sort.SliceStable(indexes, func(i, j int) bool {
-		left, right := c.items[indexes[i]], c.items[indexes[j]]
-		if runtimePriorityOrdinal(left.Priority) != runtimePriorityOrdinal(right.Priority) {
-			return runtimePriorityOrdinal(left.Priority) < runtimePriorityOrdinal(right.Priority)
-		}
-		return left.Sequence < right.Sequence
-	})
+	sort.SliceStable(indexes, func(i, j int) bool { return c.less(c.items[indexes[i]], c.items[indexes[j]]) })
 	candidate := cloneRuntimeItems(c.items)
 	claimed := make([]RuntimeItem, 0, len(indexes))
 	for _, index := range indexes {
@@ -917,10 +915,7 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 			!runtimeScopesEqual(item.Scope, normalizedScope) {
 			continue
 		}
-		if best < 0 ||
-			runtimePriorityOrdinal(item.Priority) < runtimePriorityOrdinal(c.items[best].Priority) ||
-			(runtimePriorityOrdinal(item.Priority) == runtimePriorityOrdinal(c.items[best].Priority) &&
-				item.Sequence < c.items[best].Sequence) {
+		if best < 0 || c.less(item, c.items[best]) {
 			best = index
 		}
 	}
@@ -1359,13 +1354,20 @@ func (c *RuntimeInputCoordinator) snapshotWithRevision(
 			items = append(items, cloneRuntimeItem(item))
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if runtimePriorityOrdinal(items[i].Priority) != runtimePriorityOrdinal(items[j].Priority) {
-			return runtimePriorityOrdinal(items[i].Priority) < runtimePriorityOrdinal(items[j].Priority)
-		}
-		return items[i].Sequence < items[j].Sequence
-	})
+	sort.SliceStable(items, func(i, j int) bool { return c.less(items[i], items[j]) })
 	return items, c.revision
+}
+
+func (c *RuntimeInputCoordinator) less(left, right RuntimeItem) bool {
+	if leftPriority, rightPriority := runtimePriorityOrdinal(left.Priority), runtimePriorityOrdinal(right.Priority); leftPriority != rightPriority {
+		return leftPriority < rightPriority
+	}
+	leftRank := c.queueOrder.Rank(left.Kind == RuntimeItemUserPrompt)
+	rightRank := c.queueOrder.Rank(right.Kind == RuntimeItemUserPrompt)
+	if leftRank != rightRank {
+		return leftRank < rightRank
+	}
+	return left.Sequence < right.Sequence
 }
 
 func queuedPromptDraft(item RuntimeItem) (QueuedPromptDraft, error) {

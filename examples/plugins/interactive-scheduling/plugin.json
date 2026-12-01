@@ -1,0 +1,12 @@
+{
+  "name": "interactive-scheduling",
+  "version": "1.0.0",
+  "description": "Prefer pending user prompts at equal priority and reserve one agent continuation slot.",
+  "coreProviders": {
+    "scheduling": {
+      "maxConcurrentAgents": 4,
+      "reserveResumeSlots": 1,
+      "queueOrder": "user-first"
+    }
+  }
+}

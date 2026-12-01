@@ -61,6 +61,7 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 			),
 			Clock:                    config.Clock,
 			DeliveryLookup:           e.transcript.RuntimeItemDeliveryCoverage,
+			QueueOrder:               config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
 			DeferRecoveryPersistence: construction.restoreStaging,
 			mediaStore: mediastore.New(
 				e.transcript.Path() + ".media",

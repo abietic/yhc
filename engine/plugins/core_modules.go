@@ -298,7 +298,9 @@ func (c *coreModule) valid() bool {
 		return validDesktopRenderer(c.desktopRenderer)
 	}
 	if c.scheduling != nil {
-		return c.scheduling.MaxConcurrentAgents >= 0 && c.scheduling.MaxConcurrentAgents <= scheduling.DefaultAgentLimit
+		return c.scheduling.MaxConcurrentAgents >= 0 && c.scheduling.MaxConcurrentAgents <= scheduling.DefaultAgentLimit &&
+			c.scheduling.ReserveResumeSlots >= 0 && c.scheduling.ReserveResumeSlots < c.scheduling.AgentLimit() &&
+			(c.scheduling.QueueOrder == "" || c.scheduling.QueueOrder == scheduling.QueueOrderFIFO || c.scheduling.QueueOrder == scheduling.QueueOrderUserFirst)
 	}
 	return c.modelRecovery != nil || c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
 }

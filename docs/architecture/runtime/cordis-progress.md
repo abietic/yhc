@@ -24,7 +24,8 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | 后台调度与子代理并发 | `core.scheduling` 可以收紧根会话的 Agent 并发上限，分别筛选记忆更新、提取、整理、cron 创建和唤醒计时器 | `yhc.scheduling` 保留四个 Agent 名额、原有后台触发和合并规则 |
 | 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
 | 固定内核 | 会话恢复、检查点 | 存储可替换；引擎核对会话身份、图版本和历史阶段，提交恢复 | 原有重放与失败语义 |
-| 固定实现 | 输入队列、AgentRunner、Goal、WorkBoard | 子代理共享根会话调度范围。队列排序、Agent 执行、预算与任务状态由各自宿主管理 | 原有排队和任务状态模型 |
+| 可配置策略 | 输入队列、Agent 准入 | 同优先级输入可按用户优先排列，可以为 Agent 续跑预留并发名额 | 同优先级 FIFO，预留 0 |
+| 宿主持有 | 队列持久化、AgentRunner、Goal、WorkBoard | 引擎保存领取与交付记录，执行器管理取消、预算、恢复及终态 | 原有恢复、排队和任务状态模型 |
 | 可替换 | 终端应用、桌面渲染器 | `core.tui` 和 `core.desktopRenderer` 在各自宿主启动时独立装配 | 终端使用 Bubble Tea，桌面打开完整工作台 |
 | 可装配 | 工作台检查器面板 | `plugin_profile.nativePanels` 排列或隐藏宿主 Activity、Tasks、Changes；受信 Go 模块和显式安装包追加只读面板 | 省略字段保留三项；`[]` 隐藏全部宿主标签，插件标签仍可出现 |
 | 固定协议 | 事件、回放、ACP 与界面宿主生命周期 | 引擎发布事件，终端宿主恢复终端模式，Electron 管理窗口、IPC 和后端进程 | 原有事件与回放协议、窗口与进程退出流程 |
@@ -143,3 +144,7 @@ sequenceDiagram
 ## P8 内置工具分组
 
 `yhc plugins disable yhc.tools.web` 会让新会话的工具目录和 ToolSearch 同时移除 WebFetch、WebSearch。重新启用该组后恢复。各组工具及注册、展示、执行之间的关系见[工具分组图与示例](tool-groups.md)。
+
+## P9 输入调度与 Agent 准入
+
+同优先级的输入可以选择用户优先，根会话可以为子代理续跑预留并发名额。[可安装的策略示例、顺序图与默认值](scheduling-policies.md)

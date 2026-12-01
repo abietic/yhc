@@ -448,7 +448,8 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	agentRunner := config.AgentRunner
 	ownsAgentRunner := agentRunner == nil
 	if agentRunner == nil {
-		agentRunner = tools.NewAgentRunner(config.RuntimeProfile.SchedulingProvider().AgentLimit())
+		policy := config.RuntimeProfile.SchedulingProvider()
+		agentRunner = tools.NewAgentRunnerWithAdmission(policy.AgentLimit(), policy.NewAgentLimit())
 	}
 	agentRunner.SetTranscriptOpener(config.RuntimeProfile.StorageProvider().OpenRecorder)
 	deletionGate := config.sessionDeletionGate
@@ -4655,6 +4656,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			),
 			Clock:                    e.config.Clock,
 			DeliveryLookup:           recorder.RuntimeItemDeliveryCoverage,
+			QueueOrder:               e.config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
 			DeferRecoveryPersistence: stagedRestore,
 			mediaStore: mediastore.New(
 				recorder.Path() + ".media",

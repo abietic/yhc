@@ -42,6 +42,8 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		DesktopRenderer presentationSelector `json:"desktopRenderer"`
 		Scheduling      *struct {
 			MaxConcurrentAgents *int                  `json:"maxConcurrentAgents"`
+			ReserveResumeSlots  json.RawMessage       `json:"reserveResumeSlots"`
+			QueueOrder          json.RawMessage       `json:"queueOrder"`
 			SkipActivities      []scheduling.Activity `json:"skipActivities"`
 		} `json:"scheduling"`
 		SkipRecovery  []recovery.Action `json:"skipRecovery"`
@@ -74,7 +76,7 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 	}
 	if opts := spec.Scheduling; opts != nil {
 		var policy scheduling.Policy
-		if opts.MaxConcurrentAgents == nil && opts.SkipActivities == nil {
+		if opts.MaxConcurrentAgents == nil && opts.ReserveResumeSlots == nil && opts.QueueOrder == nil && opts.SkipActivities == nil {
 			return nil, fmt.Errorf("package %q has an empty scheduling policy", pkg.Name)
 		}
 		if cap := opts.MaxConcurrentAgents; cap != nil {
@@ -82,6 +84,19 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 				return nil, fmt.Errorf("package %q: maxConcurrentAgents must be between 1 and %d", pkg.Name, scheduling.DefaultAgentLimit)
 			}
 			policy.MaxConcurrentAgents = *cap
+		}
+		if opts.ReserveResumeSlots != nil {
+			var slots *int
+			if err := json.Unmarshal(opts.ReserveResumeSlots, &slots); err != nil || slots == nil || *slots < 0 || *slots >= policy.AgentLimit() {
+				return nil, fmt.Errorf("package %q: reserveResumeSlots must be an integer between 0 and %d", pkg.Name, policy.AgentLimit()-1)
+			}
+			policy.ReserveResumeSlots = *slots
+		}
+		if opts.QueueOrder != nil {
+			if err := json.Unmarshal(opts.QueueOrder, &policy.QueueOrder); err != nil ||
+				(policy.QueueOrder != scheduling.QueueOrderFIFO && policy.QueueOrder != scheduling.QueueOrderUserFirst) {
+				return nil, fmt.Errorf("package %q: queueOrder must be fifo or user-first", pkg.Name)
+			}
 		}
 		if opts.SkipActivities != nil {
 			allowed, err := exceptActions(pkg.Name, "skipActivities", opts.SkipActivities,

@@ -539,6 +539,7 @@ type AgentRunner struct {
 	executionWG              sync.WaitGroup
 	closed                   bool
 	maxAgents                int
+	newAgentLimit            int
 	outputDir                string
 	transcriptOpener         func(sessionID, dir string) (*transcript.Recorder, error)
 	afterResumeLookupForTest func()
@@ -548,8 +549,17 @@ type AgentRunner struct {
 
 // NewAgentRunner creates an AgentRunner with the specified concurrency limit.
 func NewAgentRunner(maxAgents int) *AgentRunner {
+	return NewAgentRunnerWithAdmission(maxAgents, maxAgents)
+}
+
+// NewAgentRunnerWithAdmission reserves capacity for durable continuations.
+// New launches use newAgentLimit while resumed agents retain maxAgents.
+func NewAgentRunnerWithAdmission(maxAgents, newAgentLimit int) *AgentRunner {
 	if maxAgents <= 0 {
 		maxAgents = 4
+	}
+	if newAgentLimit < 1 || newAgentLimit > maxAgents {
+		newAgentLimit = maxAgents
 	}
 	return &AgentRunner{
 		activeAgents:    make(map[string]*RunningAgent),
@@ -557,9 +567,25 @@ func NewAgentRunner(maxAgents int) *AgentRunner {
 		evictedAgents:   make(map[string]string),
 		steering:        NewAgentSteering(),
 		maxAgents:       maxAgents,
+		newAgentLimit:   newAgentLimit,
 		outputDir:       defaultAgentOutputDir(),
 		launchingAgents: make(map[string]*agentLaunchReservation),
 	}
+}
+
+func (r *AgentRunner) admitsLaunchLocked(occupied int, continuation bool) bool {
+	limit := r.newAgentLimit
+	if continuation {
+		limit = r.maxAgents
+	}
+	return occupied+len(r.launchingAgents) < limit
+}
+
+func (r *AgentRunner) newLaunchLimitError() error {
+	if r.newAgentLimit == r.maxAgents {
+		return fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
+	}
+	return fmt.Errorf("agent_runner: new agent capacity reached (%d), reserving %d slots for continuations", r.newAgentLimit, r.maxAgents-r.newAgentLimit)
 }
 
 // SetTranscriptOpener selects the recorder used to inspect persisted
@@ -1191,10 +1217,10 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 			agentID,
 		)
 	}
-	if r.activeCountLocked()+len(r.launchingAgents) >= r.maxAgents {
+	if !r.admitsLaunchLocked(r.activeCountLocked(), false) {
 		r.mu.Unlock()
 		cancel()
-		return nil, nil, nil, nil, AgentExecOptions{}, fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
+		return nil, nil, nil, nil, AgentExecOptions{}, r.newLaunchLimitError()
 	}
 	if err := os.MkdirAll(r.outputDir, 0o700); err != nil {
 		r.mu.Unlock()
@@ -2642,7 +2668,7 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 		r.mu.Unlock()
 		return agentID, "queued", nil
 	}
-	if activeCount+len(r.launchingAgents) >= r.maxAgents {
+	if !r.admitsLaunchLocked(activeCount, true) {
 		agent.mu.Unlock()
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
@@ -2849,7 +2875,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: no executor registered")
 	}
-	if r.activeCountLocked()+len(r.launchingAgents) >= r.maxAgents {
+	if !r.admitsLaunchLocked(r.activeCountLocked(), true) {
 		r.mu.Unlock()
 		return "", "", fmt.Errorf("agent_runner: max concurrent agents reached (%d)", r.maxAgents)
 	}
@@ -2931,7 +2957,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 			r.mu.Unlock()
 			return "", "", fmt.Errorf("agent_runner: no executor registered")
 		}
-		if r.activeCountLocked()+len(r.launchingAgents) >= r.maxAgents {
+		if !r.admitsLaunchLocked(r.activeCountLocked(), true) {
 			r.mu.Unlock()
 			return "", "", fmt.Errorf(
 				"agent_runner: max concurrent agents reached (%d)",
