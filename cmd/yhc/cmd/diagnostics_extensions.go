@@ -62,15 +62,16 @@ type mcpInspectionToolOutput struct {
 }
 
 type pluginInspectionOutput struct {
-	CoreOptions    map[string][]string                `json:"core_options,omitempty"`
-	Core           *plugins.CoreSelection             `json:"core,omitempty"`
-	Modules        map[string]bool                    `json:"modules,omitempty"`
-	Packages       map[string]plugins.SelectedPackage `json:"packages,omitempty"`
-	Health         string                             `json:"health"`
-	ProcessScope   string                             `json:"process_scope"`
-	Candidate      pluginCandidateOutput              `json:"candidate"`
-	LiveGeneration pluginGenerationOutput             `json:"live_generation"`
-	Diagnostics    []pluginDiagnosticOutput           `json:"diagnostics"`
+	WorkbenchPanels []plugins.WorkbenchPanel           `json:"workbench_panels,omitempty"`
+	CoreOptions     map[string][]string                `json:"core_options,omitempty"`
+	Core            *plugins.CoreSelection             `json:"core,omitempty"`
+	Modules         map[string]bool                    `json:"modules,omitempty"`
+	Packages        map[string]plugins.SelectedPackage `json:"packages,omitempty"`
+	Health          string                             `json:"health"`
+	ProcessScope    string                             `json:"process_scope"`
+	Candidate       pluginCandidateOutput              `json:"candidate"`
+	LiveGeneration  pluginGenerationOutput             `json:"live_generation"`
+	Diagnostics     []pluginDiagnosticOutput           `json:"diagnostics"`
 }
 
 type pluginCandidateOutput struct {
@@ -411,6 +412,7 @@ func newPluginsListCommand(options *inspectionCommandOptions) *cobra.Command {
 					core := host.profile.CoreSelection()
 					result.Core = &core
 					result.CoreOptions = effective.CoreOptions()
+					result.WorkbenchPanels = effective.WorkbenchPanels()
 					sel := host.selection
 					result.Modules = make(map[string]bool)
 					for _, name := range append(commandRuntimeProfile(cmd).ModuleNames(), "yhc.workflows") {
@@ -470,6 +472,7 @@ func newPluginsValidateCommand(options *inspectionCommandOptions) *cobra.Command
 					core := host.profile.CoreSelection()
 					result.Core = &core
 					result.CoreOptions = effective.CoreOptions()
+					result.WorkbenchPanels = effective.WorkbenchPanels()
 					if err != nil {
 						return administrationOutput{}, &inspectionActionError{
 							code:   "plugin_validation_error",
@@ -900,6 +903,9 @@ func formatPluginInspection(title string, result pluginInspectionOutput) string 
 	if result.Core != nil {
 		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s toolVisibility=%s modelRecovery=%s scheduling=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction, result.Core.ToolVisibility, result.Core.ModelRecovery, result.Core.Scheduling)
 		fmt.Fprintf(&output, "\n  tui=%s desktopRenderer=%s", result.Core.TUI, result.Core.DesktopRenderer)
+	}
+	for _, panel := range result.WorkbenchPanels {
+		fmt.Fprintf(&output, "\n  panel %s/%s %q", panel.Owner, panel.ID, panel.Title)
 	}
 	for _, role := range slices.Sorted(maps.Keys(result.CoreOptions)) {
 		fmt.Fprintf(&output, "\n  %s options: %s", role, strings.Join(result.CoreOptions[role], ", "))

@@ -155,6 +155,7 @@ test('only the mounted sessions frame may read the saved-session catalog', async
   assert.deepEqual(await bridge.api('listDurableSessions', { limit: 50 }), { sessions: [] });
   assert.deepEqual(requests, [['/v1/durable-sessions', 'GET']]);
   await assert.rejects(bridge.api('createSession'), /unavailable in this Desktop renderer/);
+  await assert.rejects(bridge.api('listWorkbenchPanels'), /unavailable in this Desktop renderer/);
   await assert.rejects(bridge.apiResult('updateSettings'), /unavailable in this Desktop renderer/);
   await assert.rejects(bridge.selectWorkspace(), /unavailable in this Desktop renderer/);
   await assert.rejects(bridge.selectPreviewChat(''), /unavailable in this Desktop renderer/);

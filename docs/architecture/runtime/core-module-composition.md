@@ -90,6 +90,38 @@ yhc plugins select desktopRenderer yhc.workbench
 yhc plugins uninstall session-browser
 ```
 
+### 给工作台增加会话面板
+
+完整工作台的检查器默认包含 Activity、Tasks 和 Changes。安装[示例插件](../../../examples/plugins/session-facts/plugin.json)后，下次启动 Desktop 或 `yhc serve app --web` 会增加 **Session facts** 标签。打开或切换会话即可查看工作区、会话 ID、状态和模型。
+
+```sh
+yhc plugins install ./examples/plugins/session-facts
+yhc plugins list --output-format json
+```
+
+在 `result.workbench_panels` 中找到 `package.session-facts` 的 `overview`。一个包可以声明多块面板，各自选择并排列 `workspace`、`session_id`、`status`、`model`。身份由所有者和本地 ID 共同确定，因此两个包可以各自提供名为 `overview` 的面板。
+
+```mermaid
+flowchart LR
+    accTitle: 从插件声明到检查器标签
+    accDescr: 后端启动时按依赖顺序汇总启用模块和已安装包，桌面和浏览器共享同一面板目录，工作台按当前会话投影所选字段。
+    G["已启用 Go 模块"] --> P["启动时的面板目录"]
+    F["已安装并启用的包"] --> P
+    P --> A["已认证的 GET /v1/workbench/panels"]
+    A --> R["工作台标签注册表"]
+    B["Activity · Tasks · Changes"] --> R
+    R --> V["当前选中的面板"]
+    S["当前会话状态"] --> V
+```
+
+| 操作 | 何时生效 |
+|---|---|
+| 切换会话 | 当前面板随工作台状态更新，查看数据不会发起模型调用。 |
+| `yhc plugins disable session-facts` | 下次启动后端时移除该包全部面板。用 `enable` 可重新启用。 |
+| `yhc plugins uninstall session-facts` | 删除包的注册记录。已运行的后端保留启动时的目录。 |
+
+Go 模块在 `RuntimeModule.WorkbenchPanels` 上声明同样的字段。工作台只消费面板描述；插件提供的文字通过文本节点显示，API 请求与审批继续由宿主管理。
+
 ### 模型返回过载时
 
 ```sh

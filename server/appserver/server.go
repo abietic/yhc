@@ -27,6 +27,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abietic/yhc/engine/plugins"
 	enginesession "github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/internal/buildinfo"
@@ -36,6 +37,7 @@ var bootstrapBuildVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63
 
 // Config defines the bounded local app-server runtime.
 type Config struct {
+	WorkbenchProfile   *plugins.RuntimeProfile
 	DesktopBrowser     DesktopBrowserLaunch
 	Speech             SpeechConfig
 	Factory            EngineFactory
@@ -56,6 +58,7 @@ type Config struct {
 
 // Server owns every live Desktop runtime admitted by this process.
 type Server struct {
+	workbenchPanels        []plugins.WorkbenchPanel
 	desktopBrowser         DesktopBrowserLaunch
 	mu                     sync.RWMutex
 	closeOnce              sync.Once
@@ -152,6 +155,7 @@ func New(config Config) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		id:                 uuid.NewString(),
+		workbenchPanels:    config.WorkbenchProfile.WorkbenchPanels(),
 		desktopBrowser:     config.DesktopBrowser,
 		token:              token,
 		startedAt:          now().UTC(),
@@ -423,6 +427,7 @@ func (s *Server) routes() http.Handler {
 	api := http.NewServeMux()
 	s.speechRoutes(api)
 	api.HandleFunc("GET /v1/health", s.handleHealth)
+	api.HandleFunc("GET /v1/workbench/panels", s.handleWorkbenchPanels)
 	api.HandleFunc("POST /v1/workspaces", s.handleRegisterWorkspace)
 	api.HandleFunc("GET /v1/sessions", s.handleListSessions)
 	api.HandleFunc("GET /v1/durable-sessions", s.handleListDurableSessions)
@@ -753,11 +758,18 @@ var webAssetPaths = map[string]string{
 	"/markdown.mjs":               "assets/markdown.mjs",
 	"/provider_setup.mjs":         "assets/provider_setup.mjs",
 	"/workbench_home.mjs":         "assets/workbench_home.mjs",
+	"/workbench_panels.mjs":       "assets/workbench_panels.mjs",
 	"/state.mjs":                  "assets/state.mjs",
 	"/styles.css":                 "assets/styles.css",
 	"/transport.mjs":              "assets/transport.mjs",
 	"/vendor/marked.esm.js":       "assets/vendor/marked.esm.js",
 	"/view_models.mjs":            "assets/view_models.mjs",
+}
+
+func (s *Server) handleWorkbenchPanels(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, struct {
+		Panels []plugins.WorkbenchPanel `json:"panels"`
+	}{Panels: s.workbenchPanels})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {

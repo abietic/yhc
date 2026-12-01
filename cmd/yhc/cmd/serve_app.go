@@ -101,6 +101,7 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Desktop speech unavailable: %s\n", err)
 	}
 	server, err := appserver.New(appserver.Config{
+		WorkbenchProfile: options.runtime.profile,
 		DesktopBrowser: appserver.DesktopBrowserLaunch{
 			Node:            os.Getenv("YHC_DESKTOP_BROWSER_NODE"),
 			Npx:             os.Getenv("YHC_DESKTOP_BROWSER_NPX"),

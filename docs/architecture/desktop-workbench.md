@@ -23,6 +23,12 @@ on IPC. The sessions page may only list durable sessions. Closing and reopening
 a window reuses the running backend's selection. See the
 [renderer catalog](../../desktop/renderer.cjs) and [configuration example](runtime/core-module-composition.md#切换终端和桌面界面).
 
+The full Desktop and Web workbenches share an inspector tab registry. The
+authenticated `GET /v1/workbench/panels` route returns the backend's startup
+catalog. Contributed tabs project selected fields from the current client
+session. The built-in Activity, Tasks and Changes tabs retain their own data
+sources. See the [panel example and lifecycle](runtime/core-module-composition.md#给工作台增加会话面板).
+
 `server/appserver` owns live Desktop session admission and projection. It is
 the only bridge from the transport to `QueryEngine`; `QueryEngine` continues to
 own model turns, durable session semantics, permissions, and tool execution.

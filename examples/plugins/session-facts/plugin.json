@@ -1,0 +1,11 @@
+{
+  "name": "session-facts",
+  "version": "1.0.0",
+  "workbenchPanels": [
+    {
+      "id": "overview",
+      "title": "Session facts",
+      "fields": ["workspace", "session_id", "status", "model"]
+    }
+  ]
+}

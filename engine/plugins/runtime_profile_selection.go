@@ -138,6 +138,10 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 			}
 		}
 	}
+	panels, err := composeWorkbenchPanels(p.modules, active, nil)
+	if err != nil {
+		return nil, err
+	}
 
 	// Validate both host graphs before running even a factory decorator.
 	for _, toolServer := range []bool{false, true} {
@@ -192,7 +196,7 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 		factories: factories,
 		modules:   cloneRuntimeModules(p.modules),
 		enabled:   nextEnabled,
-		active:    active, core: core, providers: providers,
+		active:    active, panels: panels, core: core, providers: providers,
 	}, nil
 }
 

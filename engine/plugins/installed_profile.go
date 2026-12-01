@@ -58,6 +58,11 @@ func (p *RuntimeProfile) commandProfile(path string, selection Selection, packag
 	}
 	next.selection = cloneSelection(selection)
 	next.settingsPath = path
+	panels, err := composeWorkbenchPanels(next.modules, next.active, packages)
+	if err != nil {
+		return nil, err
+	}
+	next.panels = panels
 	return &next, nil
 }
 

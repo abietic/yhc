@@ -34,6 +34,9 @@ type RuntimeFactories struct {
 type RuntimeModule struct {
 	core *coreModule
 	Name string
+	// WorkbenchPanels contributes immutable descriptors to a host-owned
+	// workbench projection. It has no executable callback or renderer asset.
+	WorkbenchPanels []WorkbenchPanel
 	// Requires selects and orders the compiled host factories that this module
 	// decorates.
 	Requires []string
@@ -64,6 +67,7 @@ type RuntimeProfile struct {
 	modules         []RuntimeModule
 	enabled         map[string]bool
 	active          map[string]bool
+	panels          []WorkbenchPanel
 
 	// settingsPath and packageMCP are host-local configuration snapshots. They
 	// are populated by the command composition boundary.
@@ -160,6 +164,7 @@ func cloneRuntimeModules(modules []RuntimeModule) []RuntimeModule {
 	cloned := make([]RuntimeModule, len(modules))
 	for i, module := range modules {
 		cloned[i] = module
+		cloned[i].WorkbenchPanels = cloneWorkbenchPanels(module.WorkbenchPanels)
 		cloned[i].Requires = append([]string(nil), module.Requires...)
 		cloned[i].ToolServerRequires = slices.Clone(module.ToolServerRequires)
 		cloned[i].SessionRequires = append([]string(nil), module.SessionRequires...)
@@ -182,8 +187,11 @@ func orderRuntimeModules(modules []RuntimeModule) ([]RuntimeModule, error) {
 		if m.core != nil && (!m.core.valid() || validateSelectionName(m.Name) != nil) {
 			return nil, fmt.Errorf("invalid core provider %q", m.Name)
 		}
-		if m.Name == bundledWorkflowModule || (m.core == nil && m.Configure == nil && m.Tools == nil && m.Session == nil && m.ToolServer == nil) {
-			return nil, fmt.Errorf("invalid runtime module %q: expected a host or live callback", m.Name)
+		if m.Name == bundledWorkflowModule || (m.core == nil && m.Configure == nil && m.Tools == nil && m.Session == nil && m.ToolServer == nil && len(m.WorkbenchPanels) == 0) {
+			return nil, fmt.Errorf("invalid runtime module %q: expected a host contribution", m.Name)
+		}
+		if err := validateOwnerPanels(m.WorkbenchPanels); err != nil {
+			return nil, fmt.Errorf("invalid runtime module %q workbench panels: %w", m.Name, err)
 		}
 	}
 	return dependencyOrder(modules, func(m RuntimeModule) (string, []string) { return m.Name, m.Requires })

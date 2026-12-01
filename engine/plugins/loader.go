@@ -25,6 +25,7 @@ import (
 // Reference: src/utils/plugins/ (~50 files)
 type Plugin struct {
 	coreProviders    json.RawMessage
+	workbenchPanels  []WorkbenchPanel
 	Name             string            `json:"name"`
 	RequiresPackages []string          `json:"requiresPackages,omitempty"`
 	Version          string            `json:"version"`
@@ -83,6 +84,7 @@ type PluginMCPServer struct {
 // PluginManifest is the plugin.json file format.
 type PluginManifest struct {
 	CoreProviders    json.RawMessage   `json:"coreProviders,omitempty"`
+	WorkbenchPanels  json.RawMessage   `json:"workbenchPanels,omitempty"`
 	Name             string            `json:"name"`
 	RequiresPackages []string          `json:"requiresPackages,omitempty"`
 	Version          string            `json:"version"`
@@ -416,9 +418,16 @@ func (l *Loader) readPackage(authority *pluginFileAuthority, automatic bool) (*P
 	if manifest.Name == "" {
 		manifest.Name = authority.identity.entryName
 	}
-
 	if _, selected := l.selection.Packages[pluginKey(manifest.Name)]; automatic && selected {
 		return nil, nil
+	}
+
+	var panels []WorkbenchPanel
+	if !automatic {
+		panels, err = parseManifestWorkbenchPanels(manifest.WorkbenchPanels)
+		if err != nil {
+			return nil, fmt.Errorf("parse manifest workbench panels: %w", err)
+		}
 	}
 
 	plugin := &Plugin{
@@ -429,6 +438,7 @@ func (l *Loader) readPackage(authority *pluginFileAuthority, automatic bool) (*P
 		Enabled:           true,
 		RequiresPackages:  manifest.RequiresPackages,
 		coreProviders:     manifest.CoreProviders,
+		workbenchPanels:   panels,
 		Skills:            manifest.Skills,
 		Commands:          manifest.Commands,
 		Hooks:             manifest.Hooks,
@@ -524,6 +534,9 @@ func Validate(dir string) error {
 	}
 	if manifest.Name == "" {
 		return fmt.Errorf("plugin name is required")
+	}
+	if _, err := parseManifestWorkbenchPanels(manifest.WorkbenchPanels); err != nil {
+		return fmt.Errorf("invalid workbenchPanels: %w", err)
 	}
 	return nil
 }

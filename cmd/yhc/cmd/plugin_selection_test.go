@@ -98,6 +98,49 @@ func TestPluginSelectionCLIInstallDisableAndRollback(t *testing.T) {
 	}
 }
 
+func TestWorkbenchPanelSelectionValidationAndRepair(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "plugin.json")
+	write := func(panel string) {
+		t.Helper()
+		data := `{"name":"facts","workbenchPanels":[` + panel + `]}`
+		if err := os.WriteFile(manifest, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const valid = `{"id":"info","title":"Info","fields":["workspace"]}`
+	write(valid)
+	if _, err := changePluginSelection(t.Context(), nil, "install", dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"list", "validate"} {
+		stdout, _, err := executeSessionCLI(t.Context(), t, "plugins", verb, "--output-format", "json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got pluginInspectionOutput
+		if err := json.Unmarshal(decodeInspectionEnvelope(t, stdout).Result, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.WorkbenchPanels) != 1 || got.WorkbenchPanels[0].Owner != "package.facts" {
+			t.Fatalf("%s panel inventory: %+v", verb, got.WorkbenchPanels)
+		}
+	}
+	write(valid + "," + valid)
+	if _, err := changePluginSelection(t.Context(), nil, "disable", "facts"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePluginSelection(t.Context(), nil, "enable", "facts"); err == nil {
+		t.Fatal("enabled a package with duplicate panel IDs")
+	}
+	sel, err := plugins.ReadSelection(config.UserPluginProfilePath())
+	if err != nil || sel.Packages["facts"].Enabled {
+		t.Fatalf("invalid enable changed the saved profile: %+v, %v", sel, err)
+	}
+}
+
 func TestPluginSelectionRejectsRemovingInstalledDependency(t *testing.T) {
 	prepareInspectionCLIProject(t)
 	root := t.TempDir()
