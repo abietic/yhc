@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/abietic/yhc/engine/config"
@@ -34,6 +35,53 @@ func TestEnableToolModuleRejectsCollisionBeforeSavingSelection(t *testing.T) {
 	selection, err := plugins.ReadSelection(config.UserPluginProfilePath())
 	if enabled, found := selection.Modules["catalog"]; err != nil || !found || enabled {
 		t.Fatalf("failed enable changed saved selection: %#v, %v", selection.Modules, err)
+	}
+}
+
+func TestPluginSelectionMutationPreservesNativePanelsAndDetectsConcurrentPanelChange(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	path := config.UserPluginProfilePath()
+	native := []string{"changes", "activity"}
+	if err := plugins.UpdateSelection(path, func(selection *plugins.Selection) error {
+		selection.NativePanels = &native
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePluginSelection(t.Context(), nil, "disable", "yhc.workflows"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := plugins.ReadSelection(path)
+	if err != nil || !slices.Equal(saved.NativePanelIDs(), native) {
+		t.Fatalf("CLI mutation lost native panels: %#v, %v", saved.NativePanelIDs(), err)
+	}
+
+	concurrent := []string{"tasks"}
+	changed := false
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name: "late",
+		Tools: func() []tools.ToolImpl {
+			if !changed {
+				changed = true
+				if err := plugins.UpdateSelection(path, func(selection *plugins.Selection) error {
+					selection.NativePanels = &concurrent
+					return nil
+				}); err != nil {
+					panic(err)
+				}
+			}
+			return []tools.ToolImpl{{Info: &schema.ToolInfo{Name: "Late"}, Execute: func(string) (string, error) { return "", nil }}}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePluginSelection(t.Context(), profile, "enable", "late"); err == nil || !strings.Contains(err.Error(), "changed during validation") {
+		t.Fatalf("concurrent native panel change = %v", err)
+	}
+	saved, err = plugins.ReadSelection(path)
+	if err != nil || !slices.Equal(saved.NativePanelIDs(), concurrent) || saved.Modules["late"] {
+		t.Fatalf("CAS did not retain concurrent panels: %#v, %v", saved, err)
 	}
 }
 

@@ -191,6 +191,25 @@ func TestWorkbenchPanelReaderRefreshesOnlyPanelMetadata(t *testing.T) {
 		{Owner: "module.linked-panels", ID: "linked", Title: "Linked", Fields: []string{"status"}},
 		{Owner: "package.facts", ID: "info", Title: "Info", Fields: []string{"workspace"}},
 	})
+	catalogReader := profile.WorkbenchPanelCatalogReader()
+	if catalogReader == nil {
+		t.Fatal("bound profile has no catalog reader")
+	}
+	catalog, err := catalogReader()
+	if err != nil || !reflect.DeepEqual(catalog.NativePanels, []string{"activity", "tasks", "changes"}) {
+		t.Fatalf("default catalog = %#v, %v", catalog, err)
+	}
+	empty := []string{}
+	if err := UpdateSelection(settingsPath, func(current *Selection) error {
+		current.NativePanels = &empty
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = catalogReader()
+	if err != nil || catalog.NativePanels == nil || len(catalog.NativePanels) != 0 {
+		t.Fatalf("empty native catalog = %#v, %v", catalog, err)
+	}
 	if err := UpdateSelection(settingsPath, func(current *Selection) error {
 		current.Packages["facts"] = SelectedPackage{Path: packageDir, Enabled: false}
 		return nil

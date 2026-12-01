@@ -13,6 +13,7 @@ class ClassList {
     if (enabled) classes.add(name); else classes.delete(name);
     this.node.className = [...classes].join(' ');
   }
+  remove(name) { this.toggle(name, false); }
   contains(name) { return this.node.className.split(' ').includes(name); }
 }
 
@@ -100,7 +101,7 @@ function fixture() {
     view.id = id + '-view';
     tablist.append(button);
     inspector.append(view);
-    return { id, button, view, index };
+    return { id: id === 'review' ? 'changes' : id, button, view, index };
   });
   const selected = [];
   const registry = createWorkbenchPanelRegistry({
@@ -182,6 +183,63 @@ test('replacing panels keeps non-selected selection and falls back to Activity f
   assert.equal(removedTab.onkeydown, null);
 });
 
+test('native panel configuration orders visible tabs and falls back without refreshing hidden Tasks', () => {
+  const state = fixture();
+  state.native[1].button.onclick();
+  state.native[1].button.focus();
+  assert.equal(state.registry.replaceNative(['changes', 'activity']), true);
+  assert.deepEqual(state.tablist.childNodes.map(node => node.id), [
+    'review-tab', 'activity-tab', 'tasks-tab',
+  ]);
+  assert.equal(state.native[1].button.hidden, true);
+  assert.equal(state.native[1].view.hidden, true);
+  assert.equal(state.registry.selected(), 'native:changes');
+  assert.equal(state.document.activeElement, state.native[2].button);
+  const event = { key: 'ArrowRight', preventDefault() {} };
+  state.native[2].button.onkeydown(event);
+  assert.equal(state.registry.selected(), 'native:activity');
+  state.native[0].button.onkeydown({ key: 'ArrowRight', preventDefault() {} });
+  assert.equal(state.registry.selected(), 'native:changes', 'hidden Tasks is not keyboard reachable');
+
+  assert.equal(state.registry.replaceNative([]), true);
+  assert.equal(state.registry.selected(), '');
+  assert.equal(state.registry.focus(), false);
+  assert.equal(state.selected.at(-1), null, 'empty catalog clears the host inspector selection');
+  const callbackCount = state.selected.length;
+  assert.equal(state.registry.replaceNative([]), false, 'unchanged empty catalog is a no-op');
+  assert.equal(state.selected.length, callbackCount, 'no-op does not clear the inspector twice');
+});
+
+test('atomic catalog reconciliation keeps focus on a retained plugin and falls back only after both updates', () => {
+  const state = fixture();
+  state.registry.replaceContributed(contributed());
+  const pluginTab = state.tablist.childNodes.at(-1);
+  pluginTab.onclick();
+  pluginTab.focus();
+  assert.equal(state.registry.replaceCatalog({
+    nativePanels: ['changes'],
+    panels: contributed('Renamed'),
+  }), true);
+  assert.equal(state.registry.selected(), 'contributed:["example.plugin","session-summary"]');
+  assert.equal(state.document.activeElement, pluginTab);
+  assert.equal(pluginTab.textContent, 'Renamed');
+
+  const field = state.document.createElement('input');
+  pluginTab.parentNode.parentNode.append(field);
+  const pluginView = state.inspector.childNodes.find(node => node.className === 'contributed-panel');
+  pluginView.append(field);
+  field.focus();
+  assert.equal(state.registry.replaceCatalog({
+    nativePanels: ['activity', 'changes'],
+    panels: contributed('Renamed again'),
+  }), true);
+  assert.equal(state.document.activeElement, field, 'a retained panel keeps focused descendants');
+
+  assert.equal(state.registry.replaceCatalog({ nativePanels: ['changes'], panels: [] }), true);
+  assert.equal(state.registry.selected(), 'native:changes');
+  assert.equal(state.document.activeElement, state.native[2].button);
+});
+
 test('missing values are unavailable and dispose detaches contributed handlers', () => {
   const state = fixture();
   state.registry.replaceContributed(contributed());
@@ -254,7 +312,7 @@ test('live catalog refresh waits for completion, respects visibility and stops c
   const refresh = createWorkbenchPanelRefresh({
     document, window,
     request: () => { const next = deferred(); pending.push(next); return next.promise; },
-    apply: panels => applied.push(panels),
+    apply: catalog => applied.push(catalog),
     setTimer: callback => { timers.push(callback); return callback; },
     clearTimer: callback => { const index = timers.indexOf(callback); if (index >= 0) timers.splice(index, 1); },
   });
@@ -263,7 +321,7 @@ test('live catalog refresh waits for completion, respects visibility and stops c
   assert.equal(pending.length, 1, 'does not overlap initial request');
   pending.shift().resolve({ panels: [{ id: 'one' }], live_updates: true });
   await Promise.resolve(); await Promise.resolve();
-  assert.deepEqual(applied, [[{ id: 'one' }]]);
+  assert.deepEqual(applied, [{ panels: [{ id: 'one' }], live_updates: true }]);
   assert.equal(timers.length, 1);
 
   document.hidden = true;
@@ -281,7 +339,10 @@ test('live catalog refresh waits for completion, respects visibility and stops c
   refresh.stop();
   pending.shift().resolve({ panels: [{ id: 'late' }], live_updates: true });
   await Promise.resolve(); await Promise.resolve();
-  assert.deepEqual(applied, [[{ id: 'one' }], []], 'late response cannot mutate stopped workbench');
+  assert.deepEqual(applied, [
+    { panels: [{ id: 'one' }], live_updates: true },
+    { panels: [], live_updates: true },
+  ], 'late response cannot mutate stopped workbench');
 });
 
 test('static catalog or 404 stops updates, transient failures retry', async () => {
@@ -322,7 +383,7 @@ test('discard a response from before suspension and read again on return', async
   const refresh = createWorkbenchPanelRefresh({
     document, window,
     request: () => ++calls === 1 ? before.promise : Promise.resolve({ panels: ['fresh'] }),
-    apply: panels => applied.push(panels),
+    apply: catalog => applied.push(catalog),
   });
   const first = refresh.start();
   refresh.suspend();
@@ -330,7 +391,7 @@ test('discard a response from before suspension and read again on return', async
   assert.equal(calls, 1);
   before.resolve({ panels: ['obsolete'] });
   await first;
-  assert.deepEqual(applied, [['fresh']]);
+  assert.deepEqual(applied, [{ panels: ['fresh'] }]);
   assert.equal(calls, 2);
   refresh.stop();
 });

@@ -64,13 +64,41 @@ export function createWorkbenchPanelRegistry({
   }
   const panels = new Map();
   const contributed = new Set();
+  const native = new Set();
+  let nativeOrder = [];
   let selected = '';
   let disposed = false;
 
+  const orderedPanels = () => nativeOrder.map(id => panels.get(nativePrefix + id)).filter(Boolean)
+    .concat(Array.from(contributed, key => panels.get(key)).filter(Boolean));
+
+  const visible = (panel) => Boolean(panel) &&
+    (panel.kind !== 'native' || nativeOrder.includes(panel.id));
+
+  const clearSelection = (removedFocus) => {
+    const current = panels.get(selected);
+    const focusRemoved = removedFocus ?? Boolean(current &&
+      (current.button === document.activeElement || current.view.contains(document.activeElement)));
+    const changed = selected !== '';
+    selected = '';
+    for (const candidate of panels.values()) {
+      candidate.button.classList.remove('active');
+      candidate.button.setAttribute('aria-selected', 'false');
+      candidate.button.tabIndex = -1;
+      candidate.view.hidden = true;
+    }
+    if (changed) onSelect(null, { focusRemoved });
+    return changed;
+  };
+
   const select = (key, focus = false) => {
-    const panel = panels.get(key) || panels.get(nativePrefix + 'activity');
-    if (!panel || disposed) return;
-    selected = panel.key;
+    const panel = panels.get(key);
+    const selectedPanel = visible(panel) ? panel : orderedPanels()[0];
+    if (disposed || !selectedPanel) {
+      if (!disposed) clearSelection();
+      return;
+    }
+    selected = selectedPanel.key;
     for (const candidate of panels.values()) {
       const active = candidate.key === selected;
       candidate.button.classList.toggle('active', active);
@@ -78,16 +106,16 @@ export function createWorkbenchPanelRegistry({
       candidate.button.tabIndex = active ? 0 : -1;
       candidate.view.hidden = !active;
     }
-    if (focus) panel.button.focus();
-    onSelect(panel);
+    if (focus) selectedPanel.button.focus();
+    onSelect(selectedPanel);
   };
 
   const bind = (panel) => {
     panel.button.onclick = () => select(panel.key);
     panel.button.onkeydown = (event) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      const ordered = [...panels.values()].filter(item => item.kind === 'native')
-        .concat(Array.from(contributed, key => panels.get(key)));
+      const ordered = orderedPanels();
+      if (ordered.length === 0) return;
       const index = ordered.findIndex(candidate => candidate.key === panel.key);
       let next = index;
       if (event.key === 'ArrowLeft') next = (index + ordered.length - 1) % ordered.length;
@@ -106,7 +134,39 @@ export function createWorkbenchPanelRegistry({
       throw new Error('invalid native workbench panel');
     }
     bind({ key, id, kind: 'native', button, view });
+    native.add(id);
+    nativeOrder.push(id);
     if (!selected) selected = key;
+  };
+
+  const replaceNative = (ids, deferSelection = false) => {
+    if (disposed || !Array.isArray(ids) || new Set(ids).size !== ids.length ||
+        !ids.every(id => native.has(id))) return false;
+    if (ids.length === nativeOrder.length && ids.every((id, index) => id === nativeOrder[index])) return false;
+    const previous = panels.get(selected);
+    const focused = document.activeElement;
+    const restoreFocus = previous && (previous.button === focused || previous.view.contains(focused));
+    nativeOrder = [...ids];
+    for (const id of native) {
+      const panel = panels.get(nativePrefix + id);
+      const enabled = nativeOrder.includes(id);
+      panel.button.hidden = !enabled;
+      if (!enabled) panel.view.hidden = true;
+      if (!enabled) tablist.append(panel.button);
+    }
+    let anchor = Array.from(contributed, key => panels.get(key)?.button).find(Boolean) ||
+      Array.from(native, id => panels.get(nativePrefix + id)).find(panel => !nativeOrder.includes(panel.id))?.button || null;
+    for (const id of [...nativeOrder].reverse()) {
+      const button = panels.get(nativePrefix + id).button;
+      tablist.insertBefore(button, anchor);
+      anchor = button;
+    }
+    if (!deferSelection && !visible(previous)) {
+      const fallback = orderedPanels()[0];
+      if (fallback) select(fallback.key, restoreFocus);
+      else clearSelection(Boolean(restoreFocus));
+    }
+    return true;
   };
 
   const removePanel = (key) => {
@@ -119,7 +179,7 @@ export function createWorkbenchPanelRegistry({
     contributed.delete(key);
   };
 
-  const replaceContributed = (descriptors) => {
+  const replaceContributed = (descriptors, deferSelection = false) => {
     if (disposed || !validSnapshot(descriptors)) return false;
     const existing = Array.from(contributed, key => panels.get(key));
     if (descriptors.length === existing.length &&
@@ -176,11 +236,40 @@ export function createWorkbenchPanelRegistry({
       nextButton = button;
     }
     for (const key of nextKeys) contributed.add(key);
-    if (previous?.kind === 'contributed' && !panels.has(previous.key)) {
-      select(nativePrefix + 'activity', restoreFocus);
-    } else if (restoreFocus && previous.button !== document.activeElement &&
+    if (!deferSelection && previous?.kind === 'contributed' && !panels.has(previous.key)) {
+      const fallback = orderedPanels()[0];
+      if (fallback) select(fallback.key, restoreFocus);
+      else clearSelection(Boolean(restoreFocus));
+    } else if (!deferSelection && restoreFocus && previous.button !== document.activeElement &&
                !previous.view.contains(document.activeElement)) {
       previous.button.focus();
+    }
+    return true;
+  };
+
+  // replaceCatalog validates both halves first, then reconciles selection once.
+  // This prevents a native reorder from selecting a panel a simultaneous plugin
+  // update removes (or from stealing focus from a retained panel).
+  const replaceCatalog = ({ nativePanels, panels: descriptors } = {}) => {
+    if (disposed || !validSnapshot(descriptors)) return false;
+    const hasNativeUpdate = nativePanels !== undefined;
+    if (hasNativeUpdate && (!Array.isArray(nativePanels) ||
+        new Set(nativePanels).size !== nativePanels.length ||
+        !nativePanels.every(id => native.has(id)))) return false;
+    const previous = panels.get(selected);
+    const focused = document.activeElement;
+    const restoreFocus = previous && (previous.button === focused ||
+      previous.view.contains(document.activeElement));
+    const nativeChanged = hasNativeUpdate && replaceNative(nativePanels, true);
+    const contributedChanged = replaceContributed(descriptors, true);
+    if (!nativeChanged && !contributedChanged) return false;
+    const retained = panels.get(selected);
+    if (!visible(retained)) {
+      const fallback = orderedPanels()[0];
+      if (fallback) select(fallback.key, restoreFocus);
+      else clearSelection(Boolean(restoreFocus));
+    } else if (restoreFocus && retained.button !== focused && !retained.view.contains(focused)) {
+      retained.button.focus();
     }
     return true;
   };
@@ -221,7 +310,15 @@ export function createWorkbenchPanelRegistry({
     disposed = true;
   };
 
-  return { registerNative, replaceContributed, render, select, dispose, selected: () => selected };
+  return { registerNative, replaceNative, replaceContributed, replaceCatalog, render, select, dispose,
+    hasNative: id => nativeOrder.includes(id),
+    focus() {
+      const panel = visible(panels.get(selected)) ? panels.get(selected) : orderedPanels()[0];
+      if (!panel) return false;
+      panel.button.focus();
+      return true;
+    },
+    selected: () => selected };
 }
 
 // createWorkbenchPanelRefresh keeps the optional catalog outside the turn and
@@ -265,7 +362,7 @@ export function createWorkbenchPanelRefresh({
     try {
       const response = await request();
       if (current === generation && eligible() && Array.isArray(response?.panels)) {
-        apply(response.panels);
+        apply(response);
         if (response.live_updates !== true) stop();
       }
     } catch (error) {

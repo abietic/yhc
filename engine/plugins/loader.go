@@ -313,9 +313,7 @@ func moduleEnabled(selection Selection, name string) bool {
 }
 
 func cloneSelection(selection Selection) Selection {
-	selection.Modules = maps.Clone(selection.Modules)
-	selection.Packages = maps.Clone(selection.Packages)
-	return selection
+	return selection.Clone()
 }
 
 func (l *Loader) skipsAutomaticPlugin(dir string) bool {
