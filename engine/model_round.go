@@ -417,6 +417,10 @@ func runCanonicalModelRound(
 			retryConfig.Budget = coordinator.budget
 			callOpts.ProviderCallBudget = coordinator.budget
 		}
+		recoveryPolicy := input.params.RuntimeProfile.ModelRecoveryProvider()
+		retryConfig.AllowRetry = func() bool {
+			return recoveryPolicy.Allows(recovery.RetrySameRoute)
+		}
 		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 			if err := modelCtx.Err(); err != nil {
 				terminal := Terminal{

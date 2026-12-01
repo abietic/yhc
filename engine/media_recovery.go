@@ -104,6 +104,17 @@ func handleMediaSizeFailure(
 	}
 	binding := input.params.mediaRecovery
 	attempt := modelRound.mediaRecoveryAttempt
+	policy := input.params.RuntimeProfile.ModelRecoveryProvider()
+	if !policy.Allows(recovery.RecoverMedia) {
+		if err := mediaRecoveryContextError(ctx); err != nil {
+			return canceledMediaRecovery(input, err)
+		}
+		stage := recovery.MediaStageInitial
+		if attempt != mediaRecoveryAttemptNone {
+			stage = mediaRecoveryStage(attempt)
+		}
+		return mediaRecoveryFailure(input, stage, "policy_rejected")
+	}
 	if !state.MediaRecovery.ProjectionAttempted &&
 		attempt == mediaRecoveryAttemptNone {
 		if binding == nil ||
@@ -234,6 +245,12 @@ func handleMediaSizeFailure(
 	if attempt == mediaRecoveryAttemptSelected &&
 		state.MediaRecovery.ProjectionAttempted &&
 		!state.MediaRecovery.FallbackAttempted {
+		if !policy.Allows(recovery.SwitchRoute) {
+			if err := mediaRecoveryContextError(ctx); err != nil {
+				return canceledMediaRecovery(input, err)
+			}
+			return mediaRecoveryFailure(input, recovery.MediaStageFallbackEligibility, "policy_rejected")
+		}
 		fallback := strings.TrimSpace(input.params.FallbackModel)
 		if binding == nil ||
 			fallback == "" ||

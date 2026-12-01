@@ -1,0 +1,7 @@
+{
+  "name": "lean-session",
+  "version": "1.0.0",
+  "coreProviders": {
+    "skipRecovery": ["retry_same_route", "switch_route"]
+  }
+}

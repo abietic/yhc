@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 )
 
@@ -131,6 +132,53 @@ func TestP294CoordinatorKeepsOutputWhenNoCandidateCanStart(t *testing.T) {
 	if got := coordinator.terminalDisposition(attempt); got !=
 		ModelAttemptOutputCommitted {
 		t.Fatalf("terminal disposition = %q", got)
+	}
+}
+
+func TestP294CoordinatorDeclinedSwitchDoesNotConsumeCandidateOrBudget(t *testing.T) {
+	params := p294FailoverParams(
+		"tui",
+		p294Chain(),
+		func(context.Context, model.BaseChatModel, []*schema.Message, *schema.Message, []*schema.ToolInfo, execution.CallModelOptions) (*execution.CallModelResult, error) {
+			return nil, nil
+		},
+	)
+	profile, err := plugins.NewRuntimeProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err = profile.WithCore(plugins.CoreSelection{ModelRecovery: "yhc.fail-fast"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params.RuntimeProfile = profile
+	coordinator, err := newModelAttemptCoordinator(
+		params,
+		modelFailoverRequest{messages: params.Messages},
+		"round",
+		p294IDs(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []QueryEvent
+	yield := func(event QueryEvent) { events = append(events, event) }
+	attempt, ok := coordinator.next(yield)
+	if !ok {
+		t.Fatal("primary attempt was not admitted")
+	}
+	_, canSwitch := coordinator.nextSwitchCandidate(
+		context.Background(),
+		attempt,
+		execution.ModelFailureOverloaded,
+		nil,
+		yield,
+	)
+	if canSwitch || coordinator.nextCandidate != 1 || coordinator.switches != 0 || coordinator.budget.ProviderCalls() != 0 {
+		t.Fatalf("declined switch mutated coordinator: next=%d switches=%d calls=%d", coordinator.nextCandidate, coordinator.switches, coordinator.budget.ProviderCalls())
+	}
+	if len(events) != 1 {
+		t.Fatalf("declined switch emitted candidate events: %#v", events)
 	}
 }
 

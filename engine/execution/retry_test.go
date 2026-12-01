@@ -67,6 +67,30 @@ func TestCallModelWithRetry_SuccessAfterTransientError(t *testing.T) {
 	}
 }
 
+func TestCallModelWithRetry_DeclinedRetryDoesNotWaitOrDispatchAgain(t *testing.T) {
+	calls := 0
+	waits := 0
+	_, err := CallModelWithRetry(
+		context.Background(),
+		RetryConfig{
+			MaxRetries: 5,
+			BaseDelay:  time.Millisecond,
+			AllowRetry: func() bool { return false },
+		},
+		func(context.Context, int) (*CallModelResult, error) {
+			calls++
+			return nil, &retryStatusError{status: 429}
+		},
+		func(RetryWaitInfo) { waits++ },
+	)
+	if !IsRateLimitError(err) {
+		t.Fatalf("error = %v, want rate-limit error", err)
+	}
+	if calls != 1 || waits != 0 {
+		t.Fatalf("calls=%d waits=%d, want one call and no wait", calls, waits)
+	}
+}
+
 func TestCallModelWithRetry_MaxRetriesExhausted(t *testing.T) {
 	calls := 0
 	_, err := CallModelWithRetry(

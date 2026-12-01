@@ -479,6 +479,21 @@ type canonicalAfterModelResult struct {
 	modelRound canonicalModelRoundResult
 }
 
+// surfaceWithheldRecovery preserves the native visible terminal path when a
+// configured recovery policy declines a later transformation.
+func surfaceWithheldRecovery(
+	input canonicalAfterModelInput,
+	withheldError *schema.Message,
+	terminal Terminal,
+) canonicalAfterModelResult {
+	input.yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+	input.hookExecutor.ExecuteStopFailure(withheldError)
+	return canonicalAfterModelResult{
+		modelRound:            input.modelRound,
+		canonicalLoopDecision: canonicalLoopDecision{action: canonicalLoopTerminal, terminal: &terminal},
+	}
+}
+
 // runCanonicalAfterModelRound owns post-sampling, withheld-error recovery,
 // stop-hook, and token-budget decisions. It returns a typed continue/tool/
 // terminal action without putting live hooks, models, or cancellation owners
@@ -564,6 +579,7 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 
 	withheldError := modelRound.withheldError
 	withheldReason := modelRound.withheldReason
+	recoveryPolicy := input.params.RuntimeProfile.ModelRecoveryProvider()
 	hasAttemptedReactiveCompact := state.HasAttemptedReactiveCompact
 	maxOutputTokensRecoveryCount := state.MaxOutputTokensRecoveryCount
 	maxOutputTokensOverride := state.MaxOutputTokensOverride
@@ -581,19 +597,14 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 		}
 		switch withheldReason {
 		case "413":
+			if !recoveryPolicy.Allows(recovery.RecoverPrompt) {
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalPromptTooLong})
+			}
 			recoveryPlan := input.recoveryManager.TryRecover(
 				RecoveryCategoryPTL,
 			)
 			if recoveryPlan.Action == RecoveryActionSurface {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{Reason: TerminalPromptTooLong}
-				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
-				return result
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalPromptTooLong})
 			}
 			input.recoveryManager.RecordAttempt(RecoveryCategoryPTL)
 			policy := input.params.RuntimeProfile.CompactionProvider()
@@ -653,15 +664,7 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 			if ptlResult.Terminal {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{Reason: TerminalPromptTooLong}
-				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
-				return result
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalPromptTooLong})
 			}
 		case "media_size":
 			mediaOutcome := handleMediaSizeFailure(
@@ -679,6 +682,9 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 		case "max_output_tokens":
+			if !recoveryPolicy.Allows(recovery.RecoverOutput) {
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalModelError, Err: errors.New("model output token limit reached and recovery disabled")})
+			}
 			input.recoveryManager.RecordAttempt(RecoveryCategoryMaxTokens)
 			maxResult := recovery.TryMaxTokensRecovery(
 				maxOutputTokensRecoveryCount,
@@ -729,18 +735,10 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 			if maxResult.Terminal {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{
+				return surfaceWithheldRecovery(input, withheldError, Terminal{
 					Reason: TerminalModelError,
 					Err:    errors.New("model response output token limit exceeded after bounded recovery"),
-				}
-				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
-				return result
+				})
 			}
 		}
 

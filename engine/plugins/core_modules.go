@@ -7,6 +7,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/recovery"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -41,6 +42,7 @@ type PersistenceProvider = transcript.RecorderFactory
 
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.
 type CoreSelection struct {
+	ModelRecovery  string `json:"modelRecovery,omitempty"`
 	ToolVisibility string `json:"toolVisibility,omitempty"`
 	Context        string `json:"context,omitempty"`
 	Compaction     string `json:"compaction,omitempty"`
@@ -50,7 +52,7 @@ type CoreSelection struct {
 }
 
 func (s CoreSelection) names() []string {
-	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility}
+	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery}
 }
 
 // Set selects one role by its configuration name.
@@ -59,6 +61,8 @@ func (s *CoreSelection) Set(role, name string) error {
 		return fmt.Errorf("invalid core provider %q: %w", name, err)
 	}
 	switch role {
+	case "modelRecovery":
+		s.ModelRecovery = name
 	case "toolVisibility":
 		s.ToolVisibility = name
 	case "context":
@@ -78,6 +82,9 @@ func (s *CoreSelection) Set(role, name string) error {
 }
 
 func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
+	if next.ModelRecovery != "" {
+		s.ModelRecovery = next.ModelRecovery
+	}
 	if next.ToolVisibility != "" {
 		s.ToolVisibility = next.ToolVisibility
 	}
@@ -100,18 +107,20 @@ func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
 }
 
 var defaultCore = CoreSelection{
+	ModelRecovery:  "yhc.model-recovery",
 	ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction",
 	Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl",
 }
 
 type coreProviders struct {
-	visibility  func(string) bool
-	preparation compact.ContextPreparation
-	compaction  compact.CompactionPolicy
-	query       TraversalProvider
-	permission  PermissionProvider
-	persistence PersistenceProvider
-	storage     session.Storage
+	modelRecovery recovery.Policy
+	visibility    func(string) bool
+	preparation   compact.ContextPreparation
+	compaction    compact.CompactionPolicy
+	query         TraversalProvider
+	permission    PermissionProvider
+	persistence   PersistenceProvider
+	storage       session.Storage
 }
 
 type coreModule struct {
@@ -175,12 +184,20 @@ func NewCompactionModule(name string, policy compact.CompactionPolicy) RuntimeMo
 	return RuntimeModule{Name: name, core: &coreModule{role: "compaction", coreProviders: coreProviders{compaction: policy}}}
 }
 
+// NewModelRecoveryModule registers a pure, concurrency-safe filter on optional
+// actions. The engine retains admission, attempt budgets and settlement.
+func NewModelRecoveryModule(name string, policy recovery.Policy) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "modelRecovery", coreProviders: coreProviders{modelRecovery: policy}}}
+}
+
 func builtinCoreModules() []RuntimeModule {
 	native := NewPermissionModule(defaultCore.Permission, nil)
 	native.core.nativePermission = true
 	visibility := NewToolVisibilityModule(defaultCore.ToolVisibility, nil)
 	visibility.core.nativeVisibility = true
 	return []RuntimeModule{
+		NewModelRecoveryModule(defaultCore.ModelRecovery, func(recovery.Action) bool { return true }),
+		NewModelRecoveryModule("yhc.fail-fast", func(recovery.Action) bool { return false }),
 		NewTraversalModule(defaultCore.Query, func(compile CompileTraversal) (Traversal, error) { return compile(0) }),
 		native,
 		NewPersistenceModule(defaultCore.Persistence, transcript.NewRecorder),
@@ -202,7 +219,7 @@ func builtinCoreModules() []RuntimeModule {
 }
 
 func (c *coreModule) valid() bool {
-	return c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
+	return c.modelRecovery != nil || c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
 }
 
 // resolveCore validates every selected role before any module callback runs.
@@ -245,9 +262,14 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 	if err != nil {
 		return coreProviders{}, err
 	}
+	retry, err := lookup("modelRecovery", selection.ModelRecovery)
+	if err != nil {
+		return coreProviders{}, err
+	}
 	return coreProviders{
-		visibility: visibility.visibility,
-		query:      query.query, permission: permission.permission,
+		modelRecovery: retry.modelRecovery,
+		visibility:    visibility.visibility,
+		query:         query.query, permission: permission.permission,
 		persistence: persistence.persistence, storage: persistence.storage,
 		preparation: preparation.preparation, compaction: compaction.compaction,
 	}, nil
@@ -271,6 +293,10 @@ func (p *RuntimeProfile) ToolVisibilityProvider() func(string) bool {
 
 func (p *RuntimeProfile) CompactionProvider() compact.CompactionPolicy {
 	return p.compiled().providers.compaction
+}
+
+func (p *RuntimeProfile) ModelRecoveryProvider() recovery.Policy {
+	return p.compiled().providers.modelRecovery
 }
 func (p *RuntimeProfile) CoreSelection() CoreSelection         { return p.compiled().core }
 func (p *RuntimeProfile) TraversalProvider() TraversalProvider { return p.compiled().providers.query }

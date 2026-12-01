@@ -25,7 +25,7 @@ func TestInstalledCatalogPluginMCPToolIsPublishedAndRemovedForNewSessions(t *tes
 		t.Fatalf("prepare catalog package: %v", err)
 	}
 
-	runCatalogPluginCommand(t, root, repo, binary, "install", example)
+	runPluginCommand(t, root, repo, binary, "install", example)
 	published := newProvider(t, providerScript{SchemaVersion: 1, Steps: []providerStep{
 		{Kind: "tool_call", CallID: "lookup", Tool: "mcp__catalog-ref__lookup", Arguments: []byte(`{"key":"Cordis"}`)},
 		{Kind: "final", Text: "cataloged", ExpectPrior: []priorToolResult{{CallID: "lookup", Contains: "catalog:Cordis"}}},
@@ -36,7 +36,7 @@ func TestInstalledCatalogPluginMCPToolIsPublishedAndRemovedForNewSessions(t *tes
 		t.Fatalf("catalog plugin invocation: %+v, %v", first, err)
 	}
 
-	runCatalogPluginCommand(t, root, repo, binary, "uninstall", "catalog")
+	runPluginCommand(t, root, repo, binary, "uninstall", "catalog")
 	removed := newProvider(t, providerScript{SchemaVersion: 1, Steps: []providerStep{{Kind: "final", Text: "removed"}}}, nil)
 	defer removed.server.Close()
 	s.Prompt = "after uninstall"
@@ -46,7 +46,7 @@ func TestInstalledCatalogPluginMCPToolIsPublishedAndRemovedForNewSessions(t *tes
 	}
 }
 
-func runCatalogPluginCommand(t *testing.T, root, repo, binary string, args ...string) {
+func runPluginCommand(t *testing.T, root, repo, binary string, args ...string) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), binary, append([]string{"plugins"}, args...)...)
 	cmd.Dir = repo

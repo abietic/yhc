@@ -8,6 +8,34 @@ import (
 	"testing"
 )
 
+func TestSelectedPackageControlsModelRetriesAcrossProcesses(t *testing.T) {
+	s, _, files := loadFixture(t, "permission-rejection")
+	root, repo := scenarioRepo(t, files)
+	binary := e2eBinary(t)
+	pkg, err := filepath.Abs(filepath.Join("..", "..", "examples", "plugins", "lean-session"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPluginCommand(t, root, repo, binary, "install", pkg)
+	for _, tc := range []struct {
+		module string
+		calls  int
+	}{{"package.lean-session.modelRecovery", 1}, {"yhc.model-recovery", 2}} {
+		t.Run(tc.module, func(t *testing.T) {
+			runPluginCommand(t, root, repo, binary, "select", "modelRecovery", tc.module)
+			upstream := newProvider(t, providerScript{SchemaVersion: 1, Steps: []providerStep{
+				{Kind: "overload"}, {Kind: "final", Text: "recovered"},
+			}}, s.Tools)
+			defer upstream.server.Close()
+			out, err := runInvocation(t.Context(), t, binary, root, repo, s, upstream.server.URL)
+			if count := upstream.requestCount(); count != tc.calls || (tc.calls == 1 && err == nil) ||
+				(tc.calls == 2 && (err != nil || out.Output != "recovered")) {
+				t.Fatalf("model requests=%d status=%s err=%v", count, out.Status, err)
+			}
+		})
+	}
+}
+
 // Exercise configuration binding in a fresh CLI process, then resume its JSONL
 // in another process after removing the profile overrides.
 func TestInstalledCoreModulesAcrossCLIExecAndResume(t *testing.T) {

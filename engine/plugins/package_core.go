@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/recovery"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -20,12 +21,13 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		return nil, nil
 	}
 	var spec struct {
-		Context       string   `json:"context"`
-		Compaction    string   `json:"compaction"`
-		MaxGraphSteps *int     `json:"maxGraphSteps"`
-		DenyTools     []string `json:"denyTools"`
-		HideTools     []string `json:"hideTools"`
-		Transcript    string   `json:"transcript"`
+		SkipRecovery  []recovery.Action `json:"skipRecovery"`
+		Context       string            `json:"context"`
+		Compaction    string            `json:"compaction"`
+		MaxGraphSteps *int              `json:"maxGraphSteps"`
+		DenyTools     []string          `json:"denyTools"`
+		HideTools     []string          `json:"hideTools"`
+		Transcript    string            `json:"transcript"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(pkg.coreProviders))
 	decoder.DisallowUnknownFields()
@@ -34,6 +36,14 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 	}
 	prefix := "package." + pluginKey(pkg.Name) + "."
 	var modules []RuntimeModule
+	if spec.SkipRecovery != nil {
+		allowed, err := exceptActions(pkg.Name, "skipRecovery", spec.SkipRecovery,
+			recovery.RetrySameRoute, recovery.SwitchRoute, recovery.RecoverPrompt, recovery.RecoverMedia, recovery.RecoverOutput)
+		if err != nil {
+			return nil, err
+		}
+		modules = append(modules, NewModelRecoveryModule(prefix+"modelRecovery", allowed))
+	}
 	if spec.MaxGraphSteps != nil {
 		steps := *spec.MaxGraphSteps
 		if steps < 1 {
@@ -84,6 +94,21 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		return nil, fmt.Errorf("package %q declares no core provider", pkg.Name)
 	}
 	return modules, nil
+}
+
+// Package manifests can only remove named actions from the host policy.
+func exceptActions[T ~string](pkg, field string, skip []T, known ...T) (func(T) bool, error) {
+	if len(skip) == 0 {
+		return nil, fmt.Errorf("package %q requires at least one action in %s", pkg, field)
+	}
+	excluded := make(map[T]bool, len(skip))
+	for _, action := range skip {
+		if !slices.Contains(known, action) || excluded[action] {
+			return nil, fmt.Errorf("package %q: unknown or repeated %s action %q", pkg, field, action)
+		}
+		excluded[action] = true
+	}
+	return func(action T) bool { return !excluded[action] }, nil
 }
 
 func packageToolNames(pkg, field string, names []string) (map[string]bool, error) {

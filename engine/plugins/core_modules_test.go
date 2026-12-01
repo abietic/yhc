@@ -5,7 +5,32 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/abietic/yhc/engine/recovery"
 )
+
+func TestInstalledRecoveryPolicyOnlyNarrowsSelectedHost(t *testing.T) {
+	var defaults *RuntimeProfile
+	pkg := Plugin{Name: "ops", coreProviders: json.RawMessage(`{"skipRecovery":["switch_route","recover_media"]}`)}
+	base, err := defaults.withPackageCore([]*Plugin{&pkg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := base.WithCore(CoreSelection{ModelRecovery: "package.ops.modelRecovery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.ModelRecoveryProvider().Allows(recovery.SwitchRoute) || selected.ModelRecoveryProvider().Allows(recovery.RecoverMedia) ||
+		!selected.ModelRecoveryProvider().Allows(recovery.RetrySameRoute) || !defaults.ModelRecoveryProvider().Allows(recovery.SwitchRoute) {
+		t.Fatal("recovery recipe leaked or changed other actions")
+	}
+	for _, data := range []string{`{"skipRecovery":["retry"]}`, `{"skipRecovery":[]}`, `{"skipRecovery":["switch_route","switch_route"]}`} {
+		pkg.coreProviders = json.RawMessage(data)
+		if _, err := pkg.coreModules(); err == nil {
+			t.Fatalf("accepted invalid recipe %s", data)
+		}
+	}
+}
 
 func TestCoreSelectionValidatesRolesBeforeStartingContributions(t *testing.T) {
 	var calls []string

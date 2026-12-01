@@ -41,6 +41,10 @@ type RetryConfig struct {
 	BaseDelay                    time.Duration // Override base delay (for testing); 0 uses BaseDelayMS.
 	Budget                       *ModelAttemptBudget
 	BeforeDispatch               func(context.Context, int) error
+	// AllowRetry gates a transient retry after the native error and budget
+	// checks succeed, before retry presentation or waiting begins. A nil gate
+	// preserves the compatibility retry policy.
+	AllowRetry func() bool
 }
 
 // RetryWaitInfo describes a retry wait event for callers to surface to the user.
@@ -249,6 +253,9 @@ func CallModelWithRetry(
 
 		// Persistent mode cap
 		if persistent && totalElapsed >= time.Duration(PersistentResetCapMS)*time.Millisecond {
+			return nil, err
+		}
+		if config.AllowRetry != nil && !config.AllowRetry() {
 			return nil, err
 		}
 

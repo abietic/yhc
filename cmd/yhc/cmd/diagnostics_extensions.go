@@ -898,7 +898,7 @@ func formatPluginInspection(title string, result pluginInspectionOutput) string 
 		)
 	}
 	if result.Core != nil {
-		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s toolVisibility=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction, result.Core.ToolVisibility)
+		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s toolVisibility=%s modelRecovery=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction, result.Core.ToolVisibility, result.Core.ModelRecovery)
 	}
 	for _, role := range slices.Sorted(maps.Keys(result.CoreOptions)) {
 		fmt.Fprintf(&output, "\n  %s options: %s", role, strings.Join(result.CoreOptions[role], ", "))

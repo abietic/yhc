@@ -1,9 +1,9 @@
-# 查询、权限、工具可见性、会话存储与上下文策略的模块装配
+# 会话运行时的核心模块装配
 
 **Status:** current
 **Last verified:** 2026-12-01
 
-> **Ownership:** 一个宿主如何选择查询遍历、模型可见工具、工具权限、会话存储、上下文准备和压缩策略，以及这个选择在运行时何处生效。
+> **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
 DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 把这条规则放进 Go 的宿主配置。下面以一次只读审查会话为例。
 
@@ -11,7 +11,7 @@ DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 
 
 ```mermaid
 flowchart LR
-    accTitle: 宿主装配六个核心角色
+    accTitle: 宿主装配核心角色
     accDescr: 用户配置从内置或第三方 Go 模块中为各角色选择一个实现，父子会话继承相同配置。
     F["~/.claude/plugin-profile.json"] --> R["RuntimeProfile<br/>校验角色、可用性和依赖"]
     B["内置模块 / 已安装包声明的策略"] --> R
@@ -22,6 +22,8 @@ flowchart LR
     R --> S["persistence<br/>绑定会话存储"]
     R --> H["context · 准备模型输入"]
     R --> K["compaction · 选择压缩方式"]
+    R --> A["modelRecovery · 筛选恢复动作"]
+    A --> E
     H --> E
     K --> E
     Q --> E["QueryEngine"]
@@ -42,6 +44,18 @@ flowchart LR
 | `persistence` | `yhc.jsonl` · 原有 JSONL 提交与同步时机 | `yhc.jsonl-sync` · 每次追加记录后同步文件，首次需要时同步父目录，增加写入延迟。 |
 | `context` | `yhc.context` · 工具输出预算、snip、微压缩、折叠 | `yhc.budget-only` · 应用同样的输出预算，保留其后的历史交给压缩策略处理。 |
 | `compaction` | `yhc.compaction` · 原有自动、手动和溢出处理 | `yhc.partial-compact` · 自动摘要时优先尝试只总结较旧的前缀，保留近期消息。 |
+| `modelRecovery` | `yhc.model-recovery` · 原有重试、回退和恢复顺序 | `yhc.fail-fast` · 首次失败就停止可选重试、回退或恢复。 |
+
+### 模型返回过载时
+
+```sh
+yhc plugins install ./examples/plugins/lean-session
+yhc plugins select modelRecovery package.lean-session.modelRecovery
+# 恢复原来的处理顺序
+yhc plugins select modelRecovery yhc.model-recovery
+```
+
+示例包的 `skipRecovery` 声明 `retry_same_route` 和 `switch_route`。同一请求收到 529 时直接结束，其他恢复动作仍可运行。可单独筛选的动作还有 `recover_prompt`（过长输入）、`recover_media`（媒体过大）和 `recover_output`（输出到达上限）。媒体恢复若需换路，须同时允许媒体恢复和换路。引擎负责上限、取消、请求快照、已输出内容与会话的模型绑定。[恢复流程](recovery.md)
 
 ## 配置示例
 
