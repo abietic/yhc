@@ -28,7 +28,7 @@ func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 	}
 	profile := filepath.Join(dir, "Chrome Data", "Profile 2")
 	cfg, err = host.config(chatBrowserRequest{Kind: "chrome", Profile: profile}, dir)
-	if err != nil || cfg.Args[0] != host.Npx || cfg.Env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] != "" {
+	if err != nil || len(cfg.Args) < 5 || cfg.Args[0] != host.Npx || cfg.Args[3] != "--extension" || cfg.Args[4] != "--background" || cfg.Env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] != "" {
 		t.Fatalf("bad Chrome config: %+v, %v", cfg, err)
 	}
 	for _, request := range []chatBrowserRequest{{Kind: "preview", Port: 65536}, {Kind: "preview", Port: 80}, {Kind: "preview", Port: 42, Profile: profile}, {Kind: "chrome", Profile: "-flag"}, {Kind: "chrome", Profile: profile, Port: 123}, {Kind: "other"}} {

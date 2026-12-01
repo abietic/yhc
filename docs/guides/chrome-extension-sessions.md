@@ -9,7 +9,7 @@
 
 ## 在当前 Desktop 对话连接
 
-安装微软 Playwright Extension，在目标 Chrome Profile 登录并打开目标页。在 YHC Desktop 的当前项目对话点 **Use Chrome**，通过系统选择器选这个 Profile 的目录（例如 `Default` 或 `Profile 2`）。在扩展连接页核对目标标签并点 **Allow**。连接后，当前对话可调用浏览器工具。若扩展返回可识别的网址，面板显示首次选中页的站点和路径，省略查询参数与片段。扩展中的标签组决定后续可操作的页面，浏览器级数据仍取决于所用 Profile。
+安装微软 Playwright Extension，在目标 Chrome Profile 登录并打开目标页。在 YHC Desktop 的当前项目对话点 **Use Chrome**，通过系统选择器选这个 Profile 的目录（例如 `Default` 或 `Profile 2`）。在扩展连接页核对目标标签并点 **Allow**。连接后，当前对话在后台操作获准的标签，你可以继续在另一页工作。若扩展返回可识别的网址，面板显示首次选中页的站点和路径，省略查询参数与片段。扩展中的标签组决定后续可操作的页面，浏览器级数据仍取决于所用 Profile。
 
 仅需验收本机项目时，在同一面板输入开发服务端口并点 **Open preview**。预览使用单独窗口，**Take over** 后可以手动操作，**Return control** 后代理需重新观察。每条对话独立连接一个浏览器，**Disconnect** 会撤掉该对话的浏览器工具；关闭对话会回收连接。此入口按次授权，无需写入项目配置。两种模式需要本机 Node 和 npm；隔离预览支持 macOS 和 Linux，Windows 可使用 Chrome 扩展模式。
 
@@ -27,7 +27,7 @@
   "mcpServers": {
     "existing-tabs": {
       "command": "<absolute-path-to-node>",
-      "args": ["<absolute-path-to-npx-cli.js>", "--yes", "@playwright/mcp@0.0.86", "--extension", "--browser", "chrome", "--user-data-dir", "<absolute-chrome-data-directory>", "--profile-dir-name", "Profile 2", "--session-name", "YHC"],
+      "args": ["<absolute-path-to-npx-cli.js>", "--yes", "@playwright/mcp@0.0.86", "--extension", "--background", "--browser", "chrome", "--user-data-dir", "<absolute-chrome-data-directory>", "--profile-dir-name", "Profile 2", "--session-name", "YHC"],
       "env": {
         "PLAYWRIGHT_MCP_EXTENSION_TOKEN": "",
         "PLAYWRIGHT_MCP_CDP_ENDPOINT": "",

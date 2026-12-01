@@ -68,7 +68,7 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 		if !filepath.IsAbs(host.Npx) || !filepath.IsAbs(req.Profile) || filepath.Clean(req.Profile) != req.Profile || filepath.Dir(req.Profile) == req.Profile || strings.HasPrefix(base, "-") || strings.ContainsAny(req.Profile, "\x00\r\n") || req.Port != 0 || req.ID != "" {
 			return cfg, errors.New("choose the Chrome profile directory")
 		}
-		cfg.Args = []string{host.Npx, "--yes", "@playwright/mcp@0.0.86", "--extension", "--browser", "chrome", "--user-data-dir", filepath.Dir(req.Profile), "--profile-dir-name", base, "--session-name", "YHC"}
+		cfg.Args = []string{host.Npx, "--yes", "@playwright/mcp@0.0.86", "--extension", "--background", "--browser", "chrome", "--user-data-dir", filepath.Dir(req.Profile), "--profile-dir-name", base, "--session-name", "YHC"}
 		cfg.Env = map[string]string{}
 		for _, key := range []string{"EXTENSION_TOKEN", "CDP_ENDPOINT", "CDP_HEADERS", "CONFIG", "EXECUTABLE_PATH", "ISOLATED", "USER_DATA_DIR"} {
 			cfg.Env["PLAYWRIGHT_MCP_"+key] = ""
