@@ -22,6 +22,7 @@ import (
 type DesktopBrowserLaunch struct {
 	Node, Preview, Npx, Chromium string
 	TextEdit, TextEditDriver     string
+	ChromePreview                string
 	FloatingPreview              bool
 }
 
@@ -55,7 +56,13 @@ type sessionBrowser struct {
 }
 
 func (host DesktopBrowserLaunch) floating(kind string) bool {
-	return (kind == "preview" || kind == "textedit") && host.FloatingPreview && runtime.GOOS == "darwin"
+	if !host.FloatingPreview || runtime.GOOS != "darwin" {
+		return false
+	}
+	if kind == "chrome" {
+		return filepath.IsAbs(host.ChromePreview)
+	}
+	return kind == "preview" || kind == "textedit"
 }
 
 func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp.ServerConfig, error) {
@@ -83,8 +90,14 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 		}
 		cfg.Args = []string{host.Npx, "--yes", "@playwright/mcp@0.0.86", "--extension", "--background", "--browser", "chrome", "--user-data-dir", filepath.Dir(req.Profile), "--profile-dir-name", base, "--session-name", "YHC"}
 		cfg.Env = map[string]string{}
-		for _, key := range []string{"EXTENSION_TOKEN", "CDP_ENDPOINT", "CDP_HEADERS", "CONFIG", "EXECUTABLE_PATH", "ISOLATED", "USER_DATA_DIR"} {
+		for _, key := range []string{"EXTENSION_TOKEN", "CDP_ENDPOINT", "CDP_HEADERS", "CONFIG", "EXECUTABLE_PATH", "ISOLATED", "USER_DATA_DIR", "INIT_PAGE", "INIT_SCRIPT"} {
 			cfg.Env["PLAYWRIGHT_MCP_"+key] = ""
+		}
+		if host.floating(req.Kind) {
+			cfg.Args = append(cfg.Args, "--init-page", host.ChromePreview)
+			cfg.Env["YHC_CHROME_PREVIEW_DIR"] = dir
+		} else {
+			cfg.Env["YHC_CHROME_PREVIEW_DIR"] = ""
 		}
 	case "textedit":
 		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.TextEdit) || !filepath.IsAbs(host.TextEditDriver) ||

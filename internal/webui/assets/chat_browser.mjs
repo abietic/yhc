@@ -5,7 +5,7 @@ const browserID = value => typeof value === 'string' && value.length > 0 && valu
 export function chatBrowserStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state)) return { state: 'unavailable' };
   const base = { state: value.state };
-  if ((value.kind === 'preview' || value.kind === 'textedit') && value.floating === true) base.floating = true;
+  if ((value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') && value.floating === true) base.floating = true;
   if (value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') base.kind = value.kind;
   if (value.kind === 'textedit' && ['accessibility-required', 'screen-recording-required'].includes(value.issue)) base.issue = value.issue;
   if (browserID(value.id)) base.id = value.id;
@@ -82,7 +82,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     const blocked = busy || Boolean(current.id) || connected();
     preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = bridge?.textEditSupported !== true; textedit.disabled = blocked || bridge?.textEditSupported !== true; port.disabled = blocked;
     refreshButton.disabled = busy;
-    watch.hidden = !current.floating || !live(); watch.disabled = busy || current.state === 'pausing';
+    watch.hidden = !current.floating || !(live() || current.state === 'ready'); watch.disabled = busy || current.state === 'pausing';
     control.hidden = !live(); control.textContent = current.kind === 'textedit' ? (current.state === 'paused' ? 'Resume agent' : 'Pause agent') : current.state === 'paused' ? 'Return control' : 'Take over'; control.disabled = busy || current.state === 'pausing';
     disconnect.hidden = !current.id; disconnect.disabled = busy;
   }
@@ -99,6 +99,10 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
       if (action !== 'status' || next.state !== 'none' || !current.issue) current = next;
     } catch {
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
+      if (action === 'watch' && current.kind === 'chrome' && current.state === 'ready') {
+        message = 'Chrome is connected. The preview could not open. Use Show preview to retry.';
+        return current;
+      }
       current = { state: 'unavailable', ...(current.id ? { id: current.id } : {}) };
       message = action === 'textedit' ? 'Could not share this document. Open the .txt file in TextEdit and check Accessibility and Screen Recording access.' : action === 'preview' ? 'Preview could not start. Check its local port and try again.' : action === 'chrome' ? 'Chrome connection is unavailable. Check Desktop setup and retry.' : action === 'status' ? 'Browser status could not be read. Refresh to retry.' : 'Browser request was interrupted. Refresh before continuing.';
     } finally {
