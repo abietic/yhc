@@ -486,6 +486,27 @@ privacy:
       match_sha256: c9d0e01165fbb44ce1b545ef073a4c4ef01fa477989977cd03fbbd4296c28a64
       purpose: runtime-loopback
     # The local fixture origin and Express's public funding metadata in the validated npm lock.
+    # Synthetic loopback acceptance and per-run handoff credentials.
+    - path: desktop/browser-use/acceptance/run-model-acceptance.cjs
+      line: 47
+      rule_id: credential-assignment
+      match_sha256: 577838855ca648234dd715f8ec1466032fe7045b5be4e02c645ec55678c88852
+      purpose: synthetic-security-fixture
+    - path: desktop/browser-use/acceptance/run-model-acceptance.cjs
+      line: 55
+      rule_id: private-url
+      match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_model_acceptance.test.mjs
+      line: 52
+      rule_id: credential-assignment
+      match_sha256: 0bb3a288e66a94e14750371e62ffe01417d6ec3270f0be149214448f60d98b24
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_model_acceptance.test.mjs
+      line: 91
+      rule_id: private-url
+      match_sha256: fc8340a21447ee3334ec204a39431973f02e8a7d00d1756a535641f34fdd3aec
+      purpose: synthetic-security-fixture
     - path: desktop/browser-use/README.md
       line: 13
       rule_id: private-url
