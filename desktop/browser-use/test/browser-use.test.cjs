@@ -58,6 +58,25 @@ before(async () => {
       response.end('<form action="/delayed" method="post"><button>Apply</button></form>');
       return;
     }
+    if (request.url === '/canvas') {
+      response.setHeader('content-type', 'text/html');
+      response.end(`<!doctype html>
+        <canvas id="drawing" width="200" height="120" style="display:block;border:1px solid black"></canvas>
+        <output>waiting</output><div style="height:2000px"></div>
+        <script>
+          const canvas = document.querySelector('canvas');
+          const output = document.querySelector('output');
+          let dragging = false;
+          canvas.addEventListener('pointerdown', event => { dragging = true; canvas.setPointerCapture(event.pointerId); });
+          canvas.addEventListener('pointerup', event => {
+            if (!dragging) return;
+            dragging = false;
+            const bounds = canvas.getBoundingClientRect();
+            output.textContent = 'drag ' + Math.round(event.clientX - bounds.left) + ',' + Math.round(event.clientY - bounds.top);
+          });
+        </script>`);
+      return;
+    }
     if (request.url === '/redirect') {
       response.writeHead(302, { location: evilOrigin }).end();
       return;
@@ -116,6 +135,67 @@ test('rejects stale references, cross-origin navigation, and paused use', async 
   const fresh = await session.observe();
   await assert.rejects(() => session.type(observation.session, observation.version, input.ref, 'after resume'), /stale observation/);
   assert.ok(fresh.version > observation.version);
+});
+
+test('drags only inside a fresh, uncovered canvas in canvas-relative CSS pixels', async () => {
+  await session.open('/canvas');
+  const observed = await session.observe();
+  const canvas = observed.elements.find(element => element.canvas);
+  assert.deepEqual(canvas?.bounds && { width: canvas.bounds.width, height: canvas.bounds.height }, { width: 202, height: 122 });
+  await session.drag(observed.session, observed.version, canvas.ref, 10, 10, 160, 90);
+  assert.equal(await session.page.locator('output').textContent(), 'drag 160,90');
+
+  const stale = await session.observe();
+  await session.page.evaluate(() => window.scrollTo(0, 1));
+  await assert.rejects(
+    () => session.drag(stale.session, stale.version, stale.elements.find(element => element.canvas).ref, 10, 10, 20, 20),
+    /canvas moved|stale observation/,
+  );
+
+  await session.page.evaluate(() => window.scrollTo(0, 0));
+  const covered = await session.observe();
+  await session.page.evaluate(() => {
+    const blocker = document.createElement('div');
+    blocker.style.cssText = 'position:fixed;inset:0;z-index:2';
+    document.body.append(blocker);
+  });
+  await assert.rejects(
+    () => session.drag(covered.session, covered.version, covered.elements.find(element => element.canvas).ref, 10, 10, 20, 20),
+    /stale observation|covered/,
+  );
+
+  await session.open('/canvas');
+  const fresh = await session.observe();
+  const freshCanvas = fresh.elements.find(element => element.canvas);
+  await assert.rejects(
+    () => session.drag(fresh.session, fresh.version, freshCanvas.ref, -1, 0, 20, 20),
+    /inside the observed canvas bounds/,
+  );
+  await control(controlDir, 'pause');
+  await assert.rejects(
+    () => session.drag(fresh.session, fresh.version, freshCanvas.ref, 10, 10, 20, 20),
+    /paused/,
+  );
+  await control(controlDir, 'resume');
+});
+
+test('releases a pressed button when a dispatched drag is cancelled', async t => {
+  await session.open('/canvas');
+  const observed = await session.observe();
+  const canvas = observed.elements.find(element => element.canvas);
+  const abort = new AbortController();
+  const mouse = session.page.mouse;
+  const down = mouse.down.bind(mouse);
+  t.mock.method(mouse, 'down', async () => {
+    await down();
+    abort.abort();
+  });
+  await assert.rejects(
+    session.drag(observed.session, observed.version, canvas.ref, 10, 10, 160, 90, abort.signal),
+    /outcome unknown/i,
+  );
+  assert.equal(await session.page.locator('output').textContent(), 'drag 10,10');
+  await assert.rejects(session.drag(observed.session, observed.version, canvas.ref, 10, 10, 20, 20), /stale/);
 });
 
 test('reports a redacted control status and requires a current binding for transitions', async () => {
@@ -197,7 +277,7 @@ test('publishes only the fixed MCP tool surface', async () => {
   const transport = new StdioClientTransport({ command: process.execPath, args: ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory], cwd: path.join(__dirname, '..'), env: { ...process.env } });
   await client.connect(transport);
   const listed = await client.listTools();
-  assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'observe', 'open', 'screenshot', 'type']);
+  assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'drag', 'observe', 'open', 'screenshot', 'type']);
   const closed = await client.callTool({ name: 'close', arguments: {} });
   assert.equal(closed.isError, undefined);
   await client.close();
