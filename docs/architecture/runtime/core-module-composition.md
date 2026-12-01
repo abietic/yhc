@@ -24,6 +24,8 @@ flowchart LR
     R --> K["compaction · 选择压缩方式"]
     R --> A["modelRecovery · 筛选恢复动作"]
     A --> E
+    R --> J["scheduling · 后台活动与并发上限"]
+    J --> E
     H --> E
     K --> E
     Q --> E["QueryEngine"]
@@ -45,6 +47,7 @@ flowchart LR
 | `context` | `yhc.context` · 工具输出预算、snip、微压缩、折叠 | `yhc.budget-only` · 应用同样的输出预算，保留其后的历史交给压缩策略处理。 |
 | `compaction` | `yhc.compaction` · 原有自动、手动和溢出处理 | `yhc.partial-compact` · 自动摘要时优先尝试只总结较旧的前缀，保留近期消息。 |
 | `modelRecovery` | `yhc.model-recovery` · 原有重试、回退和恢复顺序 | `yhc.fail-fast` · 首次失败就停止可选重试、回退或恢复。 |
+| `scheduling` | `yhc.scheduling` · 原有活动和 Agent 并发上限 4 | `yhc.serial-agents` · 一个根会话及其子代理共享一个 Agent 名额。 |
 
 ### 模型返回过载时
 
@@ -56,6 +59,37 @@ yhc plugins select modelRecovery yhc.model-recovery
 ```
 
 示例包的 `skipRecovery` 声明 `retry_same_route` 和 `switch_route`。同一请求收到 529 时直接结束，其他恢复动作仍可运行。可单独筛选的动作还有 `recover_prompt`（过长输入）、`recover_media`（媒体过大）和 `recover_output`（输出到达上限）。媒体恢复若需换路，须同时允许媒体恢复和换路。引擎负责上限、取消、请求快照、已输出内容与会话的模型绑定。[恢复流程](recovery.md)
+
+### 限制后台工作
+
+```sh
+# 使用上一步已安装的示例包
+yhc plugins select scheduling package.lean-session.scheduling
+yhc plugins validate --output-format json
+# 后续宿主恢复默认调度
+yhc plugins select scheduling yhc.scheduling
+```
+
+| 配方字段 | 示例值 | 实际生效的位置 |
+|---|---|---|
+| `scheduling.maxConcurrentAgents` | `1` | 创建根 AgentRunner 时固定容量；并发名额满时拒绝新的启动，释放后可再次申请。支持 1–4。SDK 显式提供的 runner 使用调用方指定的容量。 |
+| `scheduling.skipActivities` | `["dream","wakeup"]` | 跳过自动记忆整理并拒绝新唤醒计时器。其他可选值为 `memory_update`、`extraction` 和 `cron`。跳过 cron 创建时，仍可列出和删除已有登记。 |
+
+```mermaid
+flowchart LR
+    accTitle: 调度策略的准入与释放
+    accDescr: 根引擎创建有界的代理执行器和计时器作用域。子代理借用两者，后台记忆 worker 随自己的服务关闭。
+    P["选中的 scheduling"] --> A["根 AgentRunner · 并发准入"]
+    P --> T["根计时器作用域 · 唤醒准入"]
+    P --> W["记忆服务 · 阈值和合并"]
+    C["子代理"] --> A
+    C --> T
+    Q["根会话关闭"] --> X["取消并等待本作用域计时器"]
+    T --> X
+    W --> Y["取消并等待该服务的 worker"]
+```
+
+原有 `ScheduleCron` 工具登记进程内共享元数据，`ScheduleWakeup` 维护计时器。此处的配置控制新工作的准入。计时器不投递新的模型回合，cron 登记也不会启动命令。任务状态、权限、恢复和持久化由原执行路径维护。[调度工具](../../../tools/schedule.go) · [可安装示例](../../../examples/plugins/lean-session/plugin.json)
 
 ## 配置示例
 

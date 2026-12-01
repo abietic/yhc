@@ -154,7 +154,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 	run("select", "permission", "yhc.read-only")
 	run("select", "persistence", "yhc.jsonl-sync")
 	run("disable", "yhc.workflows")
-	want := plugins.CoreSelection{ModelRecovery: "yhc.model-recovery", ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
+	want := plugins.CoreSelection{Scheduling: "yhc.scheduling", ModelRecovery: "yhc.model-recovery", ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
 	for _, verb := range []string{"list", "validate"} {
 		var result pluginInspectionOutput
 		if err := json.Unmarshal(run(verb).Result, &result); err != nil || result.Core == nil || *result.Core != want {
@@ -182,7 +182,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	prepareInspectionCLIProject(t)
 	dir := t.TempDir()
-	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"hideTools":["wRiTe"],"transcript":"sync","context":"budget-only","compaction":"partial","skipRecovery":["switch_route"]}}`)
+	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"hideTools":["wRiTe"],"transcript":"sync","context":"budget-only","compaction":"partial","skipRecovery":["switch_route"],"scheduling":{"maxConcurrentAgents":1}}}`)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	if err := json.Unmarshal(decodeInspectionEnvelope(t, stdout).Result, &inventory); err != nil {
 		t.Fatal(err)
 	}
-	roles := []string{"query", "permission", "persistence", "context", "compaction", "toolVisibility", "modelRecovery"}
+	roles := []string{"query", "permission", "persistence", "context", "compaction", "toolVisibility", "modelRecovery", "scheduling"}
 	for _, role := range roles {
 		if !slices.Contains(inventory.CoreOptions[role], "package.review."+role) {
 			t.Fatalf("%s options: %v", role, inventory.CoreOptions[role])
@@ -249,5 +249,6 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	run("select", "compaction", "yhc.compaction")
 	run("select", "toolVisibility", "yhc.tool-visibility")
 	run("select", "modelRecovery", "yhc.model-recovery")
+	run("select", "scheduling", "yhc.scheduling")
 	run("uninstall", "review")
 }

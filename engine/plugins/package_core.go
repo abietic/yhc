@@ -11,6 +11,7 @@ import (
 
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/recovery"
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -21,6 +22,10 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		return nil, nil
 	}
 	var spec struct {
+		Scheduling *struct {
+			MaxConcurrentAgents *int                  `json:"maxConcurrentAgents"`
+			SkipActivities      []scheduling.Activity `json:"skipActivities"`
+		} `json:"scheduling"`
 		SkipRecovery  []recovery.Action `json:"skipRecovery"`
 		Context       string            `json:"context"`
 		Compaction    string            `json:"compaction"`
@@ -36,6 +41,27 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 	}
 	prefix := "package." + pluginKey(pkg.Name) + "."
 	var modules []RuntimeModule
+	if opts := spec.Scheduling; opts != nil {
+		var policy scheduling.Policy
+		if opts.MaxConcurrentAgents == nil && opts.SkipActivities == nil {
+			return nil, fmt.Errorf("package %q has an empty scheduling policy", pkg.Name)
+		}
+		if cap := opts.MaxConcurrentAgents; cap != nil {
+			if *cap < 1 || *cap > scheduling.DefaultAgentLimit {
+				return nil, fmt.Errorf("package %q: maxConcurrentAgents must be between 1 and %d", pkg.Name, scheduling.DefaultAgentLimit)
+			}
+			policy.MaxConcurrentAgents = *cap
+		}
+		if opts.SkipActivities != nil {
+			allowed, err := exceptActions(pkg.Name, "skipActivities", opts.SkipActivities,
+				scheduling.MemoryUpdate, scheduling.Extraction, scheduling.Dream, scheduling.Cron, scheduling.Wakeup)
+			if err != nil {
+				return nil, err
+			}
+			policy.Allow = allowed
+		}
+		modules = append(modules, NewSchedulingModule(prefix+"scheduling", policy))
+	}
 	if spec.SkipRecovery != nil {
 		allowed, err := exceptActions(pkg.Name, "skipRecovery", spec.SkipRecovery,
 			recovery.RetrySameRoute, recovery.SwitchRoute, recovery.RecoverPrompt, recovery.RecoverMedia, recovery.RecoverOutput)

@@ -19,10 +19,11 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可配置内容 | 命令、Skills、Hooks | 安装包可增加命令、技能与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
 | 可装配内容 | 工具注册、MCP | 内置工具、链接进宿主的 Go 模块工具与已安装包的 `mcpServers` 汇入一个 registry | 内置工具表和已有 MCP 连接流程 |
 | 可替换 | 模型重试、回退与恢复 | `core.modelRecovery` 筛选同路重试、换路、输入或输出恢复。模型及备用路由来自 portfolio | `yhc.model-recovery` 允许已有候选，引擎负责预算、取消与提交 |
-| 可启停 | 工作流、后台活动、提示建议 | 可选择模块是否参与装配。会话作用域负责启动、回滚与反向释放 | 会话类型与对应功能开关决定是否启动 |
+| 可启停 | 工作流、后台服务、提示建议 | 配置决定服务是否启动，会话作用域负责回滚与释放 | 保留各入口原有开关 |
+| 可替换 | 后台调度与子代理并发 | `core.scheduling` 可以收紧根会话的 Agent 并发上限，分别筛选记忆更新、提取、整理、cron 创建和唤醒计时器 | `yhc.scheduling` 保留四个 Agent 名额、原有后台触发和合并规则 |
 | 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
 | 固定内核 | 会话恢复、检查点 | 存储可替换；引擎核对会话身份、图版本和历史阶段，提交恢复 | 原有重放与失败语义 |
-| 固定实现 | 队列、子代理、Goal、WorkBoard | 子代理继承模块选择；调度、预算和任务状态各由原有所有者管理 | 内置调度与任务状态模型 |
+| 固定实现 | 输入队列、AgentRunner、Goal、WorkBoard | 子代理共享根会话调度范围。队列排序、Agent 执行、预算与任务状态由各自宿主管理 | 原有排队和任务状态模型 |
 | 固定协议 | 事件、TUI、ACP、桌面 | 前端消费引擎事件与状态；各入口维护自己的传输与展示 | 已发布的事件与回放协议 |
 
 装配入口见[核心角色](../../../engine/plugins/core_modules.go)、[宿主工厂](../../../engine/plugins/runtime_profile.go)、[插件包贡献](../../../engine/plugins/loader.go)和[会话活动](../../../engine/plugins/session_services.go)。跨入口的职责见[运行架构总图](../README.md)。
@@ -101,11 +102,15 @@ sequenceDiagram
 
 [生成示例包](../../../examples/plugins/catalog/prepare.mjs)后，`catalog-ref` 连接发布的工具名是 `mcp__catalog-ref__lookup`。[安装与调用示例](../../guides/extensions-mcp-skills-plugins.md#install-a-package-that-contributes-an-mcp-tool)
 
-## 剩余工作
+## P2 与 P3 交付
 
-| 优先级 | 工作项 | 先决条件与完成判据 |
+| 已交付 | 配置示例 | 可观察结果 |
 |---|---|---|
-| P3 | 后台活动与任务调度 | 先抽出后台任务调度策略，再验证父子取消、会话结束时的反向释放和失败回滚。 |
-| 保留 | 事件和恢复边界 | 引擎维护 `QueryEvent`、检查点、恢复准入和副作用顺序；各入口按同一协议回放。 |
+| P2 模型恢复 | `package.lean-session.modelRecovery` | 首次过载即结束。换回默认后，原有同路重试及合格备用路由可以继续。 |
+| P3 后台调度 | `package.lean-session.scheduling` | 最多一个 Agent 运行，禁用后台记忆整理及新唤醒。其他选中的后台作业仍受会话关闭与原有阈值约束。 |
 
-例如，要让模型少看到一个工具，使用 `hideTools`。要拒绝实际调用，使用权限模块的 `denyTools`。跨进程测试让模拟模型直接请求已隐藏的工具，并核对实际拒绝来自权限模块。[CLI 调用与恢复测试](../../../scripts/e2e/core_modules_test.go)
+选择与还原命令见[核心角色与示例](core-module-composition.md)。[跨进程回归](../../../scripts/e2e/core_modules_test.go)通过模拟上游核对实际调用次数和工具结果。
+
+### 界面层的后续方向
+
+YHC 的 TUI 仍由 Bubble Tea 入口启动，Desktop 仍由 Electron 壳启动并连接 AppServer。两者已有共同的引擎和事件契约。候选下一项是让界面宿主按配置装配视图、主题或渲染器。窗口与终端生命周期继续由各自入口管理。这一项处于设计建议阶段。[DSH 的 TUI 与 Desktop 分层对照](../../migration/reference/runtime/dsh-presentation-profiles.md)

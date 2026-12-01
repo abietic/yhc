@@ -36,6 +36,37 @@ func TestSelectedPackageControlsModelRetriesAcrossProcesses(t *testing.T) {
 	}
 }
 
+func TestSelectedPackageControlsWakeupThroughCLI(t *testing.T) {
+	s, _, files := loadFixture(t, "permission-rejection")
+	root, repo := scenarioRepo(t, files)
+	binary := e2eBinary(t)
+	s.PermissionMode = "bypass"
+	s.Tools = []string{"ScheduleWakeup"}
+	pkg, err := filepath.Abs(filepath.Join("..", "..", "examples", "plugins", "lean-session"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPluginCommand(t, root, repo, binary, "install", pkg)
+	for _, tc := range []struct{ module, want string }{
+		{"package.lean-session.scheduling", "disabled by the configured scheduling policy"},
+		{"yhc.scheduling", "Wakeup timer scheduled"},
+	} {
+		t.Run(tc.module, func(t *testing.T) {
+			runPluginCommand(t, root, repo, binary, "select", "scheduling", tc.module)
+			script := providerScript{SchemaVersion: 1, Steps: []providerStep{
+				{Kind: "tool_call", CallID: "timer", Tool: "ScheduleWakeup", Arguments: []byte(`{"delay_seconds":60,"message":"test"}`)},
+				{Kind: "final", Text: "done", ExpectPrior: []priorToolResult{{CallID: "timer", Contains: tc.want}}},
+			}}
+			upstream := newProvider(t, script, s.Tools)
+			defer upstream.server.Close()
+			out, err := runInvocation(t.Context(), t, binary, root, repo, s, upstream.server.URL)
+			if err != nil || out.Output != "done" || upstream.requestCount() != 2 {
+				t.Fatalf("wakeup result: status=%s calls=%d err=%v", out.Status, upstream.requestCount(), err)
+			}
+		})
+	}
+}
+
 // Exercise configuration binding in a fresh CLI process, then resume its JSONL
 // in another process after removing the profile overrides.
 func TestInstalledCoreModulesAcrossCLIExecAndResume(t *testing.T) {

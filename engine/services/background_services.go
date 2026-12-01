@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/scheduling"
 )
 
 // SessionMemoryModelFn calls a model for session memory extraction.
@@ -468,6 +469,7 @@ type BackgroundServices struct {
 	memory         *SessionMemoryService
 	extract        *ExtractMemoriesService
 	dream          *AutoDreamService
+	policy         scheduling.Policy
 	running        bool
 	memoryWorker   bool
 	memoryPending  []string
@@ -484,6 +486,7 @@ type BackgroundServicesConfig struct {
 	TranscriptDir string
 	SessionID     string
 	MemoryStore   *compact.MemoryStore
+	Policy        scheduling.Policy
 }
 
 // NewBackgroundServices creates a new background services manager.
@@ -492,6 +495,7 @@ func NewBackgroundServices(cfg BackgroundServicesConfig) *BackgroundServices {
 	bs := &BackgroundServices{
 		ctx:    ctx,
 		cancel: cancel,
+		policy: cfg.Policy,
 	}
 	if cfg.ModelFn != nil {
 		bs.memory = NewSessionMemoryService(cfg.ModelFn, cfg.MemoryDir, cfg.SessionID)
@@ -570,6 +574,9 @@ func cloneStrings(values []string) []string {
 }
 
 func (bs *BackgroundServices) queueMemoryUpdate(messages []string) {
+	if !bs.policy.Allows(scheduling.MemoryUpdate) {
+		return
+	}
 	bs.mu.Lock()
 	if !bs.running || bs.memory == nil {
 		bs.mu.Unlock()
@@ -604,6 +611,9 @@ func (bs *BackgroundServices) runMemoryUpdates() {
 }
 
 func (bs *BackgroundServices) queueExtraction(messages []string) {
+	if !bs.policy.Allows(scheduling.Extraction) {
+		return
+	}
 	bs.mu.Lock()
 	if !bs.running || bs.extract == nil || len(messages) < 3 {
 		bs.mu.Unlock()
@@ -638,6 +648,9 @@ func (bs *BackgroundServices) runExtractions() {
 }
 
 func (bs *BackgroundServices) queueDream() {
+	if !bs.policy.Allows(scheduling.Dream) {
+		return
+	}
 	bs.mu.Lock()
 	if !bs.running || bs.dream == nil {
 		bs.mu.Unlock()

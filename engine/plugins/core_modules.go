@@ -8,6 +8,7 @@ import (
 
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/recovery"
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -42,6 +43,7 @@ type PersistenceProvider = transcript.RecorderFactory
 
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.
 type CoreSelection struct {
+	Scheduling     string `json:"scheduling,omitempty"`
 	ModelRecovery  string `json:"modelRecovery,omitempty"`
 	ToolVisibility string `json:"toolVisibility,omitempty"`
 	Context        string `json:"context,omitempty"`
@@ -52,7 +54,7 @@ type CoreSelection struct {
 }
 
 func (s CoreSelection) names() []string {
-	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery}
+	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery, s.Scheduling}
 }
 
 // Set selects one role by its configuration name.
@@ -61,6 +63,8 @@ func (s *CoreSelection) Set(role, name string) error {
 		return fmt.Errorf("invalid core provider %q: %w", name, err)
 	}
 	switch role {
+	case "scheduling":
+		s.Scheduling = name
 	case "modelRecovery":
 		s.ModelRecovery = name
 	case "toolVisibility":
@@ -82,6 +86,9 @@ func (s *CoreSelection) Set(role, name string) error {
 }
 
 func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
+	if next.Scheduling != "" {
+		s.Scheduling = next.Scheduling
+	}
 	if next.ModelRecovery != "" {
 		s.ModelRecovery = next.ModelRecovery
 	}
@@ -107,12 +114,14 @@ func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
 }
 
 var defaultCore = CoreSelection{
+	Scheduling:     "yhc.scheduling",
 	ModelRecovery:  "yhc.model-recovery",
 	ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction",
 	Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl",
 }
 
 type coreProviders struct {
+	scheduling    *scheduling.Policy
 	modelRecovery recovery.Policy
 	visibility    func(string) bool
 	preparation   compact.ContextPreparation
@@ -190,12 +199,19 @@ func NewModelRecoveryModule(name string, policy recovery.Policy) RuntimeModule {
 	return RuntimeModule{Name: name, core: &coreModule{role: "modelRecovery", coreProviders: coreProviders{modelRecovery: policy}}}
 }
 
+// NewSchedulingModule binds optional activities and the root agent pool's cap.
+func NewSchedulingModule(name string, policy scheduling.Policy) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "scheduling", coreProviders: coreProviders{scheduling: &policy}}}
+}
+
 func builtinCoreModules() []RuntimeModule {
 	native := NewPermissionModule(defaultCore.Permission, nil)
 	native.core.nativePermission = true
 	visibility := NewToolVisibilityModule(defaultCore.ToolVisibility, nil)
 	visibility.core.nativeVisibility = true
 	return []RuntimeModule{
+		NewSchedulingModule(defaultCore.Scheduling, scheduling.Policy{}),
+		NewSchedulingModule("yhc.serial-agents", scheduling.Policy{MaxConcurrentAgents: 1}),
 		NewModelRecoveryModule(defaultCore.ModelRecovery, func(recovery.Action) bool { return true }),
 		NewModelRecoveryModule("yhc.fail-fast", func(recovery.Action) bool { return false }),
 		NewTraversalModule(defaultCore.Query, func(compile CompileTraversal) (Traversal, error) { return compile(0) }),
@@ -219,6 +235,9 @@ func builtinCoreModules() []RuntimeModule {
 }
 
 func (c *coreModule) valid() bool {
+	if c.scheduling != nil {
+		return c.scheduling.MaxConcurrentAgents >= 0 && c.scheduling.MaxConcurrentAgents <= scheduling.DefaultAgentLimit
+	}
 	return c.modelRecovery != nil || c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
 }
 
@@ -266,7 +285,12 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 	if err != nil {
 		return coreProviders{}, err
 	}
+	scheduler, err := lookup("scheduling", selection.Scheduling)
+	if err != nil {
+		return coreProviders{}, err
+	}
 	return coreProviders{
+		scheduling:    scheduler.scheduling,
 		modelRecovery: retry.modelRecovery,
 		visibility:    visibility.visibility,
 		query:         query.query, permission: permission.permission,
@@ -297,6 +321,10 @@ func (p *RuntimeProfile) CompactionProvider() compact.CompactionPolicy {
 
 func (p *RuntimeProfile) ModelRecoveryProvider() recovery.Policy {
 	return p.compiled().providers.modelRecovery
+}
+
+func (p *RuntimeProfile) SchedulingProvider() scheduling.Policy {
+	return *p.compiled().providers.scheduling
 }
 func (p *RuntimeProfile) CoreSelection() CoreSelection         { return p.compiled().core }
 func (p *RuntimeProfile) TraversalProvider() TraversalProvider { return p.compiled().providers.query }

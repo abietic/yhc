@@ -31,6 +31,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -245,6 +246,7 @@ type QueryEngineConfig struct {
 	NotifyManager             *notify.NotificationManager // notification dispatcher
 	SkillRegistry             *skills.SkillRegistry
 	AgentRunner               *tools.AgentRunner
+	scheduleScope             *tools.ScheduleScope // shared within a root and its children
 	TaskManager               *tools.TaskManager
 	WorkBoardShadow           bool // trusted, off-by-default P31.1a rollout switch
 	logicalWorkAdapter        *workboard.LogicalWorkAdapter
@@ -446,7 +448,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	agentRunner := config.AgentRunner
 	ownsAgentRunner := agentRunner == nil
 	if agentRunner == nil {
-		agentRunner = tools.NewAgentRunner(4)
+		agentRunner = tools.NewAgentRunner(config.RuntimeProfile.SchedulingProvider().AgentLimit())
 	}
 	agentRunner.SetTranscriptOpener(config.RuntimeProfile.StorageProvider().OpenRecorder)
 	deletionGate := config.sessionDeletionGate
@@ -2202,6 +2204,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
+	ctx = tools.WithScheduleScope(ctx, e.config.scheduleScope)
 	ctx = tools.WithTaskManager(ctx, e.taskManager)
 	ctx = tools.WithLogicalWorkAuthority(ctx, e.logicalWorkAdapter)
 	ctx = tools.WithWorkBoardShadowObserver(ctx, e.workBoardShadow)
@@ -2419,6 +2422,7 @@ func newEngineBackgroundServices(
 	transcriptDir string,
 	sessionID string,
 	store *compact.MemoryStore,
+	policy scheduling.Policy,
 	callProvider func(
 		context.Context,
 		model.BaseChatModel,
@@ -2447,7 +2451,7 @@ func newEngineBackgroundServices(
 			return response.Content, nil
 		},
 		MemoryDir: filepath.Join(transcriptDir, sessionID), TranscriptDir: transcriptDir,
-		SessionID: sessionID, MemoryStore: store,
+		SessionID: sessionID, MemoryStore: store, Policy: policy,
 	})
 }
 
@@ -2661,6 +2665,7 @@ func (e *QueryEngine) rebindLongSessionServices() {
 			transcriptDir,
 			sessionID,
 			store,
+			e.config.RuntimeProfile.SchedulingProvider(),
 			e.callBackgroundProvider,
 		)
 		background.Start()

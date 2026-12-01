@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -34,6 +35,51 @@ type WakeupTimer struct {
 	cancel  context.CancelFunc
 }
 
+type scheduleScopeCtxKey struct{}
+
+// ScheduleScope owns wakeup timers created by one engine session. Cron entries
+// remain process-shared metadata because ScheduleCron has no execution loop.
+type ScheduleScope struct {
+	mu     sync.Mutex
+	policy scheduling.Policy
+	closed bool
+	timers map[string]*WakeupTimer
+	wg     sync.WaitGroup
+}
+
+// NewScheduleScope creates the per-session admission and lifetime boundary for
+// schedule tools.
+func NewScheduleScope(policy scheduling.Policy) *ScheduleScope {
+	return &ScheduleScope{policy: policy, timers: make(map[string]*WakeupTimer)}
+}
+
+// WithScheduleScope binds one borrowed session scope to tool execution.
+func WithScheduleScope(ctx context.Context, scope *ScheduleScope) context.Context {
+	return context.WithValue(ctx, scheduleScopeCtxKey{}, scope)
+}
+
+func scheduleScopeFromCtx(ctx context.Context) *ScheduleScope {
+	if ctx == nil {
+		return nil
+	}
+	scope, _ := ctx.Value(scheduleScopeCtxKey{}).(*ScheduleScope)
+	return scope
+}
+
+// Close cancels and joins wakeups owned by this scope. It is safe to repeat.
+func (s *ScheduleScope) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	for _, timer := range s.timers {
+		timer.cancel()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
 var (
 	cronJobs = make(map[string]*CronJob)
 	cronMu   sync.RWMutex
@@ -56,7 +102,8 @@ func ScheduleCronTool() ToolImpl {
 				"description": {Type: schema.String, Desc: "Human-readable description of what this cron does"},
 			}),
 		},
-		Execute: executeScheduleCron,
+		Execute:    executeScheduleCron,
+		ExecuteCtx: executeScheduleCronWithContext,
 	}
 }
 
@@ -72,11 +119,17 @@ func ScheduleWakeupTool() ToolImpl {
 			}),
 		},
 		Execute:           executeScheduleWakeup,
+		ExecuteCtx:        executeScheduleWakeupWithContext,
 		IsConcurrencySafe: func(input map[string]any) bool { return true },
 	}
 }
 
 func executeScheduleCron(input string) (string, error) {
+	return executeScheduleCronWithContext(context.Background(), input)
+}
+
+func executeScheduleCronWithContext(ctx context.Context, input string) (string, error) {
+	scope := scheduleScopeFromCtx(ctx)
 	var params struct {
 		Action      string `json:"action"`
 		ID          string `json:"id"`
@@ -93,6 +146,9 @@ func executeScheduleCron(input string) (string, error) {
 
 	switch params.Action {
 	case "create":
+		if scope != nil {
+			return scope.createCron(params.Schedule, params.Command, params.Description)
+		}
 		return cronCreate(params.Schedule, params.Command, params.Description)
 	case "list":
 		return cronList()
@@ -101,6 +157,18 @@ func executeScheduleCron(input string) (string, error) {
 	default:
 		return "", fmt.Errorf("schedule_cron: unknown action %q (must be 'create', 'list', or 'delete')", params.Action)
 	}
+}
+
+func (s *ScheduleScope) createCron(schedule, command, description string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", fmt.Errorf("schedule: session scope is closed")
+	}
+	if !s.policy.Allows(scheduling.Cron) {
+		return "", fmt.Errorf("schedule: %s is disabled by the configured scheduling policy", scheduling.Cron)
+	}
+	return cronCreate(schedule, command, description)
 }
 
 func cronCreate(schedule, command, description string) (string, error) {
@@ -194,6 +262,11 @@ func cronDelete(id string) (string, error) {
 }
 
 func executeScheduleWakeup(input string) (string, error) {
+	return executeScheduleWakeupWithContext(context.Background(), input)
+}
+
+func executeScheduleWakeupWithContext(ctx context.Context, input string) (string, error) {
+	scope := scheduleScopeFromCtx(ctx)
 	var params struct {
 		DelaySeconds int    `json:"delay_seconds"`
 		Message      string `json:"message"`
@@ -211,36 +284,10 @@ func executeScheduleWakeup(input string) (string, error) {
 		return "", fmt.Errorf("schedule_wakeup: message is required")
 	}
 
-	id := fmt.Sprintf("wakeup_%d", time.Now().UnixNano())
-	fireAt := time.Now().Add(time.Duration(params.DelaySeconds) * time.Second)
-
-	ctx, cancel := context.WithCancel(context.Background())
-
-	timer := &WakeupTimer{
-		ID:      id,
-		Message: params.Message,
-		FireAt:  fireAt,
-		Fired:   false,
-		cancel:  cancel,
+	id, fireAt, err := scheduleWakeup(scope, params.DelaySeconds, params.Message)
+	if err != nil {
+		return "", err
 	}
-
-	wakeupMu.Lock()
-	wakeupTimers[id] = timer
-	wakeupMu.Unlock()
-
-	// Start the background timer goroutine.
-	go func() {
-		defer cancel()
-		delay := time.Duration(params.DelaySeconds) * time.Second
-		select {
-		case <-time.After(delay):
-			wakeupMu.Lock()
-			timer.Fired = true
-			wakeupMu.Unlock()
-		case <-ctx.Done():
-			// Timer was cancelled.
-		}
-	}()
 
 	var result strings.Builder
 	fmt.Fprintf(&result, "Wakeup timer scheduled.\n")
@@ -249,6 +296,62 @@ func executeScheduleWakeup(input string) (string, error) {
 	fmt.Fprintf(&result, "  Fire At: %s\n", fireAt.Format(time.RFC3339))
 	fmt.Fprintf(&result, "  Message: %s\n", params.Message)
 	return result.String(), nil
+}
+
+func scheduleWakeup(scope *ScheduleScope, delaySeconds int, message string) (string, time.Time, error) {
+	if scope != nil {
+		scope.mu.Lock()
+		defer scope.mu.Unlock()
+		if scope.closed {
+			return "", time.Time{}, fmt.Errorf("schedule: session scope is closed")
+		}
+		if !scope.policy.Allows(scheduling.Wakeup) {
+			return "", time.Time{}, fmt.Errorf("schedule: %s is disabled by the configured scheduling policy", scheduling.Wakeup)
+		}
+	}
+	fireAt := time.Now().Add(time.Duration(delaySeconds) * time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	wakeupMu.Lock()
+	sequence := time.Now().UnixNano()
+	id := fmt.Sprintf("wakeup_%d", sequence)
+	for wakeupTimers[id] != nil {
+		sequence++
+		id = fmt.Sprintf("wakeup_%d", sequence)
+	}
+	timer := &WakeupTimer{ID: id, Message: message, FireAt: fireAt, cancel: cancel}
+	wakeupTimers[id] = timer
+	wakeupMu.Unlock()
+	if scope != nil {
+		scope.timers[id] = timer
+		scope.wg.Add(1)
+	}
+	go runWakeupTimer(ctx, timer, delaySeconds, scope)
+	return id, fireAt, nil
+}
+
+func runWakeupTimer(ctx context.Context, timer *WakeupTimer, delaySeconds int, owner *ScheduleScope) {
+	if owner != nil {
+		defer owner.wg.Done()
+	}
+	defer timer.cancel()
+	select {
+	case <-time.After(time.Duration(delaySeconds) * time.Second):
+		wakeupMu.Lock()
+		timer.Fired = true
+		wakeupMu.Unlock()
+	case <-ctx.Done():
+	}
+	if owner == nil {
+		return
+	}
+	owner.mu.Lock()
+	delete(owner.timers, timer.ID)
+	wakeupMu.Lock()
+	if wakeupTimers[timer.ID] == timer {
+		delete(wakeupTimers, timer.ID)
+	}
+	wakeupMu.Unlock()
+	owner.mu.Unlock()
 }
 
 // ParseCronSchedule validates a cron expression (5-field format).

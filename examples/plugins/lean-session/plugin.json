@@ -2,6 +2,10 @@
   "name": "lean-session",
   "version": "1.0.0",
   "coreProviders": {
-    "skipRecovery": ["retry_same_route", "switch_route"]
+    "skipRecovery": ["retry_same_route", "switch_route"],
+    "scheduling": {
+      "maxConcurrentAgents": 1,
+      "skipActivities": ["dream", "wakeup"]
+    }
   }
 }

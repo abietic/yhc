@@ -79,6 +79,7 @@ type SubAgentExecutor struct {
 	ToolSelection     *tools.ToolSelection
 	SimpleTools       bool
 	AgentRunner       *tools.AgentRunner
+	scheduleScope     *tools.ScheduleScope
 	TaskManager       *tools.TaskManager
 	MCPManager        *tools.MCPToolManager
 	ExecutionPolicy   *containment.Snapshot
@@ -1079,6 +1080,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ApprovalTracker:             e.ParentApprovals,
 		RepeatedToolCallPrompt:      e.ParentRepeatedToolCallPrompt,
 		AgentRunner:                 agentRunner,
+		scheduleScope:               e.scheduleScope,
 		TaskManager:                 taskManager,
 		workBoardShadow:             e.workBoardShadow,
 		logicalWorkAdapter:          e.logicalWorkAdapter,

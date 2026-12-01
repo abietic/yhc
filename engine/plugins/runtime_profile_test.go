@@ -214,6 +214,7 @@ func TestRuntimeProfileWithModulesPreservesRecipesAndDependencies(t *testing.T) 
 	}
 	wantNames := []string{
 		"yhc.tools", "yhc.commands", "yhc.skills", "yhc.hooks", "yhc.models", PromptSuggestionsModule, BackgroundModule,
+		"yhc.scheduling", "yhc.serial-agents",
 		"yhc.model-recovery", "yhc.fail-fast",
 		"yhc.project-graph", "yhc.permission", "yhc.jsonl", "yhc.bounded-graph", "yhc.read-only", "yhc.jsonl-sync",
 		"yhc.context", "yhc.compaction", "yhc.budget-only", "yhc.partial-compact",

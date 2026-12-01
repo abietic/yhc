@@ -5,6 +5,7 @@ import (
 
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 // A live session has a durability barrier: drain producers before its last
@@ -83,8 +84,13 @@ var bootstrapTranscript = plugins.NewScopeService[*transcript.LoadResult]("boots
 
 func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, loadApprovals bool) error {
 	module := e.lifetime.module
+	var ownedSchedule *tools.ScheduleScope
+	if e.config.scheduleScope == nil {
+		ownedSchedule = tools.NewScheduleScope(e.config.RuntimeProfile.SchedulingProvider())
+		e.config.scheduleScope = ownedSchedule
+	}
 	modules := []plugins.ScopeModule{
-		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}),
+		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}, sessionEffect{closeBackground, ownedSchedule.Close}),
 		module("workboard", []string{"extensions"}, func() {
 			// Publish shared runner admission and task authority only after plugin startup succeeds.
 			e.agentRunner.SetLifecycleAdmission(e.sessionDeletionGate.open)

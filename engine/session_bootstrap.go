@@ -137,6 +137,7 @@ func (e *QueryEngine) initializeSubagentExecutor(construction queryEngineConstru
 		subExec.ToolSelection = config.ToolSelection
 		subExec.SimpleTools = config.SimpleTools
 		subExec.AgentRunner = e.agentRunner
+		subExec.scheduleScope = config.scheduleScope
 		subExec.TaskManager = e.taskManager
 		subExec.workBoardShadow = e.workBoardShadow
 		subExec.logicalWorkAdapter = e.logicalWorkAdapter
@@ -214,6 +215,7 @@ func (e *QueryEngine) startInitialBackgroundServices(construction queryEngineCon
 			config.TranscriptDir,
 			config.SessionID,
 			e.memoryStore,
+			config.RuntimeProfile.SchedulingProvider(),
 			e.callBackgroundProvider,
 		)
 		e.backgroundServices.Start()
