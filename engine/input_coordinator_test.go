@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
@@ -58,6 +59,56 @@ func TestRuntimeInputCoordinatorOrdersByPriorityThenFIFOWithoutMetaOverride(t *t
 	want := []string{"now-regular", "next-first", "next-meta", "later-meta"}
 	if !equalRuntimeItemTestIDs(got, want) {
 		t.Fatalf("claim order = %v, want %v", got, want)
+	}
+}
+
+func TestRuntimeInputCoordinatorUserFirstOnlyBreaksEqualPriorityTies(t *testing.T) {
+	coordinator, err := NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{
+		SessionID:  "user-first",
+		QueueOrder: scheduling.QueueOrderUserFirst,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steering := RuntimeItem{ID: "steering", Kind: RuntimeItemSteering, Priority: RuntimePriorityNext, Scope: RuntimeInputScope{SessionID: "user-first"}, UserPrompt: &RuntimeUserPrompt{Prompt: "steer"}}
+	user := runtimePromptTestItem("user", RuntimePriorityNext, false)
+	user.Kind = RuntimeItemUserPrompt
+	user.Scope.SessionID = "user-first"
+	laterUser := runtimePromptTestItem("later", RuntimePriorityLater, false)
+	laterUser.Kind = RuntimeItemUserPrompt
+	laterUser.Scope.SessionID = "user-first"
+	for _, item := range []RuntimeItem{steering, user, laterUser} {
+		if _, err := coordinator.Enqueue(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := runtimeItemTestIDs(coordinator.Snapshot(RuntimeInputScope{SessionID: "user-first"})); !equalRuntimeItemTestIDs(got, []string{"user", "steering", "later"}) {
+		t.Fatalf("snapshot order = %v", got)
+	}
+	claimed, ok, err := coordinator.ClaimNextIdle(RuntimeInputScope{SessionID: "user-first"})
+	if err != nil || !ok || claimed.ID != "user" {
+		t.Fatalf("idle claim = %#v, %v, %v", claimed, ok, err)
+	}
+	path := filepath.Join(t.TempDir(), "inputs.json")
+	durable, err := NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{SessionID: "durable-user-first", Path: path, QueueOrder: scheduling.QueueOrderUserFirst}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []RuntimeItem{
+		{ID: "safe-steering", Kind: RuntimeItemSteering, Priority: RuntimePriorityNext, Scope: RuntimeInputScope{SessionID: "durable-user-first"}, UserPrompt: &RuntimeUserPrompt{Prompt: "steer"}},
+		{ID: "safe-user", Kind: RuntimeItemUserPrompt, Priority: RuntimePriorityNext, Scope: RuntimeInputScope{SessionID: "durable-user-first"}, UserPrompt: &RuntimeUserPrompt{Prompt: "user"}},
+	} {
+		if _, err := durable.Enqueue(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{SessionID: "durable-user-first", Path: path, QueueOrder: scheduling.QueueOrderUserFirst}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	safePoint, err := reopened.ClaimSafePoint(RuntimeInputScope{SessionID: "durable-user-first"}, true, true)
+	if err != nil || !equalRuntimeItemTestIDs(runtimeItemTestIDs(safePoint), []string{"safe-user", "safe-steering"}) {
+		t.Fatalf("durable safe point = %v, %v", runtimeItemTestIDs(safePoint), err)
 	}
 }
 
