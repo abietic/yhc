@@ -5,12 +5,13 @@ const browserID = value => typeof value === 'string' && value.length > 0 && valu
 export function chatBrowserStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state)) return { state: 'unavailable' };
   const base = { state: value.state };
-  if (value.kind === 'preview' && value.floating === true) base.floating = true;
-  if (value.kind === 'preview' || value.kind === 'chrome') base.kind = value.kind;
+  if ((value.kind === 'preview' || value.kind === 'textedit') && value.floating === true) base.floating = true;
+  if (value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') base.kind = value.kind;
+  if (value.kind === 'textedit' && ['accessibility-required', 'screen-recording-required'].includes(value.issue)) base.issue = value.issue;
   if (browserID(value.id)) base.id = value.id;
   if (value.kind === 'chrome' && typeof value.origin === 'string' && /^https?:\/\/[^\s/?#@]+$/.test(value.origin)) base.origin = value.origin;
-  else if (typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
-  if (typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
+  else if (value.kind !== 'textedit' && typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
+  if (value.kind !== 'textedit' && typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
   if (!LIVE.has(value.state)) return base;
   if (!base.kind || !base.id || typeof value.session !== 'string' || !Number.isSafeInteger(value.epoch) || value.epoch < 0) return { state: 'unavailable', ...(base.id ? { id: base.id } : {}) };
   return { ...base, session: value.session, epoch: value.epoch };
@@ -30,6 +31,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   const port = document.getElementById('chat-browser-port');
   const preview = document.getElementById('chat-browser-preview');
   const chrome = document.getElementById('chat-browser-chrome');
+  const textedit = document.getElementById('chat-browser-textedit');
   const refreshButton = document.getElementById('chat-browser-refresh');
   const watch = document.getElementById('chat-browser-watch');
   const control = document.getElementById('chat-browser-control');
@@ -56,21 +58,32 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   function visible() { return supported() && Boolean(selected()); }
   function show() {
     sync(); root.hidden = !visible(); if (root.hidden) return;
-    target.textContent = current.kind === 'preview' ? 'Project preview' : current.kind === 'chrome' ? 'Signed-in Chrome' : 'Browser';
+    target.textContent = current.kind === 'preview' ? 'Project preview' : current.kind === 'chrome' ? 'Signed-in Chrome' : current.kind === 'textedit' ? 'TextEdit document' : 'Browser';
     if (current.state === 'connecting') detail.textContent = current.kind === 'chrome'
       ? 'Connecting Chrome. If the Playwright Extension opens, select the intended tab and allow access.'
-      : 'Opening the project preview…';
+      : current.kind === 'textedit' ? 'Binding the selected TextEdit document…' : 'Opening the project preview…';
     else if (current.state === 'ready') detail.textContent = `Chrome connected${current.origin ? ' · Initially selected '+current.origin+(current.page || '/') : ''}. Manage the allowed tabs in the Playwright Extension.`;
-    else if (current.state === 'none') detail.textContent = 'Open one isolated local preview, or use your signed-in Chrome tab.';
+    else if (current.state === 'none') detail.textContent = bridge?.textEditSupported === true
+      ? 'Open one isolated local preview, use your signed-in Chrome tab, or select an open plain TextEdit document.'
+      : 'Open one isolated local preview, or use your signed-in Chrome tab.';
     else if (current.state === 'unsupported') detail.textContent = 'Browser control is unavailable on this platform.';
+    else if (current.state === 'unavailable' && current.kind === 'textedit') {
+      if (current.issue === 'accessibility-required') detail.textContent = 'Allow YHC in System Settings → Privacy & Security → Accessibility, then choose the document again.';
+      else if (current.issue === 'screen-recording-required') detail.textContent = 'Allow YHC in System Settings → Privacy & Security → Screen Recording, restart YHC, then choose the document again.';
+      else detail.textContent = 'Open the selected .txt file in its own visible TextEdit window. Disconnect and choose it again.';
+    }
     else if (current.state === 'unavailable') detail.textContent = current.id ? 'The browser connection is unavailable. You can disconnect this stale browser entry.' : 'Browser status is unavailable. Refresh to check again.';
+    else if (current.kind === 'textedit') {
+      detail.textContent = current.state === 'paused' ? 'You have control in TextEdit. Resume the agent when you finish editing.'
+        : current.state === 'pausing' ? 'Waiting for the current TextEdit action to finish.' : 'Agent has control. Pause the agent to edit the document in TextEdit.';
+    }
     else { const ownership = current.state === 'paused' ? 'You have control' : current.state === 'pausing' ? 'Waiting for agent actions to stop' : 'Agent has control'; detail.textContent = `${ownership}${current.origin ? ` · ${current.origin}` : ''}${current.page ? ` · ${current.page}` : ''}. Preview navigation stays within its approved local origin.`; }
     status.textContent = message; status.hidden = !message;
     const blocked = busy || Boolean(current.id) || connected();
-    preview.disabled = blocked; chrome.disabled = blocked; port.disabled = blocked;
+    preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = bridge?.textEditSupported !== true; textedit.disabled = blocked || bridge?.textEditSupported !== true; port.disabled = blocked;
     refreshButton.disabled = busy;
     watch.hidden = !current.floating || !live(); watch.disabled = busy || current.state === 'pausing';
-    control.hidden = !live(); control.textContent = current.state === 'paused' ? 'Return control' : 'Take over'; control.disabled = busy || current.state === 'pausing';
+    control.hidden = !live(); control.textContent = current.kind === 'textedit' ? (current.state === 'paused' ? 'Resume agent' : 'Pause agent') : current.state === 'paused' ? 'Return control' : 'Take over'; control.disabled = busy || current.state === 'pausing';
     disconnect.hidden = !current.id; disconnect.disabled = busy;
   }
   async function request(action, value) {
@@ -83,11 +96,11 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     try {
       const next = chatBrowserStatus(await bridge.chatBrowser(action, selectedOwner, value));
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
-      current = next;
+      if (action !== 'status' || next.state !== 'none' || !current.issue) current = next;
     } catch {
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
       current = { state: 'unavailable', ...(current.id ? { id: current.id } : {}) };
-      message = action === 'preview' ? 'Preview could not start. Check its local port and try again.' : action === 'chrome' ? 'Chrome connection is unavailable. Check Desktop setup and retry.' : action === 'status' ? 'Browser status could not be read. Refresh to retry.' : 'Browser request was interrupted. Refresh before continuing.';
+      message = action === 'textedit' ? 'Could not share this document. Open the .txt file in TextEdit and check Accessibility and Screen Recording access.' : action === 'preview' ? 'Preview could not start. Check its local port and try again.' : action === 'chrome' ? 'Chrome connection is unavailable. Check Desktop setup and retry.' : action === 'status' ? 'Browser status could not be read. Refresh to retry.' : 'Browser request was interrupted. Refresh before continuing.';
     } finally {
       if (requestGeneration === generation) { busy = false; show(); onChange(current); }
     }
@@ -96,6 +109,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   function refresh() { return request('status'); }
   preview.addEventListener('click', () => { const value = parsePreviewPort(port.value); if (value === null) { message = 'Enter a local preview non-default local port between 1 and 65535.'; show(); return; } void request('preview', value); });
   chrome.addEventListener('click', () => void request('chrome'));
+  textedit.addEventListener('click', () => void request('textedit'));
   refreshButton.addEventListener('click', () => void refresh());
   watch.addEventListener('click', () => void request('watch', current.id));
   control.addEventListener('click', () => void request(current.state === 'paused' ? 'resume' : 'pause', { session: current.session, epoch: current.epoch }));

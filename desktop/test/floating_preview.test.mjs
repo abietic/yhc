@@ -103,3 +103,17 @@ test('returning control releases the keyboard and keeps the preview visible', as
   assert.equal(win.visible, true);
   assert.deepEqual(win.bounds, small);
 });
+
+test('pausing a TextEdit document leaves the panel passive and rejects keyboard input', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  const reply = {id:'native', kind:'textedit', directory:'/fixture/socket'};
+  await f.host.open(owner, reply, f.binding);
+  const win = f.windows[0];
+  await f.call('control', win, 'pause', f.binding);
+  assert.equal(win.isFocusable(), false);
+  assert.equal(win.isFocused(), false);
+  await assert.rejects(f.call('input', win, {session:'driver', epoch:1}, {kind:'text', text:'test'}));
+  await f.call('hide', win);
+  assert.deepEqual(f.releases, []);
+});

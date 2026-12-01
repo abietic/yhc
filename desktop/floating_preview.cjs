@@ -15,7 +15,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const old = current;
     current = undefined;
     if (!old) return;
-    const released = old.paused ? releasePreviewInput(old.directory, old.binding).catch(() => {}) : undefined;
+    const released = old.paused && old.kind !== 'textedit' ? releasePreviewInput(old.directory, old.binding).catch(() => {}) : undefined;
     if (!old.window.isDestroyed()) old.window.destroy();
     return released;
   }
@@ -58,6 +58,10 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     }
     record.binding = { session: status.session, epoch: status.epoch };
     const paused = status.state === 'paused';
+    if (record.kind === 'textedit') {
+      record.paused = paused;
+      return;
+    }
     if (record.paused !== paused) {
       if (!paused && record.window.isFocused()) record.window.blur();
       record.window.setFocusable(paused);
@@ -81,14 +85,14 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const area = screen().getDisplayMatching(getMainWindow().getBounds()).workArea;
     const initial = bounds({ x:area.x, y:area.y, width:area.width - 16, height:area.height - 16 }, false);
     const window = new BrowserWindow({
-      ...initial, title:'YHC · Project preview', type:'panel', frame:false, show:false,
+      ...initial, title:reply.kind === 'textedit' ? 'YHC · TextEdit' : 'YHC · Project preview', type:'panel', frame:false, show:false,
       alwaysOnTop:true, focusable:false, acceptFirstMouse:true, resizable:false, fullscreenable:false, skipTaskbar:true,
       backgroundColor:'#1a1d21', webPreferences: {
         preload:path.join(assets, 'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false,
         webSecurity:true, devTools:false,
       },
     });
-    const r = { window, id:reply.id, directory:reply.directory, binding:{session:status.session, epoch:status.epoch}, paused:false };
+    const r = { window, id:reply.id, kind:reply.kind, directory:reply.directory, binding:{session:status.session, epoch:status.epoch}, paused:false };
     current = r;
     window.once('closed', () => { if (current === r) close(); });
     window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
@@ -99,7 +103,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
       check(r);
       // A pause/return may have completed while the renderer loaded.
       if (r.binding.epoch === status.epoch) present(r, status, focus);
-      if (!(focus && r.paused)) window.showInactive();
+      if (r.kind === 'textedit' || !(focus && r.paused)) window.showInactive();
     } catch (error) {
       if (current === r) close();
       throw error;
@@ -110,13 +114,13 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const r = sender(event);
     let frame;
     try {
-      frame = await previewFrame(r.directory, r.binding);
+      frame = await previewFrame(r.directory, r.binding, r.kind);
     } catch {
       check(r);
       // The public operator socket can also pause/resume. Refresh only the
       // identity, and never retry an input after an ambiguous acknowledgement.
       let status;
-      try { status = await browserControl(r.directory, 'status'); }
+      try { status = await browserControl(r.directory, 'status', undefined, r.kind); }
       catch { if (current === r) close(); throw new Error('Preview disconnected.'); }
       check(r);
       if (status.session !== r.binding.session) { close(); throw new Error('Preview replaced.'); }
@@ -131,13 +135,13 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     if (!['pause', 'resume'].includes(action) || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Refresh the preview before changing control.');
     }
-    const status = await browserControl(r.directory, action, binding);
+    const status = await browserControl(r.directory, action, binding, r.kind);
     present(r, status, action === 'pause');
     return status;
   });
   ipcMain.handle('preview:input', async (event, binding, input) => {
     const r = sender(event);
-    if (!r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
+    if (r.kind === 'textedit' || !r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Take over the current preview first.');
     }
     await previewInput(r.directory, binding, input);

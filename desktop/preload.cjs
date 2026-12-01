@@ -10,6 +10,7 @@ function subscribe(channel, listener) {
 }
 
 contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
+  textEditSupported: process.argv.includes('--yhc-textedit'),
   getInfo: () => ipcRenderer.invoke('app:get-info'),
   getProviderStatus: () => ipcRenderer.invoke('app:provider-status'),
   configureProvider: (input) => ipcRenderer.invoke('app:configure-provider', input),
