@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -112,6 +113,31 @@ func TestDefaultMCPToolHookLogsMetadataWithoutPayloads(t *testing.T) {
 
 func TestStandaloneMCPExposesExactExplicitOwnerAllowlist(t *testing.T) {
 	characterizeStandaloneMCPAllowlist(t)
+}
+
+func TestStandaloneMCPAllowlistUsesSelectedBuiltinCatalog(t *testing.T) {
+	profile, err := plugins.NewRuntimeProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err = profile.WithModules(map[string]bool{"yhc.tools.tasks": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := profile.NewToolRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exposed []string
+	for _, info := range registry.List() {
+		impl, ok := registry.Get(info.Name)
+		if ok && standaloneMCPToolExposable(impl) {
+			exposed = append(exposed, info.Name)
+		}
+	}
+	if got, want := exposed, []string{"TaskOutput", "TaskStop", "Task"}; !slices.Equal(got, want) {
+		t.Fatalf("selected standalone MCP list = %v, want %v", got, want)
+	}
 }
 
 func characterizeStandaloneMCPAllowlist(t *testing.T) {

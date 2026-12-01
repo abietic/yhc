@@ -17,15 +17,16 @@ import (
 // Registry and executor factories must return a fresh, non-nil owner on each
 // call. Loaders obey the same error and project-scope contracts as the built-ins.
 type RuntimeFactories struct {
-	services        map[any]any
-	NewTools        func() *tools.Registry
-	NewCommands     func() *commands.Registry
-	NewHooks        func() *hooks.Executor
-	LoadShellHooks  func(string) (*hooks.ShellHookConfig, error)
-	SkillTool       func(*skills.SkillRegistry) tools.ToolImpl
-	LoadSkills      func(string) (*skills.SkillRegistry, error)
-	WorktreeSkills  func(*skills.SkillRegistry, string) (*skills.SkillRegistry, error)
-	NewModelRuntime func(context.Context, provider.ConfiguredRuntimeOptions) (*provider.Runtime, error)
+	services          map[any]any
+	builtinToolGroups map[string]bool
+	NewTools          func() *tools.Registry
+	NewCommands       func() *commands.Registry
+	NewHooks          func() *hooks.Executor
+	LoadShellHooks    func(string) (*hooks.ShellHookConfig, error)
+	SkillTool         func(*skills.SkillRegistry) tools.ToolImpl
+	LoadSkills        func(string) (*skills.SkillRegistry, error)
+	WorktreeSkills    func(*skills.SkillRegistry, string) (*skills.SkillRegistry, error)
+	NewModelRuntime   func(context.Context, provider.ConfiguredRuntimeOptions) (*provider.Runtime, error)
 }
 
 // RuntimeModule supplies or decorates factories during host construction.
@@ -80,9 +81,9 @@ type RuntimeProfile struct {
 // BuiltinRuntimeModules returns the standard host composition in startup order.
 // Each call returns a new slice that a Go host can use to assemble an explicit profile.
 func BuiltinRuntimeModules() []RuntimeModule {
-	return append([]RuntimeModule{
+	modules := []RuntimeModule{
 		{Name: "yhc.tools", Configure: func(f *RuntimeFactories) error {
-			f.NewTools = tools.NewBuiltinRegistry
+			f.NewTools = func() *tools.Registry { return tools.NewBuiltinRegistryForGroups(f.builtinToolGroups) }
 			return nil
 		}},
 		{Name: "yhc.commands", Configure: func(f *RuntimeFactories) error {
@@ -108,8 +109,22 @@ func BuiltinRuntimeModules() []RuntimeModule {
 			f.NewModelRuntime = provider.NewConfiguredRuntime
 			return nil
 		}},
-	}, slices.Concat(builtinSessionActivities(), builtinCoreModules())...)
+	}
+	for _, group := range tools.BuiltinToolGroups() {
+		modules = append(modules, RuntimeModule{
+			Name:     builtinToolModuleName(group),
+			Requires: []string{"yhc.tools"},
+			Configure: func(*RuntimeFactories) error {
+				return nil
+			},
+		})
+	}
+	return append(modules, slices.Concat(builtinSessionActivities(), builtinCoreModules())...)
 }
+
+const builtinToolModulePrefix = "yhc.tools."
+
+func builtinToolModuleName(group string) string { return builtinToolModulePrefix + group }
 
 var builtinProfile = func() *RuntimeProfile {
 	p, err := ComposeRuntimeProfile(BuiltinRuntimeModules()...)

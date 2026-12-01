@@ -122,3 +122,86 @@ func TestToolModuleCannotClaimHostAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinToolGroupsFollowModuleSelectionAndKeepCustomTools(t *testing.T) {
+	profile, err := NewRuntimeProfile(RuntimeModule{Name: "extra", Tools: func() []tools.ToolImpl {
+		return []tools.ToolImpl{catalogTool("CustomLookup")}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := profile.WithModules(map[string]bool{
+		builtinToolModuleName(tools.BuiltinToolGroupWorkspace): false,
+		builtinToolModuleName(tools.BuiltinToolGroupWeb):       false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := selected.NewToolRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registry.Resolve("Read").Registered || registry.Resolve("WebSearch").Registered || !registry.Resolve("Bash").Registered || !registry.Resolve("CustomLookup").Registered {
+		t.Fatalf("group selection changed wrong registrations: Read=%t WebSearch=%t Bash=%t Custom=%t", registry.Resolve("Read").Registered, registry.Resolve("WebSearch").Registered, registry.Resolve("Bash").Registered, registry.Resolve("CustomLookup").Registered)
+	}
+	if selected.Factories().SkillTool != nil {
+		t.Fatal("workspace selection left a session-reinsertion factory")
+	}
+	masterOff, err := selected.WithModules(map[string]bool{"yhc.tools": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err = masterOff.NewToolRegistry()
+	if err != nil || registry.Resolve("Bash").Registered || !registry.Resolve("CustomLookup").Registered {
+		t.Fatalf("master selection = registry:%p err:%v Bash:%t Custom:%t", registry, err, registry.Resolve("Bash").Registered, registry.Resolve("CustomLookup").Registered)
+	}
+}
+
+func TestBuiltinToolMasterTogglePreservesGroupSelectionAndSuppressesSkill(t *testing.T) {
+	profile, err := NewRuntimeProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err = profile.WithModules(map[string]bool{builtinToolModuleName(tools.BuiltinToolGroupWorkspace): false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err = profile.WithModules(map[string]bool{"yhc.tools": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Factories().SkillTool != nil {
+		t.Fatal("disabled master left a Skill reinsertion factory")
+	}
+	off, err := profile.NewToolRegistry()
+	if err != nil || off.Resolve("Bash").Registered || off.Resolve("Skill").Registered {
+		t.Fatalf("disabled master registry = Bash:%t Skill:%t err:%v", off.Resolve("Bash").Registered, off.Resolve("Skill").Registered, err)
+	}
+	profile, err = profile.WithModules(map[string]bool{"yhc.tools": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, err := profile.NewToolRegistry()
+	if err != nil || !on.Resolve("Bash").Registered || on.Resolve("Read").Registered || on.Resolve("Skill").Registered {
+		t.Fatalf("reenabled master registry = Bash:%t Read:%t Skill:%t err:%v", on.Resolve("Bash").Registered, on.Resolve("Read").Registered, on.Resolve("Skill").Registered, err)
+	}
+}
+
+func TestBuiltinToolGroupSelectionReachesToolFactoryDecorators(t *testing.T) {
+	profile, err := NewRuntimeProfile(RuntimeModule{Name: "tool-wrapper", Configure: func(f *RuntimeFactories) error {
+		previous := f.NewTools
+		f.NewTools = func() *tools.Registry { return previous() }
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err = profile.WithModules(map[string]bool{builtinToolModuleName(tools.BuiltinToolGroupWeb): false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := profile.NewToolRegistry()
+	if err != nil || registry.Resolve("WebSearch").Registered || !registry.Resolve("Read").Registered {
+		t.Fatalf("decorated registry = WebSearch:%t Read:%t err:%v", registry.Resolve("WebSearch").Registered, registry.Resolve("Read").Registered, err)
+	}
+}

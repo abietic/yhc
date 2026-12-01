@@ -146,7 +146,12 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 		}
 	}
 
+	groups := builtinToolGroupSelection(p.modules, active)
 	var factories RuntimeFactories
+	// Configure decorators receive copies of RuntimeFactories. Seed the map
+	// before their closures are created so every wrapper observes this host's
+	// immutable group choice.
+	factories.builtinToolGroups = groups
 	for _, module := range p.modules {
 		if !active[module.Name] {
 			configureDisabledRuntimeModule(module.Name, &factories)
@@ -160,6 +165,14 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 			return nil, fmt.Errorf("configure runtime module %q: %w", module.Name, err)
 		}
 		factories = draft
+	}
+	if nextEnabled["yhc.tools"] {
+		// Skill remains loadable for commands and project scope, but its model
+		// tool is part of the workspace catalog and must not be reintroduced
+		// during session construction or restore when that group is absent.
+		if !groups[tools.BuiltinToolGroupWorkspace] {
+			factories.SkillTool = nil
+		}
 	}
 	skillsEnabled := true
 	if enabled, ok := nextEnabled["yhc.skills"]; ok && !enabled {
@@ -177,6 +190,9 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 		skillsEnabled = false
 		factories.SkillTool = nil
 	}
+	if enabled, ok := active[builtinToolModuleName(tools.BuiltinToolGroupWorkspace)]; ok && !enabled {
+		skillsEnabled = false
+	}
 	if err := validateRuntimeFactories(factories, skillsEnabled); err != nil {
 		return nil, err
 	}
@@ -190,6 +206,14 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 
 func activeRuntimeModules(modules []RuntimeModule, enabled map[string]bool, core CoreSelection) (map[string]bool, error) {
 	active := maps.Clone(enabled)
+	// Keep each group's requested state in enabled. The master switch only
+	// suppresses the group nodes in this assembled host, so turning it back on
+	// restores an earlier group selection instead of rewriting configuration.
+	if !active["yhc.tools"] {
+		for _, group := range tools.BuiltinToolGroups() {
+			active[builtinToolModuleName(group)] = false
+		}
+	}
 	for _, module := range modules {
 		if module.core != nil && !slices.Contains(core.names(), module.Name) {
 			active[module.Name] = false
@@ -206,6 +230,19 @@ func activeRuntimeModules(modules []RuntimeModule, enabled map[string]bool, core
 		}
 	}
 	return active, nil
+}
+
+func builtinToolGroupSelection(modules []RuntimeModule, active map[string]bool) map[string]bool {
+	available := make(map[string]bool, len(modules))
+	for _, module := range modules {
+		available[module.Name] = true
+	}
+	groups := make(map[string]bool, len(tools.BuiltinToolGroups()))
+	for _, group := range tools.BuiltinToolGroups() {
+		name := builtinToolModuleName(group)
+		groups[group] = !available[name] || active[name]
+	}
+	return groups
 }
 
 func configureDisabledRuntimeModule(name string, factories *RuntimeFactories) {

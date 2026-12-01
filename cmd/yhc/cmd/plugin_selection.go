@@ -129,11 +129,13 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 		if !enabled {
 			state = "disabled"
 		}
-		if slices.Contains(modules, name) {
-			next.Modules[name] = enabled
-		} else if pkg, found := next.Packages[name]; found {
+		// Existing profiles may contain a package whose name was later adopted
+		// by a compiled module. Keep its established enable/disable target.
+		if pkg, found := next.Packages[name]; found {
 			pkg.Enabled = enabled
 			next.Packages[name] = pkg
+		} else if slices.Contains(modules, name) {
+			next.Modules[name] = enabled
 		} else {
 			return pluginChange{}, usageErrorf("unknown module or installed plugin %q", name)
 		}
