@@ -30,6 +30,8 @@ export BROWSER_USE_CHROMIUM_EXECUTABLE='/Applications/Google Chrome.app/Contents
 
 可以向 YHC 提出任务：“打开设置页，观察保存按钮，更改一个测试选项并保存；刷新后读回设置。” `open` 接受批准 origin 下的绝对路径。观察结果包含控件、状态文字和这一次观察的元素引用。`click` 和 `type` 消费该引用。截图通过 MCP 图片块传给支持图片的模型。页面变化后重新观察；如果写入回执未知，先用页面状态或服务端记录查证。普通文本输入可能进入 YHC 工具调用历史，请使用测试数据。
 
+画布交互使用 `drag`。先用 `observe` 获得 `canvas: true` 的引用和该控件的 `bounds`，再传画布内部的 CSS 像素 `start_x`、`start_y`、`end_x`、`end_y`。截图可帮助视觉模型确定落点，动作仍只接受相对画布的坐标。滚动、布局变动、遮盖、超出可见范围或旧观察都会被拒绝，随后应重新截图和观察。这个 driver 以有界面 Chromium 运行，验收需要可打开本机浏览器的图形桌面。
+
 ## 人工接管
 
 在 macOS 或 Linux 的 YHC Desktop 侧栏打开 **Isolated browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。

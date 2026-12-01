@@ -16,7 +16,25 @@ const actionableSelector = [
   'a[href]',
   '[role="button"]',
   '[contenteditable="true"]',
+  'canvas',
 ].join(', ');
+
+// Runs in the page, both before moving the pointer and after hover handlers run.
+function validateCanvasDrag(node, { bounds, startX, startY, endX, endY, generation, steps }) {
+  const rect = node.getBoundingClientRect();
+  if (rect.left !== bounds.x || rect.top !== bounds.y || rect.width !== bounds.width || rect.height !== bounds.height) {
+    return 'canvas moved since observation';
+  }
+  if (!node.isConnected || (globalThis.__yhcBrowserUseGeneration || 0) !== generation) {
+    return 'stale observation';
+  }
+  for (let i = 0; i <= steps; i++) {
+    const x = rect.left + startX + (endX - startX) * i / steps;
+    const y = rect.top + startY + (endY - startY) * i / steps;
+    if (document.elementFromPoint(x, y) !== node) return 'canvas drag target is covered or outside the viewport';
+  }
+  return '';
+}
 
 function exactLoopbackOrigin(value) {
   const url = new URL(value);
@@ -357,6 +375,13 @@ class BrowserUseSession {
               text: (node.innerText || node.getAttribute('aria-label') || node.getAttribute('placeholder') || '').trim().slice(0, 160),
               disabled: Boolean(node.disabled),
               inputType, editable: node.isContentEditable,
+              ...(tag === 'canvas' ? {
+                canvas: true,
+                bounds: (() => {
+                  const bounds = node.getBoundingClientRect();
+                  return { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height };
+                })(),
+              } : {}),
             };
           }, this.origin);
           if (!descriptor) {
@@ -410,6 +435,9 @@ class BrowserUseSession {
     if (action === 'click' && entry.descriptor.disabled) {
       throw new Error('element is disabled');
     }
+    if (action === 'drag' && !entry.descriptor.canvas) {
+      throw new Error('element is not a canvas');
+    }
     this.ensureLive(requestEpoch, signal);
     if (current !== this.observation) throw new Error('stale observation');
     return entry.handle;
@@ -437,6 +465,52 @@ class BrowserUseSession {
       this.invalidate(handle);
       markDispatched();
       try { await handle.fill(text); } finally { await handle.dispose().catch(() => {}); }
+      this.assertTopLevelOrigin();
+      return { session: this.session, version: this.version };
+    }, signal);
+  }
+
+  async drag(session, version, ref, startX, startY, endX, endY, signal) {
+    return this.enqueue(async (requestEpoch, markDispatched) => {
+      const points = [startX, startY, endX, endY];
+      if (points.some(point => typeof point !== 'number' || !Number.isFinite(point))) {
+        throw new Error('canvas drag coordinates must be finite CSS pixels');
+      }
+      const handle = await this.target(requestEpoch, session, version, ref, 'drag', signal);
+      const observation = this.observation;
+      const { bounds } = observation.refs.get(ref).descriptor;
+      const inside = (x, y) => x >= 0 && y >= 0 && x < bounds.width && y < bounds.height;
+      if (!inside(startX, startY) || !inside(endX, endY)) {
+        throw new Error('canvas drag coordinates must stay inside the observed canvas bounds');
+      }
+      const steps = 8;
+      const path = { bounds, startX, startY, endX, endY, generation: observation.generation, steps };
+      const invalid = await handle.evaluate(validateCanvasDrag, path);
+      this.ensureLive(requestEpoch, signal);
+      if (invalid || this.observation !== observation) {
+        this.invalidate();
+        throw new Error(invalid || 'stale observation');
+      }
+      this.invalidate(handle);
+      markDispatched();
+      try {
+        await this.page.mouse.move(bounds.x + startX, bounds.y + startY);
+        this.ensureLive(requestEpoch, signal);
+        const hoverError = await handle.evaluate(validateCanvasDrag, path);
+        if (hoverError) throw new Error(hoverError);
+        this.ensureLive(requestEpoch, signal);
+        try {
+          await this.page.mouse.down();
+          this.ensureLive(requestEpoch, signal);
+          await this.page.mouse.move(bounds.x + endX, bounds.y + endY, { steps });
+        } finally {
+          // Even an interrupted movement must release the button before takeover.
+          try { await this.page.mouse.up(); }
+          catch (error) { void this.close().catch(() => {}); throw error; }
+        }
+      } finally {
+        await handle.dispose().catch(() => {});
+      }
       this.assertTopLevelOrigin();
       return { session: this.session, version: this.version };
     }, signal);
