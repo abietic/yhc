@@ -2,6 +2,43 @@
 
 这个源码版 pilot 让 YHC 打开一条 stdio MCP 连接，在专用测试 App 已经处于前台时读取一个复选框，再修改它。测试 App 保存的是可还原的本地偏好。驱动使用 macOS 辅助功能，只读取已绑定窗口的控件，无需屏幕录制。它适合验证授权、目标识别、结果读回和人工接管。
 
+## 验收一份真实 TextEdit 临时文档
+
+`TextEditDocumentPilot.swift` 用系统自带的 TextEdit 验证只读观察。将一份 UTF-8 临时文本放进当前用户的私有目录，再让这份文档获得焦点。YHC 的 `observe` 会在进程内比对前台编辑器与磁盘，向模型返回文件的 SHA-256 和字节数。文件上限为 1 MiB。
+
+```sh
+cd desktop/native-use
+export TEXTEDIT_ROOT="$(mktemp -d "${TMPDIR%/}/yhc-textedit.XXXXXX")"
+chmod 700 "$TEXTEDIT_ROOT"
+export TEXTEDIT_DOCUMENT="$TEXTEDIT_ROOT/yhc-native-use.txt"
+printf 'YHC native-use temporary document' > "$TEXTEDIT_DOCUMENT"
+export YHC_TEXTEDIT_PILOT="$TEXTEDIT_ROOT/textedit-document-pilot"
+swiftc -framework AppKit -framework ApplicationServices -framework CryptoKit \
+  TextEditDocumentPilot.swift -o "$YHC_TEXTEDIT_PILOT"
+open -a TextEdit "$TEXTEDIT_DOCUMENT"
+```
+
+保持该文档在前台。在同一终端运行下面的命令，复制输出的 MCP 条目到测试项目的 `.mcp.json`。编译出的 pilot 需要 macOS 辅助功能权限。
+
+```sh
+node -e 'const e = process.env; console.log(JSON.stringify({mcpServers: {"textedit-document": {command: e.YHC_TEXTEDIT_PILOT, args: ["--textedit-document", e.TEXTEDIT_DOCUMENT, "--temporary-root", e.TEXTEDIT_ROOT]}}}, null, 2))'
+```
+
+让 YHC 调用一次 `observe`。手工编辑并保存这份临时文件，再次调用可以核对摘要和字节数变化。观察期间切换到其他窗口、权限不足或编辑器与磁盘内容不一致，都会使本次调用失败。目录必须是系统临时目录的直接子目录，文档必须是其中的普通文件。pilot 固定目录描述符，拒绝符号链接、硬链接和读取中变化的文件。
+
+操作者可在另一个可信终端中接管或归还该文件。`pause` 只会在私有临时根中创建一个权限为 `0600` 的状态文件，pilot 看到它后会拒绝观察。
+
+```sh
+"$YHC_TEXTEDIT_PILOT" control --temporary-root "$TEXTEDIT_ROOT" pause
+"$YHC_TEXTEDIT_PILOT" control --temporary-root "$TEXTEDIT_ROOT" resume
+```
+
+```sh
+TEXTEDIT_DOCUMENT_PILOT="$YHC_TEXTEDIT_PILOT" node --test test/textedit-document-contract.test.mjs
+```
+
+该验收只覆盖系统 TextEdit 与临时文本文档。它不代表通用原生应用控制，也不会访问已有个人文档。物理验收需要本机允许该编译出的 pilot 使用辅助功能。TextEdit 的 AX 写入加标准 Save 在当前系统上发生不可取消超时，因此写入、保存与提交后恢复尚未纳入该 pilot。
+
 ## 从源码启动
 
 在安装了 Swift 与 macOS SDK 的 Mac 上，从 YHC 源码仓库根目录执行以下命令。
