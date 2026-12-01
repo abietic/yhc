@@ -10,9 +10,9 @@
 | `handoff-login` | 模型打开 `/login` 后 control socket 完成 pause 和 resume，session 保持相同，登录后浏览器回读为 signed-in |
 | `unknown-write` | 服务端只收到一次写入，断回执后至少一次 GET，浏览器回读为 committed |
 
-每项模型回合最多 20 turns。整次三项验收最多 48 次 provider calls，并共享两分钟 wall-clock deadline。进程会把只含聚合状态、计数、工具事件名称和 oracle 的 JSON 写到 `browser-acceptance.json`，不保留模型文本、工具参数或凭证。
+每项模型回合最多 20 turns。整次三项验收最多 48 次 provider calls，并共享两分钟 wall-clock deadline。程序把只含聚合状态、计数、工具事件名称和 oracle 的 JSON 写到标准输出。示例命令中的 `> browser-acceptance.json` 由 shell 重定向完成，不保留模型文本、工具参数或凭证。
 
-`handoff-login` 先等待模型在隔离页面打开 `/login`，再通过同一页面的私有 control socket 执行 pause，完成合成登录，最后 resume。设 `YHC_BROWSER_SCRIPTED_HANDOFF=1` 可由 harness 自动完成这一步，报告会标记 `actor: "scripted-synthetic"` 并记录 pause/resume epoch。它不是个人账号、真实 SSO 或二次验证的替代。
+`handoff-login` 先等待模型在隔离页面打开 `/login`，再通过同一页面的私有 control socket 执行 pause，完成合成登录，最后 resume。页面没有登录提交控件。脚本只能在确认 pause 后通过随机 sidecar token 调用合成登录端点。设 `YHC_BROWSER_SCRIPTED_HANDOFF=1` 可启用该步骤，报告会标记 `actor: "scripted-synthetic"` 并记录 pause/resume epoch。它不是个人账号、真实 SSO 或二次验证的替代。
 
 默认使用打包的生产 YHC 二进制和 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`。可用环境变量覆盖两者的绝对路径。模型仍由标准 YHC provider 解析处理，fixture 生成的空 HOME 阻止用户级 MCP 配置混入。环境 provider 配置照常可用，harness 不会读取或输出其值。
 

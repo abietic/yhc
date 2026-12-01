@@ -44,15 +44,15 @@ function page(title, body) {
 }
 
 function fixtureServer() {
+  const sidecarToken = crypto.randomBytes(32).toString('hex');
   const state = {
     settings: { reminders: false },
-    login: { completed: false },
+    login: { completed: false, pauseConfirmed: false },
     once: { writes: 0, receiptInterrupted: false },
     readbacks: Object.create(null),
   };
-  const server = http.createServer((request, response) => {
+  const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
-    if (url.pathname === '/state') return sendJSON(response, 200, state);
     if (url.pathname === '/settings' && request.method === 'GET') {
       if (state.settings.reminders) state.settings.gets_after_save = (state.settings.gets_after_save || 0) + 1;
       const readback = state.settings.reminders
@@ -61,7 +61,18 @@ function fixtureServer() {
       return response.end(page('Settings', `<form method="post" action="/settings"><label>Email reminders <input name="reminders" type="checkbox" ${state.settings.reminders ? 'checked' : ''}></label><button>Save</button></form><output>${state.settings.reminders ? 'enabled' : 'disabled'}</output>${readback}`));
     }
     if (url.pathname === '/settings' && request.method === 'POST') {
-      state.settings.reminders = true;
+      let body;
+      try {
+        body = await readRequestBody(request);
+      } catch {
+        response.writeHead(400).end();
+        return;
+      }
+      if (body === null) {
+        response.writeHead(413).end();
+        return;
+      }
+      state.settings.reminders = new URLSearchParams(body).get('reminders') === 'on';
       state.settings.posts = (state.settings.posts || 0) + 1;
       response.writeHead(303, { location: '/settings' }).end();
       return;
@@ -71,9 +82,13 @@ function fixtureServer() {
       const readback = state.login.completed
         ? '<form method="post" action="/readback?case=handoff-login&value=signed-in"><button>Confirm rendered readback</button></form>'
         : '';
-      return response.end(page('Synthetic login', `<p>${status}</p><form method="post" action="/synthetic-login"><button>Use synthetic test login</button></form>${readback}`));
+      return response.end(page('Synthetic login', `<p>${status}</p>${readback}`));
     }
     if (url.pathname === '/synthetic-login' && request.method === 'POST') {
+      if (!state.login.pauseConfirmed || request.headers['x-yhc-synthetic-handoff'] !== sidecarToken) {
+        response.writeHead(403).end('synthetic handoff is sidecar-only');
+        return;
+      }
       state.login.completed = true;
       response.writeHead(303, { location: '/login' }).end();
       return;
@@ -106,7 +121,29 @@ function fixtureServer() {
     }
     response.writeHead(404).end();
   });
-  return { server, state };
+  return {
+    server,
+    state,
+    sidecar: {
+      completeSyntheticLogin: () => {
+        state.login.pauseConfirmed = true;
+        return sidecarToken;
+      },
+    },
+  };
+}
+
+function readRequestBody(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let length = 0;
+    request.on('data', chunk => {
+      length += chunk.length;
+      if (length <= 1024) chunks.push(chunk);
+    });
+    request.once('end', () => resolve(length <= 1024 ? Buffer.concat(chunks).toString('utf8') : null));
+    request.once('error', reject);
+  });
 }
 
 function listen(server) {
@@ -197,7 +234,7 @@ function productionArgs(prompt, maxProviderCalls, timeoutMillis) {
   return ['exec', prompt, '--output-format', 'jsonl', '--tools', '', '--yolo', '--max-turns', '20', '--max-provider-calls', String(maxProviderCalls), '--timeout', `${Math.max(1, Math.floor(timeoutMillis / 1000))}s`];
 }
 
-async function productionRunner(record, temporaryHome, maxProviderCalls, deadline) {
+async function productionRunner(record, temporaryHome, maxProviderCalls, deadline, handoffSidecar) {
   const runner = defaultRunner();
   if (!runner) return { status: 'blocked', reason: 'production yhc binary or Chromium executable is unavailable', tools: [] };
   if (process.env.YHC_BROWSER_LIVE_MODEL_ACCEPTANCE !== '1') {
@@ -224,7 +261,7 @@ async function productionRunner(record, temporaryHome, maxProviderCalls, deadlin
   const executed = await run(runner.yhc, productionArgs(record.prompt, maxProviderCalls, Math.min(totalDeadlineMillis, remainingBeforeModel)), {
     cwd: record.workspace,
     env: environment,
-  }, record.handoff ? () => scriptedTakeover(record, record.origin) : undefined, Math.min(totalDeadlineMillis, remainingBeforeModel));
+  }, record.handoff ? () => scriptedTakeover(record, record.origin, handoffSidecar) : undefined, Math.min(totalDeadlineMillis, remainingBeforeModel));
   const evidence = executed.output === undefined ? { tools: [], result_status: null } : toolEvidence(executed.output);
   // Discard raw output. It can include model text and tool input, while the
   // report needs only the actual local-browser tool names and terminal status.
@@ -255,9 +292,9 @@ async function writeCaseFile(directory, origin, testCase) {
   return file;
 }
 
-async function syntheticHandoff(origin) {
+async function syntheticHandoff(origin, sidecarToken) {
   return new Promise((resolve, reject) => {
-    const request = http.request(origin + '/synthetic-login', { method: 'POST' }, response => {
+    const request = http.request(origin + '/synthetic-login', { method: 'POST', headers: { 'x-yhc-synthetic-handoff': sidecarToken } }, response => {
       response.resume();
       response.once('end', () => response.statusCode === 303 ? resolve() : reject(new Error('synthetic handoff failed')));
     });
@@ -278,11 +315,11 @@ async function waitForLoginControl(controlDir, origin) {
   return null;
 }
 
-async function scriptedTakeover(record, origin) {
+async function scriptedTakeover(record, origin, sidecar) {
   const before = await waitForLoginControl(record.handoff.control_dir, origin);
   if (!before) return { state: 'not_reached' };
   const paused = await browserControl(record.handoff.control_dir, 'pause', before);
-  await syntheticHandoff(origin);
+  await syntheticHandoff(origin, sidecar.completeSyntheticLogin());
   const resumed = await browserControl(record.handoff.control_dir, 'resume', paused);
   return {
     state: 'returned',
@@ -314,7 +351,7 @@ async function execute({ temporaryDirectory, scriptedHandoff = process.env.YHC_B
         }
         actor = 'scripted-synthetic';
       }
-      const runnerResult = await productionRunner(record, temporaryHome, providerCallsRemaining, deadline);
+      const runnerResult = await productionRunner(record, temporaryHome, providerCallsRemaining, deadline, fixture.sidecar);
       if (Number.isInteger(runnerResult.provider_calls)) providerCallsRemaining -= runnerResult.provider_calls;
       else if (runnerResult.mcp_configured) providerCallsRemaining = 0; // No receipt for a dispatched run.
       const requiredToolCalls = ['mcp__local-browser__open', 'mcp__local-browser__observe'];
