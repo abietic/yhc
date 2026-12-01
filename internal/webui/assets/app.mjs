@@ -115,7 +115,7 @@ workbenchPanels.registerNative({
   id: 'tasks', button: $('tasks-tab'), view: $('tasks-view'),
 });
 workbenchPanels.registerNative({
-  id: 'review', button: $('review-tab'), view: $('review-view'),
+  id: 'changes', button: $('review-tab'), view: $('review-view'),
 });
 const timeline = $('timeline');
 const timelineRenderer = createTimelineRenderer(timeline, renderMessage);
@@ -407,10 +407,13 @@ function handleViewportResize() {
   openSheetKind = nextKind;
   sheetTrigger = null;
   renderSheets();
-  const fallback = previousKind === 'navigation'
-    ? $('new-session')
-    : $('activity-tab');
-  requestAnimationFrame(() => fallback.focus());
+  requestAnimationFrame(() => {
+    if (previousKind === 'navigation') {
+      $('new-session').focus();
+    } else if (!workbenchPanels.focus()) {
+      $('inspector-close').focus();
+    }
+  });
 }
 
 function render() {
@@ -900,6 +903,7 @@ function renderMessage(message) {
 }
 
 function renderActivity(current) {
+  if (!workbenchPanels.hasNative('activity')) return;
   const items = current?.activity || [];
   if (inspectorView === 'activity') {
     $('activity-count').textContent = String(items.length);
@@ -929,6 +933,7 @@ function renderActivity(current) {
 }
 
 function renderReview(current) {
+  if (!workbenchPanels.hasNative('changes')) return;
   const review = current?.review || {};
   const inactive = !backendAvailable(state) || !current?.live ||
     ['offline', 'restoring', 'saved'].includes(current.status);
@@ -937,7 +942,7 @@ function renderReview(current) {
   if ($('ignore-whitespace').checked !== Boolean(review.ignoreWhitespace)) {
     $('ignore-whitespace').checked = Boolean(review.ignoreWhitespace);
   }
-  if (inspectorView === 'review') {
+  if (inspectorView === 'changes') {
     $('activity-count').textContent = String(review.sources?.length || 0);
   }
 
@@ -997,6 +1002,10 @@ function renderReview(current) {
 }
 
 function renderTasks(current) {
+  if (!workbenchPanels.hasNative('tasks')) {
+    agentDetailView.render(current, backendAvailable(state), false);
+    return;
+  }
   taskExplorerView.render(current, backendAvailable(state));
   agentDetailView.render(current, backendAvailable(state), inspectorView === 'tasks' &&
     !sheetProjection(window.innerWidth, openSheetKind).inspectorHidden);
@@ -1016,13 +1025,20 @@ function formatReviewTime(value) {
   });
 }
 
-function activateInspectorPanel(panel) {
-  inspectorView = panel.kind === 'native' ? panel.id : '';
-  $('activity-count').hidden = panel.kind !== 'native';
+function activateInspectorPanel(panel, { focusRemoved = false } = {}) {
+  inspectorView = panel?.kind === 'native' ? panel.id : '';
+  $('activity-count').hidden = panel?.kind !== 'native';
   render();
+  if (!panel) {
+    if (focusRemoved) {
+      if (!sheetProjection(window.innerWidth, openSheetKind).inspectorHidden) $('inspector-close').focus();
+      else $('prompt').focus();
+    }
+    return;
+  }
   const current = activeSession(state);
   if (
-    inspectorView === 'review' &&
+    inspectorView === 'changes' &&
     backendAvailable(state) &&
     current?.live &&
     !['offline', 'restoring', 'saved'].includes(current.status)
@@ -1035,8 +1051,11 @@ function activateInspectorPanel(panel) {
 function bootstrapWorkbenchPanels() {
   workbenchPanelRefresh = createWorkbenchPanelRefresh({
     request: () => api('listWorkbenchPanels'),
-    apply: (panels) => {
-      if (workbenchPanels.replaceContributed(panels)) {
+    apply: (catalog) => {
+      if (workbenchPanels.replaceCatalog({
+        nativePanels: catalog.native_panels,
+        panels: catalog.panels,
+      })) {
         workbenchPanels.render(activeSession(state));
       }
     },
@@ -1854,7 +1873,7 @@ async function createSessionForWorkspace(workspace) {
     },
     async hydrate(created) {
       await hydratePreparedSession(created);
-      if (inspectorView === 'review' && state.activeID === created.id) {
+      if (inspectorView === 'changes' && state.activeID === created.id) {
         await loadReview();
       }
       if (inspectorView === 'tasks' && state.activeID === created.id) await loadTasks();
@@ -1914,7 +1933,7 @@ async function selectSession(id) {
   if (session.status !== 'restoring') {
     startStream(id);
   }
-  if (inspectorView === 'review') await loadReview();
+  if (inspectorView === 'changes') await loadReview();
   if (inspectorView === 'tasks') await loadTasks();
 }
 

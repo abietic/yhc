@@ -9,25 +9,26 @@ import (
 )
 
 type workbenchPanelSnapshot struct {
-	Panels      []plugins.WorkbenchPanel `json:"panels"`
-	LiveUpdates bool                     `json:"live_updates,omitempty"`
-	Stale       bool                     `json:"stale,omitempty"`
+	NativePanels []string                 `json:"native_panels"`
+	Panels       []plugins.WorkbenchPanel `json:"panels"`
+	LiveUpdates  bool                     `json:"live_updates,omitempty"`
+	Stale        bool                     `json:"stale,omitempty"`
 }
 
 // A catalog serializes reads across windows without taking the session lock.
 // Published slices are immutable. A failed read retains the previous full catalog.
 type workbenchPanelCatalog struct {
 	mu       sync.Mutex
-	read     func() ([]plugins.WorkbenchPanel, error)
+	read     func() (plugins.WorkbenchPanelCatalog, error)
 	nextRead time.Time
 	last     workbenchPanelSnapshot
 }
 
 func newWorkbenchPanelCatalog(profile *plugins.RuntimeProfile) workbenchPanelCatalog {
-	read := profile.WorkbenchPanelReader()
+	read := profile.WorkbenchPanelCatalogReader()
 	return workbenchPanelCatalog{
 		read: read,
-		last: workbenchPanelSnapshot{Panels: profile.WorkbenchPanels(), LiveUpdates: read != nil},
+		last: workbenchPanelSnapshot{NativePanels: profile.NativePanels(), Panels: profile.WorkbenchPanels(), LiveUpdates: read != nil},
 	}
 }
 
@@ -37,14 +38,18 @@ func (c *workbenchPanelCatalog) snapshot(now func() time.Time) workbenchPanelSna
 	if c.read == nil || now().Before(c.nextRead) {
 		return c.last
 	}
-	panels, err := c.read()
+	catalog, err := c.read()
 	c.nextRead = now().Add(time.Second)
 	c.last.Stale = err != nil
 	if err == nil {
-		if panels == nil {
-			panels = []plugins.WorkbenchPanel{}
+		if catalog.NativePanels == nil {
+			catalog.NativePanels = []string{}
 		}
-		c.last.Panels = panels
+		if catalog.Panels == nil {
+			catalog.Panels = []plugins.WorkbenchPanel{}
+		}
+		c.last.NativePanels = catalog.NativePanels
+		c.last.Panels = catalog.Panels
 	}
 	return c.last
 }

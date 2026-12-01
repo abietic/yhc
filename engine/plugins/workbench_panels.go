@@ -18,6 +18,13 @@ type WorkbenchPanel struct {
 	Fields []string `json:"fields"`
 }
 
+// WorkbenchPanelCatalog is the atomic workbench projection. NativePanels
+// orders host-owned panels, while Panels describes contributed plugin panels.
+type WorkbenchPanelCatalog struct {
+	NativePanels []string
+	Panels       []WorkbenchPanel
+}
+
 const maxWorkbenchPanels = 32
 
 var workbenchPanelFields = map[string]bool{
@@ -31,10 +38,17 @@ func (p *RuntimeProfile) WorkbenchPanels() []WorkbenchPanel {
 	return cloneWorkbenchPanels(p.compiled().panels)
 }
 
-// WorkbenchPanelReader returns a side-effect-free reader for a profile bound
-// to plugin settings. Each call reads the current package selection and panel
-// descriptors without rebuilding factories or opening runtime services.
-func (p *RuntimeProfile) WorkbenchPanelReader() func() ([]WorkbenchPanel, error) {
+// NativePanels returns the configured host-owned workbench panel order.
+func (p *RuntimeProfile) NativePanels() []string {
+	if p == nil {
+		return slices.Clone(defaultNativePanels)
+	}
+	return p.selection.NativePanelIDs()
+}
+
+// WorkbenchPanelCatalogReader is the atomic reader used by hosts that support
+// live panel updates. WorkbenchPanelReader remains available for old hosts.
+func (p *RuntimeProfile) WorkbenchPanelCatalogReader() func() (WorkbenchPanelCatalog, error) {
 	if p == nil || p.settingsPath == "" {
 		return nil
 	}
@@ -42,38 +56,56 @@ func (p *RuntimeProfile) WorkbenchPanelReader() func() ([]WorkbenchPanel, error)
 	if base == nil {
 		base = p
 	}
-	return func() ([]WorkbenchPanel, error) {
-		return base.readWorkbenchPanels(p.settingsPath)
+	return func() (WorkbenchPanelCatalog, error) {
+		return base.readWorkbenchPanelCatalog(p.settingsPath)
 	}
 }
 
-func (p *RuntimeProfile) readWorkbenchPanels(path string) ([]WorkbenchPanel, error) {
+// WorkbenchPanelReader returns a side-effect-free reader for a profile bound
+// to plugin settings. Each call reads the current package selection and panel
+// descriptors without rebuilding factories or opening runtime services.
+func (p *RuntimeProfile) WorkbenchPanelReader() func() ([]WorkbenchPanel, error) {
+	if p == nil || p.settingsPath == "" {
+		return nil
+	}
+	read := p.WorkbenchPanelCatalogReader()
+	return func() ([]WorkbenchPanel, error) {
+		catalog, err := read()
+		return catalog.Panels, err
+	}
+}
+
+func (p *RuntimeProfile) readWorkbenchPanelCatalog(path string) (WorkbenchPanelCatalog, error) {
 	selection, err := ReadSelection(path)
 	if err != nil {
-		return nil, err
+		return WorkbenchPanelCatalog{}, err
 	}
 	packages, err := readInstalledPackages(selection, readWorkbenchPackage)
 	if err != nil {
-		return nil, err
+		return WorkbenchPanelCatalog{}, err
 	}
 	source, err := p.withPackageCore(packages)
 	if err != nil {
-		return nil, err
+		return WorkbenchPanelCatalog{}, err
 	}
 	profile := source.compiled()
 	enabled, err := profile.selectModules(profile.localModuleFlags(selection))
 	if err != nil {
-		return nil, err
+		return WorkbenchPanelCatalog{}, err
 	}
 	core := profile.core.overlay(selection.Core)
 	if _, err := resolveCore(profile.modules, enabled, core); err != nil {
-		return nil, err
+		return WorkbenchPanelCatalog{}, err
 	}
 	active, err := activeRuntimeModules(profile.modules, enabled, core)
 	if err != nil {
-		return nil, err
+		return WorkbenchPanelCatalog{}, err
 	}
-	return composeWorkbenchPanels(profile.modules, active, packages)
+	panels, err := composeWorkbenchPanels(profile.modules, active, packages)
+	if err != nil {
+		return WorkbenchPanelCatalog{}, err
+	}
+	return WorkbenchPanelCatalog{NativePanels: selection.NativePanelIDs(), Panels: panels}, nil
 }
 
 func cloneWorkbenchPanels(panels []WorkbenchPanel) []WorkbenchPanel {

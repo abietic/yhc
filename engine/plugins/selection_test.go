@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 )
@@ -24,9 +25,11 @@ func TestSelectionDefaultsAndUpdatesPreserveSettings(t *testing.T) {
 	}
 
 	packagePath := filepath.Join(t.TempDir(), "sample-plugin")
+	nativePanels := []string{"changes", "activity"}
 	if err := UpdateSelection(path, func(selection *Selection) error {
 		selection.Modules["3rd-party.module"] = true
 		selection.Packages["sample-plugin"] = SelectedPackage{Path: packagePath, Enabled: true}
+		selection.NativePanels = &nativePanels
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -42,7 +45,7 @@ func TestSelectionDefaultsAndUpdatesPreserveSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !selection.Modules["3rd-party.module"] || selection.Packages["sample-plugin"] != (SelectedPackage{Path: packagePath, Enabled: true}) {
+	if !selection.Modules["3rd-party.module"] || selection.Packages["sample-plugin"] != (SelectedPackage{Path: packagePath, Enabled: true}) || !reflect.DeepEqual(selection.NativePanelIDs(), nativePanels) {
 		t.Fatalf("selection = %#v", selection)
 	}
 
@@ -62,15 +65,18 @@ func TestSelectionDefaultsAndUpdatesPreserveSettings(t *testing.T) {
 func TestReadSelectionRejectsInvalidProfiles(t *testing.T) {
 	packagePath := filepath.Join(t.TempDir(), "plugin")
 	cases := map[string]string{
-		"missing version":       `{"plugin_profile":{"modules":{}}}`,
-		"null enablement":       `{"plugin_profile":{"version":1,"modules":{"yhc.tools":null}}}`,
-		"unsupported version":   `{"plugin_profile":{"version":2}}`,
-		"unknown profile field": `{"plugin_profile":{"version":1,"extra":true}}`,
-		"invalid module name":   `{"plugin_profile":{"version":1,"modules":{"/bad":true}}}`,
-		"invalid package name":  `{"plugin_profile":{"version":1,"packages":{"..":{"path":"/tmp/plugin"}}}}`,
-		"relative package path": `{"plugin_profile":{"version":1,"packages":{"ok":{"path":"relative"}}}}`,
-		"unclean package path":  `{"plugin_profile":{"version":1,"packages":{"ok":{"path":"/tmp/a/../plugin"}}}}`,
-		"unknown package field": `{"plugin_profile":{"version":1,"packages":{"ok":{"path":"/tmp/plugin","extra":true}}}}`,
+		"missing version":        `{"plugin_profile":{"modules":{}}}`,
+		"null enablement":        `{"plugin_profile":{"version":1,"modules":{"yhc.tools":null}}}`,
+		"unsupported version":    `{"plugin_profile":{"version":2}}`,
+		"unknown profile field":  `{"plugin_profile":{"version":1,"extra":true}}`,
+		"invalid module name":    `{"plugin_profile":{"version":1,"modules":{"/bad":true}}}`,
+		"invalid package name":   `{"plugin_profile":{"version":1,"packages":{"..":{"path":"/tmp/plugin"}}}}`,
+		"relative package path":  `{"plugin_profile":{"version":1,"packages":{"ok":{"path":"relative"}}}}`,
+		"unclean package path":   `{"plugin_profile":{"version":1,"packages":{"ok":{"path":"/tmp/a/../plugin"}}}}`,
+		"unknown package field":  `{"plugin_profile":{"version":1,"packages":{"ok":{"path":"/tmp/plugin","extra":true}}}}`,
+		"null native panels":     `{"plugin_profile":{"version":1,"nativePanels":null}}`,
+		"unknown native panel":   `{"plugin_profile":{"version":1,"nativePanels":["activity","other"]}}`,
+		"duplicate native panel": `{"plugin_profile":{"version":1,"nativePanels":["tasks","tasks"]}}`,
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -95,6 +101,28 @@ func TestReadSelectionRejectsInvalidProfiles(t *testing.T) {
 	}
 	if selection.Packages["ok"].Enabled {
 		t.Fatalf("missing enabled should default false: %#v", selection.Packages["ok"])
+	}
+}
+
+func TestNativePanelsPreserveOmittedAndExplicitEmptyConfiguration(t *testing.T) {
+	defaultSelection, err := decodeSelection(json.RawMessage(`{"version":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := defaultSelection.NativePanelIDs(), []string{"activity", "tasks", "changes"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("default native panels = %#v, want %#v", got, want)
+	}
+	emptySelection, err := decodeSelection(json.RawMessage(`{"version":1,"nativePanels":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptySelection.NativePanels == nil || len(emptySelection.NativePanelIDs()) != 0 {
+		t.Fatalf("empty native panels = %#v", emptySelection)
+	}
+	clone := cloneSelection(emptySelection)
+	(*clone.NativePanels) = append(*clone.NativePanels, "tasks")
+	if len(emptySelection.NativePanelIDs()) != 0 {
+		t.Fatalf("native panel clone leaked mutation: %#v", emptySelection.NativePanelIDs())
 	}
 }
 

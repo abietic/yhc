@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	engineconfig "github.com/abietic/yhc/engine/config"
@@ -17,10 +19,36 @@ const selectionSettingsField = "plugin_profile"
 // packages. It deliberately does not validate IDs against installed manifests:
 // configuration can be prepared before a package is installed.
 type Selection struct {
-	Core     CoreSelection              `json:"core,omitzero"`
-	Version  int                        `json:"version"`
-	Modules  map[string]bool            `json:"modules,omitempty"`
-	Packages map[string]SelectedPackage `json:"packages,omitempty"`
+	Core         CoreSelection              `json:"core,omitzero"`
+	Version      int                        `json:"version"`
+	Modules      map[string]bool            `json:"modules,omitempty"`
+	Packages     map[string]SelectedPackage `json:"packages,omitempty"`
+	NativePanels *[]string                  `json:"nativePanels,omitempty"`
+}
+
+var defaultNativePanels = []string{"activity", "tasks", "changes"}
+
+// NativePanelIDs returns the configured host-owned panel order. A missing
+// field retains the complete default; an explicitly empty array hides all
+// host-owned panels.
+func (s Selection) NativePanelIDs() []string {
+	if s.NativePanels == nil {
+		return slices.Clone(defaultNativePanels)
+	}
+	return slices.Clone(*s.NativePanels)
+}
+
+// Clone returns an independent copy suitable for a proposed settings change.
+// It preserves the distinction between an omitted nativePanels field and an
+// explicitly empty one.
+func (s Selection) Clone() Selection {
+	s.Modules = maps.Clone(s.Modules)
+	s.Packages = maps.Clone(s.Packages)
+	if s.NativePanels != nil {
+		panels := slices.Clone(*s.NativePanels)
+		s.NativePanels = &panels
+	}
+	return s
 }
 
 // SelectedPackage identifies an installed plugin package and whether it is
@@ -86,7 +114,7 @@ func decodeSelection(raw json.RawMessage) (Selection, error) {
 	}
 	for field := range fields {
 		switch field {
-		case "version", "modules", "packages", "core":
+		case "version", "modules", "packages", "core", "nativePanels":
 		default:
 			return Selection{}, fmt.Errorf("plugins: unknown plugin profile field %q", field)
 		}
@@ -134,6 +162,16 @@ func decodeSelection(raw json.RawMessage) (Selection, error) {
 			return Selection{}, err
 		}
 		selection.Packages = packages
+	}
+	if rawNativePanels, ok := fields["nativePanels"]; ok {
+		if string(rawNativePanels) == "null" {
+			return Selection{}, errors.New("plugins: nativePanels must be an array")
+		}
+		var panels []string
+		if err := json.Unmarshal(rawNativePanels, &panels); err != nil || panels == nil {
+			return Selection{}, errors.New("plugins: nativePanels must be an array")
+		}
+		selection.NativePanels = &panels
 	}
 	if err := validateSelection(&selection); err != nil {
 		return Selection{}, err
@@ -208,6 +246,18 @@ func validateSelection(selection *Selection) error {
 	}
 	if selection.Packages == nil {
 		selection.Packages = make(map[string]SelectedPackage)
+	}
+	if selection.NativePanels != nil {
+		seen := make(map[string]bool, len(*selection.NativePanels))
+		for _, panel := range *selection.NativePanels {
+			if panel != "activity" && panel != "tasks" && panel != "changes" {
+				return fmt.Errorf("plugins: unknown native panel %q", panel)
+			}
+			if seen[panel] {
+				return fmt.Errorf("plugins: duplicate native panel %q", panel)
+			}
+			seen[panel] = true
+		}
 	}
 	for name := range selection.Modules {
 		if err := validateSelectionName(name); err != nil {

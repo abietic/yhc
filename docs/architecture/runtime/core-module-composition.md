@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-01
+**Last verified:** 2026-12-02
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
@@ -128,6 +128,35 @@ sequenceDiagram
 | `yhc plugins uninstall session-facts` | 移除该包的标签。已打开的会话继续工作。 |
 
 可见窗口在一次请求结束约五秒后发起下次检查，隐藏期间暂停，回到窗口时再次检查。后端在一秒内复用读取结果。单个清单热读上限为 8 MiB，超限时保留上次有效目录。热更新限于已配置的面板声明。Go 模块通过 `RuntimeModule.WorkbenchPanels` 声明面板，新 Go 代码仍须编译进宿主。工具、权限、模型和 MCP 连接保留各自的生命周期。
+
+### 排列或隐藏宿主标签 / Arrange or hide native tabs
+
+`plugin_profile.nativePanels` 控制宿主持有的标签；它不是插件渲染器。
+省略字段保留 `activity → tasks → changes`，显式 `[]` 隐藏全部宿主标签。
+Only `activity`, `tasks`, and `changes` are accepted; duplicates, `null`, and
+unknown values are rejected.
+
+```json
+{
+  "plugin_profile": {
+    "version": 1,
+    "nativePanels": ["changes", "activity"]
+  }
+}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 原生与插件面板的同一快照
+    accDescr: 配置决定原生标签顺序，插件面板总在其后；一次读取同时发布两者。
+    C["nativePanels config"] --> S["atomic panel catalog"]
+    P["enabled package panels"] --> S
+    S --> N["native tabs in configured order"]
+    S --> X["plugin tabs after native tabs"]
+    E["invalid hot update"] -. "retain last catalog" .-> S
+```
+
+若当前选中的标签被移除，工作台选中第一个仍可见标签；没有标签时会话、草稿和检查器关闭按钮仍可用。隐藏 `tasks` 时不刷新任务视图，也不会参与方向键导航。接口 `GET /v1/workbench/panels` 同时返回 `native_panels` 与 `panels`；旧客户端忽略新字段即可维持默认标签。
 
 ### 模型返回过载时
 

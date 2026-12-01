@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -88,7 +89,7 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 	if err != nil {
 		return pluginChange{}, err
 	}
-	next := plugins.Selection{Version: current.Version, Core: current.Core, Modules: maps.Clone(current.Modules), Packages: maps.Clone(current.Packages)}
+	next := current.Clone()
 	name := strings.TrimSpace(argument)
 	modules := append(profile.ModuleNames(), "yhc.workflows")
 	state := "enabled"
@@ -166,7 +167,7 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if previous.Core != current.Core || !maps.Equal(previous.Modules, current.Modules) || !maps.Equal(previous.Packages, current.Packages) {
+		if previous.Core != current.Core || !maps.Equal(previous.Modules, current.Modules) || !maps.Equal(previous.Packages, current.Packages) || !reflect.DeepEqual(previous.NativePanels, current.NativePanels) {
 			return fmt.Errorf("plugin settings changed during validation; retry the command")
 		}
 		*previous = next
