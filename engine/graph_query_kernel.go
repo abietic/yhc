@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
@@ -12,7 +13,7 @@ import (
 type projectGraphQueryRuntimeContextKey struct{}
 
 type projectGraphQueryKernel struct {
-	runnable compose.Runnable[projectGraphKernelInput, projectGraphKernelResult]
+	traversal plugins.Traversal
 }
 
 func (*projectGraphQueryKernel) kind() queryKernelKind {
@@ -25,6 +26,53 @@ func (*projectGraphQueryKernel) kind() queryKernelKind {
 func newProjectGraphQueryKernel(
 	ctx context.Context,
 ) (*projectGraphQueryKernel, error) {
+	traversal, err := compileProjectGraphTraversal(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &projectGraphQueryKernel{traversal: traversal}, nil
+}
+
+// projectGraphQueryKernelForProfile always consults the selected profile core.
+// compile(0) deliberately returns the historic shared graph so built-ins and
+// compatible third-party decorators preserve its stateless single compilation.
+func projectGraphQueryKernelForProfile(ctx context.Context, profile *plugins.RuntimeProfile) (*projectGraphQueryKernel, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return newProjectGraphQueryKernelWithProvider(ctx, profile.TraversalProvider())
+}
+
+func newProjectGraphQueryKernelWithProvider(
+	ctx context.Context,
+	provider plugins.TraversalProvider,
+) (*projectGraphQueryKernel, error) {
+	if provider == nil {
+		return nil, fmt.Errorf("project graph traversal provider is nil")
+	}
+	compile := func(maxSteps int) (plugins.Traversal, error) {
+		if maxSteps == 0 {
+			kernel, err := productionProjectGraphQueryKernel()
+			if err != nil {
+				return nil, err
+			}
+			return kernel.traversal, nil
+		}
+		return compileProjectGraphTraversal(ctx, maxSteps)
+	}
+	traversal, err := provider(compile)
+	if err != nil {
+		return nil, fmt.Errorf("select project graph traversal: %w", err)
+	}
+	if traversal == nil {
+		return nil, fmt.Errorf("project graph traversal provider returned nil traversal")
+	}
+	return &projectGraphQueryKernel{traversal: traversal}, nil
+}
+
+// compileProjectGraphTraversal binds a provider selection to the production
+// graph. Live owners and checkpoint options are supplied for each invocation.
+func compileProjectGraphTraversal(ctx context.Context, maxSteps int) (plugins.Traversal, error) {
 	nodes := projectGraphKernelNodes{
 		prepare:   prepareProjectGraphQueryRound,
 		model:     runProjectGraphQueryModelRound,
@@ -33,19 +81,26 @@ func newProjectGraphQueryKernel(
 		finalize:  finalizeProjectGraphQuery,
 	}
 	runnable, err := buildProjectGraphKernel(ctx, projectGraphKernelConfig{
-		nodes: nodes,
+		maxRunSteps: maxSteps,
+		nodes:       nodes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build project graph query kernel: %w", err)
 	}
-	return &projectGraphQueryKernel{runnable: runnable}, nil
+	return func(invokeCtx context.Context, input plugins.TraversalInput, options ...compose.Option) error {
+		_, err := runnable.Invoke(invokeCtx, projectGraphKernelInput{
+			RunID:         input.RunID,
+			InputRevision: input.InputRevision,
+		}, options...)
+		return err
+	}, nil
 }
 
 func (kernel *projectGraphQueryKernel) run(
 	ctx context.Context,
 	request queryKernelRequest,
 ) Terminal {
-	if kernel == nil || kernel.runnable == nil {
+	if kernel == nil || kernel.traversal == nil {
 		return Terminal{
 			Reason: TerminalModelError,
 			Err:    fmt.Errorf("engine: project graph query kernel is not compiled"),
@@ -75,7 +130,7 @@ func (kernel *projectGraphQueryKernel) run(
 		)
 	}
 	invokeCtx = withProjectGraphCheckpointStore(invokeCtx, checkpointStore)
-	input := projectGraphKernelInput{RunID: request.params.SessionID}
+	input := plugins.TraversalInput{RunID: request.params.SessionID}
 	if request.params.InputCoordinator != nil {
 		input.InputRevision = request.params.InputCoordinator.Revision()
 	}
@@ -103,7 +158,7 @@ func (kernel *projectGraphQueryKernel) run(
 			active.InterruptID,
 			*decision,
 		)
-		input = projectGraphKernelInput{}
+		input = plugins.TraversalInput{}
 	} else {
 		if _, ok := checkpointStore.ActiveInterrupt(); ok ||
 			checkpointStore.HasOpaqueCheckpoint() {
@@ -116,7 +171,7 @@ func (kernel *projectGraphQueryKernel) run(
 		}
 		invokeOptions = append(invokeOptions, compose.WithForceNewRun())
 	}
-	_, err := kernel.runnable.Invoke(invokeCtx, input, invokeOptions...)
+	err := kernel.traversal(invokeCtx, input, invokeOptions...)
 	if err != nil {
 		if interrupt, ok := compose.ExtractInterruptInfo(err); ok {
 			request, interruptErr := projectGraphRootInterrupt(interrupt)

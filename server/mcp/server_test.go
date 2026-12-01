@@ -24,6 +24,10 @@ import (
 
 const mcpServerIdentityHelperEnv = "YHC_MCP_SERVER_IDENTITY_HELPER"
 
+func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, policy standalonePermissionPolicy, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+	return executeRegisteredTool(ctx, impl, toolName, policy, nil, hook, req)
+}
+
 func TestMCPServerInitializeDeclaresYHC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -917,6 +921,34 @@ func TestExecuteToolStandalonePermissionPolicy(t *testing.T) {
 				t.Fatalf("allowed tool did not preserve hooks and ExecuteCtx precedence: pre=%d post=%d execute=%d executeCtx=%d", preCalls, postCalls, executeCalls, executeCtxCalls)
 			}
 		})
+	}
+}
+
+func TestExecuteToolRuntimePermissionVetoRunsBeforeHook(t *testing.T) {
+	hook := &recordingHook{}
+	var executions int
+	impl := tools.ToolImpl{
+		Info:         &schema.ToolInfo{Name: "TaskUpdate"},
+		Capabilities: tools.ToolCapabilities{Declared: true, ActionKind: tools.ToolActionWrite},
+		Execute: func(string) (string, error) {
+			executions++
+			return "unexpected", nil
+		},
+	}
+	result, err := executeRegisteredTool(
+		context.Background(), impl, "TaskUpdate", standalonePermissionOpen,
+		func(context.Context, plugins.PermissionAction) error { return errors.New("standalone veto") },
+		hook,
+		&sdkmcp.CallToolRequest{Params: &sdkmcp.CallToolParamsRaw{Name: "TaskUpdate", Arguments: json.RawMessage(`{}`)}},
+	)
+	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*sdkmcp.TextContent).Text, "standalone veto") {
+		t.Fatalf("runtime permission result=%#v err=%v", result, err)
+	}
+	hook.mu.Lock()
+	preCalls, postCalls := len(hook.preCalls), len(hook.postCalls)
+	hook.mu.Unlock()
+	if executions != 0 || preCalls != 0 || postCalls != 0 {
+		t.Fatalf("runtime veto had side effects: execute=%d pre=%d post=%d", executions, preCalls, postCalls)
 	}
 }
 

@@ -66,6 +66,114 @@ func TestMCPImageResumeKeepsLabelAndDropsPixels(t *testing.T) {
 	}
 }
 
+func TestNewSyncRecorderSyncsEachAppendedEntry(t *testing.T) {
+	recorder := NewSyncRecorder("sync-each-entry", t.TempDir())
+	fileSyncs := 0
+	dirSyncs := 0
+	recorder.syncFile = func(*os.File) error {
+		fileSyncs++
+		return nil
+	}
+	recorder.syncDir = func(string) error {
+		dirSyncs++
+		return nil
+	}
+
+	err := recorder.Record([]*schema.Message{
+		{Role: schema.User, Content: "first"},
+		{Role: schema.User, Content: "second"},
+	}, false)
+	if err != nil {
+		t.Fatalf("record sync entries: %v", err)
+	}
+	if fileSyncs != 2 {
+		t.Fatalf("file sync calls = %d, want 2", fileSyncs)
+	}
+	if dirSyncs != 1 {
+		t.Fatalf("directory sync calls = %d, want 1 for initial creation", dirSyncs)
+	}
+}
+
+func TestNewSyncRecorderFailsClosedWhenEntrySyncFails(t *testing.T) {
+	recorder := NewSyncRecorder("sync-failure", t.TempDir())
+	recorder.syncFile = func(*os.File) error { return errors.New("sync unavailable") }
+
+	err := recorder.Record([]*schema.Message{{Role: schema.User, Content: "message"}}, false)
+	if !IsDurabilityUncertain(err) {
+		t.Fatalf("record error = %v, want durability-uncertain error", err)
+	}
+	if recorder.file != nil {
+		t.Fatal("recorder kept an open file after a sync failure")
+	}
+}
+
+func TestNewRecorderWithOptionsConfirmsAfterDurableEntrySync(t *testing.T) {
+	confirmed := 0
+	recorder := NewRecorderWithOptions("after-sync", t.TempDir(), RecorderOptions{
+		AfterSync: func(path string) error {
+			confirmed++
+			if !strings.HasSuffix(path, "after-sync.jsonl") {
+				t.Fatalf("confirmation path = %q", path)
+			}
+			return nil
+		},
+	})
+	if err := recorder.Record([]*schema.Message{{Role: schema.User, Content: "message"}}, false); err != nil {
+		t.Fatalf("record with confirmation: %v", err)
+	}
+	if confirmed != 1 {
+		t.Fatalf("confirmation calls = %d, want 1", confirmed)
+	}
+
+	failing := NewRecorderWithOptions("after-sync-failure", t.TempDir(), RecorderOptions{
+		AfterSync: func(string) error { return errors.New("external persistence unavailable") },
+	})
+	if err := failing.Record([]*schema.Message{{Role: schema.User, Content: "message"}}, false); !IsDurabilityUncertain(err) {
+		t.Fatalf("confirmation failure = %v, want durability-uncertain error", err)
+	}
+	if failing.file != nil {
+		t.Fatal("recorder kept an open file after confirmation failure")
+	}
+}
+
+func TestRecorderOptionsConfirmsFlushAndPublishedRewrites(t *testing.T) {
+	confirmed := 0
+	recorder := NewRecorderWithOptions("rewrite-confirmation", t.TempDir(), RecorderOptions{
+		AfterSync: func(string) error {
+			confirmed++
+			return nil
+		},
+	})
+	if err := recorder.Record([]*schema.Message{{Role: schema.User, Content: "initial"}}, false); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if err := recorder.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if err := recorder.Replace([]*schema.Message{{Role: schema.User, Content: "replace"}}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if err := recorder.AtomicReplace([]*schema.Message{{Role: schema.User, Content: "atomic"}}); err != nil {
+		t.Fatalf("atomic replace: %v", err)
+	}
+	if confirmed != 4 {
+		t.Fatalf("confirmation calls = %d, want 4", confirmed)
+	}
+}
+
+func TestNewRecorderFromFactoryRejectsInvalidResult(t *testing.T) {
+	_, err := NewRecorderFromFactory(func(string, string) *Recorder { return nil }, "session", t.TempDir())
+	if err == nil {
+		t.Fatal("nil factory recorder unexpectedly accepted")
+	}
+	_, err = NewRecorderFromFactory(func(string, string) *Recorder {
+		return NewRecorder("other", t.TempDir())
+	}, "session", t.TempDir())
+	if err == nil {
+		t.Fatal("mismatched factory recorder unexpectedly accepted")
+	}
+}
+
 func TestRecorderRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	rec := NewRecorder("session-1", filepath.Join(dir, "sessions"))

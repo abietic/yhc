@@ -1525,7 +1525,7 @@ func TestP138ProjectGraphPlanApprovalCommitsAfterTargetedResume(t *testing.T) {
 	}
 	query := NewQueryEngine(config)
 	defer query.Close()
-	if query.queryKernelSelection.kernel.kind() != queryKernelProjectGraph {
+	if query.queryKernelSelection.kind != queryKernelProjectGraph {
 		t.Fatalf("kernel selection = %#v", query.queryKernelSelection)
 	}
 

@@ -145,6 +145,9 @@ type QueryEngine struct {
 	sessionGitBranch             string
 	sessionStatus                string
 	queryKernelSelection         sessionQueryKernelSelection
+	traversalKernelOnce          sync.Once
+	traversalKernel              queryKernel
+	traversalKernelErr           error
 	asyncHookEvents              chan QueryEvent
 	asyncHookDone                chan struct{}
 	asyncHookMu                  sync.Mutex
@@ -335,10 +338,12 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	config.EnablePromptSuggestions = config.EnablePromptSuggestions && config.RuntimeProfile.ModuleEnabled(plugins.PromptSuggestionsModule)
 	supportedInvocationPolicy := config.CommandEntrypoint != "" ||
 		strings.TrimSpace(config.AgentID) != ""
+	runtimePermissionInstalled := config.RuntimeProfile.PermissionProvider() != nil
 	policyInstalled := invocationPolicyBoundaryFor(
 		config.CanUseTool,
 		config.PermissionPrompt,
 	) == invocationPolicyInstalled ||
+		runtimePermissionInstalled ||
 		config.PermissionMode == permission.ModeAuto &&
 			supportedInvocationPolicy
 	if config.ToolRegistry == nil && policyInstalled {
@@ -376,6 +381,16 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		} else {
 			config.TranscriptDir = filepath.Join(config.CWD, identity.ProjectDirName, "transcripts")
 		}
+	}
+	// Administration uses a synthetic ID until a real session is addressed.
+	// Its placeholder must not construct a host-owned persistence provider.
+	var recorderFactory transcript.RecorderFactory
+	if !construction.administration {
+		recorderFactory = config.RuntimeProfile.PersistenceProvider()
+	}
+	recorder, err := transcript.NewRecorderFromFactory(recorderFactory, config.SessionID, config.TranscriptDir)
+	if err != nil {
+		return nil, fmt.Errorf("create session transcript recorder: %w", err)
 	}
 	if config.MemoryProjectRoot == "" {
 		config.MemoryProjectRoot = config.CWD
@@ -436,7 +451,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		totalUsage:                  &schema.TokenUsage{},
 		usageSummary:                transcript.UsageSummary{},
 		toolRegistry:                config.ToolRegistry,
-		transcript:                  transcript.NewRecorder(config.SessionID, config.TranscriptDir),
+		transcript:                  recorder,
 		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
 		permissionDenials:           make([]permission.Denial, 0),
 		denialTracking:              permission.NewDenialTrackingState(),
@@ -1469,6 +1484,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		toolUseSummary := e.toolUseSummaryModelCall(ctx)
 
 		params := QueryParams{
+			RuntimeProfile:          e.config.RuntimeProfile,
 			RunUsage:                e.config.RunUsage,
 			Messages:                baseMessages,
 			SystemPrompt:            systemPrompt,
@@ -2918,7 +2934,8 @@ func toolSelectionDenyRules(registry *tools.Registry, selection *tools.ToolSelec
 
 func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 	if invocationPolicyBoundaryFor(inner, e.config.PermissionPrompt) == invocationPolicyNoPolicyInstalled &&
-		!e.supportedAutoInvocationPolicyRequired() {
+		!e.supportedAutoInvocationPolicyRequired() &&
+		e.config.RuntimeProfile.PermissionProvider() == nil {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
@@ -2972,6 +2989,13 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	})
 	if !planDecision.Allowed {
 		return denyInvocationPolicy(planDecision.Reason)
+	}
+	if denied := runtimePermissionProviderDeny(
+		ctx,
+		e.config.RuntimeProfile.PermissionProvider(),
+		actionDescriptor,
+	); denied != "" {
+		return denyInvocationPolicy(denied)
 	}
 	if planActive && canonicalToolName == "ExitPlanMode" {
 		// Exit approval is never satisfied by a generic allow rule, a
@@ -3250,6 +3274,32 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		reason,
 		reviewFallback,
 	)
+}
+
+// runtimePermissionProviderDeny applies a host-compiled permission module only
+// after registry proof and all pre-existing deterministic denials. Providers
+// receive a value snapshot with read-only status derived exclusively from the
+// validated registry descriptor, so they can narrow authorization but cannot
+// promote a raw or unregistered action.
+func runtimePermissionProviderDeny(
+	ctx context.Context,
+	provider plugins.PermissionProvider,
+	action PermissionActionDescriptor,
+) string {
+	if provider == nil {
+		return ""
+	}
+	readOnly := action.Registered &&
+		action.Enabled &&
+		action.CapabilitiesDeclared &&
+		action.ReadOnly
+	if err := provider(ctx, plugins.PermissionAction{
+		Tool:     action.CanonicalToolName,
+		ReadOnly: readOnly,
+	}); err != nil {
+		return fmt.Sprintf("runtime permission provider denied tool use: %v", err)
+	}
+	return ""
 }
 
 func (e *QueryEngine) recordPromptPolicyOutcome(
@@ -4557,7 +4607,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		workboardSettlementSnapshot(e.agentRunner),
 	)
 	preparedLogicalWork.BindMutationAdmission(e.sessionDeletionGate.open)
-	recorder := transcript.NewRecorder(resumed.SessionID, sourceDir)
+	recorder, recorderErr := e.newTranscriptRecorder(resumed.SessionID, sourceDir)
+	if recorderErr != nil {
+		return nil, fmt.Errorf("create resumed session transcript recorder: %w", recorderErr)
+	}
 	loaded, loadErr := recorder.LoadFullContext(ctx)
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
@@ -4612,8 +4665,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	)
 	var restoredGraphCheckpoint *projectGraphCheckpointStore
 	var restoredGraphInterrupt *projectGraphHITLRequest
-	if restoredKernelSelection.kernel != nil &&
-		restoredKernelSelection.kernel.kind() == queryKernelProjectGraph {
+	if restoredKernelSelection.kind == queryKernelProjectGraph {
 		restoredGraphCheckpoint, err = newProjectGraphCheckpointStore(
 			projectGraphCheckpointPath(recorder.Path()),
 			RuntimeInputScope{

@@ -25,6 +25,7 @@ execution kernel.
 
 | Goal | Start here |
 |---|---|
+| Configure query, permission and persistence | [Core module composition · 配置示例与时序图](runtime/core-module-composition.md) |
 | Follow one model/tool turn | [`runtime/`](runtime/README.md) |
 | Change permissions, hooks, tools, commands, skills, plugins, or MCP | [`capabilities/`](capabilities/README.md) |
 | Change config, provider routing, entrypoints, onboarding, notifications, or services | [`platform/`](platform/README.md) |
@@ -110,7 +111,7 @@ flowchart TD
 |---|---|
 | CLI / ACP composition roots | Resolve config and provider for conversation entrypoints, construct registries and managers, choose transport-specific prompts and permissions, or construct provider-free sessions/inspection administration hosts. |
 | `QueryEngine` | Conversation/session state, subsystem lifetime, permission coordination, transcript/checkpoint ownership, durable kernel-version validation, runtime read model, and turn submission. |
-| `Query` / ProjectGraph kernel | One shared compiled `compose.Graph` owns typed prepare/model/reconcile/tool/finalize traversal for direct calls and every supported Session. Its live runtime is invocation-local and its Compose state is plain reconstructable data. |
+| `Query` / ProjectGraph kernel | The default shared compiled `compose.Graph` owns typed prepare/model/reconcile/tool/finalize traversal for direct calls and every supported Session. Its live runtime is invocation-local and its Compose state is plain reconstructable data. |
 | Canonical round lifecycle | Preparation, model, after-model, tool, and after-tool functions own compact/recovery, model/tool, runtime-input safe points, reinjection, and terminal policy beneath the single Graph traversal. |
 | `tools.Registry` | Complete dispatch inventory, including registered MCP tools. |
 | Model-visible tool projection | Filtered, deterministic view of the registry, recomputed only at query/turn boundaries. |

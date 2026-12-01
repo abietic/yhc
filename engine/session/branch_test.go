@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,6 +75,54 @@ func TestBranchSession_Success(t *testing.T) {
 	}
 	if branchResult.Messages[0].Content != "hello" {
 		t.Fatalf("first message should be 'hello', got %q", branchResult.Messages[0].Content)
+	}
+}
+
+func TestBranchSessionUsesConfiguredRecorderFactory(t *testing.T) {
+	dir := t.TempDir()
+	source := transcript.NewRecorder("factory-source", dir)
+	if err := source.Record([]*schema.Message{{Role: schema.User, Content: "source"}}, false); err != nil {
+		t.Fatalf("record source: %v", err)
+	}
+	var created []string
+	confirmed := 0
+	opts := BranchOptions{
+		OperationID:     "factory-test",
+		SourceSessionID: "factory-source",
+		MessageIndex:    1,
+		NewSessionID:    "factory-child",
+		Dir:             dir,
+		RecorderFactory: func(sessionID, sessionDir string) *transcript.Recorder {
+			created = append(created, sessionID+"@"+sessionDir)
+			if sessionID == "factory-child" {
+				return transcript.NewRecorderWithOptions(sessionID, sessionDir, transcript.RecorderOptions{
+					AfterSync: func(string) error {
+						confirmed++
+						if confirmed == 1 {
+							return errors.New("external commit unavailable")
+						}
+						return nil
+					},
+				})
+			}
+			return transcript.NewRecorder(sessionID, sessionDir)
+		},
+	}
+	if _, err := BranchSession(opts); !transcript.IsDurabilityUncertain(err) {
+		t.Fatalf("missing external receipt: %v", err)
+	}
+	result, err := BranchSession(opts)
+	if err != nil {
+		t.Fatalf("branch with recorder factory: %v", err)
+	}
+	if result.NewSessionID != "factory-child" {
+		t.Fatalf("child session = %q", result.NewSessionID)
+	}
+	if len(created) != 4 || created[0] != "factory-source@"+dir || created[1] != "factory-child@"+dir || created[2] != created[0] || created[3] != created[1] || !result.Reused {
+		t.Fatalf("factory calls = %#v, want source then child", created)
+	}
+	if confirmed != 2 {
+		t.Fatalf("child persistence confirmation calls = %d, want 2", confirmed)
 	}
 }
 

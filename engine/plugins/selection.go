@@ -17,6 +17,7 @@ const selectionSettingsField = "plugin_profile"
 // packages. It deliberately does not validate IDs against installed manifests:
 // configuration can be prepared before a package is installed.
 type Selection struct {
+	Core     CoreSelection              `json:"core,omitzero"`
 	Version  int                        `json:"version"`
 	Modules  map[string]bool            `json:"modules,omitempty"`
 	Packages map[string]SelectedPackage `json:"packages,omitempty"`
@@ -85,7 +86,7 @@ func decodeSelection(raw json.RawMessage) (Selection, error) {
 	}
 	for field := range fields {
 		switch field {
-		case "version", "modules", "packages":
+		case "version", "modules", "packages", "core":
 		default:
 			return Selection{}, fmt.Errorf("plugins: unknown plugin profile field %q", field)
 		}
@@ -101,6 +102,17 @@ func decodeSelection(raw json.RawMessage) (Selection, error) {
 	}
 	selection := Selection{Version: version, Modules: make(map[string]bool), Packages: make(map[string]SelectedPackage)}
 
+	if rawCore, ok := fields["core"]; ok {
+		var roles map[string]string
+		if err := json.Unmarshal(rawCore, &roles); err != nil || roles == nil {
+			return Selection{}, errors.New("plugins: core must be an object mapping roles to module names")
+		}
+		for role, name := range roles {
+			if err := selection.Core.Set(role, name); err != nil {
+				return Selection{}, err
+			}
+		}
+	}
 	if rawModules, ok := fields["modules"]; ok {
 		var flags map[string]*bool
 		if err := json.Unmarshal(rawModules, &flags); err != nil {
@@ -183,6 +195,13 @@ func defaultSelection() Selection {
 func validateSelection(selection *Selection) error {
 	if selection.Version != 1 {
 		return fmt.Errorf("plugins: unsupported plugin profile version %d", selection.Version)
+	}
+	for _, name := range []string{selection.Core.Query, selection.Core.Permission, selection.Core.Persistence} {
+		if name != "" {
+			if err := validateSelectionName(name); err != nil {
+				return fmt.Errorf("plugins: invalid core provider %q: %w", name, err)
+			}
+		}
 	}
 	if selection.Modules == nil {
 		selection.Modules = make(map[string]bool)

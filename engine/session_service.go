@@ -719,6 +719,7 @@ func (s *SessionService) CreateFork(
 		Metadata:         sourceMetadata,
 		PlanFileIdentity: tools.GetPlanFilePath(newSessionID, ""),
 		Clock:            snapshot.clock,
+		RecorderFactory:  s.engine.config.RuntimeProfile.PersistenceProvider(),
 	})
 	if err != nil {
 		if logicalWork.Mode == workboard.AuthorityModeWorkBoard {
@@ -1005,10 +1006,14 @@ func (s *SessionService) DiscardFork(created *SessionForkResult) error {
 	if !info.Mode().IsRegular() {
 		return errors.New("refusing to remove a fork target that is not a regular file")
 	}
-	loaded, err := transcript.NewRecorder(
+	rollbackRecorder, recorderErr := s.engine.newTranscriptRecorder(
 		created.Branch.NewSessionID,
 		filepath.Dir(created.Branch.TranscriptPath),
-	).LoadFull()
+	)
+	if recorderErr != nil {
+		return fmt.Errorf("create fork rollback recorder: %w", recorderErr)
+	}
+	loaded, err := rollbackRecorder.LoadFull()
 	if err != nil {
 		return fmt.Errorf("load fork before rollback: %w", err)
 	}
@@ -1276,7 +1281,10 @@ func (s *SessionService) recorderForTarget(
 	if sourceDir == "" {
 		sourceDir = filepath.Dir(info.TranscriptPath)
 	}
-	recorder := transcript.NewRecorder(info.SessionID, sourceDir)
+	recorder, err := s.engine.newTranscriptRecorder(info.SessionID, sourceDir)
+	if err != nil {
+		return nil, false, fmt.Errorf("create session transcript recorder: %w", err)
+	}
 	path := info.TranscriptPath
 	if path == "" {
 		path = recorder.Path()

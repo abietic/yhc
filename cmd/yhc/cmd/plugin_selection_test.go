@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/abietic/yhc/engine/config"
@@ -113,4 +114,108 @@ func TestPluginSelectionRejectsRemovingInstalledDependency(t *testing.T) {
 	if _, _, err := executeSessionCLI(ctx, t, "plugins", "uninstall", "base"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	run := func(args ...string) inspectionTestEnvelope {
+		t.Helper()
+		stdout, stderr, err := executeSessionCLI(t.Context(), t, append(append([]string{"plugins"}, args...), "--output-format", "json")...)
+		if err != nil || stderr != "" {
+			t.Fatalf("%v: %v %s", args, err, stderr)
+		}
+		return decodeInspectionEnvelope(t, stdout)
+	}
+	run("select", "query", "yhc.bounded-graph")
+	run("select", "permission", "yhc.read-only")
+	run("select", "persistence", "yhc.jsonl-sync")
+	run("disable", "yhc.workflows")
+	want := plugins.CoreSelection{Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
+	for _, verb := range []string{"list", "validate"} {
+		var result pluginInspectionOutput
+		if err := json.Unmarshal(run(verb).Result, &result); err != nil || result.Core == nil || *result.Core != want {
+			t.Fatalf("%s: %+v, %v", verb, result.Core, err)
+		}
+	}
+	path := config.UserPluginProfilePath()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"select", "permission", "yhc.jsonl"}, {"disable", "yhc.read-only"}, {"select", "query", "missing"}, {"select", "other", "yhc.jsonl"}} {
+		if _, _, err := executeSessionCLI(t.Context(), t, append([]string{"plugins"}, args...)...); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("%v changed settings: %v", args, err)
+		}
+	}
+	run("select", "permission", "yhc.permission")
+	run("disable", "yhc.read-only")
+}
+
+func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	dir := t.TempDir()
+	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"transcript":"sync"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if _, diagnostic, err := executeSessionCLI(t.Context(), t, append([]string{"plugins"}, args...)...); err != nil {
+			t.Fatalf("%v: %v, %s", args, err, diagnostic)
+		}
+	}
+	run("install", dir)
+	stdout, _, err := executeSessionCLI(t.Context(), t, "plugins", "list", "--output-format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory pluginInspectionOutput
+	if err := json.Unmarshal(decodeInspectionEnvelope(t, stdout).Result, &inventory); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"query", "permission", "persistence"} {
+		if !slices.Contains(inventory.CoreOptions[role], "package.review."+role) {
+			t.Fatalf("%s options: %v", role, inventory.CoreOptions[role])
+		}
+	}
+
+	for _, role := range []string{"query", "permission", "persistence"} {
+		run("select", role, "package.review."+role)
+	}
+	run("validate")
+	saved, err := plugins.ReadSelection(config.UserPluginProfilePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base *plugins.RuntimeProfile
+	profile, err := base.ConfigureInstalled("", saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := profile.CoreSelection(); got != saved.Core || got.Persistence != "package.review.persistence" {
+		t.Fatalf("active: %+v", got)
+	}
+	if err := profile.PermissionProvider()(t.Context(), plugins.PermissionAction{Tool: "Bash"}); err == nil {
+		t.Fatal("installed policy allowed Bash")
+	}
+	if err := profile.PermissionProvider()(t.Context(), plugins.PermissionAction{Tool: "Read", ReadOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	var steps int
+	if _, err := profile.TraversalProvider()(func(limit int) (plugins.Traversal, error) { steps = limit; return nil, nil }); err != nil || steps != 32 {
+		t.Fatalf("package graph limit: %d, %v", steps, err)
+	}
+	for _, verb := range []string{"disable", "uninstall"} {
+		if _, _, err := executeSessionCLI(t.Context(), t, "plugins", verb, "review"); err == nil {
+			t.Fatalf("%s removed selected core providers", verb)
+		}
+	}
+	run("select", "permission", "yhc.permission")
+	run("select", "query", "yhc.project-graph")
+	run("select", "persistence", "yhc.jsonl")
+	run("uninstall", "review")
 }

@@ -32,6 +32,7 @@ type RuntimeFactories struct {
 // Configure runs once after Requires, before any sessions start.
 // It must only configure factories; resource ownership begins when a factory runs.
 type RuntimeModule struct {
+	core *coreModule
 	Name string
 	// Requires selects and orders the compiled host factories that this module
 	// decorates.
@@ -52,9 +53,13 @@ type RuntimeModule struct {
 // RuntimeProfile holds the compiled factories shared by one host and its
 // descendants. Its zero value and a nil pointer select the built-in profile.
 type RuntimeProfile struct {
-	factories RuntimeFactories
-	modules   []RuntimeModule
-	enabled   map[string]bool
+	core            CoreSelection
+	providers       coreProviders
+	processDefaults bool
+	factories       RuntimeFactories
+	modules         []RuntimeModule
+	enabled         map[string]bool
+	active          map[string]bool
 
 	// settingsPath and packageMCP are host-local configuration snapshots. They
 	// are populated by the command composition boundary.
@@ -95,7 +100,7 @@ func BuiltinRuntimeModules() []RuntimeModule {
 			f.NewModelRuntime = provider.NewConfiguredRuntime
 			return nil
 		}},
-	}, builtinSessionActivities()...)
+	}, slices.Concat(builtinSessionActivities(), builtinCoreModules())...)
 }
 
 var builtinProfile = func() *RuntimeProfile {
@@ -122,9 +127,15 @@ func ComposeRuntimeProfile(modules ...RuntimeModule) (*RuntimeProfile, error) {
 // ComposeSelectedRuntimeProfile assembles a host directly from recipes.
 // Disabled modules never run Configure, even on the first assembly.
 func ComposeSelectedRuntimeProfile(selection map[string]bool, modules ...RuntimeModule) (*RuntimeProfile, error) {
+	return ComposeConfiguredRuntimeProfile(Selection{Modules: selection}, modules...)
+}
+
+// ComposeConfiguredRuntimeProfile selects providers and flags together before configuring any module.
+// It also supports consumers that depend on a non-default core provider at startup.
+func ComposeConfiguredRuntimeProfile(selection Selection, modules ...RuntimeModule) (*RuntimeProfile, error) {
 	// Hosts with explicit pre-scope factory recipes used to receive these
-	// services from the engine. Preserve their defaults and allow replacement.
-	for _, activity := range builtinSessionActivities() {
+	// services from the engine. Supply the standard recipes unless replaced.
+	for _, activity := range slices.Concat(builtinSessionActivities(), builtinCoreModules()) {
 		if !slices.ContainsFunc(modules, func(m RuntimeModule) bool { return m.Name == activity.Name }) {
 			modules = append(slices.Clip(modules), activity)
 		}
@@ -134,11 +145,11 @@ func ComposeSelectedRuntimeProfile(selection map[string]bool, modules ...Runtime
 		return nil, err
 	}
 	profile := &RuntimeProfile{modules: cloneRuntimeModules(ordered), enabled: enabledRuntimeModules(ordered)}
-	enabled, err := profile.selectModules(selection)
+	enabled, err := profile.selectModules(selection.Modules)
 	if err != nil {
 		return nil, err
 	}
-	return profile.assemble(enabled)
+	return profile.assemble(enabled, defaultCore.overlay(selection.Core))
 }
 
 func cloneRuntimeModules(modules []RuntimeModule) []RuntimeModule {
@@ -164,7 +175,10 @@ func enabledRuntimeModules(modules []RuntimeModule) map[string]bool {
 // graph before running any Configure function, including independent modules.
 func orderRuntimeModules(modules []RuntimeModule) ([]RuntimeModule, error) {
 	for _, m := range modules {
-		if m.Name == bundledWorkflowModule || (m.Configure == nil && m.Session == nil && m.ToolServer == nil) {
+		if m.core != nil && (!m.core.valid() || validateSelectionName(m.Name) != nil) {
+			return nil, fmt.Errorf("invalid core provider %q", m.Name)
+		}
+		if m.Name == bundledWorkflowModule || (m.core == nil && m.Configure == nil && m.Session == nil && m.ToolServer == nil) {
 			return nil, fmt.Errorf("invalid runtime module %q: expected a host or live callback", m.Name)
 		}
 	}
@@ -174,7 +188,7 @@ func orderRuntimeModules(modules []RuntimeModule) ([]RuntimeModule, error) {
 // Factories returns a value copy. Mutating it does not modify the profile.
 func (p *RuntimeProfile) Factories() RuntimeFactories {
 	if p.UsesProcessDefaults() {
-		factories := builtinProfile.factories
+		factories := p.compiled().factories
 		factories.NewTools = tools.NewDefaultRegistry
 		return factories
 	}
@@ -184,5 +198,5 @@ func (p *RuntimeProfile) Factories() RuntimeFactories {
 // UsesProcessDefaults reports whether this host uses the original process-level
 // compatibility bindings. An explicitly composed profile owns its own registries.
 func (p *RuntimeProfile) UsesProcessDefaults() bool {
-	return p == nil || p.factories.NewTools == nil
+	return p == nil || p.factories.NewTools == nil || p.processDefaults
 }

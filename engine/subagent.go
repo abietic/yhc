@@ -392,7 +392,14 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	if cwd == "" {
 		cwd = e.AgentWorktreeBindingSnapshot().SourceDir
 	}
-	recorder := transcript.NewRecorder(opts.SessionID, opts.TranscriptDir)
+	recorder, recorderErr := transcript.NewRecorderFromFactory(
+		e.RuntimeProfile.PersistenceProvider(),
+		opts.SessionID,
+		opts.TranscriptDir,
+	)
+	if recorderErr != nil {
+		return fmt.Errorf("subagent: create %s execution admission recorder: %w", executionKind, recorderErr)
+	}
 	roleRoutingEnabled := e.modelRoleAdmissionEnabled()
 	if _, err := os.Stat(recorder.Path()); err == nil {
 		loaded, loadErr := recorder.LoadFull()

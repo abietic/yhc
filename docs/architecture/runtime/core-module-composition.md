@@ -1,0 +1,150 @@
+# 查询、权限与持久化的模块装配
+
+**Status:** current
+**Last verified:** 2026-12-01
+
+> **Ownership:** 一个宿主如何选择查询遍历、工具权限和会话记录器，以及这个选择在运行时何处生效。
+
+DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 把这条规则放进 Go 的宿主配置。下面以一次只读审查会话为例。
+
+## 从配置到一次会话
+
+```mermaid
+flowchart LR
+    accTitle: 宿主装配三个核心角色
+    accDescr: 用户配置从内置或第三方 Go 模块中为各角色选择一个实现，父子会话继承相同配置。
+    F["~/.claude/plugin-profile.json"] --> R["RuntimeProfile<br/>校验角色、可用性和依赖"]
+    B["内置模块 / 已安装包声明的策略"] --> R
+    G["宿主链接的第三方 Go 模块"] --> R
+    R --> Q["query<br/>创建遍历驱动"]
+    R --> P["permission<br/>裁决工具操作"]
+    R --> S["persistence<br/>创建会话记录器"]
+    Q --> E["QueryEngine"]
+    P --> E
+    S --> E
+    P --> M["独立 MCP 工具服务"]
+    E --> C["子会话继承同一份配置"]
+```
+
+每个角色选择一个模块。省略 `core` 时，已有配置继续使用下表中的默认实现。
+
+| 配置键 | 默认模块 | 可选模块与效果 |
+|---|---|---|
+| `query` | `yhc.project-graph` · 原有 Eino ProjectGraph | `yhc.bounded-graph` · 每次图执行最多 256 个遍历步。一个模型回合可能经过多个节点。 |
+| `permission` | `yhc.permission` · 原有规则、模式和审批 | `yhc.read-only` · 拒绝没有可信只读声明的工具调用，通过后继续原有权限检查。 |
+| `persistence` | `yhc.jsonl` · 原有 JSONL 提交与同步时机 | `yhc.jsonl-sync` · 每次追加记录后同步文件，首次需要时同步父目录，增加写入延迟。 |
+
+## 配置示例
+
+在同一个用户配置文件中切换三个角色。已有的 `modules` 和 `packages` 字段可一起保留。
+
+```json
+{
+  "plugin_profile": {
+    "version": 1,
+    "core": {
+      "query": "yhc.bounded-graph",
+      "permission": "yhc.read-only",
+      "persistence": "yhc.jsonl-sync"
+    }
+  }
+}
+```
+
+也可以逐项切换，下一次启动读入选择。查看 `result.core` 可核对实际生效的三个名字。
+
+```sh
+yhc plugins select query yhc.bounded-graph
+yhc plugins select permission yhc.read-only
+yhc plugins select persistence yhc.jsonl-sync
+yhc plugins list --output-format json
+```
+
+| 操作 | 可观察结果 |
+|---|---|
+| `yhc plugins select permission yhc.jsonl` | 角色不匹配，命令报错，保留上一次配置。 |
+| `yhc plugins disable yhc.read-only`，且它是当前权限模块 | 拒绝禁用。先执行 `yhc plugins select permission yhc.permission` 即可切回。 |
+| 直接编辑文件，为 `query` 指定未编入宿主的模块 | 下一次装配报告缺少模块。修正名称后可重新启动。 |
+
+## 一次带有工具调用的查询
+
+```mermaid
+sequenceDiagram
+    accTitle: 会话遍历、权限和记录器的调用顺序
+    accDescr: 查询通过所选遍历进入权限判断，只有裁决允许才执行工具，最终由会话记录器保存结果。
+    participant E as QueryEngine
+    participant G as 所选遍历
+    participant P as 工具权限
+    participant T as 工具
+    participant R as 所选记录器
+    E->>R: 为本次会话创建记录器
+    E->>E: 校验持久化的图版本与阶段
+    E->>G: 传入本次运行的状态及恢复选项
+    G->>P: 提交经选择、绑定和 hook 处理的调用
+    alt 模块拒绝或原有策略拒绝
+        P-->>G: 拒绝原因
+    else 所有检查通过
+        P-->>G: 允许
+        G->>T: 执行
+        T-->>G: 工具结果
+    end
+    G->>R: 按原有边界记录会话
+```
+
+两个内置遍历实现使用同一套 ProjectGraph 节点，恢复时继续校验历史会话的版本与阶段。两种记录器共享 JSONL 格式和会话路径。[跨进程用例](../../../scripts/e2e/core_modules_test.go)先用第三方策略拒绝写入，再以默认配置恢复同一会话，检查模型收到原来的拒绝结果。
+
+## 安装团队的审查策略包
+
+一个团队可以在本地目录中发布如下 `plugin.json`。安装后，`result.core_options` 会列出包提供的角色。只有选中的实现参与下一次会话。
+
+```json
+{
+  "name": "review",
+  "coreProviders": {
+    "maxGraphSteps": 64,
+    "denyTools": ["Bash", "Write", "Edit"],
+    "transcript": "sync"
+  }
+}
+```
+
+```sh
+yhc plugins install ./review
+yhc plugins select query package.review.query
+yhc plugins select permission package.review.permission
+yhc plugins select persistence package.review.persistence
+yhc plugins validate --output-format json
+```
+
+`denyTools` 比对工具注册时的规范名，忽略大小写。此例拒绝列出的三个工具。需要全局只读时选择 `yhc.read-only`。卸载前把使用该包的角色切回其他模块。
+
+## 编写宿主可链接的 Go 策略
+
+需要自定义裁决逻辑时，可以将 Go 实现随宿主二进制一起发布。恢复待审批的调用时会重新裁决，策略应允许重复调用。
+
+```go
+audit := plugins.NewPermissionModule("team.audit",
+    func(_ context.Context, action plugins.PermissionAction) error {
+        if action.Tool == "Bash" {
+            return errors.New("team.audit disallows Bash")
+        }
+        return nil // 交给原有权限规则与审批继续判断
+    })
+profile, err := plugins.NewRuntimeProfile(audit)
+if err != nil {
+    return err
+}
+return cmd.ExecuteWithProfile(ctx, profile)
+```
+
+```sh
+yhc plugins select permission team.audit
+yhc plugins validate --output-format json
+```
+
+| 扩展点 | 实现时要保留的契约 |
+|---|---|
+| `NewTraversalModule` | 包装图执行时传递上下文、运行标识和全部 Eino 选项，让取消、检查点和恢复继续生效。 |
+| `NewPersistenceModule` | 按传入的会话 ID 和目录创建独立记录器。需要外部确认时，可用 `NewRecorderWithOptions` 提供幂等的 `AfterSync`。确认失败后数据可能已经落盘，同一 fork 重试会再次确认。 |
+
+接口和可运行示例见[模块契约](../../../engine/plugins/core_modules.go)、[装配测试](../../../engine/plugins/core_modules_test.go)和[持久化测试](../../../engine/persistence_provider_test.go)。

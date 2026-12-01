@@ -18,10 +18,7 @@ const bundledWorkflowModule = "yhc.workflows"
 
 // ModuleNames returns the compiled module names in dependency order.
 func (p *RuntimeProfile) ModuleNames() []string {
-	profile := p
-	if profile.UsesProcessDefaults() {
-		profile = builtinProfile
-	}
+	profile := p.compiled()
 	names := make([]string, 0, len(profile.modules))
 	for _, module := range profile.modules {
 		names = append(names, module.Name)
@@ -33,29 +30,42 @@ func (p *RuntimeProfile) ModuleNames() []string {
 // Missing names preserve their current state. The workflow-pack selection is
 // consumed by the plugin loader and is intentionally ignored here.
 func (p *RuntimeProfile) WithModules(selection map[string]bool) (*RuntimeProfile, error) {
-	profile := p
-	if profile.UsesProcessDefaults() {
-		profile = builtinProfile
+	if p != nil && p.base != nil {
+		if _, err := p.compiled().selectModules(selection); err != nil {
+			return nil, err
+		}
+		next := cloneSelection(p.selection)
+		if next.Modules == nil {
+			next.Modules = map[string]bool{}
+		}
+		maps.Copy(next.Modules, selection)
+		return p.base.ConfigureInstalled(p.settingsPath, next)
 	}
-	if len(selection) == 0 {
-		return p, nil
-	}
-	enabled, err := profile.selectModules(selection)
+	return p.withSelection(selection, CoreSelection{})
+}
+
+func (p *RuntimeProfile) withSelection(flags map[string]bool, core CoreSelection) (*RuntimeProfile, error) {
+	profile := p.compiled()
+	enabled, err := profile.selectModules(flags)
 	if err != nil {
 		return nil, err
 	}
-	if maps.Equal(enabled, profile.enabled) {
+	nextCore := profile.core.overlay(core)
+	sameFlags := maps.Equal(enabled, profile.enabled)
+	if sameFlags && nextCore == profile.core {
 		return p, nil
 	}
-	return profile.assemble(enabled)
+	next, err := profile.assemble(enabled, nextCore)
+	if err != nil {
+		return nil, err
+	}
+	next.processDefaults = sameFlags && p.UsesProcessDefaults()
+	return next, nil
 }
 
 // ModuleEnabled reports the effective state of a compiled module.
 func (p *RuntimeProfile) ModuleEnabled(name string) bool {
-	if p.UsesProcessDefaults() {
-		p = builtinProfile
-	}
-	return p.enabled[name]
+	return p.compiled().enabled[name]
 }
 
 // SessionModules returns the enabled per-session recipes. A recipe starts
@@ -71,11 +81,8 @@ func (p *RuntimeProfile) ToolServerModules() []ScopeModule {
 }
 
 func (p *RuntimeProfile) liveModules(toolServer bool) []ScopeModule {
-	profile := p
-	if profile.UsesProcessDefaults() {
-		profile = builtinProfile
-	}
-	return selectedScopeModules(profile.modules, profile.enabled, toolServer)
+	profile := p.compiled()
+	return selectedScopeModules(profile.modules, profile.active, toolServer)
 }
 
 func selectedScopeModules(recipes []RuntimeModule, enabled map[string]bool, toolServer bool) []ScopeModule {
@@ -110,13 +117,23 @@ func (p *RuntimeProfile) selectModules(selection map[string]bool) (map[string]bo
 	return nextEnabled, nil
 }
 
-func (p *RuntimeProfile) assemble(nextEnabled map[string]bool) (*RuntimeProfile, error) {
+func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelection) (*RuntimeProfile, error) {
+	providers, err := resolveCore(p.modules, nextEnabled, core)
+	if err != nil {
+		return nil, err
+	}
+	active := maps.Clone(nextEnabled)
+	for _, m := range p.modules {
+		if m.core != nil && m.Name != core.Query && m.Name != core.Permission && m.Name != core.Persistence {
+			active[m.Name] = false
+		}
+	}
 	for _, module := range p.modules {
-		if !nextEnabled[module.Name] {
+		if !active[module.Name] {
 			continue
 		}
 		for _, required := range module.Requires {
-			if !nextEnabled[required] {
+			if !active[required] {
 				return nil, fmt.Errorf("enabled runtime module %q requires disabled module %q", module.Name, required)
 			}
 		}
@@ -124,7 +141,7 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool) (*RuntimeProfile,
 
 	// Validate both host graphs before running even a factory decorator.
 	for _, toolServer := range []bool{false, true} {
-		declarations := selectedScopeModules(p.modules, nextEnabled, toolServer)
+		declarations := selectedScopeModules(p.modules, active, toolServer)
 		owners := []string{"engine.tools"}
 		if !toolServer {
 			owners = append(owners, "engine.session", "engine.commands", "engine.hooks", "engine.activities")
@@ -139,7 +156,7 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool) (*RuntimeProfile,
 
 	var factories RuntimeFactories
 	for _, module := range p.modules {
-		if !nextEnabled[module.Name] {
+		if !active[module.Name] {
 			configureDisabledRuntimeModule(module.Name, &factories)
 			continue
 		}
@@ -175,6 +192,7 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool) (*RuntimeProfile,
 		factories: factories,
 		modules:   cloneRuntimeModules(p.modules),
 		enabled:   nextEnabled,
+		active:    active, core: core, providers: providers,
 	}, nil
 }
 

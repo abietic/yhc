@@ -11,29 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
+	"github.com/cloudwego/eino/compose"
+
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
 )
-
-type p1310FailingProjectGraphKernel struct {
-	calls *atomic.Int32
-	err   error
-}
-
-func (p1310FailingProjectGraphKernel) kind() queryKernelKind {
-	return queryKernelProjectGraph
-}
-
-func (kernel p1310FailingProjectGraphKernel) run(
-	context.Context,
-	queryKernelRequest,
-) Terminal {
-	kernel.calls.Add(1)
-	return Terminal{Reason: TerminalModelError, Err: kernel.err}
-}
 
 func TestP1310NewSessionSelectsFullProjectGraphForEveryToolSurface(
 	t *testing.T,
@@ -63,8 +49,7 @@ func TestP1310NewSessionSelectsFullProjectGraphForEveryToolSurface(
 	if selection.err != nil {
 		t.Fatalf("selection error: %v", selection.err)
 	}
-	if selection.kernel == nil ||
-		selection.kernel.kind() != queryKernelProjectGraph {
+	if selection.kind != queryKernelProjectGraph {
 		t.Fatalf("kernel selection = %#v", selection)
 	}
 	if selection.version != queryKernelVersionProjectGraph ||
@@ -138,7 +123,7 @@ func TestP1310RetainedCompatibilityStagesEnforcePinnedSurfaceWithoutFallback(
 				"",
 			)
 			if test.wantSelectionError {
-				if selection.kernel != nil ||
+				if selection.kind != "" ||
 					selection.err == nil ||
 					!strings.Contains(
 						selection.err.Error(),
@@ -152,7 +137,7 @@ func TestP1310RetainedCompatibilityStagesEnforcePinnedSurfaceWithoutFallback(
 				}
 				return
 			}
-			if selection.kernel == nil || selection.err != nil {
+			if selection.kind == "" || selection.err != nil {
 				t.Fatalf(
 					"supported persisted stage was not restored: %#v",
 					selection,
@@ -212,8 +197,7 @@ func TestP1310NewSessionPinsAndPersistsFullProjectGraph(t *testing.T) {
 			&tools.ToolSelection{},
 		),
 	)
-	if eng.queryKernelSelection.kernel == nil ||
-		eng.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+	if eng.queryKernelSelection.kind != queryKernelProjectGraph ||
 		eng.queryKernelSelection.stage != queryKernelStageFull {
 		t.Fatalf("new-session selection = %#v", eng.queryKernelSelection)
 	}
@@ -247,8 +231,7 @@ func TestP1310NewSessionPinsAndPersistsFullProjectGraph(t *testing.T) {
 		),
 	)
 	defer resumed.Close()
-	if resumed.queryKernelSelection.kernel == nil ||
-		resumed.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+	if resumed.queryKernelSelection.kind != queryKernelProjectGraph ||
 		resumed.queryKernelSelection.stage != queryKernelStageFull {
 		t.Fatalf("resumed selection = %#v", resumed.queryKernelSelection)
 	}
@@ -280,8 +263,7 @@ func TestP1310ExistingGraphSessionKeepsItsDurableStage(t *testing.T) {
 		),
 	)
 	defer eng.Close()
-	if eng.queryKernelSelection.kernel == nil ||
-		eng.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+	if eng.queryKernelSelection.kind != queryKernelProjectGraph ||
 		eng.queryKernelSelection.stage != queryKernelStageNoTools {
 		t.Fatalf("stored selection = %#v", eng.queryKernelSelection)
 	}
@@ -328,7 +310,7 @@ func TestP1310HistoricalStageJSONResumesAndCheckpointsWithoutKeyMigration(
 	}
 	eng := newEngine()
 	if eng.queryKernelSelection.err != nil ||
-		eng.queryKernelSelection.kernel == nil ||
+		eng.queryKernelSelection.kind == "" ||
 		eng.queryKernelSelection.stage != queryKernelStageReadOnly {
 		t.Fatalf("historical selection = %#v", eng.queryKernelSelection)
 	}
@@ -348,7 +330,7 @@ func TestP1310HistoricalStageJSONResumesAndCheckpointsWithoutKeyMigration(
 	reloaded := newEngine()
 	defer reloaded.Close()
 	if reloaded.queryKernelSelection.err != nil ||
-		reloaded.queryKernelSelection.kernel == nil ||
+		reloaded.queryKernelSelection.kind == "" ||
 		reloaded.queryKernelSelection.stage != queryKernelStageReadOnly {
 		t.Fatalf("reloaded selection = %#v", reloaded.queryKernelSelection)
 	}
@@ -396,7 +378,7 @@ func TestP1310RetiredSessionsFailWithoutExecutionOrTranscriptRewrite(
 					&tools.ToolSelection{},
 				),
 			)
-			if eng.queryKernelSelection.kernel != nil ||
+			if eng.queryKernelSelection.kind != "" ||
 				eng.queryKernelSelection.err == nil ||
 				!strings.Contains(
 					eng.queryKernelSelection.err.Error(),
@@ -633,8 +615,7 @@ func TestP1310NewCommandEscapesRetiredSessionWithoutSourceRewrite(
 		t.Fatalf("command result = %#v", result)
 	}
 	if eng.SessionID() == sourceSessionID ||
-		eng.queryKernelSelection.kernel == nil ||
-		eng.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+		eng.queryKernelSelection.kind != queryKernelProjectGraph ||
 		eng.queryKernelSelection.stage != queryKernelStageFull {
 		t.Fatalf(
 			"new session=%q selection=%#v",
@@ -686,8 +667,7 @@ func TestP1310ResumeRestoresProjectGraphAtSessionBoundary(t *testing.T) {
 	}
 	if resumed.SessionID != "resumed-graph" ||
 		eng.SessionID() != "resumed-graph" ||
-		eng.queryKernelSelection.kernel == nil ||
-		eng.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+		eng.queryKernelSelection.kind != queryKernelProjectGraph ||
 		eng.queryKernelSelection.stage != queryKernelStageNoTools {
 		t.Fatalf(
 			"resumed metadata=%#v selection=%#v",
@@ -818,9 +798,7 @@ func TestP1310ResumeRejectsUnsupportedAndRetiredKernelsBeforeMutation(
 				t.Fatalf("resume error = %v", err)
 			}
 			if eng.SessionID() != "still-current" ||
-				eng.queryKernelSelection.kernel == nil ||
-				eng.queryKernelSelection.kernel.kind() !=
-					queryKernelProjectGraph ||
+				eng.queryKernelSelection.kind != queryKernelProjectGraph ||
 				eng.queryKernelSelection.stage !=
 					queryKernelStageFull {
 				t.Fatalf(
@@ -914,29 +892,25 @@ func TestP1310ProjectGraphFailureNeverReplays(t *testing.T) {
 	t.Parallel()
 
 	model := &canonicalScriptModel{}
-	eng := NewQueryEngine(
-		projectGraphEngineConfig(
-			t,
-			t.TempDir(),
-			"no-fallback",
-			model,
-			tools.NewRegistry(),
-			&tools.ToolSelection{},
-		),
-	)
-	defer eng.Close()
 	var graphCalls atomic.Int32
 	sentinel := errors.New("project Graph failed")
-	eng.mu.Lock()
-	eng.queryKernelSelection = sessionQueryKernelSelection{
-		kernel: p1310FailingProjectGraphKernel{
-			calls: &graphCalls,
-			err:   sentinel,
-		},
-		version: queryKernelVersionProjectGraph,
-		stage:   queryKernelStageFull,
+	module := plugins.NewTraversalModule("test.failed-run", func(plugins.CompileTraversal) (plugins.Traversal, error) {
+		return func(context.Context, plugins.TraversalInput, ...compose.Option) error {
+			graphCalls.Add(1)
+			return sentinel
+		}, nil
+	})
+	profile, err := plugins.NewRuntimeProfile(module)
+	if err != nil {
+		t.Fatal(err)
 	}
-	eng.mu.Unlock()
+	cfg := projectGraphEngineConfig(t, t.TempDir(), "no-fallback", model, tools.NewRegistry(), &tools.ToolSelection{})
+	cfg.RuntimeProfile, err = profile.WithCore(plugins.CoreSelection{Query: module.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(cfg)
+	defer eng.Close()
 
 	events, terminal := eng.SubmitMessage(
 		context.Background(),

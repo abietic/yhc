@@ -61,7 +61,11 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 	var recorder *transcript.Recorder
 	for {
 		sessionID = generateUUID()
-		recorder = transcript.NewRecorder(sessionID, transcriptDir)
+		createdRecorder, recorderErr := e.newTranscriptRecorder(sessionID, transcriptDir)
+		if recorderErr != nil {
+			return nil, fmt.Errorf("create new session transcript recorder: %w", recorderErr)
+		}
+		recorder = createdRecorder
 		if _, err := os.Stat(recorder.Path()); errors.Is(err, os.ErrNotExist) {
 			break
 		} else if err != nil {

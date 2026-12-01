@@ -54,6 +54,9 @@ type BranchOptions struct {
 	Clock func() time.Time
 	// Context cancels source validation and private media copying.
 	Context context.Context
+	// RecorderFactory creates source and child recorders. Nil preserves the
+	// historical JSONL recorder for direct session-package callers.
+	RecorderFactory transcript.RecorderFactory
 }
 
 // BranchResult contains the results of a successful branch operation.
@@ -106,7 +109,10 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	}
 
 	// Create the source recorder and branch using the transcript-level Branch.
-	sourceRec := transcript.NewRecorder(opts.SourceSessionID, dir)
+	sourceRec, err := transcript.NewRecorderFromFactory(opts.RecorderFactory, opts.SourceSessionID, dir)
+	if err != nil {
+		return nil, fmt.Errorf("create source session recorder: %w", err)
+	}
 	sourcePath := sourceRec.Path()
 	if sourcePath == "" {
 		return nil, fmt.Errorf("cannot resolve source session path for %s", opts.SourceSessionID)
@@ -164,7 +170,10 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 			promptBindings[binding.MessageIndex] = binding
 		}
 	}
-	targetRec := transcript.NewRecorder(newID, dir)
+	targetRec, err := transcript.NewRecorderFromFactory(opts.RecorderFactory, newID, dir)
+	if err != nil {
+		return nil, fmt.Errorf("create target session recorder: %w", err)
+	}
 	if result, ok, existingErr := existingForkResult(
 		targetRec,
 		opts.SourceSessionID,
@@ -287,8 +296,8 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 		mediaInstalled = true
 	}
 
-	newRec, err := sourceRec.BranchProjectionWithState(
-		newID,
+	newRec, err := sourceRec.BranchProjectionToWithState(
+		targetRec,
 		selected,
 		transcript.BranchState{
 			Replacements:  loaded.Replacements,
@@ -601,6 +610,9 @@ func existingForkResult(
 		)
 	}
 	if err := validateForkPromptMapping(sourcePrompts, loaded.PromptRecords); err != nil {
+		return nil, false, err
+	}
+	if err := recorder.ConfirmPublication(); err != nil {
 		return nil, false, err
 	}
 	return &BranchResult{

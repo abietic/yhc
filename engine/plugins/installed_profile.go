@@ -14,18 +14,37 @@ import (
 // CommandProfile applies module selection and binds the settings file reread
 // by command generations. Inspection never executes installed hooks or servers.
 func (p *RuntimeProfile) CommandProfile(path string, selection Selection) (*RuntimeProfile, error) {
+	var packages []*Plugin
+	for _, id := range []string{selection.Core.Query, selection.Core.Permission, selection.Core.Persistence} {
+		if strings.HasPrefix(id, "package.") {
+			var err error
+			packages, err = loadInstalledPackages(selection)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	return p.commandProfile(path, selection, packages)
+}
+
+func (p *RuntimeProfile) commandProfile(path string, selection Selection, packages []*Plugin) (*RuntimeProfile, error) {
 	if p != nil && p.base != nil {
 		p = p.base
 	}
 	// Settings are shared by binaries with different compiled modules. Keep
 	// foreign selections on disk for the host that owns those module names.
+	source, err := p.withPackageCore(packages)
+	if err != nil {
+		return nil, err
+	}
 	local := make(map[string]bool)
-	for _, name := range p.ModuleNames() {
+	for _, name := range source.ModuleNames() {
 		if enabled, exists := selection.Modules[name]; exists {
 			local[name] = enabled
 		}
 	}
-	selected, err := p.WithModules(local)
+	selected, err := source.withSelection(local, selection.Core)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +52,7 @@ func (p *RuntimeProfile) CommandProfile(path string, selection Selection) (*Runt
 	if selected != nil {
 		next = *selected
 	}
-	next.base = selected
+	next.base = p
 	if next.base == nil {
 		next.base = &RuntimeProfile{}
 	}
@@ -57,31 +76,24 @@ func (p *RuntimeProfile) CommandSelection() (Selection, error) {
 // ConfigureInstalled builds an immutable startup snapshot from explicitly
 // installed packages. Auto-discovered project packages contribute commands only.
 func (p *RuntimeProfile) ConfigureInstalled(path string, selection Selection) (*RuntimeProfile, error) {
-	next, err := p.CommandProfile(path, selection)
+	packages, err := loadInstalledPackages(selection)
 	if err != nil {
 		return nil, err
 	}
-	active := false
-	for _, pkg := range selection.Packages {
-		if pkg.Enabled {
-			active = true
-			break
-		}
+	next, err := p.commandProfile(path, selection, packages)
+	if err != nil {
+		return nil, err
 	}
-	if !active {
+	if len(packages) == 0 {
 		return next, nil
 	}
-	loader := NewLoaderWithOptions(LoaderOptions{Selection: selection})
-	packages, diagnostics := loader.selectedPackages()
-	if hasDiagnosticErrors(diagnostics) {
-		return nil, &GenerationError{Diagnostics: diagnostics}
-	}
 
-	if next.UsesProcessDefaults() {
-		next.factories = builtinProfile.factories
-		next.modules = builtinProfile.modules
-		next.enabled = builtinProfile.enabled
+	if len(next.modules) == 0 {
+		base := next.compiled()
+		next.factories, next.modules, next.enabled, next.active = base.factories, base.modules, base.enabled, base.active
+		next.core, next.providers = base.core, base.providers
 	}
+	next.processDefaults = false
 	factories := next.Factories()
 	var contributed skills.Snapshot
 	var shell hooks.ShellHookConfig

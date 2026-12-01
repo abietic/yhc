@@ -206,7 +206,15 @@ func Serve(ctx context.Context, cfg Config) error {
 		toolName := info.Name
 		server.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			ctx = runtime.bind(ctx)
-			return executeTool(ctx, toolImpl, toolName, policy, hook, req)
+			return executeRegisteredTool(
+				ctx,
+				toolImpl,
+				toolName,
+				policy,
+				cfg.RuntimeProfile.PermissionProvider(),
+				hook,
+				req,
+			)
 		})
 	}
 
@@ -225,9 +233,17 @@ func standaloneMCPToolExposable(impl tools.ToolImpl) bool {
 		(impl.Execute != nil || impl.ExecuteCtx != nil)
 }
 
-// executeTool dispatches a CallToolRequest to the appropriate tool implementation.
+// executeRegisteredTool dispatches a CallToolRequest to the appropriate tool implementation.
 // It enforces the permission policy and logs tool invocations.
-func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, policy standalonePermissionPolicy, hook MCPToolHook, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+func executeRegisteredTool(
+	ctx context.Context,
+	impl tools.ToolImpl,
+	toolName string,
+	policy standalonePermissionPolicy,
+	provider plugins.PermissionProvider,
+	hook MCPToolHook,
+	req *sdkmcp.CallToolRequest,
+) (*sdkmcp.CallToolResult, error) {
 	// Enforce permission policy.
 	if !policy.valid() {
 		log.Printf("[mcp] denied %s (invalid standalone permission policy)", toolName)
@@ -246,6 +262,17 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, poli
 				&sdkmcp.TextContent{Text: fmt.Sprintf("tool %q is not allowed in strict permission mode (read-only tools only)", toolName)},
 			},
 		}, nil
+	}
+	if provider != nil {
+		if impl.Info == nil || impl.Info.Name != toolName {
+			return standaloneRuntimePermissionDenied(toolName, fmt.Errorf("tool identity is not registry-verified"))
+		}
+		if err := provider(ctx, plugins.PermissionAction{
+			Tool:     toolName,
+			ReadOnly: impl.Capabilities.Declared && impl.IsReadOnly,
+		}); err != nil {
+			return standaloneRuntimePermissionDenied(toolName, err)
+		}
 	}
 
 	// Marshal arguments back to JSON string for the tool executor.
@@ -292,6 +319,16 @@ func executeTool(ctx context.Context, impl tools.ToolImpl, toolName string, poli
 	return &sdkmcp.CallToolResult{
 		Content: []sdkmcp.Content{
 			&sdkmcp.TextContent{Text: result},
+		},
+	}, nil
+}
+
+func standaloneRuntimePermissionDenied(toolName string, err error) (*sdkmcp.CallToolResult, error) {
+	log.Printf("[mcp] denied %s (runtime permission provider: %v)", toolName, err)
+	return &sdkmcp.CallToolResult{
+		IsError: true,
+		Content: []sdkmcp.Content{
+			&sdkmcp.TextContent{Text: fmt.Sprintf("tool %q is not allowed by runtime permission provider: %v", toolName, err)},
 		},
 	}, nil
 }

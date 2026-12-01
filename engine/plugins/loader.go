@@ -24,6 +24,7 @@ import (
 //
 // Reference: src/utils/plugins/ (~50 files)
 type Plugin struct {
+	coreProviders    json.RawMessage
 	Name             string            `json:"name"`
 	RequiresPackages []string          `json:"requiresPackages,omitempty"`
 	Version          string            `json:"version"`
@@ -81,6 +82,7 @@ type PluginMCPServer struct {
 
 // PluginManifest is the plugin.json file format.
 type PluginManifest struct {
+	CoreProviders    json.RawMessage   `json:"coreProviders,omitempty"`
 	Name             string            `json:"name"`
 	RequiresPackages []string          `json:"requiresPackages,omitempty"`
 	Version          string            `json:"version"`
@@ -426,6 +428,7 @@ func (l *Loader) readPackage(authority *pluginFileAuthority, automatic bool) (*P
 		Directory:         authority.displayDir,
 		Enabled:           true,
 		RequiresPackages:  manifest.RequiresPackages,
+		coreProviders:     manifest.CoreProviders,
 		Skills:            manifest.Skills,
 		Commands:          manifest.Commands,
 		Hooks:             manifest.Hooks,

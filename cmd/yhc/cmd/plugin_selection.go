@@ -43,15 +43,21 @@ func bindPluginProfile(cmd *cobra.Command, _ []string) error {
 
 func newPluginSelectionCommand(verb, argument, description string, options *inspectionCommandOptions) *cobra.Command {
 	operation := "plugins." + verb
+	use := verb + " <" + argument + ">"
+	count := 1
+	if verb == "select" {
+		use += " <module>"
+		count = 2
+	}
 	return &cobra.Command{
-		Use: verb + " <" + argument + ">", Short: description,
-		Args: inspectionAdministrationArgs(operation, exactArgs(1)),
+		Use: use, Short: description,
+		Args: inspectionAdministrationArgs(operation, exactArgs(count)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, err := parseOutputFormat(options.outputFormat)
 			if err != nil {
 				return renderInspectionUsage(cmd, operation, err)
 			}
-			result, err := changePluginSelection(cmd.Context(), commandRuntimeProfile(cmd), verb, args[0])
+			result, err := changePluginSelection(cmd.Context(), commandRuntimeProfile(cmd), verb, args[0], args[1:]...)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
 					return renderInspectionFailure(format, cmd, operation, err, "cancelled", ExitCancelled, nil)
@@ -73,7 +79,7 @@ type pluginChange struct {
 	State string `json:"state"`
 }
 
-func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile, verb, argument string) (pluginChange, error) {
+func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile, verb, argument string, module ...string) (pluginChange, error) {
 	if err := ctx.Err(); err != nil {
 		return pluginChange{}, err
 	}
@@ -82,11 +88,19 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 	if err != nil {
 		return pluginChange{}, err
 	}
-	next := plugins.Selection{Version: current.Version, Modules: maps.Clone(current.Modules), Packages: maps.Clone(current.Packages)}
+	next := plugins.Selection{Version: current.Version, Core: current.Core, Modules: maps.Clone(current.Modules), Packages: maps.Clone(current.Packages)}
 	name := strings.TrimSpace(argument)
 	modules := append(profile.ModuleNames(), "yhc.workflows")
 	state := "enabled"
 	switch verb {
+	case "select":
+		if len(module) != 1 {
+			return pluginChange{}, usageErrorf("select requires a role and a module")
+		}
+		if err := next.Core.Set(name, module[0]); err != nil {
+			return pluginChange{}, usageErrorf("%v", err)
+		}
+		state = module[0]
 	case "install":
 		dir, err := filepath.Abs(argument)
 		if err != nil {
@@ -136,7 +150,7 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 		if _, err := profile.CommandProfile("", next); err != nil {
 			return pluginChange{}, err
 		}
-		if current.Packages[name].Enabled {
+		if verb != "select" && current.Packages[name].Enabled {
 			if err := plugins.CheckPackageRemoval(current, next); err != nil {
 				return pluginChange{}, err
 			}
@@ -146,7 +160,7 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !maps.Equal(previous.Modules, current.Modules) || !maps.Equal(previous.Packages, current.Packages) {
+		if previous.Core != current.Core || !maps.Equal(previous.Modules, current.Modules) || !maps.Equal(previous.Packages, current.Packages) {
 			return fmt.Errorf("plugin settings changed during validation; retry the command")
 		}
 		*previous = next

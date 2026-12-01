@@ -117,6 +117,8 @@ transports. [Engine composition](../../../engine/session_scope.go) and
 
 ## Configuring a host
 
+Installed packages may provide graph step limits, tool denials, and JSONL sync policies through `coreProviders`. For package manifests, linked Go implementations and `plugin_profile.core`, see [Core module composition · 配置示例与时序图](../runtime/core-module-composition.md).
+
 The CLI reads `~/.claude/plugin-profile.json`. With no profile it installs the
 usual modules and discovers the usual command directories. Configuration is
 user-owned across projects. Use `yhc plugins list` to see the module names

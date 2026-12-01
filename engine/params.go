@@ -11,6 +11,7 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
@@ -111,6 +112,9 @@ type RuntimeItemAdmission func(context.Context, RuntimeItem) error
 // QueryParams holds immutable parameters for a single query() call.
 // Mirrors query.ts:181-199.
 type QueryParams struct {
+	// RuntimeProfile selects the trusted traversal compiler for this direct
+	// invocation. A nil profile preserves the shared built-in graph.
+	RuntimeProfile            *plugins.RuntimeProfile
 	RunUsage                  *execution.RunUsage // live invocation budget projection; never persisted
 	Messages                  []*schema.Message
 	SystemPrompt              *schema.Message
