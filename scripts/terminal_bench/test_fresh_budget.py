@@ -91,6 +91,22 @@ class FreshBudgetTests(unittest.TestCase):
         self.addCleanup(b.close)
         return b
 
+    def test_explicit_long_sample_call_limit(self):
+        value = plan()
+        value["max_provider_calls"] = 320
+        self.assertEqual(assess_plan(value, digest(value))["status"], "ready_offline")
+        budget = self.create(value)
+        budget.claim_sample("sample-0")
+        for _ in range(320):
+            call = budget.reserve("sample-0", body())
+            budget.settle(call.call_id, input_tokens=1, cached_input_tokens=0, output_tokens=1)
+        with self.assertRaisesRegex(BudgetStop, "sample_call_limit"):
+            budget.reserve("sample-0", body())
+
+        value["max_provider_calls"] = 321
+        with self.assertRaisesRegex(BudgetStop, "fresh_plan_limits_invalid"):
+            assess_plan(value, digest(value))
+
     def test_underfunded_fair_batch_stops_before_first_claim_or_directory(self):
         value = plan(("responses", "messages", "messages"), cap="3.8", sample_cap="1.266666666666")
         result = assess_plan(value, digest(value))
