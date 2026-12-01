@@ -22,7 +22,7 @@ func TestInstalledPresentationAcrossInteractiveCLIAndDesktopBootstrap(t *testing
 	defer cancel()
 	renderer := func() string {
 		t.Helper()
-		bootstrap, stop := startPresentationServer(t, ctx, binary, root, repo)
+		bootstrap, stop := startPresentationServer(ctx, t, binary, root, repo)
 		defer stop()
 		return bootstrap.Renderer
 	}
@@ -81,7 +81,7 @@ type presentationBootstrap struct {
 	Token    string `json:"token"`
 }
 
-func startPresentationServer(t *testing.T, ctx context.Context, binary, root, repo string) (presentationBootstrap, func()) {
+func startPresentationServer(ctx context.Context, t *testing.T, binary, root, repo string) (presentationBootstrap, func()) {
 	t.Helper()
 	serverCtx, cancel := context.WithCancel(ctx)
 	cmd := presentationCommand(serverCtx, binary, root, repo, "serve", "app", "--web")
@@ -157,13 +157,13 @@ func TestWorkbenchPanelsFollowInstalledPackageLifecycle(t *testing.T) {
 	}
 	checkNew := func(enabled bool) {
 		t.Helper()
-		host, stop := startPresentationServer(t, ctx, binary, root, repo)
+		host, stop := startPresentationServer(ctx, t, binary, root, repo)
 		defer stop()
 		read(host, enabled)
 	}
 	checkNew(false)
 	runPluginCommand(t, root, repo, binary, "install", pkg)
-	active, stop := startPresentationServer(t, ctx, binary, root, repo)
+	active, stop := startPresentationServer(ctx, t, binary, root, repo)
 	defer stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, active.URL+"/v1/workbench/panels", nil)
 	if err != nil {
