@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { createFloatingPreview } = require('../floating_preview.cjs');
+
+function fixture() {
+  const windows = [];
+  const handlers = new Map();
+  const releases = [];
+  const file = '/fixture/floating-preview/index.html';
+  class Window extends EventEmitter {
+    constructor(options) {
+      super(); this.options = options;
+      const {x, y, width, height} = options;
+      this.bounds = {x, y, width, height};
+      this.webContents = new EventEmitter();
+      this.webContents.mainFrame = { url: pathToFileURL(file).href };
+      this.webContents.setWindowOpenHandler = () => {};
+      windows.push(this);
+    }
+    async loadFile() {}
+    setMenuBarVisibility() {}
+    showInactive() { this.visible = true; }
+    show() { this.visible = true; }
+    focus() { this.focused = true; }
+    blur() { this.focused = false; }
+    isFocused() { return !!this.focused; }
+    setFocusable(next) { this.focusable = next; }
+    isFocusable() { return !!this.focusable; }
+    getBounds() { return this.bounds; }
+    setBounds(next) { this.bounds = next; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+    isDestroyed() { return !!this.destroyed; }
+  }
+  const binding = {session:'driver',epoch:0,state:'active',origin:'http://127.0.0.1:3456',page:'/'};
+  let capture = async () => ({...binding, jpeg:'fixture'});
+  const main = { getBounds: () => ({x:0,y:0,width:900,height:800}) };
+  const host = createFloatingPreview({ BrowserWindow: Window, getMainWindow: () => main,
+    screen: () => ({getDisplayMatching: () => ({workArea:{x:0,y:0,width:1000,height:800}})}),
+    assets:'/fixture/floating-preview', ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},
+    browserControl: async (_dir, action) => action === 'status' ? binding : ({...binding,epoch:1,state:'paused'}),
+    previewFrame: (...args)=>capture(...args), previewInput: async()=>{}, releasePreviewInput: async (dir, owner)=>{ releases.push({dir,owner}); } });
+  const call = (name,win,...args) => handlers.get('preview:'+name)({sender:win.webContents,senderFrame:win.webContents.mainFrame},...args);
+  return {windows,host,call,binding,releases,setCapture(fn){ capture=fn; }};
+}
+
+test('watch is nonactivating, late frames and other senders cannot follow the next chat', async () => {
+  const f=fixture();
+  const owner=f.host.select('A');
+  await f.host.open(owner, {id:'b',directory:'/private/session'}, f.binding);
+  const win=f.windows[0];
+  assert.equal(win.options.show,false);
+  assert.equal(win.options.focusable,false);
+  assert.equal(win.visible,true);
+  assert.equal(win.focused,undefined);
+  let release;
+  const pendingFrame=new Promise(resolve=>{release=resolve;});
+  f.setCapture(()=>pendingFrame);
+  const frame=f.call('frame',win);
+  await new Promise(resolve=>setImmediate(resolve));
+  f.host.select('B');
+  release({...f.binding,jpeg:'private frame'});
+  await assert.rejects(frame);
+  assert.ok(win.isDestroyed());
+  await assert.rejects(f.call('input',win,f.binding,{kind:'text',text:'draft'}));
+  await f.host.open(owner,{id:'b',directory:'/private/session'},f.binding);
+  assert.equal(f.windows.length,1);
+});
+
+test('only an acknowledged takeover focuses or enlarges the window', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  await f.host.open(owner, {id:'browser',directory:'/fixture/socket'}, f.binding);
+  const win = f.windows[0];
+  const small = win.bounds;
+  await assert.rejects(f.call('input',win,f.binding,{kind:'text',text:'early'}));
+  await assert.rejects(f.call('control', win, 'pause', {...f.binding,epoch:4}));
+  await f.call('control', win, 'pause', f.binding);
+  assert.equal(win.focusable, true);
+  assert.equal(win.focused, true);
+  assert.ok(win.bounds.width > small.width);
+  await assert.rejects(f.call('input',win,f.binding,{kind:'text',text:'old epoch'}));
+  await f.call('hide',win);
+  assert.equal(win.isDestroyed(),true);
+  assert.deepEqual(f.releases, [{dir:'/fixture/socket', owner:{session:'driver',epoch:1}}]);
+});
+
+test('returning control releases the keyboard and keeps the preview visible', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  const reply = {id:'browser', directory:'/fixture/socket'};
+  await f.host.open(owner, reply, f.binding);
+  const win = f.windows[0];
+  const small = win.bounds;
+  await f.call('control', win, 'pause', f.binding);
+  await f.host.open(owner, reply, {...f.binding, epoch:2, state:'active'});
+  assert.equal(win.isFocused(), false);
+  assert.equal(win.isFocusable(), false);
+  assert.equal(win.visible, true);
+  assert.deepEqual(win.bounds, small);
+});

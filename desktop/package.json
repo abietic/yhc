@@ -27,6 +27,7 @@
     "files": [
       "main.cjs",
       "bootstrap.cjs",
+      "floating_preview.cjs",
       "chrome_tab_setup.cjs",
       "lifecycle.cjs",
       "provider_setup.cjs",
@@ -37,6 +38,11 @@
     ],
     "afterPack": "scripts/verify_packaged_artifact.cjs",
     "extraResources": [
+      {
+        "from": "floating-preview",
+        "to": "chat-browser/floating-preview",
+        "filter": ["index.html", "style.css", "view.js", "preload.cjs"]
+      },
       {
         "from": "browser-use",
         "to": "chat-browser/browser-use",

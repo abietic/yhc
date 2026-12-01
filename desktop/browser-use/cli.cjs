@@ -23,6 +23,7 @@ async function serve(argv) {
   if (!origin || !controlDir) throw new Error('serve requires --origin and --control-dir');
   const session = new BrowserUseSession(origin, controlDir, {
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: argv.includes('--floating-preview'),
   });
   try {
     await session.start();

@@ -6,7 +6,7 @@ const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
-const { control, MAX_REQUEST_BYTES } = require('../browser_control.cjs');
+const { control, validPreviewInput: validPreviewInputShape, MAX_PREVIEW_INPUT_BYTES } = require('../browser_control.cjs');
 
 const actionableSelector = [
   'button',
@@ -18,6 +18,9 @@ const actionableSelector = [
   '[contenteditable="true"]',
   'canvas',
 ].join(', ');
+const MAX_PREVIEW_BYTES = 1024 * 1024;
+const MAX_PREVIEW_INPUTS = 8;
+const PREVIEW_CAPTURE_TIMEOUT_MS = 3500;
 
 // Runs in the page, both before moving the pointer and after hover handlers run.
 function validateCanvasDrag(node, { bounds, startX, startY, endX, endY, generation, steps }) {
@@ -120,9 +123,11 @@ class BrowserUseSession {
     this.origin = exactLoopbackOrigin(origin);
     this.controlDir = controlDir;
     this.executablePath = options.executablePath;
+    this.floatingPreview = options.floatingPreview === true;
     this.session = crypto.randomUUID();
     this.version = 0;
     this.epoch = 0;
+    this.document = 0;
     this.controlState = 'active';
     this.closed = false;
     this.observation = null;
@@ -130,13 +135,20 @@ class BrowserUseSession {
     this.pausing = null;
     this.queued = 0;
     this.controlClients = new Set();
+    this.previewInFlight = false;
+    this.previewMarker = null;
+    this.previewMarkerTimer = null;
+    this.inputTail = Promise.resolve();
+    this.inputQueued = 0;
+    this.inputAdmissionClosed = false;
+    this.resuming = false;
   }
 
   async start() {
     try {
       this.proxy = await createLoopbackProxy(this.origin);
       this.browser = await chromium.launch({
-        headless: false,
+        headless: this.floatingPreview,
         executablePath: this.executablePath,
         chromiumSandbox: true,
         args: [
@@ -174,7 +186,11 @@ class BrowserUseSession {
       });
       this.page.on('popup', popup => popup.close().catch(() => {}));
       this.page.on('framenavigated', frame => {
-        if (frame === this.page.mainFrame()) this.invalidate();
+        if (frame === this.page.mainFrame()) {
+          this.document++;
+          this.clearPreviewMarker();
+          this.invalidate();
+        }
       });
       await this.context.route('**/*', route => {
         try {
@@ -226,19 +242,39 @@ class BrowserUseSession {
     }
     this.controlClients.add(socket);
     socket.once('close', () => this.controlClients.delete(socket));
-    let request = '';
+    const chunks = [];
+    let requestBytes = 0;
     socket.setTimeout(5000, () => socket.destroy());
     socket.on('error', () => socket.destroy());
     socket.on('data', data => {
-      if (Buffer.byteLength(request) + data.length > MAX_REQUEST_BYTES) socket.destroy();
-      else request += data;
+      requestBytes += data.length;
+      if (requestBytes > MAX_PREVIEW_INPUT_BYTES) socket.destroy();
+      else chunks.push(data);
     });
     socket.on('end', () => {
-      const command = request.trim();
+      if (socket.destroyed || requestBytes > MAX_PREVIEW_INPUT_BYTES) return;
+      const command = Buffer.concat(chunks, requestBytes).toString('utf8').trim();
       const legacy = command === 'pause' || command === 'resume';
-      this.controlCommand(command, legacy)
+      let operation;
+      let privatePreviewRequest = false;
+      if (legacy) operation = this.controlCommand(command, true);
+      else {
+        try {
+          const parsed = JSON.parse(command);
+          privatePreviewRequest = ['preview', 'input', 'release'].includes(parsed?.action);
+          if (parsed.action === 'preview') operation = requestBytes <= 512
+            ? this.previewFrame(parsed.binding) : Promise.reject(new Error('invalid preview request'));
+          else if (parsed.action === 'release' && requestBytes <= 512) operation = this.releasePreviewInput(parsed.binding);
+          else if (parsed.action === 'input') operation = this.previewInput(parsed.binding, parsed.input);
+          else operation = requestBytes <= 512
+            ? this.controlCommand(command) : Promise.reject(new Error('invalid control request'));
+        } catch {
+          operation = Promise.reject(new Error('invalid control request'));
+        }
+      }
+      operation
         .then(result => socket.end(legacy ? result + '\n' : JSON.stringify(result)))
-        .catch(error => socket.end(legacy ? 'error: ' + error.message + '\n' : JSON.stringify({ error: error.message })));
+        .catch(error => socket.end(legacy ? 'error: ' + error.message + '\n' : JSON.stringify({ error: privatePreviewRequest ? 'preview request rejected' : error.message })));
     });
   }
 
@@ -262,24 +298,137 @@ class BrowserUseSession {
       if (this.controlState === 'active') {
         this.controlState = 'pausing';
         this.epoch++;
+        this.clearPreviewMarker();
         this.invalidate();
         this.pausing = this.tail.then(() => {
           this.controlState = 'paused';
+          this.inputAdmissionClosed = false;
           this.pausing = null;
         });
       }
       await this.pausing;
     } else if (action === 'resume') {
       if (this.pausing) throw new Error('pause is still draining');
+      if (this.resuming || (this.controlState === 'paused' && this.inputAdmissionClosed)) throw new Error('control transition in progress');
       if (!legacy && this.controlState !== 'paused') throw new Error('session is already active');
-      this.epoch++;
-      this.controlState = 'active';
-      this.invalidate();
+      this.resuming = true;
+      this.inputAdmissionClosed = true;
+      try {
+        await this.inputTail;
+        if (!legacy && (this.closed || this.controlState !== 'paused')) throw new Error('session is no longer paused');
+        this.epoch++;
+        this.controlState = 'active';
+        this.invalidate();
+      } finally {
+        this.resuming = false;
+      }
     } else {
       throw new Error('invalid control command');
     }
     const updated = this.controlStatus();
     return legacy ? (action === 'pause' ? 'paused' : 'resumed') : updated;
+  }
+
+  clearPreviewMarker() {
+    if (this.previewMarkerTimer) clearTimeout(this.previewMarkerTimer);
+    this.previewMarkerTimer = null;
+    this.previewMarker = null;
+  }
+
+  setPreviewMarker(marker) {
+    this.clearPreviewMarker();
+    this.previewMarker = marker;
+    this.previewMarkerTimer = setTimeout(() => this.clearPreviewMarker(), 1500);
+    this.previewMarkerTimer.unref?.();
+  }
+
+  validControlBinding(binding) {
+    return binding && binding.session === this.session && binding.epoch === this.epoch;
+  }
+
+  validPreviewInput(input) {
+    return validPreviewInputShape(input) && input.document === this.document;
+  }
+
+  previewViewport() {
+    const viewport = this.page.viewportSize();
+    if (!Number.isSafeInteger(viewport?.width) || !Number.isSafeInteger(viewport?.height) ||
+        viewport.width < 1 || viewport.height < 1 || viewport.width > 4096 || viewport.height > 4096) {
+      throw new Error('preview viewport unavailable');
+    }
+    return viewport;
+  }
+
+  previewPointInViewport(input, viewport) {
+    return !('x' in input) || (input.x < viewport.width && input.y < viewport.height);
+  }
+
+  async previewFrame(binding) {
+    if (!this.floatingPreview || this.closed || this.closing || !this.validControlBinding(binding)) throw new Error('preview unavailable');
+    if (this.previewInFlight) throw new Error('preview capture is busy');
+    this.previewInFlight = true;
+    try {
+      this.assertTopLevelOrigin();
+      const initial = { document: this.document, epoch: this.epoch, state: this.controlState, marker: this.previewMarker };
+      if (this.resuming || !['active', 'paused'].includes(initial.state)) throw new Error('preview unavailable');
+      const viewport = this.previewViewport();
+      // Hiding the caret changes input styles and invalidates the model's observation.
+      const jpeg = await this.page.screenshot({ type: 'jpeg', quality: 60, caret: 'initial', timeout: PREVIEW_CAPTURE_TIMEOUT_MS });
+      if (jpeg.byteLength > MAX_PREVIEW_BYTES) throw new Error('preview frame exceeds the size limit');
+      this.assertTopLevelOrigin();
+      if (this.closed || this.closing || this.resuming || this.document !== initial.document || this.epoch !== initial.epoch ||
+          this.controlState !== initial.state || !this.validControlBinding(binding)) throw new Error('preview changed');
+      return { ...this.controlStatus(), document: initial.document, width: viewport.width, height: viewport.height,
+        jpeg: jpeg.toString('base64'), marker: initial.marker };
+    } finally {
+      this.previewInFlight = false;
+    }
+  }
+
+  async releasePreviewInput(binding) {
+    if (!this.floatingPreview || this.closed || this.closing || this.resuming ||
+        this.controlState !== 'paused' || !this.validControlBinding(binding)) throw new Error('preview no longer owns control');
+    this.inputAdmissionClosed = true;
+    this.epoch++;
+    try {
+      await this.inputTail;
+      return this.controlStatus();
+    } finally {
+      this.inputAdmissionClosed = false;
+    }
+  }
+
+  async previewInput(binding, input) {
+    if (!this.floatingPreview || this.closed || this.closing || this.inputAdmissionClosed || this.resuming ||
+        !this.validControlBinding(binding) || this.controlState !== 'paused') throw new Error('preview input requires paused local control');
+    if (!this.validPreviewInput(input) || this.inputQueued >= MAX_PREVIEW_INPUTS) throw new Error('invalid preview input');
+    if (!this.previewPointInViewport(input, this.previewViewport())) {
+      throw new Error('invalid preview input');
+    }
+    this.inputQueued++;
+    const run = async () => {
+      if (!this.validControlBinding(binding) || this.controlState !== 'paused' || !this.validPreviewInput(input)) {
+        throw new Error('stale preview input');
+      }
+      this.assertTopLevelOrigin();
+      const viewport = this.previewViewport();
+      if (!this.previewPointInViewport(input, viewport)) throw new Error('stale preview input');
+      if (input.kind === 'click') await this.page.mouse.click(input.x, input.y);
+      else if (input.kind === 'wheel') {
+        await this.page.mouse.move(input.x, input.y);
+        if (!this.validControlBinding(binding) || this.controlState !== 'paused' ||
+            !this.validPreviewInput(input) || !this.previewPointInViewport(input, this.previewViewport())) throw new Error('stale preview input');
+        await this.page.mouse.wheel(0, input.deltaY);
+      }
+      else if (input.kind === 'text') await this.page.keyboard.insertText(input.text);
+      else if (input.kind === 'key') await this.page.keyboard.press(input.key);
+      this.assertTopLevelOrigin();
+      if (!this.validControlBinding(binding) || this.controlState !== 'paused') throw new Error('preview input was interrupted');
+      return this.controlStatus();
+    };
+    const result = this.inputTail.then(run).finally(() => { this.inputQueued--; });
+    this.inputTail = result.catch(() => {});
+    return result;
   }
 
   invalidate(keepHandle) {
@@ -446,11 +595,23 @@ class BrowserUseSession {
   async click(session, version, ref, signal) {
     return this.enqueue(async (requestEpoch, markDispatched) => {
       const handle = await this.target(requestEpoch, session, version, ref, 'click', signal);
+      const observed = this.observation;
+      const document = this.document;
+      const bounds = this.floatingPreview ? await handle.boundingBox() : null;
+      if (this.floatingPreview) {
+        if (!bounds) throw new Error('element has no visible bounds');
+        await this.target(requestEpoch, session, version, ref, 'click', signal);
+        if (this.observation !== observed) throw new Error('stale observation');
+      }
       this.ensureLive(requestEpoch, signal);
       this.invalidate(handle);
       markDispatched();
       try { await handle.click(); } finally { await handle.dispose().catch(() => {}); }
       this.assertTopLevelOrigin();
+      if (this.floatingPreview && this.document === document) {
+        this.ensureLive(requestEpoch, signal);
+        this.setPreviewMarker({ kind: 'click', x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+      }
       return { session: this.session, version: this.version };
     }, signal);
   }
@@ -461,11 +622,23 @@ class BrowserUseSession {
         throw new Error('text must be at most 4096 characters');
       }
       const handle = await this.target(requestEpoch, session, version, ref, 'type', signal);
+      const observed = this.observation;
+      const document = this.document;
+      const bounds = this.floatingPreview ? await handle.boundingBox() : null;
+      if (this.floatingPreview) {
+        if (!bounds) throw new Error('element has no visible bounds');
+        await this.target(requestEpoch, session, version, ref, 'type', signal);
+        if (this.observation !== observed) throw new Error('stale observation');
+      }
       this.ensureLive(requestEpoch, signal);
       this.invalidate(handle);
       markDispatched();
       try { await handle.fill(text); } finally { await handle.dispose().catch(() => {}); }
       this.assertTopLevelOrigin();
+      if (this.floatingPreview && this.document === document) {
+        this.ensureLive(requestEpoch, signal);
+        this.setPreviewMarker({ kind: 'type', x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+      }
       return { session: this.session, version: this.version };
     }, signal);
   }
@@ -478,6 +651,7 @@ class BrowserUseSession {
       }
       const handle = await this.target(requestEpoch, session, version, ref, 'drag', signal);
       const observation = this.observation;
+      const document = this.document;
       const { bounds } = observation.refs.get(ref).descriptor;
       const inside = (x, y) => x >= 0 && y >= 0 && x < bounds.width && y < bounds.height;
       if (!inside(startX, startY) || !inside(endX, endY)) {
@@ -512,6 +686,10 @@ class BrowserUseSession {
         await handle.dispose().catch(() => {});
       }
       this.assertTopLevelOrigin();
+      if (this.floatingPreview && this.document === document) {
+        this.ensureLive(requestEpoch, signal);
+        this.setPreviewMarker({ kind: 'drag', x: bounds.x + endX, y: bounds.y + endY });
+      }
       return { session: this.session, version: this.version };
     }, signal);
   }
@@ -532,12 +710,15 @@ class BrowserUseSession {
 
   async shutdown() {
     this.closed = true;
+    this.inputAdmissionClosed = true;
     this.epoch += 1;
+    this.clearPreviewMarker();
     this.invalidate();
     // net.Server unlinks its own Unix socket. A later unlink could remove a replacement.
     const controlClosed = serverClose(this.control);
     for (const socket of this.controlClients) socket.destroy();
     await this.tail;
+    await this.inputTail;
     await Promise.allSettled([
       controlClosed,
       this.browser?.close(),

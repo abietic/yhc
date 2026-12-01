@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
   getProviderStatus: () => ipcRenderer.invoke('app:provider-status'),
   configureProvider: (input) => ipcRenderer.invoke('app:configure-provider', input),
   selectWorkspace: () => ipcRenderer.invoke('app:select-workspace'),
+  selectPreviewChat: chat => ipcRenderer.invoke('app:select-preview-chat', chat),
   chatBrowser: (action, sessionID, value) => ipcRenderer.invoke('app:chat-browser', action, sessionID, value),
   browserControl: (action, binding) => ipcRenderer.invoke('app:browser-control', action, binding),
   setupChromeTab: (action, profile) => ipcRenderer.invoke('app:setup-chrome-tab', action, profile),

@@ -1,0 +1,44 @@
+:root {
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: transparent;
+  color: #edf1fa;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 300px; min-height: 230px; overflow: hidden; background: transparent; }
+#monitor {
+  display: grid; grid-template-rows: 38px minmax(0, 1fr) 44px; height: 100vh;
+  overflow: hidden; border: 1px solid rgba(255,255,255,.15); border-radius: 14px;
+  background: #12151d; box-shadow: 0 16px 42px rgba(0,0,0,.36);
+}
+header { -webkit-app-region: drag; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: linear-gradient(100deg,#1a2031,#171923); border-bottom: 1px solid rgba(255,255,255,.08); }
+.identity { min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: .01em; }
+.identity strong { color: #f9fbff; font-weight: 720; }
+.pulse { width: 7px; height: 7px; border-radius: 50%; background: #54d69d; box-shadow: 0 0 0 3px rgba(84,214,157,.13); }
+.divider { color: #65708b; }
+#target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c6cede; }
+button { -webkit-app-region: no-drag; appearance: none; border: 0; font: inherit; cursor: pointer; }
+#hide { width: 25px; height: 25px; border-radius: 7px; color: #b8c0d1; background: transparent; font-size: 20px; line-height: 20px; }
+#hide:hover { color: white; background: rgba(255,255,255,.1); }
+#screen { position: relative; min-height: 0; overflow: hidden; background: #0a0d13; }
+#composition { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; resize: none; }
+#frame { position: absolute; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .14s ease; }
+#frame.ready { opacity: 1; }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; color: #8290aa; font-size: 12px; pointer-events: none; }
+#empty[hidden] { display: none; }
+#empty p { margin: 0; }
+.empty-orb { justify-self: center; display: block; width: 28px; height: 28px; border: 3px solid #2a3448; border-top-color: #7193e9; border-radius: 50%; animation: spin 1.3s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#marker { position: absolute; z-index: 2; width: 24px; height: 24px; margin: -12px 0 0 -12px; border: 2px solid #ffd569; border-radius: 50%; opacity: 0; pointer-events: none; box-shadow: 0 0 0 5px rgba(255,213,105,.18), 0 0 18px rgba(255,213,105,.6); transition: opacity .12s ease; }
+#marker.visible { opacity: 1; animation: marker .5s ease-out; }
+#marker i { position: absolute; inset: 5px; border-radius: 50%; background: #ffe7a2; }
+@keyframes marker { from { transform: scale(.5); } to { transform: scale(1.15); } }
+footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 0 12px; background: #171b25; border-top: 1px solid rgba(255,255,255,.08); }
+.status { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #b7c0d1; white-space: nowrap; overflow: hidden; }
+#status-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: #74819c; }
+.active #status-dot { background: #54d69d; }.paused #status-dot { background: #f2bd56; }.unavailable #status-dot { background: #e27b8c; }
+#action { overflow: hidden; text-overflow: ellipsis; color: #7f8ba3; }
+#control { flex: 0 0 auto; min-width: 90px; height: 28px; border-radius: 7px; padding: 0 10px; color: #eaf0ff; background: #385cbd; font-size: 11px; font-weight: 650; }
+#control:hover:not(:disabled) { background: #4870d5; }
+#control:disabled { cursor: default; opacity: .45; }
+.paused #control { background: #3b8a6a; }
