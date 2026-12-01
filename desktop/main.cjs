@@ -3,7 +3,8 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { browserControl } = require('./browser_control.cjs');
+const browserRuntime = app.isPackaged ? path.join(process.resourcesPath, 'chat-browser') : __dirname;
+const { browserControl } = require(path.join(browserRuntime, 'browser_control.cjs'));
 const { validateProfile, launcherForNode, findChromeLauncher, chromeTabEntryText, createChromeTabConfig } = require('./chrome_tab_setup.cjs');
 const { createSpeechRequests } = require('./speech.cjs');
 const {
@@ -135,6 +136,16 @@ async function backendLaunchEnvironment() {
 
 async function startBackend() {
   const launchEnvironment = await backendLaunchEnvironment();
+  const launcher = await findChromeLauncher();
+  launchEnvironment.YHC_DESKTOP_BROWSER_NODE = launcher?.node || '';
+  launchEnvironment.YHC_DESKTOP_BROWSER_NPX = launcher?.cli || '';
+  launchEnvironment.YHC_DESKTOP_BROWSER_DRIVER = path.join(browserRuntime, 'browser-use', 'cli.cjs');
+  const chromium = [
+    process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    ...(process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] :
+      ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']),
+  ].find(candidate => candidate && path.isAbsolute(candidate) && fs.existsSync(candidate));
+  launchEnvironment.YHC_DESKTOP_BROWSER_CHROMIUM = chromium || '';
   return new Promise((resolve, reject) => {
     const child = spawn(resolveBackend(), ['serve', 'app', '--web'], {
       env: launchEnvironment,
@@ -643,6 +654,53 @@ ipcMain.handle('app:setup-chrome-tab', async (event, action, profile) => {
   } catch {
     throw new Error('Could not create the project configuration. Copy the server entry instead.');
   }
+});
+
+ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
+  assertTrustedWorkbenchFrame(event);
+  const endpoint = '/v1/sessions/' + encodeURIComponent(requireSessionID(sessionID)) + '/chat-browser';
+  let reply;
+  if (action === 'preview') {
+    if (!Number.isInteger(value) || value < 1 || value > 65535 || value === 80) throw new Error('Invalid project port.');
+    reply = await backendRequest(endpoint, 'POST', {kind: 'preview', port: value});
+  } else if (action === 'chrome') {
+    const roots = {darwin: ['Google', 'Chrome'], win32: ['Google', 'Chrome', 'User Data'], linux: ['google-chrome']};
+    const base = process.platform === 'win32' ? process.env.LOCALAPPDATA : app.getPath('appData');
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose the Chrome profile with Playwright Extension installed',
+      message: 'Use a trusted profile. The extension selects tabs; browser-level access can include cookies from this profile.',
+      defaultPath: path.join(base || app.getPath('home'), ...(roots[process.platform] || [])),
+      buttonLabel: 'Use this profile', properties: ['openDirectory', 'showHiddenFiles'],
+    });
+    assertTrustedWorkbenchFrame(event);
+    if (!selection.canceled && selection.filePaths[0]) {
+      const profile = selection.filePaths[0];
+      validateProfile(profile);
+      // Chrome may defer writing Preferences until a fresh profile closes.
+      if (!fs.statSync(profile, {throwIfNoEntry:false})?.isDirectory() ||
+          !fs.statSync(path.join(path.dirname(profile), 'Local State'), {throwIfNoEntry:false})?.isFile()) {
+        throw new Error('Select the Chrome profile folder, such as Default or Profile 2.');
+      }
+      reply = await backendRequest(endpoint, 'POST', {kind:'chrome', profile});
+    }
+  } else if (action === 'disconnect') {
+    if (typeof value !== 'string' || !value || value.length > 128) throw new Error('Refresh the browser session first.');
+    reply = await backendRequest(endpoint, 'DELETE', {id:value});
+  } else if (!['status','pause','resume'].includes(action)) {
+    throw new Error('Invalid chat browser request.');
+  }
+  reply ??= await backendRequest(endpoint);
+  assertTrustedWorkbenchFrame(event);
+  const {id, kind, state} = reply;
+  if (action === 'pause' || action === 'resume') {
+    if (kind !== 'preview' || state !== 'active') throw new Error('Refresh the current preview.');
+    return {id, kind, ...await browserControl(reply.directory, action, value)};
+  }
+  if (kind === 'preview' && state === 'active') {
+    try { return {id, kind, ...await browserControl(reply.directory, 'status')}; }
+    catch { return {id, kind, state:'unavailable'}; }
+  }
+  return {id, kind, state, origin:reply.origin, page:reply.page};
 });
 
 // Operator selection belongs to the Desktop host, independently of the active chat.

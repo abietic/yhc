@@ -27,7 +27,6 @@
     "files": [
       "main.cjs",
       "bootstrap.cjs",
-      "browser_control.cjs",
       "chrome_tab_setup.cjs",
       "lifecycle.cjs",
       "provider_setup.cjs",
@@ -38,6 +37,31 @@
     ],
     "afterPack": "scripts/verify_packaged_artifact.cjs",
     "extraResources": [
+      {
+        "from": "browser-use",
+        "to": "chat-browser/browser-use",
+        "filter": [
+          "cli.cjs",
+          "lib.cjs"
+        ]
+      },
+      {
+        "from": "browser_control.cjs",
+        "to": "chat-browser/browser_control.cjs"
+      },
+      {
+        "from": "node_modules/playwright-core",
+        "to": "chat-browser/node_modules/playwright-core",
+        "filter": [
+          "index.js",
+          "package.json",
+          "LICENSE",
+          "NOTICE",
+          "ThirdPartyNotices.txt",
+          "browsers.json",
+          "lib/**/*"
+        ]
+      },
       {
         "from": "../internal/webui/assets",
         "to": "webui"

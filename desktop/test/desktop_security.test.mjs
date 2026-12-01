@@ -106,7 +106,6 @@ test('platform package resources match each staged desktop backend name', async 
   assert.deepEqual(build.files, [
     'main.cjs',
     'bootstrap.cjs',
-    'browser_control.cjs',
     'chrome_tab_setup.cjs',
     'lifecycle.cjs',
     'provider_setup.cjs',
@@ -118,6 +117,13 @@ test('platform package resources match each staged desktop backend name', async 
   assert.deepEqual([...build.files].sort(), REQUIRED_ARCHIVE_FILES);
 
   assert.deepEqual(build.extraResources, [
+    { from: 'browser-use', to: 'chat-browser/browser-use', filter: ['cli.cjs', 'lib.cjs'] },
+    { from: 'browser_control.cjs', to: 'chat-browser/browser_control.cjs' },
+    {
+      from: 'node_modules/playwright-core',
+      to: 'chat-browser/node_modules/playwright-core',
+      filter: ['index.js', 'package.json', 'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'browsers.json', 'lib/**/*'],
+    },
     { from: '../internal/webui/assets', to: 'webui' },
     { from: '../LICENSE', to: 'licenses/YHC.LICENSE' },
     { from: '../NOTICE', to: 'licenses/YHC.NOTICE' },

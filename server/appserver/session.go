@@ -91,6 +91,7 @@ type EngineOptions struct {
 type EngineFactory func(context.Context, EngineOptions) (SessionEngine, error)
 
 type session struct {
+	chatBrowser     *sessionBrowser // guarded by turnAdmissionMu
 	mu              sync.Mutex
 	turnAdmissionMu sync.Mutex
 	cancelRequestMu sync.Mutex
@@ -845,6 +846,9 @@ func (s *session) closeResources() {
 	_ = s.engine.RequestStop(engine.RuntimeStopImmediate, "app-server session closed")
 	s.wg.Wait()
 	s.engine.Close()
+	if s.chatBrowser != nil {
+		_ = os.RemoveAll(s.chatBrowser.Directory)
+	}
 	s.publishSynthetic("session.closed", "", map[string]any{})
 	s.events.close()
 }
