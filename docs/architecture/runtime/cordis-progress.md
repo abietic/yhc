@@ -17,6 +17,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | `persistence` | `core.persistence` 选择同一 `session.Storage` 后端 | `yhc.jsonl` |
 | 可替换 | `context`、`compaction` | `core.context`、`core.compaction` 选择准备与摘要策略 | `yhc.context`、`yhc.compaction` |
 | 可配置内容 | 命令、Skills、Hooks | 安装包可增加命令、技能与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
+| 可按组启停 | 内置工具 | `yhc.tools.<group>` 控制 11 组工具在新宿主中的注册。主会话和子代理使用同一目录，独立 MCP 服务继续筛选其允许导出的工具。 | 全部组开启 |
 | 可装配内容 | 工具注册、MCP | 内置工具、链接进宿主的 Go 模块工具与已安装包的 `mcpServers` 汇入一个 registry | 内置工具表和已有 MCP 连接流程 |
 | 可替换 | 模型重试、回退与恢复 | `core.modelRecovery` 筛选同路重试、换路、输入或输出恢复。模型及备用路由来自 portfolio | `yhc.model-recovery` 允许已有候选，引擎负责预算、取消与提交 |
 | 可启停 | 工作流、后台服务、提示建议 | 配置决定服务是否启动，会话作用域负责回滚与释放 | 保留各入口原有开关 |
@@ -138,3 +139,7 @@ sequenceDiagram
 `nativePanels` 的可选值是 `activity`、`tasks`、`changes`；省略时为默认三项，`[]` 可隐藏全部。插件标签总在可见原生标签之后，隐藏任务标签不会参与任务刷新或键盘导航。[完整示例与图](core-module-composition.md)
 
 [安装示例与生命周期图](core-module-composition.md#给工作台增加会话面板)
+
+## P8 内置工具分组
+
+`yhc plugins disable yhc.tools.web` 会让新会话的工具目录和 ToolSearch 同时移除 WebFetch、WebSearch。重新启用该组后恢复。各组工具及注册、展示、执行之间的关系见[工具分组图与示例](tool-groups.md)。

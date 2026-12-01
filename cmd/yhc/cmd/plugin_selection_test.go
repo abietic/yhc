@@ -85,6 +85,28 @@ func TestPluginSelectionMutationPreservesNativePanelsAndDetectsConcurrentPanelCh
 	}
 }
 
+func TestPluginSelectionPrefersLegacyPackageOverNewBuiltinGroup(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"yhc.tools.web"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := config.UserPluginProfilePath()
+	if err := plugins.UpdateSelection(path, func(selection *plugins.Selection) error {
+		selection.Packages["yhc.tools.web"] = plugins.SelectedPackage{Path: dir, Enabled: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePluginSelection(t.Context(), nil, "disable", "yhc.tools.web"); err != nil {
+		t.Fatal(err)
+	}
+	selection, err := plugins.ReadSelection(path)
+	if err != nil || selection.Packages["yhc.tools.web"].Enabled || selection.Modules["yhc.tools.web"] {
+		t.Fatalf("legacy package selection = %#v, err=%v", selection, err)
+	}
+}
+
 func TestPluginSelectionCLIInstallDisableAndRollback(t *testing.T) {
 	prepareInspectionCLIProject(t)
 	path := filepath.Join(t.TempDir(), "plugin.json")

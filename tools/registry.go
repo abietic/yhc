@@ -900,10 +900,17 @@ func NewDefaultRegistry() *Registry {
 // NewBuiltinRegistry constructs the ordered default inventory for one host.
 // Registry-sensitive tools close over this owner for their entire lifetime.
 func NewBuiltinRegistry() *Registry {
+	return NewBuiltinRegistryForGroups(nil)
+}
+
+// NewBuiltinRegistryForGroups constructs the standard inventory with only the
+// enabled built-in groups. A nil map selects every group, preserving the
+// inventory used by existing hosts and package-level callers.
+func NewBuiltinRegistryForGroups(groups map[string]bool) *Registry {
 	r := NewRegistry()
 	search := toolSearchTool(func() *Registry { return r })
 	exitPlan := exitPlanModeTool(func(name string) bool { return r.Resolve(name).Registered })
-	publishBuiltinTools(r, search, exitPlan, SkillToolForRegistry(nil))
+	publishBuiltinToolsForGroups(r, search, exitPlan, SkillToolForRegistry(nil), groups)
 	return r
 }
 
@@ -915,49 +922,104 @@ func publishBuiltinTools(r *Registry, search, exitPlan, skill ToolImpl) {
 	}
 }
 
+func publishBuiltinToolsForGroups(r *Registry, search, exitPlan, skill ToolImpl, groups map[string]bool) {
+	if _, err := r.ReplaceOwnedTools(r.Generation(), nil, builtinToolsForGroups(search, exitPlan, skill, groups)); err != nil {
+		panic(fmt.Sprintf("invalid built-in tool catalog: %v", err))
+	}
+}
+
 func builtinTools(search, exitPlan, skill ToolImpl) []ToolImpl {
-	implementations := []ToolImpl{
-		AgentTool(),
-		TaskOutputTool(),
-		withPrompt(BashTool(), bashToolPrompt),
-		withPrompt(GrepTool(), grepToolPrompt),
-		GlobTool(),
-		withPrompt(ReadTool(), readToolPrompt),
-		withPrompt(EditTool(), editToolPrompt),
-		withPrompt(WriteTool(), writeToolPromptSection),
-		WebFetchTool(),
-		WebSearchTool(),
-		AskUserQuestionTool(),
-		TaskStopTool(),
-		TaskCreateTool(),
-		TaskGetTool(),
-		TaskUpdateTool(),
-		TaskListTool(),
-		TaskTool(),
-		EnterPlanModeTool(),
-		exitPlan,
-		MonitorTool(),
-		SleepTool(),
-		search,
-		skill,
-		SendMessageTool(),
-		TodoWriteTool(),
-		NotebookEditTool(),
-		ScheduleCronTool(),
-		ScheduleWakeupTool(),
-		BashOutputTool(),
-		KillShellTool(),
-		TeamCreateTool(),
-		TeamDeleteTool(),
-		LSPTool(),
-		MCPTool(),
-		ListMcpResourcesTool(),
-		ReadMcpResourceTool(),
-		BriefTool(),
-		ConfigTool(),
-		McpAuthTool(),
-		GetGoalTool(),
-		UpdateGoalTool(),
+	return builtinToolsForGroups(search, exitPlan, skill, nil)
+}
+
+// BuiltinToolGroup names are stable selection IDs for the compiled catalog.
+// They are intentionally coarse capability families, never permission grants.
+const (
+	BuiltinToolGroupAgents      = "agents"
+	BuiltinToolGroupWorkspace   = "workspace"
+	BuiltinToolGroupShell       = "shell"
+	BuiltinToolGroupWeb         = "web"
+	BuiltinToolGroupTasks       = "tasks"
+	BuiltinToolGroupInteraction = "interaction"
+	BuiltinToolGroupPlan        = "plan"
+	BuiltinToolGroupRuntime     = "runtime"
+	BuiltinToolGroupScheduling  = "scheduling"
+	BuiltinToolGroupMCP         = "mcp"
+	BuiltinToolGroupSession     = "session"
+)
+
+// BuiltinToolGroups returns the selectable group IDs in catalog order.
+func BuiltinToolGroups() []string {
+	return []string{
+		BuiltinToolGroupAgents,
+		BuiltinToolGroupWorkspace,
+		BuiltinToolGroupShell,
+		BuiltinToolGroupWeb,
+		BuiltinToolGroupTasks,
+		BuiltinToolGroupInteraction,
+		BuiltinToolGroupPlan,
+		BuiltinToolGroupRuntime,
+		BuiltinToolGroupScheduling,
+		BuiltinToolGroupMCP,
+		BuiltinToolGroupSession,
+	}
+}
+
+type builtinToolSpec struct {
+	group string
+	impl  ToolImpl
+}
+
+func builtinToolsForGroups(search, exitPlan, skill ToolImpl, groups map[string]bool) []ToolImpl {
+	specs := []builtinToolSpec{
+		{BuiltinToolGroupAgents, AgentTool()},
+		{BuiltinToolGroupAgents, TaskOutputTool()},
+		{BuiltinToolGroupShell, withPrompt(BashTool(), bashToolPrompt)},
+		{BuiltinToolGroupWorkspace, withPrompt(GrepTool(), grepToolPrompt)},
+		{BuiltinToolGroupWorkspace, GlobTool()},
+		{BuiltinToolGroupWorkspace, withPrompt(ReadTool(), readToolPrompt)},
+		{BuiltinToolGroupWorkspace, withPrompt(EditTool(), editToolPrompt)},
+		{BuiltinToolGroupWorkspace, withPrompt(WriteTool(), writeToolPromptSection)},
+		{BuiltinToolGroupWeb, WebFetchTool()},
+		{BuiltinToolGroupWeb, WebSearchTool()},
+		{BuiltinToolGroupInteraction, AskUserQuestionTool()},
+		{BuiltinToolGroupAgents, TaskStopTool()},
+		{BuiltinToolGroupTasks, TaskCreateTool()},
+		{BuiltinToolGroupTasks, TaskGetTool()},
+		{BuiltinToolGroupTasks, TaskUpdateTool()},
+		{BuiltinToolGroupTasks, TaskListTool()},
+		{BuiltinToolGroupAgents, TaskTool()},
+		{BuiltinToolGroupPlan, EnterPlanModeTool()},
+		{BuiltinToolGroupPlan, exitPlan},
+		{BuiltinToolGroupRuntime, MonitorTool()},
+		{BuiltinToolGroupRuntime, SleepTool()},
+		{BuiltinToolGroupRuntime, search},
+		{BuiltinToolGroupWorkspace, skill},
+		{BuiltinToolGroupAgents, SendMessageTool()},
+		{BuiltinToolGroupTasks, TodoWriteTool()},
+		{BuiltinToolGroupWorkspace, NotebookEditTool()},
+		{BuiltinToolGroupScheduling, ScheduleCronTool()},
+		{BuiltinToolGroupScheduling, ScheduleWakeupTool()},
+		{BuiltinToolGroupShell, BashOutputTool()},
+		{BuiltinToolGroupShell, KillShellTool()},
+		{BuiltinToolGroupAgents, TeamCreateTool()},
+		{BuiltinToolGroupAgents, TeamDeleteTool()},
+		{BuiltinToolGroupWorkspace, LSPTool()},
+		{BuiltinToolGroupMCP, MCPTool()},
+		{BuiltinToolGroupMCP, ListMcpResourcesTool()},
+		{BuiltinToolGroupMCP, ReadMcpResourceTool()},
+		{BuiltinToolGroupSession, BriefTool()},
+		{BuiltinToolGroupSession, ConfigTool()},
+		{BuiltinToolGroupMCP, McpAuthTool()},
+		{BuiltinToolGroupSession, GetGoalTool()},
+		{BuiltinToolGroupSession, UpdateGoalTool()},
+	}
+	implementations := make([]ToolImpl, 0, len(specs))
+	for _, spec := range specs {
+		if groups != nil && !groups[spec.group] {
+			continue
+		}
+		implementations = append(implementations, spec.impl)
 	}
 	for i := range implementations {
 		applyBuiltinContract(&implementations[i])
