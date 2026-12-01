@@ -448,6 +448,8 @@ Before a new cohort, [`fresh_budget.py`](../../scripts/terminal_bench/fresh_budg
 assesses explicit per-sample caps whose sum must fit the shared cap. Every cap
 must cover a complete request reservation before any sample starts. An early
 sample cannot borrow another sample's unused cap, including after completion.
+New plans also pin a per-sample provider-call limit between 1 and 320. Call
+admission checks that limit alongside both monetary caps on every reservation.
 This is a new-sample operator component and offline CLI; existing sealed paid
 launchers, native YHC accounting, and the cold-recovery journal are unchanged.
 

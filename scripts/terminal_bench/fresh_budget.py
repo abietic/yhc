@@ -56,7 +56,7 @@ def _assess(plan, anchor):
             and plan["scope"] == "benchmark-fresh-isolated-budget-v1", "fresh_plan_binding_invalid")
     require(isinstance(plan["cohort_id"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", plan["cohort_id"])
             and isinstance(plan["currency"], str) and plan["currency"] == plan["price_card"].get("currency")
-            and type(plan["max_provider_calls"]) is int and 1 <= plan["max_provider_calls"] <= 200
+            and type(plan["max_provider_calls"]) is int and 1 <= plan["max_provider_calls"] <= 320
             and amount(plan["max_estimated_cost"]) > 0, "fresh_plan_limits_invalid")
     require(isinstance(plan["samples"], list) and 1 <= len(plan["samples"]) <= 128, "fresh_sample_inventory_invalid")
     seen, samples, total = set(), [], Decimal(0)
