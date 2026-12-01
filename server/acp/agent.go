@@ -1542,7 +1542,10 @@ func (a *Agent) createEngineWithSessionMCP(
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
 
-	reg := a.config.RuntimeProfile.Factories().NewTools()
+	reg, err := a.config.RuntimeProfile.NewToolRegistry()
+	if err != nil {
+		return nil, err
+	}
 	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
 	if err != nil {
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
@@ -2896,7 +2899,10 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
 
-	reg := a.config.RuntimeProfile.Factories().NewTools()
+	reg, err := a.config.RuntimeProfile.NewToolRegistry()
+	if err != nil {
+		return nil, err
+	}
 	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
 	if err != nil {
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)

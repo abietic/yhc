@@ -42,6 +42,10 @@ type RuntimeModule struct {
 	// engine, rather than the profile, owns their lifetime.
 	SessionRequires []string
 	Configure       func(*RuntimeFactories) error
+	// Tools constructs fresh implementations for one host registry. It must
+	// be side-effect free: configuration validation can build a disposable
+	// registry. Active modules contribute in dependency order.
+	Tools func() []tools.ToolImpl
 	// Session starts the per-session contribution after the engine has provided
 	// its live resources. It may register cleanup through ModuleScope.
 	Session func(*ModuleScope) error
@@ -178,7 +182,7 @@ func orderRuntimeModules(modules []RuntimeModule) ([]RuntimeModule, error) {
 		if m.core != nil && (!m.core.valid() || validateSelectionName(m.Name) != nil) {
 			return nil, fmt.Errorf("invalid core provider %q", m.Name)
 		}
-		if m.Name == bundledWorkflowModule || (m.core == nil && m.Configure == nil && m.Session == nil && m.ToolServer == nil) {
+		if m.Name == bundledWorkflowModule || (m.core == nil && m.Configure == nil && m.Tools == nil && m.Session == nil && m.ToolServer == nil) {
 			return nil, fmt.Errorf("invalid runtime module %q: expected a host or live callback", m.Name)
 		}
 	}

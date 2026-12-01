@@ -147,8 +147,14 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 			return pluginChange{}, err
 		}
 	} else {
-		if _, err := profile.CommandProfile("", next); err != nil {
+		candidate, err := profile.CommandProfile("", next)
+		if err != nil {
 			return pluginChange{}, err
+		}
+		if verb == "select" && candidate.HasToolContributions() {
+			if _, err := candidate.NewToolRegistry(); err != nil {
+				return pluginChange{}, err
+			}
 		}
 		if verb != "select" && current.Packages[name].Enabled {
 			if err := plugins.CheckPackageRemoval(current, next); err != nil {
@@ -177,6 +183,11 @@ func validatePluginSelection(base *plugins.RuntimeProfile, selection plugins.Sel
 	profile, err := base.ConfigureInstalled("", selection)
 	if err != nil {
 		return err
+	}
+	if profile.HasToolContributions() {
+		if _, err := profile.NewToolRegistry(); err != nil {
+			return err
+		}
 	}
 	if err := profile.ValidateInstalledMCP(cwd); err != nil {
 		return err

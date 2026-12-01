@@ -1300,7 +1300,10 @@ func buildEngineConfigForCWD(
 		return engine.QueryEngineConfig{}, provCfg, appConfig, err
 	}
 
-	reg := factories.NewTools()
+	reg, err := flags.profile.NewToolRegistry()
+	if err != nil {
+		return engine.QueryEngineConfig{}, provCfg, appConfig, err
+	}
 	var toolSelection *tools.ToolSelection
 	if flags.toolsSet {
 		parsed := tools.ParseToolSelection(flags.tools)

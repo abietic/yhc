@@ -95,10 +95,47 @@ mutation; this does not make writes descriptor-pinned transactions. See the
 [cold-recovery guide](../../guides/workspace-session-cold-recovery.md) for the
 explicit launch and authority boundaries.
 
-`RegisterDefaults` installs built-ins and their behavioral metadata. MCP client
-discovery can add `mcp__server__tool` entries to the same registry. `Registry.Get`
-rejects disabled tools; `GetIncludeDisabled` is administrative and must not be
-used to bypass runtime policy.
+## Unified assembly and ownership
+
+`RuntimeProfile.NewToolRegistry` is the production construction boundary. It
+installs the built-in baseline first, then atomically adds enabled Go module
+contributions. A `RuntimeModule.Tools` callback returns one complete `[]ToolImpl`
+batch and the module's `Name` is that batch's owner. Every CLI, ACP and
+conversation host obtains its registry from this boundary. A child Agent borrows
+its parent's registry and MCP manager. Each model round reapplies the child's
+launch scope and the native visibility rules to the current inventory. SDK
+callers passing an explicit `QueryEngineConfig.ToolRegistry` supply a fully
+assembled registry. Use `profile.NewToolRegistry()` to include selected modules.
+
+Installed `plugin.json` packages do not define executable Go handlers. Their
+`mcpServers` are merged into the session's normal MCP configuration. A connected
+server publishes `mcp__<server>__<tool>` through its exact connection-generation
+owner. Refresh replaces that owner's full batch. Disconnect removes exactly that
+batch. Disabling or uninstalling a package changes the next host assembly. A
+live session retains its own manager until it closes.
+
+```mermaid
+flowchart LR
+    accTitle: Tool registry ownership
+    accDescr: A host merges the built-in baseline, selected Go modules and connected package MCP servers into one dispatch inventory.
+    B["built-in baseline"] --> R["host tool registry"]
+    G["selected Go module<br/>RuntimeModule.Tools"] --> R
+    P["installed package<br/>mcpServers"] --> M["MCP connection generation"]
+    M --> R
+    R --> E["QueryEngine dispatch"]
+    R --> C["child Agent scope"]
+    R --> S["model-visible projection"]
+```
+
+Go module canonical names and aliases share one namespace. An exact collision
+rejects the whole module assembly. Built-in names and the reserved `mcp__`
+prefix are also protected case-insensitively. The host assigns `module:<name>`
+and origin `app`; its linked Go implementation declares the schema, handler
+and effects. Package MCP servers supply their remote name and schema. The
+manager qualifies the name and assigns MCP origin, capabilities and connection
+owner. If a refresh collides, that connection's previous rows are retired;
+other owners keep their tools. `Registry.Get` rejects disabled
+tools. `GetIncludeDisabled` is administrative and cannot bypass runtime policy.
 
 `Registry.Resolve` atomically returns requested/canonical identity,
 registered/enabled state, implementation, and the current capability

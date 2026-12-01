@@ -57,6 +57,7 @@ func SkillTool() ToolImpl {
 // engine. A child execution context can supply its own scoped registry.
 func SkillToolForRegistry(registry *skills.SkillRegistry) ToolImpl {
 	return ToolImpl{
+		RegistrationOwner: builtinToolOwner,
 		Info: &schema.ToolInfo{
 			Name: "Skill",
 			Desc: skillToolDescription(registry),

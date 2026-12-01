@@ -960,9 +960,17 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 	permMode := e.resolvePermissionMode(opts)
 
-	// Build scoped tool list.
-	scopedTools := e.buildScopedTools(opts.AllowedTools, opts.SubagentType)
-	scopedTools = withAgentSkillToolDescription(scopedTools, skillRegistry)
+	// Freeze the caller and role scope. The list itself is projected from the
+	// shared registry before every model round, so a live MCP refresh appears
+	// to the child only when it remains inside this frozen scope.
+	allowed := e.childToolFilter(opts.AllowedTools, opts.SubagentType)
+	toolScope := func(available []*schema.ToolInfo) []*schema.ToolInfo {
+		return withAgentSkillToolDescription(
+			visibleToolInfos(available, allowed),
+			skillRegistry,
+		)
+	}
+	scopedTools := toolScope(e.ToolRegistry.List())
 	childRules, _ := permission.LoadPermissionRules(cwd)
 	childRules = append(childRules, toolSelectionDenyRules(e.ToolRegistry, e.ToolSelection)...)
 	promptTools := assembleModelVisibleTools(
@@ -1057,6 +1065,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		PromptCapabilityResolver:    e.PromptCapabilityResolver,
 		ToolRegistry:                e.ToolRegistry,
 		Tools:                       scopedTools,
+		toolScope:                   toolScope,
 		ToolSelection:               e.ToolSelection,
 		SimpleTools:                 e.SimpleTools,
 		HookExecutor:                hookExec,
@@ -1293,110 +1302,35 @@ func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) pe
 // Read-only agent types get their role's restricted tool surface; DisallowedTools
 // are always removed. A caller-provided allowlist can only narrow that surface.
 func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType string) []*schema.ToolInfo {
-	// Goal tools are root-turn authorities intercepted by the parent
-	// QueryEngine. They must not enter a child allowlist or system prompt even
-	// though their declarations live in the shared registry.
-	allTools := filterGoalToolInfos(e.ToolRegistry.List())
+	return visibleToolInfos(e.ToolRegistry.List(), e.childToolFilter(allowedTools, agentType))
+}
 
-	// Look up the built-in definition for disallowed tools.
+// Capture names once. Refreshes may change the registry inventory, while the
+// admitted child role and caller scope stay fixed for this execution.
+func (e *SubAgentExecutor) childToolFilter(allowedTools []string, agentType string) func(string) bool {
 	def, hasDef := e.lookupAgentDefinition(agentType)
-
-	// Build disallowed set from definition.
-	disallowed := make(map[string]struct{})
-	if hasDef {
-		for _, name := range def.DisallowedTools {
-			disallowed[name] = struct{}{}
-		}
+	readOnly := def.ReadOnly || (!hasDef && (strings.EqualFold(agentType, "explore") || strings.EqualFold(agentType, "plan")))
+	roleTools := def.Tools
+	if readOnly && len(roleTools) == 0 {
+		roleTools = []string{"Read", "Glob", "Grep", "WebFetch", "WebSearch"}
 	}
-	// Always disallow Agent to prevent infinite recursion.
-	disallowed["Agent"] = struct{}{}
-
-	// Read-only agent types use their declared role surface. This does not imply
-	// OS-level read-only access: Explore, Plan, and verification need Bash for
-	// safe inspection and (for verification) ordinary build and test commands.
-	if e.isReadOnlyAgentType(agentType) {
-		readOnlyTools := []string{"Read", "Glob", "Grep", "WebFetch", "WebSearch"}
-		// If the definition has a specific tools list, use that instead.
-		if hasDef && len(def.Tools) > 0 {
-			readOnlyTools = def.Tools
-		}
-		allowed := make(map[string]struct{}, len(readOnlyTools))
-		for _, name := range readOnlyTools {
-			allowed[name] = struct{}{}
-		}
-		// An explicit parent scope is an additional capability boundary. Never
-		// widen it merely because a read-only role has a broader default surface.
-		if len(allowedTools) > 0 {
-			callerAllowed := make(map[string]struct{}, len(allowedTools))
-			for _, name := range allowedTools {
-				callerAllowed[strings.TrimSpace(name)] = struct{}{}
-			}
-			for name := range allowed {
-				if _, ok := callerAllowed[name]; !ok {
-					delete(allowed, name)
-				}
-			}
-		}
-		filtered := make([]*schema.ToolInfo, 0, len(readOnlyTools))
-		for _, t := range allTools {
-			if _, ok := allowed[t.Name]; !ok {
-				continue
-			}
-			if _, deny := disallowed[t.Name]; deny {
-				continue
-			}
-			filtered = append(filtered, t)
-		}
-		return filtered
+	useRole := len(roleTools) > 0 && (readOnly || len(allowedTools) == 0)
+	role := make(map[string]bool, len(roleTools))
+	for _, name := range roleTools {
+		role[name] = true
 	}
-
-	if len(allowedTools) == 0 {
-		// Use definition's Tools list if present; otherwise all tools.
-		if hasDef && len(def.Tools) > 0 {
-			allowed := make(map[string]struct{}, len(def.Tools))
-			for _, name := range def.Tools {
-				allowed[name] = struct{}{}
-			}
-			filtered := make([]*schema.ToolInfo, 0, len(def.Tools))
-			for _, t := range allTools {
-				if _, ok := allowed[t.Name]; !ok {
-					continue
-				}
-				if _, deny := disallowed[t.Name]; deny {
-					continue
-				}
-				filtered = append(filtered, t)
-			}
-			return filtered
-		}
-		// No allowlist — include all except disallowed.
-		filtered := make([]*schema.ToolInfo, 0, len(allTools))
-		for _, t := range allTools {
-			if _, deny := disallowed[t.Name]; deny {
-				continue
-			}
-			filtered = append(filtered, t)
-		}
-		return filtered
-	}
-
-	// Build allowlist set from caller-provided list.
-	allowed := make(map[string]struct{}, len(allowedTools))
+	caller := make(map[string]bool, len(allowedTools))
 	for _, name := range allowedTools {
-		allowed[strings.TrimSpace(name)] = struct{}{}
+		caller[strings.TrimSpace(name)] = true
 	}
-
-	filtered := make([]*schema.ToolInfo, 0, len(allowed))
-	for _, t := range allTools {
-		if _, ok := allowed[t.Name]; !ok {
-			continue
-		}
-		if _, deny := disallowed[t.Name]; deny {
-			continue
-		}
-		filtered = append(filtered, t)
+	denied := map[string]bool{"Agent": true}
+	for _, name := range def.DisallowedTools {
+		denied[name] = true
 	}
-	return filtered
+	return func(name string) bool {
+		return !isGoalToolName(name) && !denied[name] &&
+			(!useRole || role[name]) && (len(caller) == 0 || caller[name])
+	}
 }
 
 // buildSystemPrompt composes the sub-agent system prompt based on agent type.

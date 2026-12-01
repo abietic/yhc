@@ -17,7 +17,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | `persistence` | `core.persistence` 选择同一 `session.Storage` 后端 | `yhc.jsonl` |
 | 可替换 | `context`、`compaction` | `core.context`、`core.compaction` 选择准备与摘要策略 | `yhc.context`、`yhc.compaction` |
 | 可配置内容 | 命令、Skills、Hooks | 安装包可增加命令、技能与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
-| 可配置内容 | 工具注册、MCP | Go 工厂创建注册表，配置或安装包可接入 MCP 服务；模型工具可见性单独选择 | 内置工具表、MCP 连接与动态注册流程 |
+| 可装配内容 | 工具注册、MCP | 内置工具、链接进宿主的 Go 模块工具与已安装包的 `mcpServers` 汇入一个 registry | 内置工具表和已有 MCP 连接流程 |
 | 可配置参数 | 模型、路由与回退 | 配置可选模型和备用路由，Go 工厂创建客户端 | 引擎决定重试、切换与停止时机 |
 | 可启停 | 工作流、后台活动、提示建议 | 可选择模块是否参与装配。会话作用域负责启动、回滚与反向释放 | 会话类型与对应功能开关决定是否启动 |
 | 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
@@ -33,9 +33,11 @@ flowchart TD
     accDescr: 配置只能选定受信模块。模型可见性在模型调用前缩小 schema，权限和执行仍由引擎拥有。
     C["plugin profile"] --> P["RuntimeProfile"]
     P --> R["六个 core provider"]
-    P --> F["Go factories 与会话模块"]
+    P --> F["Go modules / installed packages"]
     R --> Q["QueryEngine"]
     F --> Q
+    F --> T["one owned tool registry"]
+    T --> Q
     Q --> V["model-visible schema"]
     V --> M["model call"]
     M --> A["固定审批与 dispatch"]
@@ -63,11 +65,46 @@ yhc plugins validate --output-format json
 }
 ```
 
+## 工具装配已完成
+
+工具的执行器有两种来源。链接进二进制的 Go 模块在 `RuntimeModule.Tools`
+返回 `ToolImpl`，模块名就是该批工具的稳定所有者。普通 `plugin.json` 不承载
+Go 函数，使用 `mcpServers` 连接外部工具服务器。`RuntimeProfile.NewToolRegistry`
+统一安装内置工具，再原子发布已启用 Go 模块的贡献。每个新宿主获得一份独立 registry。
+
+```mermaid
+sequenceDiagram
+    accTitle: 统一工具贡献的装配与释放
+    accDescr: 内置工具先安装。Go 模块和 MCP 连接分别按所有者批量发布，子代理借用同一份会话 registry。
+    participant P as RuntimeProfile
+    participant R as Tool registry
+    participant G as Go module
+    participant M as Package MCP server
+    participant E as QueryEngine
+    participant C as Child Agent
+    P->>R: install built-in baseline
+    P->>G: selected module Tools()
+    G->>R: publish owner batch
+    P->>M: connect enabled mcpServers
+    M->>R: publish connection generation
+    R->>E: one dispatch inventory
+    E->>C: share registry and MCP manager
+    M-->>R: disconnect removes only its generation
+```
+
+| 场景 | 结果 |
+|---|---|
+| 两个 Go 模块都声明别名 `Lookup` | 整批装配失败，原注册表保持原状。链接模块声明效果，宿主写入来源与所有者。 |
+| 包服务 `ref` 提供 `lookup` | 宿主生成限定名，MCP 连接持有本代工具。刷新冲突或断开只撤销该连接的工具。 |
+| 子代理运行中 MCP 工具变化 | 下一轮按启动时的角色、调用方范围及现行权限重新投影。子代理退出时保留父连接。 |
+| CLI 卸载包 | 后续宿主不再连接。已启动会话的连接随自身生命周期释放。独立 MCP 服务仍按固定允许列表导出。 |
+
+[生成示例包](../../../examples/plugins/catalog/prepare.mjs)后，`catalog-ref` 连接发布的工具名是 `mcp__catalog-ref__lookup`。[安装与调用示例](../../guides/extensions-mcp-skills-plugins.md#install-a-package-that-contributes-an-mcp-tool)
+
 ## 剩余工作
 
 | 优先级 | 工作项 | 先决条件与完成判据 |
 |---|---|---|
-| P1 | 工具贡献与统一注册装配 | 包和受信模块可贡献新工具。定义同名冲突、元数据来源、MCP 连接与卸载生命周期，并让根会话、子代理、CLI 与 registry 一致。 |
 | P2 | 模型恢复和重试策略 | 将可选的重试、回退与恢复决策抽成受限策略，保留持久化模型绑定、预算和取消顺序。 |
 | P3 | 后台活动与任务调度 | 先抽出后台任务调度策略，再验证父子取消、会话结束时的反向释放和失败回滚。 |
 | 保留 | 事件和恢复边界 | 引擎维护 `QueryEvent`、检查点、恢复准入和副作用顺序；各入口按同一协议回放。 |

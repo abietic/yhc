@@ -138,7 +138,10 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 
 	// Build tool registry with all defaults.
-	reg := cfg.RuntimeProfile.Factories().NewTools()
+	reg, err := cfg.RuntimeProfile.NewToolRegistry()
+	if err != nil {
+		return err
+	}
 	modules := []plugins.ScopeModule{{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error { return plugins.SessionToolsService.Provide(s, reg) }}}
 	scope, err := plugins.OpenScope(append(modules, cfg.RuntimeProfile.ToolServerModules()...)...)
 	if err != nil {

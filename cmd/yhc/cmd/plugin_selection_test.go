@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,30 @@ import (
 
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/plugins"
+	"github.com/abietic/yhc/tools"
+	"github.com/cloudwego/eino/schema"
 )
+
+func TestEnableToolModuleRejectsCollisionBeforeSavingSelection(t *testing.T) {
+	prepareInspectionCLIProject(t)
+	module := plugins.RuntimeModule{Name: "catalog", Tools: func() []tools.ToolImpl {
+		return []tools.ToolImpl{{Info: &schema.ToolInfo{Name: "Read"}, Execute: func(string) (string, error) { return "", nil }}}
+	}}
+	profile, err := plugins.NewRuntimeProfile(module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePluginSelection(t.Context(), profile, "disable", "catalog"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := changePluginSelection(t.Context(), profile, "enable", "catalog"); !errors.Is(err, tools.ErrRegistryNameCollision) {
+		t.Fatalf("enable collision: %v", err)
+	}
+	selection, err := plugins.ReadSelection(config.UserPluginProfilePath())
+	if enabled, found := selection.Modules["catalog"]; err != nil || !found || enabled {
+		t.Fatalf("failed enable changed saved selection: %#v, %v", selection.Modules, err)
+	}
+}
 
 func TestPluginSelectionCLIInstallDisableAndRollback(t *testing.T) {
 	prepareInspectionCLIProject(t)

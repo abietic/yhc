@@ -160,10 +160,18 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	e.reloadPermissionRules()
 	registry, _ := e.config.RuntimeProfile.Factories().LoadSkills(cwd)
 	definitions, _ := LoadAgentDefinitions(cwd)
+	e.mu.Lock()
+	oldMCP, ownsMCP := e.mcpManager, e.ownsMCPManager
+	e.mu.Unlock()
 	var reloadedMCP *tools.MCPToolManager
 	if preparedMCP != nil {
 		reloadedMCP = preparedMCP
-	} else if e.ownsMCPManager && e.toolRegistry != nil {
+	} else if ownsMCP && e.toolRegistry != nil {
+		// Restore has been admitted. Retire the old connection rows before
+		// republishing the same project or package server names in this registry.
+		if oldMCP != nil {
+			_ = oldMCP.DisconnectAll()
+		}
 		reloadedMCP, _ = tools.InitMCPManagerWithConfigLoader(ctx, cwd, e.toolRegistry, e.executionBindings.StdioMCP(), e.config.RuntimeProfile.LoadMCPConfig)
 	}
 
@@ -175,7 +183,6 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	}
 	e.mu.Lock()
 	oldWatcher := e.settingsWatcher
-	oldMCP := e.mcpManager
 	if registry != nil {
 		e.skillRegistry = registry
 		e.ensureCommandRegistry()
@@ -206,7 +213,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	if oldWatcher != nil {
 		oldWatcher.Stop()
 	}
-	if reloadedMCP != nil && oldMCP != nil && oldMCP != reloadedMCP {
+	if preparedMCP != nil && ownsMCP && oldMCP != nil && oldMCP != preparedMCP {
 		_ = oldMCP.DisconnectAll()
 	}
 	watcher.Start()

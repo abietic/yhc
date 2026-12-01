@@ -16,22 +16,17 @@ passing a compiled profile to `cmd.ExecuteWithProfile`. An embedded engine accep
 the same profile in `QueryEngineConfig.RuntimeProfile`. With the default profile,
 the host installs the built-in tools, commands, skills, hooks and model runtime.
 
-For example, this module adds a host-specific tool to every new tool registry.
-`reviewTool` is the host's own `func() tools.ToolImpl`. Its implementation goes
-through the normal tool selection and permission checks.
+For example, this module contributes a host-specific tool to every new tool
+registry. The module name is the contribution owner. The host supplies the
+capability metadata and the implementation still goes through normal tool
+selection and permission checks.
 
 ```go
 profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
     Name: "review",
     Requires: []string{"yhc.tools"},
-    Configure: func(f *plugins.RuntimeFactories) error {
-        previous := f.NewTools
-        f.NewTools = func() *tools.Registry {
-            registry := previous()
-            registry.Register(reviewTool())
-            return registry
-        }
-        return nil
+    Tools: func() []tools.ToolImpl {
+        return []tools.ToolImpl{reviewTool()}
     },
 })
 if err != nil {
@@ -41,9 +36,13 @@ return cmd.ExecuteWithProfile(ctx, profile)
 ```
 
 `NewRuntimeProfile` resolves named dependencies in `Requires` before invoking
-a module. Among ready modules it follows declaration order. A module can wrap
-the previous factory. To replace a whole built-in module, edit the slice returned
-by `BuiltinRuntimeModules` and pass it to `ComposeRuntimeProfile`. A host that
+a module. Among ready modules it follows declaration order. `Tools` is assembled
+through `RuntimeProfile.NewToolRegistry`, which makes a fresh registry and
+publishes every selected owner batch. A different owner cannot reuse a canonical
+name or alias, cannot occupy a built-in or reserved name, and cannot publish an
+`mcp__` name. The complete candidate fails without changing the baseline. To
+replace a whole built-in module, edit the slice returned by `BuiltinRuntimeModules`
+and pass it to `ComposeRuntimeProfile`. A host that
 reads configuration before assembly can call `ComposeSelectedRuntimeProfile` to
 skip disabled modules on the first construction. Composition
 rejects duplicate names, missing dependencies, cycles, missing factories and
@@ -117,7 +116,10 @@ transports. [Engine composition](../../../engine/session_scope.go) and
 
 ## Configuring a host
 
-Installed packages may provide graph step limits, tool denials, and JSONL sync policies through `coreProviders`. For package manifests, linked Go implementations and `plugin_profile.core`, see [Core module composition · 配置示例与时序图](../runtime/core-module-composition.md).
+Installed packages may provide graph step limits, tool denials, JSONL sync
+policies and external tools through `coreProviders` and `mcpServers`. A package
+manifest never embeds arbitrary Go execution. For package manifests, linked Go
+implementations and `plugin_profile.core`, see [Core module composition · 配置示例与时序图](../runtime/core-module-composition.md).
 
 The CLI reads `~/.claude/plugin-profile.json`. With no profile it installs the
 usual modules and discovers the usual command directories. Configuration is
@@ -222,7 +224,8 @@ flowchart LR
 | Prompt command | Installed packages and discovered manifests | Engine startup or `/reload-plugins`; invalid candidates leave the live generation intact. |
 | Skill | Installed packages, including conventional `skills/` content | The host captures file contents under the package root. The session registry exposes `<package>:<skill>`. |
 | Shell hook | Installed packages | Supported `PreToolUse`, `PostToolUse` and `UserPromptSubmit` command hooks follow the project's hooks in the existing executor. |
-| MCP server | Installed packages | The normal MCP manager prepares `<package>-<server>` with the session's execution binding. Inventory inspection reads configuration without connecting. |
+| Go tool batch | Modules linked into the host | `RuntimeModule.Tools` publishes one owner batch into every new host registry. Name or alias conflicts reject construction before a partial registry is visible. |
+| MCP server | Installed packages | The normal MCP manager prepares `<package>-<server>` with the session's execution binding. Its connection generation owns the published `mcp__...` tools. Inventory inspection reads configuration without connecting. |
 
 Plugin command names are qualified as `<plugin>:<command>`. File-backed prompt
 paths use one portable local-path rule: slash and backslash relatives are

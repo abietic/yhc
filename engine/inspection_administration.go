@@ -36,6 +36,16 @@ type InspectionAdministrationConfig struct {
 // but skips provider construction, MCP connection, skills, hooks, settings
 // watchers, worktree recovery, Graph compilation, and long-lived services.
 func NewInspectionAdministrationEngine(config InspectionAdministrationConfig) *QueryEngine {
+	eng, err := OpenInspectionAdministrationEngine(config)
+	if err != nil {
+		panic(err)
+	}
+	return eng
+}
+
+// OpenInspectionAdministrationEngine returns tool composition errors before
+// starting inspection. It never establishes an MCP connection.
+func OpenInspectionAdministrationEngine(config InspectionAdministrationConfig) (*QueryEngine, error) {
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
@@ -46,7 +56,11 @@ func NewInspectionAdministrationEngine(config InspectionAdministrationConfig) *Q
 	}
 	toolRegistry := config.ToolRegistry
 	if toolRegistry == nil {
-		toolRegistry = config.RuntimeProfile.Factories().NewTools()
+		var err error
+		toolRegistry, err = config.RuntimeProfile.NewToolRegistry()
+		if err != nil {
+			return nil, err
+		}
 	}
 	mcpManager := config.MCPManager
 	ownsMCPManager := mcpManager == nil
@@ -91,10 +105,10 @@ func NewInspectionAdministrationEngine(config InspectionAdministrationConfig) *Q
 		module("commands", []string{"inspection"}, func() { eng.ensureCommandRegistry(); _, _ = eng.ReloadPromptCommands() }),
 	)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	eng.lifetime.scope = scope
-	return eng
+	return eng, nil
 }
 
 func resolvePromptCommandDirs(configured []string, cwd string) []string {

@@ -652,7 +652,7 @@ func newInspectionAdministrationHost(
 		}
 		mcpManager = tools.NewMCPInspectionManager(mcpConfig)
 	}
-	eng := engine.NewInspectionAdministrationEngine(engine.InspectionAdministrationConfig{
+	eng, err := engine.OpenInspectionAdministrationEngine(engine.InspectionAdministrationConfig{
 		CWD:            cwd,
 		Model:          modelName,
 		FallbackModel:  resolveFallbackModel(appConfig, runtimeFlags{}),
@@ -661,6 +661,9 @@ func newInspectionAdministrationHost(
 		RuntimeProfile: profile,
 		MCPManager:     mcpManager,
 	})
+	if err != nil {
+		return inspectionAdministrationHost{}, err
+	}
 	return inspectionAdministrationHost{profile: profile, engine: eng, configLoadErr: configLoadErr, selection: selection}, nil
 }
 

@@ -24,6 +24,52 @@ import (
 
 const mcpImageResultHelperEnv = "YHC_MCP_IMAGE_RESULT_HELPER"
 
+func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{
+		"command": os.Args[0], "args": []string{"-test.run=^TestMCPImageResultHelperProcess$", "--"},
+		"cwd": root, "env": map[string]string{mcpImageResultHelperEnv: "1"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registry := tools.NewBuiltinRegistry()
+	model := &mcpImageResultScriptModel{tool: "capture", wantToolText: "[MCP image at result block 1]\nfixture-text"}
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: root, TranscriptDir: t.TempDir(), ToolRegistry: registry,
+		ChatModel: model, Model: "gpt-4o", PermissionMode: permission.ModeBypassPermissions,
+	})
+	defer eng.Close()
+	const name = "mcp__fixture__capture"
+	old, previous := eng.GetMCPManager(), registry.Resolve(name)
+	if !previous.Enabled || previous.Implementation.RegistrationOwner == "" {
+		t.Fatal("first connection did not publish its tool")
+	}
+	eng.reloadResumedExecutionContext(t.Context(), root, nil, nil)
+	current := registry.Resolve(name)
+	if eng.GetMCPManager() == old || !current.Enabled || current.Implementation.RegistrationOwner == previous.Implementation.RegistrationOwner {
+		t.Fatal("restore failed to publish a new generation")
+	}
+	if err := old.DisconnectAll(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.subagentExecutor.ExecuteAgent(t.Context(), tools.AgentExecOptions{
+		Task: "inspect the restored tool", SubagentType: "general-purpose", AllowedTools: []string{name},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	model.assertSecondRound(t)
+	if after := registry.Resolve(name); !after.Enabled || after.Implementation.RegistrationOwner != current.Implementation.RegistrationOwner ||
+		!registry.Resolve("Read").Enabled {
+		t.Fatal("retiring the old connection removed another owner's tools")
+	}
+}
+
 func TestQueryEngineDeliversMCPToolImagesToNextModelRound(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

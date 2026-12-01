@@ -199,13 +199,17 @@ type QueryEngineConfig struct {
 	MemoryProjectRoot           string // stable root shared by parent and child engines
 	EnablePersistentMemory      bool
 	Tools                       []*schema.ToolInfo
-	ToolRegistry                *tools.Registry
-	ToolSelection               *tools.ToolSelection
-	SimpleTools                 bool
-	ChatModel                   model.BaseChatModel
-	CustomSystemPrompt          string
-	AppendSystemPrompt          string
-	Model                       string
+	// toolScope narrows a child engine to its immutable caller and role scope.
+	// It is evaluated against the current shared registry at model boundaries.
+	// The callback is private because its contract depends on engine admission.
+	toolScope          func([]*schema.ToolInfo) []*schema.ToolInfo
+	ToolRegistry       *tools.Registry
+	ToolSelection      *tools.ToolSelection
+	SimpleTools        bool
+	ChatModel          model.BaseChatModel
+	CustomSystemPrompt string
+	AppendSystemPrompt string
+	Model              string
 	// ModelRole is the fixed provider-routing role for this engine. Empty means
 	// main for root engines and preserves legacy child behavior.
 	ModelRole string
@@ -346,8 +350,12 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		runtimePermissionInstalled ||
 		config.PermissionMode == permission.ModeAuto &&
 			supportedInvocationPolicy
-	if config.ToolRegistry == nil && policyInstalled {
-		config.ToolRegistry = config.RuntimeProfile.Factories().NewTools()
+	if config.ToolRegistry == nil && (policyInstalled || config.RuntimeProfile.HasToolContributions()) {
+		registry, err := config.RuntimeProfile.NewToolRegistry()
+		if err != nil {
+			return nil, err
+		}
+		config.ToolRegistry = registry
 	}
 	clock := config.Clock
 	if clock == nil {
@@ -2836,7 +2844,9 @@ func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
 func (e *QueryEngine) projectTools(options tools.ToolPoolOptions) []*schema.ToolInfo {
 	active := planPhaseRequiresContainment(e.PlanState().Phase)
 	projected := e.config.Tools
-	if projected == nil && e.toolRegistry != nil {
+	if e.config.toolScope != nil && e.toolRegistry != nil {
+		projected = e.config.toolScope(e.toolRegistry.List())
+	} else if projected == nil && e.toolRegistry != nil {
 		projected = e.toolRegistry.List()
 	}
 	// Freeze the complete visible name scope before assembly can evaluate
