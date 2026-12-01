@@ -2830,6 +2830,10 @@ func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
 // supplied to the model. The projection is intentionally recomputed only at
 // query/turn boundaries through ToolUseOptions.RefreshTools.
 func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
+	return e.projectTools(tools.ToolPoolOptions{Visible: e.config.RuntimeProfile.ToolVisibilityProvider()})
+}
+
+func (e *QueryEngine) projectTools(options tools.ToolPoolOptions) []*schema.ToolInfo {
 	active := planPhaseRequiresContainment(e.PlanState().Phase)
 	projected := e.config.Tools
 	if projected == nil && e.toolRegistry != nil {
@@ -2842,16 +2846,11 @@ func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
 	if !e.goalModelToolsVisible() {
 		projected = filterGoalToolInfos(projected)
 	}
-	if e.toolRegistry != nil {
-		projected = assembleModelVisibleTools(
-			e.toolRegistry,
-			projected,
-			e.config.ToolSelection,
-			e.config.SimpleTools,
-			e.permissionRulesSnapshot(),
-		)
+	if e.toolRegistry == nil {
+		return visibleToolInfos(projected, options.Visible)
 	}
-	return projected
+	options.Simple = e.config.SimpleTools
+	return assembleModelVisibleTools(e.toolRegistry, projected, e.config.ToolSelection, e.permissionRulesSnapshot(), options)
 }
 
 func filterGoalToolInfos(infos []*schema.ToolInfo) []*schema.ToolInfo {
@@ -2883,8 +2882,8 @@ func assembleModelVisibleTools(
 	registry *tools.Registry,
 	scopedTools []*schema.ToolInfo,
 	selection *tools.ToolSelection,
-	simple bool,
 	rules *permission.RulesEngine,
+	options tools.ToolPoolOptions,
 ) []*schema.ToolInfo {
 	var allowedNames []string
 	if scopedTools != nil {
@@ -2899,14 +2898,10 @@ func assembleModelVisibleTools(
 	if selection != nil {
 		builtInNames = tools.ResolveToolSelection(registry, *selection)
 	}
-	return tools.AssembleToolPool(registry, tools.ToolPoolOptions{
-		AllowedNames: allowedNames,
-		BuiltInNames: builtInNames,
-		Simple:       simple,
-		BlanketDeniedFn: func(name string) bool {
-			return rules.IsToolBlanketDenied(name)
-		},
-	})
+	options.AllowedNames = allowedNames
+	options.BuiltInNames = builtInNames
+	options.BlanketDeniedFn = rules.IsToolBlanketDenied
+	return tools.AssembleToolPool(registry, options)
 }
 
 // toolSelectionDenyRules converts --tools into runtime blanket-deny rules for

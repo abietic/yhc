@@ -1,7 +1,7 @@
 # Tool Registry and Model-Visible Pool
 
 **Status:** current
-**Last verified:** 2026-11-28
+**Last verified:** 2026-12-01
 
 > **Ownership:** `tools.Registry` for dispatch; QueryEngine and `AssembleToolPool` for model visibility
 
@@ -28,8 +28,12 @@ and permissions.
    partition and are not removed by built-in selection.
 3. Simple-mode filtering of built-ins.
 4. Blanket-deny permission rules.
-5. Stable sorting within built-in and MCP partitions.
-6. Deduplication with the built-in partition first.
+5. The selected `core.toolVisibility` predicate, when configured.
+6. Stable sorting within built-in and MCP partitions, followed by deduplication with built-ins first.
+
+A selected predicate also scopes the conversation's built-in `ToolSearch` to
+that round's advertised names. The default keeps the original registry-wide
+search. Standalone MCP owns its published inventory. [Configuration and examples](../runtime/core-module-composition.md)
 
 For each selected tool, `AssembleToolPool` includes host-owned `ToolImpl.Prompt`
 instructions in that tool's model-visible description. It evaluates callbacks

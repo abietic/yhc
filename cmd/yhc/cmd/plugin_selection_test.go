@@ -130,7 +130,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 	run("select", "permission", "yhc.read-only")
 	run("select", "persistence", "yhc.jsonl-sync")
 	run("disable", "yhc.workflows")
-	want := plugins.CoreSelection{Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
+	want := plugins.CoreSelection{ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
 	for _, verb := range []string{"list", "validate"} {
 		var result pluginInspectionOutput
 		if err := json.Unmarshal(run(verb).Result, &result); err != nil || result.Core == nil || *result.Core != want {
@@ -158,7 +158,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	prepareInspectionCLIProject(t)
 	dir := t.TempDir()
-	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"transcript":"sync","context":"budget-only","compaction":"partial"}}`)
+	manifest := []byte(`{"name":"review","coreProviders":{"maxGraphSteps":32,"denyTools":["Bash"],"hideTools":["wRiTe"],"transcript":"sync","context":"budget-only","compaction":"partial"}}`)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -177,17 +177,16 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	if err := json.Unmarshal(decodeInspectionEnvelope(t, stdout).Result, &inventory); err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range []string{"query", "permission", "persistence"} {
+	roles := []string{"query", "permission", "persistence", "context", "compaction", "toolVisibility"}
+	for _, role := range roles {
 		if !slices.Contains(inventory.CoreOptions[role], "package.review."+role) {
 			t.Fatalf("%s options: %v", role, inventory.CoreOptions[role])
 		}
 	}
 
-	for _, role := range []string{"query", "permission", "persistence"} {
+	for _, role := range roles {
 		run("select", role, "package.review."+role)
 	}
-	run("select", "context", "package.review.context")
-	run("select", "compaction", "package.review.compaction")
 	run("validate")
 	saved, err := plugins.ReadSelection(config.UserPluginProfilePath())
 	if err != nil {
@@ -203,6 +202,9 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	}
 	if err := profile.PermissionProvider()(t.Context(), plugins.PermissionAction{Tool: "Bash"}); err == nil {
 		t.Fatal("installed policy allowed Bash")
+	}
+	if visible := profile.ToolVisibilityProvider(); visible("Write") || !visible("Read") || !visible("Bash") {
+		t.Fatal("installed hideTools leaked a hidden schema or modified an unrelated one")
 	}
 	if err := profile.PermissionProvider()(t.Context(), plugins.PermissionAction{Tool: "Read", ReadOnly: true}); err != nil {
 		t.Fatal(err)
@@ -221,5 +223,6 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	run("select", "persistence", "yhc.jsonl")
 	run("select", "context", "yhc.context")
 	run("select", "compaction", "yhc.compaction")
+	run("select", "toolVisibility", "yhc.tool-visibility")
 	run("uninstall", "review")
 }

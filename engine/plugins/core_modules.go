@@ -9,6 +9,7 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
 )
 
 // TraversalInput identifies an invocation in the durable project graph.
@@ -40,15 +41,16 @@ type PersistenceProvider = transcript.RecorderFactory
 
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.
 type CoreSelection struct {
-	Context     string `json:"context,omitempty"`
-	Compaction  string `json:"compaction,omitempty"`
-	Query       string `json:"query,omitempty"`
-	Permission  string `json:"permission,omitempty"`
-	Persistence string `json:"persistence,omitempty"`
+	ToolVisibility string `json:"toolVisibility,omitempty"`
+	Context        string `json:"context,omitempty"`
+	Compaction     string `json:"compaction,omitempty"`
+	Query          string `json:"query,omitempty"`
+	Permission     string `json:"permission,omitempty"`
+	Persistence    string `json:"persistence,omitempty"`
 }
 
 func (s CoreSelection) names() []string {
-	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction}
+	return []string{s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility}
 }
 
 // Set selects one role by its configuration name.
@@ -57,6 +59,8 @@ func (s *CoreSelection) Set(role, name string) error {
 		return fmt.Errorf("invalid core provider %q: %w", name, err)
 	}
 	switch role {
+	case "toolVisibility":
+		s.ToolVisibility = name
 	case "context":
 		s.Context = name
 	case "compaction":
@@ -74,6 +78,9 @@ func (s *CoreSelection) Set(role, name string) error {
 }
 
 func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
+	if next.ToolVisibility != "" {
+		s.ToolVisibility = next.ToolVisibility
+	}
 	if next.Context != "" {
 		s.Context = next.Context
 	}
@@ -92,9 +99,13 @@ func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
 	return s
 }
 
-var defaultCore = CoreSelection{Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl"}
+var defaultCore = CoreSelection{
+	ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction",
+	Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl",
+}
 
 type coreProviders struct {
+	visibility  func(string) bool
 	preparation compact.ContextPreparation
 	compaction  compact.CompactionPolicy
 	query       TraversalProvider
@@ -107,6 +118,13 @@ type coreModule struct {
 	role string
 	coreProviders
 	nativePermission bool
+	nativeVisibility bool
+}
+
+// NewToolVisibilityModule narrows the model's tool list by canonical schema name.
+// The predicate must be pure and safe for concurrent use across sessions.
+func NewToolVisibilityModule(name string, visible func(string) bool) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "toolVisibility", coreProviders: coreProviders{visibility: visible}}}
 }
 
 // NewTraversalModule registers a traversal implementation for configuration selection.
@@ -160,6 +178,8 @@ func NewCompactionModule(name string, policy compact.CompactionPolicy) RuntimeMo
 func builtinCoreModules() []RuntimeModule {
 	native := NewPermissionModule(defaultCore.Permission, nil)
 	native.core.nativePermission = true
+	visibility := NewToolVisibilityModule(defaultCore.ToolVisibility, nil)
+	visibility.core.nativeVisibility = true
 	return []RuntimeModule{
 		NewTraversalModule(defaultCore.Query, func(compile CompileTraversal) (Traversal, error) { return compile(0) }),
 		native,
@@ -176,11 +196,13 @@ func builtinCoreModules() []RuntimeModule {
 		NewCompactionModule(defaultCore.Compaction, compact.StandardCompaction{}),
 		NewContextModule("yhc.budget-only", compact.BudgetOnlyContext{}),
 		NewCompactionModule("yhc.partial-compact", compact.PartialCompaction{}),
+		visibility,
+		NewToolVisibilityModule("yhc.no-mcp-tools", func(name string) bool { return !tools.IsMCPToolName(name) }),
 	}
 }
 
 func (c *coreModule) valid() bool {
-	return c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission
+	return c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
 }
 
 // resolveCore validates every selected role before any module callback runs.
@@ -219,8 +241,13 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 	if err != nil {
 		return coreProviders{}, err
 	}
+	visibility, err := lookup("toolVisibility", selection.ToolVisibility)
+	if err != nil {
+		return coreProviders{}, err
+	}
 	return coreProviders{
-		query: query.query, permission: permission.permission,
+		visibility: visibility.visibility,
+		query:      query.query, permission: permission.permission,
 		persistence: persistence.persistence, storage: persistence.storage,
 		preparation: preparation.preparation, compaction: compaction.compaction,
 	}, nil
@@ -235,6 +262,11 @@ func (p *RuntimeProfile) compiled() *RuntimeProfile {
 
 func (p *RuntimeProfile) ContextProvider() compact.ContextPreparation {
 	return p.compiled().providers.preparation
+}
+
+// ToolVisibilityProvider returns nil when the host uses native discovery and projection.
+func (p *RuntimeProfile) ToolVisibilityProvider() func(string) bool {
+	return p.compiled().providers.visibility
 }
 
 func (p *RuntimeProfile) CompactionProvider() compact.CompactionPolicy {

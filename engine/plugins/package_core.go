@@ -24,6 +24,7 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		Compaction    string   `json:"compaction"`
 		MaxGraphSteps *int     `json:"maxGraphSteps"`
 		DenyTools     []string `json:"denyTools"`
+		HideTools     []string `json:"hideTools"`
 		Transcript    string   `json:"transcript"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(pkg.coreProviders))
@@ -41,21 +42,24 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		modules = append(modules, NewTraversalModule(prefix+"query", func(compile CompileTraversal) (Traversal, error) { return compile(steps) }))
 	}
 	if spec.DenyTools != nil {
-		denied := make(map[string]bool, len(spec.DenyTools))
-		for _, tool := range spec.DenyTools {
-			if strings.TrimSpace(tool) == "" || tool != strings.TrimSpace(tool) {
-				return nil, fmt.Errorf("package %q has an invalid denyTools entry", pkg.Name)
-			}
-			denied[strings.ToLower(tool)] = true
-		}
-		if len(denied) == 0 {
-			return nil, fmt.Errorf("package %q requires at least one denied tool", pkg.Name)
+		denied, err := packageToolNames(pkg.Name, "denyTools", spec.DenyTools)
+		if err != nil {
+			return nil, err
 		}
 		modules = append(modules, NewPermissionModule(prefix+"permission", func(_ context.Context, a PermissionAction) error {
 			if denied[strings.ToLower(a.Tool)] {
 				return fmt.Errorf("package %s denied %s", pkg.Name, a.Tool)
 			}
 			return nil
+		}))
+	}
+	if spec.HideTools != nil {
+		hidden, err := packageToolNames(pkg.Name, "hideTools", spec.HideTools)
+		if err != nil {
+			return nil, err
+		}
+		modules = append(modules, NewToolVisibilityModule(prefix+"toolVisibility", func(name string) bool {
+			return !hidden[strings.ToLower(name)]
 		}))
 	}
 	if spec.Transcript != "" {
@@ -80,6 +84,20 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 		return nil, fmt.Errorf("package %q declares no core provider", pkg.Name)
 	}
 	return modules, nil
+}
+
+func packageToolNames(pkg, field string, names []string) (map[string]bool, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("package %q requires at least one tool in %s", pkg, field)
+	}
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		if name == "" || name != strings.TrimSpace(name) {
+			return nil, fmt.Errorf("package %q has an invalid %s entry", pkg, field)
+		}
+		set[strings.ToLower(name)] = true
+	}
+	return set, nil
 }
 
 func loadInstalledPackages(selection Selection) ([]*Plugin, error) {

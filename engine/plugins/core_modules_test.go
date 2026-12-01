@@ -43,6 +43,18 @@ func TestCoreSelectionValidatesRolesBeforeStartingContributions(t *testing.T) {
 	if _, err := NewRuntimeProfile(NewPermissionModule("missing-callback", nil)); err == nil {
 		t.Fatal("nil third-party policy accepted")
 	}
+	if _, err := NewRuntimeProfile(NewToolVisibilityModule("missing-visibility", nil)); err == nil {
+		t.Fatal("nil third-party visibility predicate accepted")
+	}
+}
+
+func TestPackageRejectsMalformedHideTools(t *testing.T) {
+	for _, raw := range []string{`{"hideTools":[]}`, `{"hideTools":[""]}`, `{"hideTools":[" Write"]}`, `{"hideTools":"Write"}`} {
+		pkg := Plugin{Name: "review", coreProviders: json.RawMessage(raw)}
+		if _, err := pkg.coreModules(); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
 }
 
 func TestCoreProfilesPreserveDefaultsAndCanRereadSettings(t *testing.T) {

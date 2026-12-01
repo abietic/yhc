@@ -1,7 +1,7 @@
 # Current Runtime Architecture
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-01
 
 > **Ownership:** Runtime composition, entrypoints, and cross-subsystem boundaries
 
@@ -25,7 +25,7 @@ execution kernel.
 
 | Goal | Start here |
 |---|---|
-| Configure query, permission and persistence | [Core module composition · 配置示例与时序图](runtime/core-module-composition.md) |
+| Configure core providers or inspect Cordis progress | [Core module composition · 配置示例与时序图](runtime/core-module-composition.md) · [Cordis 进度](runtime/cordis-progress.md) |
 | Follow one model/tool turn | [`runtime/`](runtime/README.md) |
 | Change permissions, hooks, tools, commands, skills, plugins, or MCP | [`capabilities/`](capabilities/README.md) |
 | Change config, provider routing, entrypoints, onboarding, notifications, or services | [`platform/`](platform/README.md) |

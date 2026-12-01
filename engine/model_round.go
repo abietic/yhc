@@ -101,6 +101,11 @@ func runCanonicalModelRound(
 	if override := strings.TrimSpace(input.modelOverride); override != "" {
 		currentModel = override
 	}
+	visibility := input.params.RuntimeProfile.ToolVisibilityProvider()
+	if name := strings.TrimSpace(forcedToolName); name != "" && visibility != nil && !visibility(name) {
+		result.terminal = &Terminal{Reason: TerminalModelError, Err: fmt.Errorf("forced tool %q is hidden by the configured tool visibility policy", name)}
+		return result
+	}
 	modelRole := ""
 	modelProfile := ""
 	modelProvider := ""
@@ -126,6 +131,7 @@ func runCanonicalModelRound(
 	}
 
 	callOpts := execution.CallModelOptions{
+		BindEmptyTools:   visibility != nil,
 		SystemPrompt:     input.fullSystemPrompt,
 		UserContext:      input.userContext,
 		ThinkingConfig:   toExecutionThinkingConfig(thinkingConfig),

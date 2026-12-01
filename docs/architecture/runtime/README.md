@@ -1,7 +1,7 @@
 # Runtime Architecture
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-01
 
 > **Ownership:** change-oriented index for turn execution, context, recovery, queues, Agents, and limits
 
@@ -20,7 +20,7 @@ do not own it.
 
 | Change | Start here | Check next |
 |---|---|---|
-| Select a traversal, tool permission policy or transcript recorder | [Core module composition · 配置示例与时序图](core-module-composition.md) | [compiled plugins](../capabilities/plugins.md) |
+| Select a traversal, model-visible tool policy, permission policy or transcript recorder | [Core module composition · 配置示例与时序图](core-module-composition.md) · [Cordis 进度](cordis-progress.md) | [compiled plugins](../capabilities/plugins.md) |
 | Turn ordering, events, terminal reasons | [query engine](query-engine.md) | [typed errors](typed-errors.md), [input queue](input-queue.md) |
 | Provider call options, streaming, tool dispatch | [model and tool execution](model-and-tool-execution.md) | [tool registry](../capabilities/tool-registry.md), [model providers](../platform/model-providers.md) |
 | System/user context or attachments | [context assembly](context-assembly.md) | [prefetch](prefetch.md), [memory directory](../state/memory-directory.md) |

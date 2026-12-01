@@ -54,6 +54,9 @@ type stagedProjectGraphQueryKernel struct {
 	delegate queryKernel
 	stage    queryKernelStage
 	registry *tools.Registry
+	// Historical stage admission also checks the surface before any optional
+	// visibility policy. Hiding schemas cannot relax a persisted stage.
+	nativeStageTools func() []*schema.ToolInfo
 }
 
 func (stagedProjectGraphQueryKernel) kind() queryKernelKind {
@@ -75,6 +78,15 @@ func (kernel stagedProjectGraphQueryKernel) validateModelRound(
 	if toolUseContext != nil && toolUseContext.Options != nil {
 		modelVisibleTools = toolUseContext.Options.Tools
 	}
+	if kernel.nativeStageTools != nil {
+		if err := kernel.validateTools(kernel.nativeStageTools()); err != nil {
+			return err
+		}
+	}
+	return kernel.validateTools(modelVisibleTools)
+}
+
+func (kernel stagedProjectGraphQueryKernel) validateTools(modelVisibleTools []*schema.ToolInfo) error {
 	if incompatibility := projectGraphStageIncompatibility(
 		kernel.stage,
 		modelVisibleTools,
@@ -139,26 +151,24 @@ func (e *QueryEngine) queryKernelForTurn(ctx context.Context) (queryKernel, erro
 			projectGraphCheckpointErr,
 		)
 	}
-	if incompatibility := projectGraphStageIncompatibility(
-		selection.stage,
-		e.modelVisibleTools(),
-		e.toolRegistry,
-	); incompatibility != "" {
-		return nil, fmt.Errorf(
-			"session query kernel %q is incompatible with the current tool surface: %s",
-			selection.version,
-			incompatibility,
-		)
+	kernel := stagedProjectGraphQueryKernel{stage: selection.stage, registry: e.toolRegistry}
+	stageTools := e.modelVisibleTools
+	switch selection.stage {
+	case queryKernelStageReadOnly, queryKernelStageLocalTools, queryKernelStageNoTools:
+		if e.config.RuntimeProfile.ToolVisibilityProvider() != nil {
+			stageTools = func() []*schema.ToolInfo { return e.projectTools(tools.ToolPoolOptions{SkipPrompts: true}) }
+			kernel.nativeStageTools = stageTools
+		}
+	}
+	if err := kernel.validateTools(stageTools()); err != nil {
+		return nil, err
 	}
 	configured, err := e.projectGraphQueryKernelForProfile()
 	if err != nil {
 		return nil, err
 	}
-	return stagedProjectGraphQueryKernel{
-		delegate: configured,
-		stage:    selection.stage,
-		registry: e.toolRegistry,
-	}, nil
+	kernel.delegate = configured
+	return kernel, nil
 }
 
 // projectGraphQueryKernelForProfile compiles a host-selected graph at most

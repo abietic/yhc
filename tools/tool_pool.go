@@ -23,6 +23,8 @@ type ToolPoolOptions struct {
 	BuiltInNames    []string
 	Simple          bool
 	BlanketDeniedFn func(string) bool
+	Visible         func(string) bool // Optional narrowing policy, evaluated after native filters.
+	SkipPrompts     bool              // Admission checks need only the original schemas.
 }
 
 // IsMCPToolName reports whether name follows the first-class MCP naming
@@ -102,11 +104,14 @@ func AssembleToolPool(r *Registry, opts ToolPoolOptions) []*schema.ToolInfo {
 		if opts.BlanketDeniedFn != nil && opts.BlanketDeniedFn(candidate.name) {
 			continue
 		}
+		if opts.Visible != nil && !opts.Visible(candidate.name) {
+			continue
+		}
 		info := candidate.info
 		// Evaluate host-owned instructions outside the registry lock and only
 		// for selected tools. Decorate a copy so refreshes never accumulate text
 		// in the dispatch registry or change an earlier model request.
-		if candidate.prompt != nil {
+		if candidate.prompt != nil && !opts.SkipPrompts {
 			if prompt := strings.TrimSpace(candidate.prompt()); prompt != "" {
 				copied := *info
 				if !strings.Contains(copied.Desc, prompt) {

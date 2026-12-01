@@ -26,6 +26,7 @@ var debugEventValidator atomic.Pointer[EventOrderValidator]
 // Returns a Terminal when the loop ends.
 // Mirrors query.ts:219-239.
 func Query(ctx context.Context, params QueryParams, yieldFn func(QueryEvent)) Terminal {
+	installDirectToolVisibility(&params)
 	installRuntimeProfilePermission(&params)
 	if fixture := fixtureQueryKernelFromContext(ctx); fixture != nil {
 		return queryWithKernel(ctx, params, yieldFn, fixture)

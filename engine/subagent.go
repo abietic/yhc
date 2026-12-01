@@ -969,8 +969,8 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		e.ToolRegistry,
 		filterPlanModelVisibleTools(scopedTools, permMode == permission.ModePlan, e.ToolRegistry),
 		e.ToolSelection,
-		e.SimpleTools,
 		permission.NewRulesEngine(childRules),
+		tools.ToolPoolOptions{Simple: e.SimpleTools, Visible: e.RuntimeProfile.ToolVisibilityProvider()},
 	)
 
 	// Build system prompt for the sub-agent.

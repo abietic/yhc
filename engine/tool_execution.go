@@ -373,6 +373,13 @@ func executeToolCall(
 	}
 	jsonInput := string(encoded)
 
+	if canonicalToolName == "ToolSearch" && params.RuntimeProfile.ToolVisibilityProvider() != nil {
+		var advertised []*schema.ToolInfo
+		if toolCtx != nil && toolCtx.Options != nil {
+			advertised = toolCtx.Options.Tools
+		}
+		ctx = tools.WithToolSearchScope(ctx, advertised)
+	}
 	if params.ToolExecutor == nil {
 		outcome.Result = newToolResultMessage(toolCall, "tool executor not configured", true)
 		return outcome

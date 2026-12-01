@@ -83,6 +83,7 @@ type CallModelOptions struct {
 	FastMode               bool
 	ToolChoice             string
 	ForcedToolName         string
+	BindEmptyTools         bool // Clear any prior model bindings when the configured tool surface is empty.
 	IsNonInteractive       bool
 	FallbackModel          string
 	QuerySource            string
@@ -126,7 +127,7 @@ func CallModel(
 	fullMessages = append(fullMessages, messages...)
 
 	// Bind tools if the model supports it
-	if tcm, ok := chatModel.(model.ToolCallingChatModel); ok && len(tools) > 0 {
+	if tcm, ok := chatModel.(model.ToolCallingChatModel); ok && (len(tools) > 0 || opts.BindEmptyTools) {
 		var err error
 		chatModel, err = tcm.WithTools(tools)
 		if err != nil {

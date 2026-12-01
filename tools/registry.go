@@ -875,7 +875,7 @@ func NewDefaultRegistry() *Registry {
 // Registry-sensitive tools close over this owner for their entire lifetime.
 func NewBuiltinRegistry() *Registry {
 	r := NewRegistry()
-	search := toolSearchTool(func(input string) (string, error) { return searchTools(r, input) })
+	search := toolSearchTool(func() *Registry { return r })
 	exitPlan := exitPlanModeTool(func(name string) bool { return r.Resolve(name).Registered })
 	registerBuiltins(r, search, exitPlan, SkillToolForRegistry(nil))
 	return r

@@ -1,0 +1,75 @@
+# Cordis 运行时重构进度
+
+**Status:** current
+**Last verified:** 2026-12-01
+
+> **Ownership:** 读者据此判断一项能力能否由配置选择实现。源码的 `RuntimeProfile`、`RuntimeFactories`、`QueryEngine` 或会话作用域的职责变化时更新本页。
+
+Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，并让会话在单一生命周期内取得服务。YHC 保留 Go/Eino 的执行内核。插件包声明的是受限策略配方，任意 Go 实现须链接进宿主。
+
+## 已完成的装配面
+
+| 状态 | 模块 | 当前装配方式 | 默认行为 |
+|---|---|---|---|
+| 可替换 | `query` | `core.query` 选择 traversal provider | `yhc.project-graph` |
+| 可替换 | `toolVisibility` | `core.toolVisibility` 只缩小模型 schema | `yhc.tool-visibility` |
+| 可替换 | `permission` | `core.permission` 在原有裁决之前增加可信 veto | `yhc.permission` |
+| 可替换 | `persistence` | `core.persistence` 选择同一 `session.Storage` 后端 | `yhc.jsonl` |
+| 可替换 | `context`、`compaction` | `core.context`、`core.compaction` 选择准备与摘要策略 | `yhc.context`、`yhc.compaction` |
+| 可配置内容 | 命令、Skills、Hooks | 安装包可增加命令、技能与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
+| 可配置内容 | 工具注册、MCP | Go 工厂创建注册表，配置或安装包可接入 MCP 服务；模型工具可见性单独选择 | 内置工具表、MCP 连接与动态注册流程 |
+| 可配置参数 | 模型、路由与回退 | 配置可选模型和备用路由，Go 工厂创建客户端 | 引擎决定重试、切换与停止时机 |
+| 可启停 | 工作流、后台活动、提示建议 | 可选择模块是否参与装配。会话作用域负责启动、回滚与反向释放 | 会话类型与对应功能开关决定是否启动 |
+| 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
+| 固定内核 | 会话恢复、检查点 | 存储可替换；引擎核对会话身份、图版本和历史阶段，提交恢复 | 原有重放与失败语义 |
+| 固定实现 | 队列、子代理、Goal、WorkBoard | 子代理继承模块选择；调度、预算和任务状态各由原有所有者管理 | 内置调度与任务状态模型 |
+| 固定协议 | 事件、TUI、ACP、桌面 | 前端消费引擎事件与状态；各入口维护自己的传输与展示 | 已发布的事件与回放协议 |
+
+装配入口见[核心角色](../../../engine/plugins/core_modules.go)、[宿主工厂](../../../engine/plugins/runtime_profile.go)、[插件包贡献](../../../engine/plugins/loader.go)和[会话活动](../../../engine/plugins/session_services.go)。跨入口的职责见[运行架构总图](../README.md)。
+
+```mermaid
+flowchart TD
+    accTitle: 配置选择与引擎固定边界
+    accDescr: 配置只能选定受信模块。模型可见性在模型调用前缩小 schema，权限和执行仍由引擎拥有。
+    C["plugin profile"] --> P["RuntimeProfile"]
+    P --> R["六个 core provider"]
+    P --> F["Go factories 与会话模块"]
+    R --> Q["QueryEngine"]
+    F --> Q
+    Q --> V["model-visible schema"]
+    V --> M["model call"]
+    M --> A["固定审批与 dispatch"]
+    A --> S["固定 checkpoint / event state"]
+    X["独立 MCP 服务"] --> D["独立 registry dispatch"]
+```
+
+## 可见性示例
+
+```sh
+yhc plugins select toolVisibility yhc.no-mcp-tools
+yhc plugins validate --output-format json
+```
+
+此配置会从模型 schema 和会话内 `ToolSearch` 的结果中移除 `mcp__` 工具。工具仍在运行时注册表中，已有执行许可、恢复和独立 MCP 服务契约保持自己的行为。
+
+包可以声明精确的工具名。
+
+```json
+{
+  "name": "review",
+  "coreProviders": {
+    "hideTools": ["Bash", "mcp__browser__navigate"]
+  }
+}
+```
+
+## 剩余工作
+
+| 优先级 | 工作项 | 先决条件与完成判据 |
+|---|---|---|
+| P1 | 工具贡献与统一注册装配 | 包和受信模块可贡献新工具。定义同名冲突、元数据来源、MCP 连接与卸载生命周期，并让根会话、子代理、CLI 与 registry 一致。 |
+| P2 | 模型恢复和重试策略 | 将可选的重试、回退与恢复决策抽成受限策略，保留持久化模型绑定、预算和取消顺序。 |
+| P3 | 后台活动与任务调度 | 先抽出后台任务调度策略，再验证父子取消、会话结束时的反向释放和失败回滚。 |
+| 保留 | 事件和恢复边界 | 引擎维护 `QueryEvent`、检查点、恢复准入和副作用顺序；各入口按同一协议回放。 |
+
+例如，要让模型少看到一个工具，使用 `hideTools`。要拒绝实际调用，使用权限模块的 `denyTools`。跨进程测试让模拟模型直接请求已隐藏的工具，并核对实际拒绝来自权限模块。[CLI 调用与恢复测试](../../../scripts/e2e/core_modules_test.go)
