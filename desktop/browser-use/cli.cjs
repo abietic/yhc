@@ -1,8 +1,7 @@
 'use strict';
 
-const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
-const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
-const { CallToolRequestSchema, ListToolsRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
+// Playwright ships the MCP server it uses in this versioned, exported bundle.
+const { Server, StdioServerTransport, CallToolRequestSchema, ListToolsRequestSchema } = require('playwright-core/lib/utilsBundle');
 const { BrowserUseSession, control } = require('./lib.cjs');
 
 function option(argv, name) {
@@ -27,6 +26,7 @@ async function serve(argv) {
   });
   try {
     await session.start();
+    if (argv.includes('--open-home')) await session.open('/');
     const server = new Server(
       { name: 'yhc-browser-use', version: '0.1.0' },
       { capabilities: { tools: {} } },

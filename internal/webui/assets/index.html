@@ -131,6 +131,21 @@
           <button id="workbench-notice-dismiss" class="icon-button" type="button" aria-label="Dismiss notification">×</button>
         </div>
         <div id="timeline" class="timeline" aria-live="polite"></div>
+        <section id="chat-browser" class="chat-browser" aria-label="Browser for this conversation" hidden>
+          <div class="chat-browser-copy">
+            <strong id="chat-browser-target">Browser</strong>
+            <p id="chat-browser-detail"></p>
+            <p id="chat-browser-status" role="status" aria-live="polite" hidden></p>
+          </div>
+          <div class="chat-browser-actions">
+            <label>Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
+            <button id="chat-browser-preview" class="quiet" type="button">Open preview</button>
+            <button id="chat-browser-chrome" class="quiet" type="button">Use Chrome</button>
+            <button id="chat-browser-refresh" class="quiet" type="button">Refresh</button>
+            <button id="chat-browser-control" class="quiet" type="button" hidden>Take over</button>
+            <button id="chat-browser-disconnect" class="quiet" type="button" hidden>Disconnect</button>
+          </div>
+        </section>
         <section id="goal-panel" class="goal-panel" aria-label="Goal" hidden></section>
         <section id="agent-conversation" class="agent-conversation" aria-labelledby="agent-conversation-title" hidden>
           <header class="agent-conversation-header">

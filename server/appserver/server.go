@@ -35,6 +35,7 @@ var bootstrapBuildVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63
 
 // Config defines the bounded local app-server runtime.
 type Config struct {
+	DesktopBrowser     DesktopBrowserLaunch
 	Speech             SpeechConfig
 	Factory            EngineFactory
 	ValidateResume     ResumeValidator
@@ -53,6 +54,7 @@ type Config struct {
 
 // Server owns every live Desktop runtime admitted by this process.
 type Server struct {
+	desktopBrowser         DesktopBrowserLaunch
 	mu                     sync.RWMutex
 	closeOnce              sync.Once
 	creationWG             sync.WaitGroup
@@ -143,6 +145,7 @@ func New(config Config) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		id:                 uuid.NewString(),
+		desktopBrowser:     config.DesktopBrowser,
 		token:              token,
 		startedAt:          now().UTC(),
 		factory:            config.Factory,
@@ -427,6 +430,9 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("PATCH /v1/permission-settings", s.handleUpdatePermissionSettings)
 	api.HandleFunc("GET /v1/sessions/{session_id}/snapshot", s.handleSnapshot)
 	api.HandleFunc("GET /v1/sessions/{session_id}/tasks", s.handleTaskExplorer)
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		api.HandleFunc(method+" /v1/sessions/{session_id}/chat-browser", s.handleChatBrowser)
+	}
 	api.HandleFunc("GET /v1/sessions/{session_id}/mcp-inventory", s.handleMCPInventory)
 	api.HandleFunc("GET /v1/sessions/{session_id}/goal", s.handleGetGoal)
 	api.HandleFunc("POST /v1/sessions/{session_id}/goal/control", s.handleControlGoal)

@@ -9,7 +9,6 @@ const {
 
 const REQUIRED_ARCHIVE_FILES = Object.freeze([
   'bootstrap.cjs',
-  'browser_control.cjs',
   'chrome_tab_setup.cjs',
   'lifecycle.cjs',
   'main.cjs',
@@ -136,6 +135,24 @@ function backendName(platform) {
   throw new Error(`unsupported packaged application platform: ${platform}`);
 }
 
+const browserResources = [
+  'browser_control.cjs', 'browser-use/cli.cjs', 'browser-use/lib.cjs',
+  ...['index.js', 'browsers.json', 'lib/coreBundle.js', 'lib/utilsBundle.js', 'package.json',
+    'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'lib/utilsBundle.js.LICENSE', 'lib/serverRegistry.js.LICENSE',
+  ].map(file => 'node_modules/playwright-core/' + file),
+];
+
+function verifyBrowserResources(resources, projectDir) {
+  for (const file of browserResources) {
+    const source = path.join(projectDir, file);
+    const packaged = path.join(resources, 'chat-browser', file);
+    requireRegularFile(packaged, 'browser runtime resource');
+    if (!fs.readFileSync(source).equals(fs.readFileSync(packaged))) {
+      throw new Error('packaged browser runtime differs from source: ' + file);
+    }
+  }
+}
+
 function verifyBackend(resources, projectDir, platform) {
   const filename = backendName(platform);
   const source = path.join(projectDir, 'resources', 'bin', filename);
@@ -158,6 +175,7 @@ function verifyPackagedArtifact(context) {
   const resources = resourcesDirectory(context);
   requireDirectory(resources, 'packaged application resources');
   verifyArchive(resources, context);
+  verifyBrowserResources(resources, projectDir);
   verifyWebUI(resources, projectDir);
   verifyBackend(resources, projectDir, context.electronPlatformName);
   verifyPackagedNotices(context);
@@ -165,6 +183,7 @@ function verifyPackagedArtifact(context) {
 
 module.exports = async (context) => verifyPackagedArtifact(context);
 module.exports.REQUIRED_ARCHIVE_FILES = REQUIRED_ARCHIVE_FILES;
+module.exports.browserResources = browserResources;
 module.exports.backendName = backendName;
 module.exports.normalizeArchiveEntry = normalizeArchiveEntry;
 module.exports.regularFileList = regularFileList;

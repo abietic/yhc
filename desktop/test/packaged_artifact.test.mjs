@@ -11,6 +11,7 @@ const { writeChromaModule, chromaFixtureBinary } = require('./chroma_fixture.cjs
 const asar = require('@electron/asar');
 const {
   REQUIRED_ARCHIVE_FILES,
+  browserResources,
   normalizeArchiveEntry,
   verifyPackagedArtifact,
 } = require('../scripts/verify_packaged_artifact.cjs');
@@ -62,6 +63,13 @@ async function createArtifactFixture(platform, arch = 1) {
   fs.mkdirSync(path.dirname(packagedBackend), { recursive: true });
   fs.mkdirSync(path.join(resources, 'licenses'), { recursive: true });
 
+  for (const file of browserResources) {
+    for (const dir of [projectDir, path.join(resources, 'chat-browser')]) {
+      const target = path.join(dir, file);
+      fs.mkdirSync(path.dirname(target), {recursive:true});
+      fs.writeFileSync(target, 'browser resource');
+    }
+  }
   for (const filename of REQUIRED_ARCHIVE_FILES) {
     const content = filename === 'package.json'
       ? JSON.stringify({

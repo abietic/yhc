@@ -7,6 +7,12 @@
 
 验收 SSO 后的页面时，用户可以先在 Chrome 中完成登录和双重验证，再选择标签让 YHC 接手。浏览器沿用该 Profile 的登录态。这个入口适合有人在场的任务。[Playwright 官方扩展说明](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md)
 
+## 在当前 Desktop 对话连接
+
+安装微软 Playwright Extension，在目标 Chrome Profile 登录并打开目标页。在 YHC Desktop 的当前项目对话点 **Use Chrome**，通过系统选择器选这个 Profile 的目录（例如 `Default` 或 `Profile 2`）。在扩展连接页核对目标标签并点 **Allow**。连接后，当前对话可调用浏览器工具。若扩展返回可识别的网址，面板显示首次选中页的站点和路径，省略查询参数与片段。扩展中的标签组决定后续可操作的页面，浏览器级数据仍取决于所用 Profile。
+
+仅需验收本机项目时，在同一面板输入开发服务端口并点 **Open preview**。预览使用单独窗口，**Take over** 后可以手动操作，**Return control** 后代理需重新观察。每条对话独立连接一个浏览器，**Disconnect** 会撤掉该对话的浏览器工具；关闭对话会回收连接。此入口按次授权，无需写入项目配置。两种模式需要本机 Node 和 npm；隔离预览支持 macOS 和 Linux，Windows 可使用 Chrome 扩展模式。
+
 ## 连接工作 Profile
 
 1. 在用于工作的 Chrome Profile 中，按微软说明安装 **Playwright Extension**。打开目标页面并登录。在该 Profile 的 `chrome://version` 复制完整的 **Profile Path**。同名的 `Profile 2` 可以位于不同的用户数据目录。

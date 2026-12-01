@@ -5,7 +5,7 @@ const fsp = require('node:fs/promises');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 const { control, MAX_REQUEST_BYTES } = require('../browser_control.cjs');
 
 const actionableSelector = [

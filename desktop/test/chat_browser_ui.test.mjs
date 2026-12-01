@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chatBrowserStatus, createChatBrowserView, parsePreviewPort } from '../../internal/webui/assets/chat_browser.mjs';
+
+class Element { constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.value = '3000'; this.listeners = new Map(); } addEventListener(k, f) { this.listeners.set(k, f); } click() { this.listeners.get('click')?.(); } }
+function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {} } }; }
+async function settled() { await new Promise(resolve => setImmediate(resolve)); }
+
+test('chat browser validates response ownership and ports', () => {
+  assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000', page: '/?secret' }), { state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000' });
+  assert.deepEqual(chatBrowserStatus({ state: 'unavailable', id: 'stale' }), { state: 'unavailable', id: 'stale' });
+  assert.equal(parsePreviewPort('080'), null); assert.equal(parsePreviewPort('3000x'), null); assert.equal(parsePreviewPort('65536'), null); assert.equal(parsePreviewPort('4173'), 4173);
+});
+
+test('chat browser binds an action and its late receipt to the selected chat', async () => {
+  const calls = []; const { nodes, document, window } = fixture(); let selected = 'A'; let resolve;
+  const bridge = { chatBrowser(action, sessionID, value) { calls.push({ action, sessionID, value }); return new Promise(r => { resolve = r; }); } };
+  const view = createChatBrowserView({ bridge, document, window, sessionID: () => selected, isCurrent: () => true });
+  nodes.get('chat-browser-preview').click(); await settled();
+  assert.deepEqual(calls[0], { action: 'preview', sessionID: 'A', value: 3000 });
+  selected = 'B'; view.show(); resolve({ state: 'active', kind: 'preview', id: 'a-browser', session: 'driver', epoch: 1 }); await settled();
+  assert.deepEqual(view.status, { state: 'none' });
+  nodes.get('chat-browser-refresh').click(); await settled();
+  assert.equal(calls[1].action, 'status'); assert.equal(calls[1].sessionID, 'B');
+});
+
+test('ready and unavailable states remain safe, refreshable and disconnect by browser id', async () => {
+  const calls = []; const { nodes, document, window } = fixture();
+  const responses = [{ state: 'ready', kind: 'chrome', id: 'chrome-1' }, { state: 'unavailable', id: 'chrome-1' }, { state: 'none' }];
+  const bridge = { chatBrowser(action, sessionID, value) { calls.push({ action, sessionID, value }); return Promise.resolve(responses.shift()); } };
+  const view = createChatBrowserView({ bridge, document, window, sessionID: () => 'A', isCurrent: () => true });
+  nodes.get('chat-browser-chrome').click(); await settled();
+  assert.equal(view.status.state, 'ready'); assert.equal(nodes.get('chat-browser-preview').disabled, true);
+  nodes.get('chat-browser-refresh').click(); await settled();
+  assert.equal(view.status.state, 'unavailable'); assert.match(nodes.get('chat-browser-detail').textContent, /unavailable/);
+  nodes.get('chat-browser-disconnect').click(); await settled();
+  assert.deepEqual(calls.at(-1), { action: 'disconnect', sessionID: 'A', value: 'chrome-1' });
+});
+
+test('failure and destroy discard old browser receipts', async () => {
+  const { nodes, document, window } = fixture(); let resolve;
+  const bridge = { chatBrowser() { return new Promise(r => { resolve = r; }); } };
+  const view = createChatBrowserView({ bridge, document, window, sessionID: () => 'A', isCurrent: () => true });
+  nodes.get('chat-browser-preview').click(); await settled(); view.destroy(); resolve({ state: 'active', kind: 'preview', id: 'gone', session: 's', epoch: 1 }); await settled();
+  assert.deepEqual(view.status, { state: 'none' });
+  const failed = createChatBrowserView({ bridge: { chatBrowser: () => Promise.reject(new Error('cancelled')) }, document, window, sessionID: () => 'A', isCurrent: () => true });
+  nodes.get('chat-browser-chrome').click(); await settled();
+  assert.equal(failed.status.state, 'unavailable'); assert.equal(nodes.get('chat-browser-chrome').disabled, false);
+});
