@@ -6,6 +6,10 @@
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 
+// The live provider belongs to the packaged Go backend. npm and its driver
+// only need the browser fixture environment.
+if (!process.versions.electron) delete process.env.PROV_API_KEY;
+
 const originalSpawn = childProcess.spawn;
 
 childProcess.spawn = function spawnFixtureBrowser(binary, args, options) {

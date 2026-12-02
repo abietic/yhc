@@ -238,7 +238,7 @@ function stopEditor(child) {
   });
 }
 
-function testEnvironment({ home, tmp, shim, profile, chromiumPath, root, origin, npmCache }) {
+function testEnvironment({ home, tmp, shim, profile, chromiumPath, root, providerEnv, npmCache }) {
   return {
     PATH: process.env.PATH || '',
     HOME: home,
@@ -251,10 +251,7 @@ function testEnvironment({ home, tmp, shim, profile, chromiumPath, root, origin,
     YHC_FIXTURE_PROFILE: profile,
     YHC_FIXTURE_BINARY: chromiumPath,
     YHC_FIXTURE_MARKER: path.join(root, 'consent-requested'),
-    PROV: 'openai',
-    PROV_MODEL: 'scripted-handoff',
-    PROV_API_KEY: 'fixture',
-    PROV_BASE_URL: `${origin}/v1`,
+    ...providerEnv,
     PLAYWRIGHT_MCP_EXTENSION_TOKEN: '',
     PLAYWRIGHT_MCP_CDP_ENDPOINT: '',
     PLAYWRIGHT_MCP_CDP_HEADERS: '',
@@ -278,8 +275,8 @@ async function previewColor(panel) {
 
 // Run this only against a freshly packaged app and caller-created temporary
 // directory.  The supplied editor emits the documented armed/typed/stop files.
-async function runHandoff({ executable, chromiumPath, extensionPath, editorPath, root, npmCache, signal }) {
-  for (const [name, value] of Object.entries({ executable, chromiumPath, extensionPath, editorPath, root })) {
+async function runHandoff({ executable, chromiumPath, extensionPath, editorPath, root, npmCache, signal, liveProvider, evidence }) {
+  for (const [name, value] of Object.entries({ executable, chromiumPath, extensionPath, root })) {
     if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error(`${name} must be an absolute path`);
   }
   const state = { phase: 'starting', pageVisited: false, manualComplete: false, agentClicks: 0, clickRequests: 0, snapshots: 0, pausedRejected: false, tools: [], flow: 'first-request' };
@@ -292,7 +289,12 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
   await Promise.all([home, data, profileDirectory, project, tmp].map(directory => fsp.mkdir(directory, { recursive: true, mode: 0o700 })));
   await fsp.mkdir(path.join(profileDirectory, 'Extensions', 'mmlmfjhmonkocbjadbfplnigmagldckm'), { recursive: true, mode: 0o700 });
 
-  const server = fixtureServer(state);
+  const shipment = liveProvider ? require('./shipment-fixture.cjs').createShipmentFixture() : null;
+  const server = shipment ? shipment.server : fixtureServer(state);
+  const pages = shipment ? shipment.pages : [
+    {title:'YHC packaged handoff A', path:'/first?opaque=one#first'},
+    {title:'YHC packaged handoff B', path:'/second?opaque=two#second'},
+  ];
   const { _electron, chromium } = require('playwright-core');
   let app;
   let browser;
@@ -312,17 +314,18 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     });
     const first = await browser.newPage();
     const second = await browser.newPage();
-    state.firstURL = `${origin}/first?opaque=one#first`;
-    state.secondURL = `${origin}/second?opaque=two#second`;
+    state.firstURL = origin + pages[0].path;
+    state.secondURL = origin + pages[1].path;
     await first.goto(state.firstURL);
     await second.goto(state.secondURL);
-    await until(() => state.pageVisited, 'fixture page load', 30_000, signal);
+
 
     // npm passes NODE_OPTIONS to its child; the generated /tmp path is safe
     // even when the checkout lives in a directory containing spaces.
     const shim = path.join(root, 'consent-launch.cjs');
     await fsp.copyFile(path.join(__dirname, 'packaged-handoff-browser-shim.cjs'), shim);
-    const environment = testEnvironment({ home, tmp, shim, profile, chromiumPath, root, origin, npmCache });
+    const providerEnv = liveProvider || {PROV:'openai', PROV_MODEL:'scripted-handoff', PROV_API_KEY:'fixture', PROV_BASE_URL:`${origin}/v1`};
+    const environment = testEnvironment({ home, tmp, shim, profile, chromiumPath, root, providerEnv, npmCache });
     app = await _electron.launch({ executablePath: executable, args: [`--user-data-dir=${data}`, '--use-mock-keychain'], env: environment, timeout: 30_000 });
     const main = await app.firstWindow();
     main.setDefaultTimeout(30_000);
@@ -333,8 +336,8 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     await main.locator('#chat-browser-chrome').click();
     state.phase = 'consent-pending';
     const consent = await until(() => browser.pages().find(page => page.url().startsWith('chrome-extension://') && page.url().includes('connect')), 'extension consent', 30_000, signal);
-    await consent.getByText('YHC packaged handoff A', { exact: true }).click();
-    await consent.getByText('YHC packaged handoff B', { exact: true }).click();
+    await consent.getByText(pages[0].title, { exact: true }).click();
+    await consent.getByText(pages[1].title, { exact: true }).click();
     assert.match(await consent.locator('body').innerText(), /2 tabs selected/);
     await consent.getByRole('button', { name: 'Allow', exact: true }).click().catch(error => { if (!String(error.message).includes('has been closed')) throw error; });
     const status = () => main.evaluate(id => window.yhcDesktop.chatBrowser('status', id), sessionID);
@@ -352,18 +355,25 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
           const allow = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Allow once' && button.getClientRects().length && !button.disabled);
           if (!allow) return '';
           const title = document.querySelector('#interaction-title')?.textContent || '';
-          if (!/browser_(?:tabs|snapshot|click)\b/.test(title)) return `unexpected permission ${title}`;
+          if (!/(?:^|__)browser_(?:tabs|snapshot|click)$/.test(title.trim())) return 'unexpected tool permission';
           allow.click();
           return '';
         });
         if (denied) permissionError = new Error(denied);
       } catch (error) { permissionError = error; }
     }, 150);
-    const guarded = (check, description) => until(async () => {
+    const guarded = (check, description, timeout = 45_000) => until(async () => {
       if (state.serverError) throw state.serverError;
       if (permissionError) throw permissionError;
       return check();
-    }, description, 45_000, signal);
+    }, description, timeout, signal);
+    if (shipment) {
+      const {runSelection} = require('./live-tab-selection.cjs');
+      await runSelection({main, floating, sessionID, shipment, initial, origin, guarded, evidence});
+      await main.evaluate(([id, browserID]) => window.yhcDesktop.chatBrowser('disconnect', id, browserID), [sessionID, binding.id]);
+      assert.equal((await status()).state, 'none');
+      return evidence;
+    }
     const start = async prompt => {
       const turnID = crypto.randomUUID();
       await guarded(async () => {

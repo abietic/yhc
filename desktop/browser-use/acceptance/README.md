@@ -1,9 +1,9 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-03
 
-> **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互，以及如何在隔离网页上检验真实模型的工具使用。
+> **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、检验真实模型选择共享标签的结果，以及如何通过 CLI 验收隔离网页任务。
 
 ## 验收打包的 macOS Desktop
 
@@ -38,7 +38,19 @@ npm --prefix desktop run acceptance:browser
 
 2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
 
-若下一步要判断**真实模型能否在两张共享标签中自主选对页面**，建议沿用这两个本机页面，让模型接收任务目标、自行选页，再核对目标页只收到一次写入、另一页没有写入。下节的真实模型入口覆盖隔离浏览器，扩展多标签仍需单独验收。
+## 让真实模型选择共享的 Chrome 标签
+
+先准备上表中的 macOS 测试资产，并在调用环境中设置 YHC 的 `PROV` 和 `PROV_API_KEY`。需要指定模型或入口时设置与该 provider 配套的 `PROV_MODEL`、`PROV_BASE_URL`。在仓库根目录显式运行：
+
+```sh
+npm --prefix desktop run acceptance:browser -- --live-selection
+```
+
+这条命令在打包的 Desktop 新对话里通过 **Use Chrome** 共享两张合成货单。脚本根据初始选中页指定另一张货单，只把货单编号、确认提货和读回回执的业务目标交给模型。两张页面都能提交。服务端分别计数，收到第一次确认后才生成随机回执，重复请求也计数。普通四场景命令仍使用本机脚本化模型。
+
+在 `verification.json` 中查看 `cases["live-selection"]`。通过时，回合正常完成，运行记录包含标签、快照和点击工具的结果，面板与浮窗均在本轮操作中显示过目标货单。目标页写入一次（`targetWrites`），另一页写入零次（`otherWrites`），模型最终回答含目标页实际回执（`receiptReadBack`）。此模式会调用所选 provider，配置模型最多 12 轮，等待回合完成的时限为 120 秒。清理和包摘要沿用上节的顶层字段。
+
+2026-12-03，在上述同一 macOS ARM64 打包版和微软扩展上，DeepSeek V4 Pro 完成了一次真实选页。目标货单收到 1 次写入，另一张收到 0 次，模型读回了正确回执。日常 Chrome 进程保留，临时 Profile 已删除。
 
 ## 使用真实模型验收隔离网页
 

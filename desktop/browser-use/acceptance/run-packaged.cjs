@@ -72,6 +72,10 @@ async function digest(file) {
 
 async function main() {
   assert.equal(process.platform, 'darwin', 'packaged browser acceptance requires a macOS GUI session');
+  const args = process.argv.slice(2);
+  const live = args.length === 1 && args[0] === '--live-selection';
+  if (args.length && !live) throw new Error('expected no arguments or --live-selection');
+  const liveProvider = live ? require('./live-tab-selection.cjs').liveProviderEnvironment(process.env) : null;
   const options = fixturePaths();
   const reportDir = path.join(output, 'runs');
   await fsp.mkdir(reportDir, {recursive:true});
@@ -82,25 +86,31 @@ async function main() {
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
   const report = {passed:false, cases:{}};
+  let baseline;
   try {
-    const baseline = dailyChrome();
+    baseline = dailyChrome();
     report.appArchiveSHA256 = await digest(path.join(options.app, 'Contents/Resources/app.asar'));
     report.backendSHA256 = await digest(path.join(options.app, 'Contents/Resources/bin/yhc'));
     report.extensionVersion = options.extensionVersion;
     report.platform = process.platform + '-' + process.arch;
-    const editorPath = compileEditor(root);
-    for (const mode of ['handoff', 'disconnect', 'drop', 'crash']) {
+    const editorPath = live ? null : compileEditor(root);
+    for (const mode of live ? ['live-selection'] : ['handoff', 'disconnect', 'drop', 'crash']) {
       interrupts.signal.throwIfAborted();
       const work = path.join(root, mode);
       await fsp.mkdir(work, {mode:0o700});
       console.log('Checking ' + mode);
       report.failedCase = mode;
       const args = {...options, editorPath, root:work, mode, signal:interrupts.signal};
-      report.cases[mode] = mode === 'handoff' ? await runHandoff(args) : await runCleanup(args);
+      if (live) {
+        const evidence = {profileType:'generated', provider:liveProvider.PROV};
+        report.cases[mode] = evidence;
+        await runHandoff({...args, liveProvider, evidence});
+      } else {
+        report.cases[mode] = mode === 'handoff' ? await runHandoff(args) : await runCleanup(args);
+      }
       assert.deepEqual(dailyChrome(), baseline, 'the original Chrome process changed during ' + mode);
       delete report.failedCase;
     }
-    report.dailyChromePreserved = true;
     report.passed = true;
   } finally {
     try {
@@ -113,12 +123,14 @@ async function main() {
       await fsp.rm(root, {recursive:true, force:true, maxRetries:3, retryDelay:100});
     } finally {
       report.fixtureRemoved = !fs.existsSync(root);
-      report.passed &&= report.fixtureRemoved && report.remainingProfileProcesses === 0;
+      report.dailyChromePreserved = Boolean(baseline && JSON.stringify(dailyChrome()) === JSON.stringify(baseline));
+      report.passed &&= report.fixtureRemoved && report.remainingProfileProcesses === 0 && report.dailyChromePreserved;
       const receipt = path.join(run, 'verification.json');
       await fsp.writeFile(receipt, JSON.stringify(report, null, 2) + '\n', {mode:0o600});
       console.log(receipt);
       process.off('SIGINT', interrupt);
       process.off('SIGTERM', interrupt);
+      if (!report.passed) process.exitCode = 1;
     }
   }
 }

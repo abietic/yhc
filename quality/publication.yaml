@@ -49,6 +49,11 @@ privacy:
   test_sentinels:
     - sentinel-provider-credential
   reviewed_findings:
+    - path: desktop/browser-use/acceptance/shipment-fixture.cjs
+      line: 31
+      rule_id: private-url
+      match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
+      purpose: runtime-loopback
     - path: desktop/browser-use/acceptance/packaged-handoff.cjs
       line: 94
       rule_id: private-url
