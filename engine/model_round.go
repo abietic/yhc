@@ -101,6 +101,11 @@ func runCanonicalModelRound(
 	if override := strings.TrimSpace(input.modelOverride); override != "" {
 		currentModel = override
 	}
+	visibility := input.params.RuntimeProfile.ToolVisibilityProvider()
+	if name := strings.TrimSpace(forcedToolName); name != "" && visibility != nil && !visibility(name) {
+		result.terminal = &Terminal{Reason: TerminalModelError, Err: fmt.Errorf("forced tool %q is hidden by the configured tool visibility policy", name)}
+		return result
+	}
 	modelRole := ""
 	modelProfile := ""
 	modelProvider := ""
@@ -126,6 +131,7 @@ func runCanonicalModelRound(
 	}
 
 	callOpts := execution.CallModelOptions{
+		BindEmptyTools:   visibility != nil,
 		SystemPrompt:     input.fullSystemPrompt,
 		UserContext:      input.userContext,
 		ThinkingConfig:   toExecutionThinkingConfig(thinkingConfig),
@@ -410,6 +416,10 @@ func runCanonicalModelRound(
 			retryConfig.MaxConsecutiveOverloadErrors = execution.Max529Retries
 			retryConfig.Budget = coordinator.budget
 			callOpts.ProviderCallBudget = coordinator.budget
+		}
+		recoveryPolicy := input.params.RuntimeProfile.ModelRecoveryProvider()
+		retryConfig.AllowRetry = func() bool {
+			return recoveryPolicy.Allows(recovery.RetrySameRoute)
 		}
 		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 			if err := modelCtx.Err(); err != nil {

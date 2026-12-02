@@ -172,6 +172,8 @@ function desktopOperation(operation, payload = {}) {
       return [`/v1/sessions/${id()}/mcp-inventory`, 'GET'];
     case 'health':
       return ['/v1/health', 'GET'];
+    case 'listWorkbenchPanels':
+      return ['/v1/workbench/panels', 'GET'];
     case 'listSessions':
       return ['/v1/sessions', 'GET'];
     case 'listDurableSessions': {

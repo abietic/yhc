@@ -129,7 +129,8 @@ func runTerminalLifecycleHelper(mode string) {
 
 func runTerminalLifecycleChild(t *testing.T, mode string, input byte, startupMarker string) (string, error) {
 	t.Helper()
-	command := exec.Command(os.Args[0], "-test.run=^TestTUITerminalRestorationPTY$")
+	testName, _, _ := strings.Cut(t.Name(), "/")
+	command := exec.Command(os.Args[0], "-test.run=^"+testName+"$")
 	command.Env = append(os.Environ(), terminalLifecycleHelperEnv+"="+mode)
 	terminal, err := pty.StartWithSize(command, &pty.Winsize{Rows: 24, Cols: 80})
 	if err != nil {

@@ -1203,19 +1203,24 @@ func InitMCPManager(ctx context.Context, projectDir string, registry *Registry, 
 	if len(policies) > 0 {
 		policy = policies[0]
 	}
-	return initMCPManager(ctx, projectDir, registry, policy, nil)
+	return initMCPManager(ctx, projectDir, registry, policy, nil, mcp.LoadMCPConfig)
 }
 
 // InitMCPManagerWithBinding binds configured stdio MCP before any server is
 // connected. HTTP and SSE retain the value only as identity metadata.
 func InitMCPManagerWithBinding(ctx context.Context, projectDir string, registry *Registry, binding *containment.Binding) (*MCPToolManager, error) {
+	return InitMCPManagerWithConfigLoader(ctx, projectDir, registry, binding, mcp.LoadMCPConfig)
+}
+
+// InitMCPManagerWithConfigLoader resolves host-selected servers before applying the stdio binding.
+func InitMCPManagerWithConfigLoader(ctx context.Context, projectDir string, registry *Registry, binding *containment.Binding, load func(string) (*mcp.MCPConfig, error)) (*MCPToolManager, error) {
 	if !validMCPExecutionBinding(binding) {
 		return nil, fmt.Errorf("mcp_tool: bind execution binding: invalid binding")
 	}
-	return initMCPManager(ctx, projectDir, registry, binding.Policy(), binding)
+	return initMCPManager(ctx, projectDir, registry, binding.Policy(), binding, load)
 }
 
-func initMCPManager(ctx context.Context, projectDir string, registry *Registry, requestedPolicy *containment.Snapshot, binding *containment.Binding) (*MCPToolManager, error) {
+func initMCPManager(ctx context.Context, projectDir string, registry *Registry, requestedPolicy *containment.Snapshot, binding *containment.Binding, load func(string) (*mcp.MCPConfig, error)) (*MCPToolManager, error) {
 	manager := NewMCPToolManager()
 	policy := containment.DisabledCompatibilitySnapshot(projectDir, containment.EntrypointEmbedded)
 	if requestedPolicy != nil {
@@ -1232,7 +1237,7 @@ func initMCPManager(ctx context.Context, projectDir string, registry *Registry, 
 	manager.mu.Lock()
 	manager.registry = registry
 	manager.mu.Unlock()
-	cfg, err := mcp.LoadMCPConfig(projectDir)
+	cfg, err := load(projectDir)
 	if err != nil {
 		return manager, fmt.Errorf("mcp_tool: failed to load config: %w", err)
 	}

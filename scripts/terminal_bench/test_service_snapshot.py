@@ -5,6 +5,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -377,6 +378,23 @@ class ProtocolTests(unittest.TestCase):
             bounded_command([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.1)
         output = bounded_command([sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"], encode({"ok": True}))
         self.assertEqual(decode(output), {"ok": True})
+
+    @unittest.skipUnless(os.name == "posix", "POSIX owned process group")
+    def test_rpc_cleanup_preserves_process_error_only_when_denied_group_is_gone(self):
+        for group_exists in (False, True):
+            with self.subTest(group_exists=group_exists):
+                def signal_group(pid, sig):
+                    if sig == signal.SIGKILL:
+                        raise PermissionError("group signal denied")
+                    self.assertEqual(sig, 0)
+                    if not group_exists:
+                        raise ProcessLookupError()
+
+                expected = PermissionError if group_exists else SnapshotError
+                message = "group signal denied" if group_exists else "service_rpc_process_failed"
+                with mock.patch.object(os, "killpg", side_effect=signal_group), \
+                     self.assertRaisesRegex(expected, message):
+                    bounded_command([sys.executable, "-c", "raise SystemExit(3)"])
 
     @unittest.skipUnless(os.name == "posix", "POSIX owned process group")
     def test_rpc_timeout_stops_descendant_after_cli_parent_already_exited(self):

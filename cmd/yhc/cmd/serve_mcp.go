@@ -24,6 +24,7 @@ func runServeMCP(cmd *cobra.Command, args []string) error {
 
 	fmt.Fprintf(cmd.ErrOrStderr(), "%s MCP server starting (stdio)\n", identity.CommandName)
 	return mcpserver.Serve(cmd.Context(), mcpserver.Config{
-		CWD: cwd,
+		RuntimeProfile: commandRuntimeProfile(cmd),
+		CWD:            cwd,
 	})
 }

@@ -1279,7 +1279,7 @@ func TestP241ACPCommitFailureClosesCommittingStagingEngine(t *testing.T) {
 				eng, createErr := agent.createEngineForSessionWithConstructor(
 					id,
 					projectDir,
-					engine.NewRestoreStagingQueryEngine,
+					engine.OpenRestoreStagingQueryEngine,
 				)
 				if createErr == nil {
 					captured = eng

@@ -1,16 +1,18 @@
 # Compaction
 
 **Status:** current
-**Last verified:** 2026-11-09
+**Last verified:** 2026-12-01
 
 > **Ownership:** canonical ProjectGraph preparation/reconciliation ordering;
 > `engine/compact` transformations
 
 ## Current Compaction Path
 
+The host selects preparation and compaction independently through `core.context` and `core.compaction`. See the [configuration examples and execution diagram](core-module-composition.md).
+
 Compaction is a set of bounded message transformations used before a model call
 and during overflow recovery. `engine/compact` supplies the transformations;
-the canonical round lifecycle decides their order, records boundaries, invokes
+the default preparation policy orders local transforms. The canonical round lifecycle records boundaries, invokes
 hooks, and installs the resulting message state. `QueryEngine` then appends one
 durable lifecycle record for each completed automatic or manual compaction.
 P30.3 media recovery reuses the same transcript lifecycle kind for one

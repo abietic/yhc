@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +39,6 @@ type SessionService struct {
 		session.ResumeOptions,
 		string,
 	) (*session.ResumedSession, error)
-	removeFn func(string) error
 }
 
 type sessionServiceSnapshot struct {
@@ -193,7 +191,7 @@ func (s *SessionService) Delete(
 				}
 			}
 		}
-		return session.DeleteSession(session.DeleteOptions{
+		return s.engine.config.RuntimeProfile.StorageProvider().Delete(session.DeleteOptions{
 			SessionID:  sessionID,
 			Dir:        sourceDir,
 			ProjectDir: info.CWD,
@@ -361,7 +359,7 @@ func (s *SessionService) Query(ctx context.Context, query session.SessionQuery) 
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("query sessions: %w", err)
 	}
-	return session.QuerySessions(query)
+	return s.engine.config.RuntimeProfile.StorageProvider().Query(query)
 }
 
 // Resume restores the latest session in the current transcript store when
@@ -477,11 +475,27 @@ func (s *SessionService) ReplaySnapshot(
 	if projectDir == "" {
 		projectDir = snapshot.cwd
 	}
-	return session.LoadSessionReplaySnapshot(ctx, session.ResumeOptions{
+	return s.engine.config.RuntimeProfile.StorageProvider().Replay(ctx, session.ResumeOptions{
 		SessionID:  info.SessionID,
 		SessionDir: sourceDir,
 		ProjectDir: projectDir,
 	})
+}
+
+// InspectRecent returns a bounded view through the selected session storage.
+func (s *SessionService) InspectRecent(info session.SessionInfo, limit int) (*transcript.RecentResult, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("session service is unavailable")
+	}
+	return s.engine.config.RuntimeProfile.StorageProvider().InspectRecent(info, limit)
+}
+
+// InspectFull returns a full durable view through the selected session storage.
+func (s *SessionService) InspectFull(info session.SessionInfo) (*transcript.LoadResult, error) {
+	if s == nil || s.engine == nil {
+		return nil, errors.New("session service is unavailable")
+	}
+	return s.engine.config.RuntimeProfile.StorageProvider().InspectFull(info)
 }
 
 func (s *SessionService) resumeForTurn(
@@ -554,7 +568,7 @@ func (s *SessionService) resolveSessionInfo(
 		return session.SessionInfo{}, errors.New("session ID is required")
 	}
 
-	info, err := session.ResolveSession(session.SessionQuery{
+	info, err := s.engine.config.RuntimeProfile.StorageProvider().Resolve(session.SessionQuery{
 		Scope:             session.SessionScopeCWD,
 		CWD:               snapshot.cwd,
 		TranscriptDir:     snapshot.transcriptDir,
@@ -598,11 +612,8 @@ func (s *SessionService) requireCommittedResumeInfo(
 	info session.SessionInfo,
 	snapshot sessionServiceSnapshot,
 ) error {
-	if !info.HasResolvedSource() {
-		return nil
-	}
 	userRoots, _ := session.DefaultSessionImportUserRoots()
-	return session.AdmitResolvedSessionResume(
+	return s.engine.config.RuntimeProfile.StorageProvider().AdmitResolved(
 		ctx,
 		session.ResolvedResumeAdmissionRequest{
 			Info:        info,
@@ -647,7 +658,7 @@ func (s *SessionService) CreateFork(
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := session.InspectFull(source)
+	loaded, err := s.engine.config.RuntimeProfile.StorageProvider().InspectFull(source)
 	if err != nil {
 		return nil, fmt.Errorf("inspect fork source: %w", err)
 	}
@@ -685,7 +696,7 @@ func (s *SessionService) CreateFork(
 	}
 	branchName := strings.TrimSpace(request.BranchName)
 	if branchName == "" {
-		branches, listErr := session.ListBranches(source.SessionID, sourceDir)
+		branches, listErr := s.engine.config.RuntimeProfile.StorageProvider().ListBranches(source.SessionID, sourceDir)
 		if listErr != nil {
 			return nil, fmt.Errorf("list existing forks: %w", listErr)
 		}
@@ -705,7 +716,7 @@ func (s *SessionService) CreateFork(
 	}
 	branchFn := s.branchFn
 	if branchFn == nil {
-		branchFn = session.BranchSession
+		branchFn = s.engine.config.RuntimeProfile.StorageProvider().Fork
 	}
 	snapshot := s.snapshot()
 	branch, err := branchFn(session.BranchOptions{
@@ -993,66 +1004,23 @@ func (s *SessionService) Fork(
 }
 
 // DiscardFork compensates a committed child that was never externally
-// activated. It validates the operation marker before removing the transcript.
+// activated. The selected backend verifies lineage, ownership, and durability.
 func (s *SessionService) DiscardFork(created *SessionForkResult) error {
 	if created == nil || created.Branch == nil {
 		return nil
 	}
-	info, err := os.Lstat(created.Branch.TranscriptPath)
-	if err != nil {
-		return fmt.Errorf("inspect fork before rollback: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("refusing to remove a fork target that is not a regular file")
-	}
-	loaded, err := transcript.NewRecorder(
-		created.Branch.NewSessionID,
-		filepath.Dir(created.Branch.TranscriptPath),
-	).LoadFull()
-	if err != nil {
-		return fmt.Errorf("load fork before rollback: %w", err)
-	}
-	operationID := ""
-	parentSessionID := ""
-	for _, metadata := range loaded.Metadata {
-		switch metadata.Key {
-		case "fork_operation_id":
-			operationID = metadata.Value
-		case "parent_session_id":
-			parentSessionID = metadata.Value
-		}
-	}
-	expectedParentID := firstSessionValue(
-		created.Info.ParentSessionID,
-		created.Branch.ParentSessionID,
+	parentID := firstSessionValue(created.Info.ParentSessionID, created.Branch.ParentSessionID)
+	removed, discardErr := s.engine.config.RuntimeProfile.StorageProvider().DiscardFork(
+		*created.Branch, parentID, created.OperationID,
 	)
-	fullMetadata := session.ReadSessionMetadataFull(loaded)
-	if operationID == "" || operationID != created.OperationID {
-		return errors.New("refusing to remove fork without the matching operation marker")
-	}
-	if expectedParentID == "" ||
-		parentSessionID != expectedParentID ||
-		fullMetadata == nil ||
-		fullMetadata.SessionID != created.Branch.NewSessionID ||
-		fullMetadata.ParentSessionID != expectedParentID {
-		return errors.New("refusing to remove fork without matching child lineage")
-	}
-	removeFn := s.removeFn
-	if removeFn == nil {
-		removeFn = os.Remove
-	}
-	if err := removeFn(created.Branch.TranscriptPath); err != nil {
-		return err
+	if !removed {
+		return discardErr
 	}
 	if created.logicalWork.Mode == workboard.AuthorityModeWorkBoard {
 		if err := workboard.RemoveForkArtifacts(
-			filepath.Dir(created.Branch.TranscriptPath),
-			created.Branch.NewSessionID,
+			filepath.Dir(created.Branch.TranscriptPath), created.Branch.NewSessionID,
 		); err != nil {
-			return fmt.Errorf(
-				"fork transcript removed but WorkBoard cleanup failed: %w",
-				err,
-			)
+			discardErr = errors.Join(discardErr, fmt.Errorf("fork transcript removed but WorkBoard cleanup failed: %w", err))
 		}
 	}
 	s.forkMu.Lock()
@@ -1062,17 +1030,7 @@ func (s *SessionService) DiscardFork(created *SessionForkResult) error {
 		}
 	}
 	s.forkMu.Unlock()
-	if runtime.GOOS != "windows" {
-		directory, openErr := os.Open(filepath.Dir(created.Branch.TranscriptPath))
-		if openErr != nil {
-			return fmt.Errorf("fork removed but rollback durability is uncertain: %w", openErr)
-		}
-		defer directory.Close() //nolint:errcheck
-		if syncErr := directory.Sync(); syncErr != nil {
-			return fmt.Errorf("fork removed but rollback durability is uncertain: %w", syncErr)
-		}
-	}
-	return nil
+	return discardErr
 }
 
 // Rename appends a durable custom-title metadata record. An empty session ID
@@ -1153,7 +1111,7 @@ func (s *SessionService) Export(
 	} else if err := recorder.Flush(); err != nil {
 		return nil, fmt.Errorf("flush active session before export: %w", err)
 	}
-	exported, err := session.ExportSession(session.ExportOptions{
+	exported, err := s.engine.config.RuntimeProfile.StorageProvider().Export(session.ExportOptions{
 		SessionID:        info.SessionID,
 		Dir:              info.TranscriptDir,
 		ProjectDir:       info.CWD,
@@ -1276,12 +1234,14 @@ func (s *SessionService) recorderForTarget(
 	if sourceDir == "" {
 		sourceDir = filepath.Dir(info.TranscriptPath)
 	}
-	recorder := transcript.NewRecorder(info.SessionID, sourceDir)
-	path := info.TranscriptPath
-	if path == "" {
-		path = recorder.Path()
+	recorder, err := s.engine.newTranscriptRecorder(info.SessionID, sourceDir)
+	if err != nil {
+		return nil, false, fmt.Errorf("create session transcript recorder: %w", err)
 	}
-	if _, err := os.Stat(path); err != nil {
+	if info.TranscriptPath != "" && filepath.Clean(info.TranscriptPath) != filepath.Clean(recorder.Path()) {
+		return nil, false, errors.New("session transcript locator does not match selected recorder")
+	}
+	if _, err := recorder.Stat(); err != nil {
 		return nil, false, fmt.Errorf("stat session transcript: %w", err)
 	}
 	return recorder, true, nil

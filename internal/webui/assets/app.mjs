@@ -59,6 +59,7 @@ import { createAgentExecutionDetailView, executionDetailEligibility } from './ag
 import { createAgentConversationView } from './agent_conversation.mjs';
 import { applyAppearance, createSettingsView } from './settings_view.mjs';
 import { homeConfigurationSummary, recentWorkbenchSessions } from './workbench_home.mjs';
+import { createWorkbenchPanelRefresh, createWorkbenchPanelRegistry } from './workbench_panels.mjs';
 import {
   buildIdentityViewModel,
   interactionViewModel,
@@ -97,9 +98,25 @@ let sharedSettings = null;
 let settingsProjectionRequest = 0;
 let interactionSignature = '';
 let chatBrowserView = null;
+let workbenchPanelRefresh;
 const primaryModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 const $ = (id) => document.getElementById(id);
+const workbenchPanels = createWorkbenchPanelRegistry({
+  document,
+  inspector: $('inspector'),
+  tablist: document.querySelector('.inspector-tabs'),
+  onSelect: activateInspectorPanel,
+});
+workbenchPanels.registerNative({
+  id: 'activity', button: $('activity-tab'), view: $('activity-view'),
+});
+workbenchPanels.registerNative({
+  id: 'tasks', button: $('tasks-tab'), view: $('tasks-view'),
+});
+workbenchPanels.registerNative({
+  id: 'changes', button: $('review-tab'), view: $('review-view'),
+});
 const timeline = $('timeline');
 const timelineRenderer = createTimelineRenderer(timeline, renderMessage);
 const goalView = createGoalView({
@@ -390,10 +407,13 @@ function handleViewportResize() {
   openSheetKind = nextKind;
   sheetTrigger = null;
   renderSheets();
-  const fallback = previousKind === 'navigation'
-    ? $('new-session')
-    : $('activity-tab');
-  requestAnimationFrame(() => fallback.focus());
+  requestAnimationFrame(() => {
+    if (previousKind === 'navigation') {
+      $('new-session').focus();
+    } else if (!workbenchPanels.focus()) {
+      $('inspector-close').focus();
+    }
+  });
 }
 
 function render() {
@@ -415,6 +435,7 @@ function render() {
   renderSessionList();
   renderActivity(current);
   renderTasks(current);
+  workbenchPanels.render(current);
   agentConversationView.render(current, backendReady);
   renderReview(current);
   renderInteraction(current);
@@ -882,6 +903,7 @@ function renderMessage(message) {
 }
 
 function renderActivity(current) {
+  if (!workbenchPanels.hasNative('activity')) return;
   const items = current?.activity || [];
   if (inspectorView === 'activity') {
     $('activity-count').textContent = String(items.length);
@@ -911,6 +933,7 @@ function renderActivity(current) {
 }
 
 function renderReview(current) {
+  if (!workbenchPanels.hasNative('changes')) return;
   const review = current?.review || {};
   const inactive = !backendAvailable(state) || !current?.live ||
     ['offline', 'restoring', 'saved'].includes(current.status);
@@ -919,7 +942,7 @@ function renderReview(current) {
   if ($('ignore-whitespace').checked !== Boolean(review.ignoreWhitespace)) {
     $('ignore-whitespace').checked = Boolean(review.ignoreWhitespace);
   }
-  if (inspectorView === 'review') {
+  if (inspectorView === 'changes') {
     $('activity-count').textContent = String(review.sources?.length || 0);
   }
 
@@ -979,6 +1002,10 @@ function renderReview(current) {
 }
 
 function renderTasks(current) {
+  if (!workbenchPanels.hasNative('tasks')) {
+    agentDetailView.render(current, backendAvailable(state), false);
+    return;
+  }
   taskExplorerView.render(current, backendAvailable(state));
   agentDetailView.render(current, backendAvailable(state), inspectorView === 'tasks' &&
     !sheetProjection(window.innerWidth, openSheetKind).inspectorHidden);
@@ -998,19 +1025,20 @@ function formatReviewTime(value) {
   });
 }
 
-function showInspectorView(view) {
-  inspectorView = ['activity', 'tasks', 'review'].includes(view) ? view : 'activity';
-  for (const name of ['activity', 'tasks', 'review']) {
-    const selected = inspectorView === name;
-    $(`${name}-view`).hidden = !selected;
-    $(`${name}-tab`).classList.toggle('active', selected);
-    $(`${name}-tab`).setAttribute('aria-selected', String(selected));
-    $(`${name}-tab`).tabIndex = selected ? 0 : -1;
-  }
+function activateInspectorPanel(panel, { focusRemoved = false } = {}) {
+  inspectorView = panel?.kind === 'native' ? panel.id : '';
+  $('activity-count').hidden = panel?.kind !== 'native';
   render();
+  if (!panel) {
+    if (focusRemoved) {
+      if (!sheetProjection(window.innerWidth, openSheetKind).inspectorHidden) $('inspector-close').focus();
+      else $('prompt').focus();
+    }
+    return;
+  }
   const current = activeSession(state);
   if (
-    inspectorView === 'review' &&
+    inspectorView === 'changes' &&
     backendAvailable(state) &&
     current?.live &&
     !['offline', 'restoring', 'saved'].includes(current.status)
@@ -1018,6 +1046,24 @@ function showInspectorView(view) {
     void loadReview();
   }
   if (inspectorView === 'tasks') void loadTasks();
+}
+
+function bootstrapWorkbenchPanels() {
+  workbenchPanelRefresh = createWorkbenchPanelRefresh({
+    request: () => api('listWorkbenchPanels'),
+    apply: (catalog) => {
+      if (workbenchPanels.replaceCatalog({
+        nativePanels: catalog.native_panels,
+        panels: catalog.panels,
+      })) {
+        workbenchPanels.render(activeSession(state));
+      }
+    },
+    document,
+    window,
+    active: () => backendAvailable(state),
+  });
+  workbenchPanelRefresh.start();
 }
 
 async function loadTasks() {
@@ -1827,7 +1873,7 @@ async function createSessionForWorkspace(workspace) {
     },
     async hydrate(created) {
       await hydratePreparedSession(created);
-      if (inspectorView === 'review' && state.activeID === created.id) {
+      if (inspectorView === 'changes' && state.activeID === created.id) {
         await loadReview();
       }
       if (inspectorView === 'tasks' && state.activeID === created.id) await loadTasks();
@@ -1887,7 +1933,7 @@ async function selectSession(id) {
   if (session.status !== 'restoring') {
     startStream(id);
   }
-  if (inspectorView === 'review') await loadReview();
+  if (inspectorView === 'changes') await loadReview();
   if (inspectorView === 'tasks') await loadTasks();
 }
 
@@ -2626,6 +2672,7 @@ function sessionScopedError(error, sessionID) {
 }
 
 function handleBackendExit() {
+  workbenchPanelRefresh?.stop();
   nativeSpeech?.stop();
   for (const id of [...streams.keys()]) stopStream(id);
   completeConfirmation(false);
@@ -2740,6 +2787,7 @@ async function bootstrapApp() {
   persistenceEnabled = true;
   persist();
   render();
+  bootstrapWorkbenchPanels();
   document.documentElement.dataset.yhcBootstrap = 'ready';
 }
 
@@ -2791,12 +2839,9 @@ $('load-earlier').onclick = () => {
     loadTranscript(current.id).catch(showError);
   }
 };
-$('activity-tab').onclick = () => showInspectorView('activity');
-$('tasks-tab').onclick = () => showInspectorView('tasks');
 $('refresh-tasks').onclick = () => void loadTasks();
 $('task-search').oninput = () => { agentDetailView.close(); renderTasks(activeSession(state)); };
 $('task-kind').onchange = () => { agentDetailView.close(); renderTasks(activeSession(state)); };
-$('review-tab').onclick = () => showInspectorView('review');
 $('refresh-review').onclick = () => void loadReview();
 $('ignore-whitespace').onchange = () => void loadReview();
 $('prompt').oninput = () => updateDraft($('prompt').value);
@@ -2891,20 +2936,15 @@ document.addEventListener('keydown', (event) => {
     event.stopPropagation();
   }
 });
-const inspectorTabs = ['activity', 'tasks', 'review'];
-inspectorTabs.forEach((view, index) => {
-  $(`${view}-tab`).onkeydown = (event) => {
-    let target;
-    if (event.key === 'ArrowLeft') target = (index + inspectorTabs.length - 1) % inspectorTabs.length;
-    if (event.key === 'ArrowRight') target = (index + 1) % inspectorTabs.length;
-    if (event.key === 'Home') target = 0;
-    if (event.key === 'End') target = inspectorTabs.length - 1;
-    if (target !== undefined) {
-      event.preventDefault(); showInspectorView(inspectorTabs[target]); $(`${inspectorTabs[target]}-tab`).focus();
-    }
-  };
-});
 window.addEventListener('resize', handleViewportResize);
+window.addEventListener('pagehide', (event) => {
+  if (event.persisted) {
+    workbenchPanelRefresh?.suspend();
+    return;
+  }
+  workbenchPanelRefresh?.stop();
+  workbenchPanels.dispose();
+});
 
 render();
 bootstrapApp().catch((error) => {

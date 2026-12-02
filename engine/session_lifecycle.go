@@ -61,8 +61,12 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 	var recorder *transcript.Recorder
 	for {
 		sessionID = generateUUID()
-		recorder = transcript.NewRecorder(sessionID, transcriptDir)
-		if _, err := os.Stat(recorder.Path()); errors.Is(err, os.ErrNotExist) {
+		createdRecorder, recorderErr := e.newTranscriptRecorder(sessionID, transcriptDir)
+		if recorderErr != nil {
+			return nil, fmt.Errorf("create new session transcript recorder: %w", recorderErr)
+		}
+		recorder = createdRecorder
+		if _, err := recorder.Stat(); errors.Is(err, os.ErrNotExist) {
 			break
 		} else if err != nil {
 			return nil, fmt.Errorf("inspect new session transcript: %w", err)
@@ -120,7 +124,7 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		turnID,
 	)
 	if err != nil {
-		_ = os.Remove(recorder.Path())
+		_ = recorder.Remove()
 		return nil, fmt.Errorf("activate committed new session %s: %w", sessionID, err)
 	}
 	return resumed, nil
@@ -131,5 +135,5 @@ func discardUncommittedSession(recorder *transcript.Recorder) {
 		return
 	}
 	_ = recorder.Close()
-	_ = os.Remove(recorder.Path())
+	_ = recorder.Remove()
 }

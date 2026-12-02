@@ -219,42 +219,25 @@ func runCanonicalRoundPreparation(
 		toolUseContext.QueryTracking = queryTracking
 	}
 
-	messagesForQuery := compact.GetMessagesAfterCompactBoundary(messages)
-	messagesForQuery = compact.ApplyToolResultBudget(
-		messagesForQuery,
-		nil,
-		nil,
-		nil,
-	)
+	preparation := input.params.RuntimeProfile.ContextProvider()
+	policy := input.params.RuntimeProfile.CompactionProvider()
+	messagesForQuery := preparation.Budget(compact.GetMessagesAfterCompactBoundary(messages))
 	modelName := ""
 	if toolUseContext != nil && toolUseContext.Options != nil {
 		modelName = getRuntimeMainLoopModel(toolUseContext.Options, messagesForQuery)
 	}
 	contextWindow := preparationContextWindow(input.params, modelName)
-	snipResult := compact.SnipCompactIfNeededForContextWindow(messagesForQuery, modelName, &contextWindow)
-	messagesForQuery = snipResult.Messages
-	snipTokensFreed := snipResult.TokensFreed
-	if snipResult.BoundaryMessage != nil {
-		input.yield(QueryEvent{
-			Type:                   EventCompactBoundary,
-			CompactBoundaryMessage: snipResult.BoundaryMessage,
-		})
+	messagesForQuery, snipTokensFreed, err := preparation.Prepare(ctx, compact.PreparationRequest{
+		Messages: messagesForQuery, Source: string(input.params.QuerySource), Model: modelName, ContextWindow: contextWindow,
+		EmitSnip: func(boundary *schema.Message) {
+			input.yield(QueryEvent{Type: EventCompactBoundary, CompactBoundaryMessage: boundary})
+		},
+	})
+	if err != nil {
+		result.action = canonicalLoopTerminal
+		result.terminal = &Terminal{Reason: TerminalModelError, Err: fmt.Errorf("prepare query context: %w", err)}
+		return result
 	}
-	microResult := compact.MicrocompactForContextWindow(
-		messagesForQuery,
-		string(input.params.QuerySource),
-		modelName,
-		&contextWindow,
-	)
-	messagesForQuery = microResult.Messages
-	collapseResult := compact.ApplyCollapsesForContextWindow(
-		messagesForQuery,
-		string(input.params.QuerySource),
-		modelName,
-		nil,
-		&contextWindow,
-	)
-	messagesForQuery = collapseResult.Messages
 	fullSystemPrompt := promptctx.AppendSystemContext(
 		input.params.SystemPrompt,
 		input.params.SystemContext,
@@ -287,7 +270,7 @@ func runCanonicalRoundPreparation(
 		}
 		var updatedTracking *compact.CompactTracking
 		currentTracking := *input.compactTracking
-		compactResult, consecutiveFailures, updatedTracking = compact.AutoCompact(
+		compactResult, consecutiveFailures, updatedTracking = policy.Auto(
 			messagesForQuery,
 			string(input.params.QuerySource),
 			currentTracking,
@@ -383,7 +366,7 @@ func runCanonicalRoundPreparation(
 		)
 		if warningState.IsAtBlockingLimit {
 			if !state.HasAttemptedReactiveCompact {
-				reactiveResult := compact.TryReactiveCompact(
+				reactiveResult := policy.Reactive(
 					messagesForQuery,
 					string(input.params.QuerySource),
 					"blocking_limit",
@@ -496,6 +479,21 @@ type canonicalAfterModelResult struct {
 	modelRound canonicalModelRoundResult
 }
 
+// surfaceWithheldRecovery preserves the native visible terminal path when a
+// configured recovery policy declines a later transformation.
+func surfaceWithheldRecovery(
+	input canonicalAfterModelInput,
+	withheldError *schema.Message,
+	terminal Terminal,
+) canonicalAfterModelResult {
+	input.yield(QueryEvent{Type: EventAssistant, AssistantMessage: withheldError})
+	input.hookExecutor.ExecuteStopFailure(withheldError)
+	return canonicalAfterModelResult{
+		modelRound:            input.modelRound,
+		canonicalLoopDecision: canonicalLoopDecision{action: canonicalLoopTerminal, terminal: &terminal},
+	}
+}
+
 // runCanonicalAfterModelRound owns post-sampling, withheld-error recovery,
 // stop-hook, and token-budget decisions. It returns a typed continue/tool/
 // terminal action without putting live hooks, models, or cancellation owners
@@ -581,6 +579,7 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 
 	withheldError := modelRound.withheldError
 	withheldReason := modelRound.withheldReason
+	recoveryPolicy := input.params.RuntimeProfile.ModelRecoveryProvider()
 	hasAttemptedReactiveCompact := state.HasAttemptedReactiveCompact
 	maxOutputTokensRecoveryCount := state.MaxOutputTokensRecoveryCount
 	maxOutputTokensOverride := state.MaxOutputTokensOverride
@@ -598,21 +597,17 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 		}
 		switch withheldReason {
 		case "413":
+			if !recoveryPolicy.Allows(recovery.RecoverPrompt) {
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalPromptTooLong})
+			}
 			recoveryPlan := input.recoveryManager.TryRecover(
 				RecoveryCategoryPTL,
 			)
 			if recoveryPlan.Action == RecoveryActionSurface {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{Reason: TerminalPromptTooLong}
-				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
-				return result
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalPromptTooLong})
 			}
 			input.recoveryManager.RecordAttempt(RecoveryCategoryPTL)
+			policy := input.params.RuntimeProfile.CompactionProvider()
 			ptlResult := recovery.TryPTLRecovery(
 				withheldError,
 				messagesForQuery,
@@ -623,10 +618,13 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 					messages []*schema.Message,
 					source string,
 				) *recovery.DrainResultT {
-					drained := compact.RecoverFromOverflow(
+					drained := policy.Drain(
 						messages,
 						source,
 					)
+					if drained == nil {
+						return nil
+					}
 					return &recovery.DrainResultT{
 						Committed: drained.Committed,
 						Messages:  drained.Messages,
@@ -636,7 +634,7 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 					messages []*schema.Message,
 					source string,
 				) []*schema.Message {
-					reactive := compact.TryReactiveCompact(
+					reactive := policy.Reactive(
 						messages,
 						source,
 						"prompt_too_long",
@@ -666,15 +664,7 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 			if ptlResult.Terminal {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{Reason: TerminalPromptTooLong}
-				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
-				return result
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalPromptTooLong})
 			}
 		case "media_size":
 			mediaOutcome := handleMediaSizeFailure(
@@ -692,6 +682,9 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 		case "max_output_tokens":
+			if !recoveryPolicy.Allows(recovery.RecoverOutput) {
+				return surfaceWithheldRecovery(input, withheldError, Terminal{Reason: TerminalModelError, Err: errors.New("model output token limit reached and recovery disabled")})
+			}
 			input.recoveryManager.RecordAttempt(RecoveryCategoryMaxTokens)
 			maxResult := recovery.TryMaxTokensRecovery(
 				maxOutputTokensRecoveryCount,
@@ -742,18 +735,10 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				return result
 			}
 			if maxResult.Terminal {
-				input.yield(QueryEvent{
-					Type:             EventAssistant,
-					AssistantMessage: withheldError,
-				})
-				input.hookExecutor.ExecuteStopFailure(withheldError)
-				terminal := Terminal{
+				return surfaceWithheldRecovery(input, withheldError, Terminal{
 					Reason: TerminalModelError,
 					Err:    errors.New("model response output token limit exceeded after bounded recovery"),
-				}
-				result.action = canonicalLoopTerminal
-				result.terminal = &terminal
-				return result
+				})
 			}
 		}
 

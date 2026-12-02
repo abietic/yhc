@@ -26,7 +26,7 @@ func TestSessionAdministrationEngineIsProviderFreeAndCreatesNoSyntheticTranscrip
 	if eng.settingsWatcher != nil || eng.skillRegistry != nil || eng.backgroundServices != nil {
 		t.Fatal("administration engine initialized interactive/runtime services")
 	}
-	if eng.queryKernelSelection.kernel != nil || eng.queryKernelSelection.err != nil ||
+	if eng.queryKernelSelection.kind != "" || eng.queryKernelSelection.err != nil ||
 		eng.queryKernelSelection.version != queryKernelVersionProjectGraph ||
 		eng.queryKernelSelection.stage != queryKernelStageFull {
 		t.Fatalf("administration query kernel selection = %#v", eng.queryKernelSelection)

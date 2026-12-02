@@ -569,3 +569,23 @@ func TestAutoCompactFallsToDeterministicOnLLMFailure(t *testing.T) {
 		t.Fatalf("expected 0 consecutive failures after deterministic success, got %d", tracking.ConsecutiveFailures)
 	}
 }
+
+func TestPartialCompactionPolicyPreservesNewerMessages(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "2000")
+	model := &mockCompactModel{response: "<summary>Older turns summarized.</summary>"}
+	history := []*schema.Message{
+		schema.UserMessage(strings.Repeat("old context ", 200)), schema.AssistantMessage(strings.Repeat("assistant reply ", 180), nil),
+		schema.UserMessage("second question"), schema.AssistantMessage("second reply", nil), schema.UserMessage("third question"), schema.AssistantMessage("third reply", nil),
+	}
+	params := &AutoCompactParams{Ctx: t.Context(), ChatModel: model}
+	result, _, _ := (PartialCompaction{}).Auto(history, "sdk", nil, 0, "", params)
+	pivot := FindPartialCompactPivot(history)
+	if result == nil || pivot < 1 || len(result.MessagesToKeep) != len(history)-pivot || model.calls != 1 || params.PreferPartial {
+		t.Fatalf("partial summary failed: pivot %d model calls %d result %#v", pivot, model.calls, result)
+	}
+	for i, m := range result.MessagesToKeep {
+		if m != history[pivot+i] {
+			t.Fatal("newer messages were rewritten")
+		}
+	}
+}

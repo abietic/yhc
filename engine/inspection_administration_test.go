@@ -72,7 +72,7 @@ func TestInspectionAdministrationEngineLoadsOnlyInspectionOwners(t *testing.T) {
 		eng.permissionCoordinator != nil || eng.config.HookExecutor != nil ||
 		eng.settingsWatcher != nil || eng.skillRegistry != nil ||
 		eng.backgroundServices != nil || eng.subagentExecutor != nil ||
-		eng.queryKernelSelection.kernel != nil {
+		eng.queryKernelSelection.kind != "" {
 		t.Fatal("inspection engine initialized conversation services")
 	}
 	promptGeneration := eng.GetCommandRegistry().PromptCommandGeneration()

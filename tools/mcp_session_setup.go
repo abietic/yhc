@@ -124,10 +124,15 @@ func cloneMCPServerConfig(config mcp.ServerConfig) mcp.ServerConfig {
 // construction with an explicit stdio binding. The legacy variadic policy API
 // remains available for embedded callers.
 func PrepareSessionMCPManagerWithBinding(ctx context.Context, projectDir string, registry *Registry, servers []SessionMCPServer, binding *containment.Binding) (*MCPToolManager, error) {
+	return PrepareSessionMCPManagerWithConfigLoader(ctx, projectDir, registry, servers, binding, mcp.LoadMCPConfig)
+}
+
+// PrepareSessionMCPManagerWithConfigLoader checks transient descriptors against the configured host inventory.
+func PrepareSessionMCPManagerWithConfigLoader(ctx context.Context, projectDir string, registry *Registry, servers []SessionMCPServer, binding *containment.Binding, load func(string) (*mcp.MCPConfig, error)) (*MCPToolManager, error) {
 	if !validMCPExecutionBinding(binding) {
 		return nil, &SessionMCPSetupError{DescriptorIndex: 0, Reason: "execution_binding_invalid"}
 	}
-	return prepareSessionMCPManager(ctx, projectDir, registry, servers, binding.Policy(), binding)
+	return prepareSessionMCPManager(ctx, projectDir, registry, servers, binding.Policy(), binding, load)
 }
 
 type mcpServerGeneration struct {
@@ -208,10 +213,10 @@ func PrepareSessionMCPManager(
 	if len(policies) > 0 {
 		policy = policies[0]
 	}
-	return prepareSessionMCPManager(ctx, projectDir, registry, servers, policy, nil)
+	return prepareSessionMCPManager(ctx, projectDir, registry, servers, policy, nil, mcp.LoadMCPConfig)
 }
 
-func prepareSessionMCPManager(ctx context.Context, projectDir string, registry *Registry, servers []SessionMCPServer, requestedPolicy *containment.Snapshot, binding *containment.Binding) (*MCPToolManager, error) {
+func prepareSessionMCPManager(ctx context.Context, projectDir string, registry *Registry, servers []SessionMCPServer, requestedPolicy *containment.Snapshot, binding *containment.Binding, load func(string) (*mcp.MCPConfig, error)) (*MCPToolManager, error) {
 	if len(servers) == 0 {
 		return nil, errors.New("session MCP setup requires at least one descriptor")
 	}
@@ -225,7 +230,7 @@ func prepareSessionMCPManager(ctx context.Context, projectDir string, registry *
 		ctx = context.Background()
 	}
 
-	projectConfig, err := mcp.LoadMCPConfig(projectDir)
+	projectConfig, err := load(projectDir)
 	if err != nil {
 		return nil, &SessionMCPSetupError{
 			DescriptorIndex: servers[0].DescriptorIndex,

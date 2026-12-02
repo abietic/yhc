@@ -334,7 +334,7 @@ func newSessionsResumeCommand(options *sessionsCommandOptions) *cobra.Command {
 					legacyCatalogPath string,
 				) error {
 					var err error
-					source, err = enginesession.AdmitSessionResume(
+					source, err = commandRuntimeProfile(cmd).StorageProvider().AdmitResume(
 						ctx,
 						enginesession.ResumeAdmissionRequest{
 							SessionID:         args[0],
@@ -641,6 +641,7 @@ func runSessionAdministrationPrepared(
 		}
 	}
 	eng := engine.NewSessionAdministrationEngine(engine.SessionAdministrationConfig{
+		RuntimeProfile:           commandRuntimeProfile(cmd),
 		CWD:                      cwd,
 		SessionCatalogPath:       catalogPath,
 		LegacySessionCatalogPath: legacyCatalogPath,

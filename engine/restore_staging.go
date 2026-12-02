@@ -276,6 +276,9 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		)
 	}
 
+	if err := e.startProfileScope(queryEngineConstructionOptions{restoreStaging: true}); err != nil {
+		return fmt.Errorf("%w: activate session plugins: %w", ErrRestoreStagingTransition, err)
+	}
 	e.planMu.Lock()
 	e.activateResumedRuntime(context.Background(), activation)
 	e.planMu.Unlock()

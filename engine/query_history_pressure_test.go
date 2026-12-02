@@ -8,6 +8,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/session"
 )
 
@@ -62,14 +63,16 @@ func TestQueryCollapseUsesPreparationModel(t *testing.T) {
 	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
 	t.Setenv("TIME_BASED_MC_ENABLED", "false")
 	for _, tc := range []struct {
-		name      string
-		options   ToolUseOptions
-		planModel string
-		bytes     int
-		collapsed bool
+		name        string
+		options     ToolUseOptions
+		planModel   string
+		bytes       int
+		collapsed   bool
+		preparation string
 	}{
 		{name: "flash-healthy-above-default-window", options: ToolUseOptions{MainLoopModel: "deepseek-flash"}, bytes: 640000},
 		{name: "small-window-pressure", options: ToolUseOptions{MainLoopModel: "gpt-4o"}, bytes: 400000, collapsed: true},
+		{name: "budget-only-retains-tool-under-same-pressure", options: ToolUseOptions{MainLoopModel: "gpt-4o"}, bytes: 400000, preparation: "yhc.budget-only"},
 		{name: "larger-plan-window", options: ToolUseOptions{MainLoopModel: "gpt-4o", ModelSetting: "opusplan", PermissionMode: permission.ModePlan}, planModel: "deepseek-flash", bytes: 640000},
 		{name: "smaller-plan-window", options: ToolUseOptions{MainLoopModel: "deepseek-flash", ModelSetting: "haiku", PermissionMode: permission.ModePlan}, planModel: "gpt-4o", bytes: 400000, collapsed: true},
 	} {
@@ -87,8 +90,14 @@ func TestQueryCollapseUsesPreparationModel(t *testing.T) {
 				{Role: schema.User, Content: "Continue."},
 			}
 			model := &captureInputModel{}
+			var base *plugins.RuntimeProfile
+			profile, err := base.WithCore(plugins.CoreSelection{Context: tc.preparation})
+			if err != nil {
+				t.Fatal(err)
+			}
 			terminal := Query(context.Background(), QueryParams{
-				Messages: history, QuerySource: QuerySourceSDK, ChatModel: model,
+				RuntimeProfile: profile,
+				Messages:       history, QuerySource: QuerySourceSDK, ChatModel: model,
 				ToolUseContext: &ToolUseContext{Options: &tc.options},
 			}, func(QueryEvent) {})
 			if terminal.Reason != TerminalCompleted || len(model.inputs) != 1 {

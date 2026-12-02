@@ -283,7 +283,7 @@ func TestDesktopGoalOwnershipLeaseRewakesFastAttachQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned, err := newSession(t.Context(), s.factory, s.id, CreateSessionRequest{CWD: t.TempDir()}, nil, defaultEventBuffer, time.Now())
+	owned, err := newSession(t.Context(), s.factory, s.storage, s.id, CreateSessionRequest{CWD: t.TempDir()}, nil, defaultEventBuffer, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

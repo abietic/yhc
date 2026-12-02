@@ -56,12 +56,12 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 	registry := e.toolRegistry
 	e.mu.Unlock()
 
-	manager, err := tools.PrepareSessionMCPManagerWithBinding(
+	manager, err := tools.PrepareSessionMCPManagerWithConfigLoader(
 		ctx,
 		cwd,
 		registry,
 		servers,
-		e.executionBindings.StdioMCP(),
+		e.executionBindings.StdioMCP(), e.config.RuntimeProfile.LoadMCPConfig,
 	)
 	if err != nil {
 		return err
@@ -77,7 +77,7 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 			ErrRestoreStagingTransition,
 		)
 	}
-	oldManager := e.mcpManager
+	oldManager, ownedOldManager := e.mcpManager, e.ownsMCPManager
 	e.mcpManager = manager
 	e.ownsMCPManager = true
 	activation.preparedMCP = manager
@@ -86,7 +86,7 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 	}
 	e.mu.Unlock()
 
-	if oldManager != nil && oldManager != manager {
+	if ownedOldManager && oldManager != nil && oldManager != manager {
 		_ = oldManager.DisconnectAll()
 	}
 	return nil

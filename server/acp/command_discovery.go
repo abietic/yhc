@@ -91,7 +91,7 @@ func (a *Agent) cleanupFailedNewSession(acpSession *Session) error {
 	}
 	a.unregisterAndCloseSession(acpSession)
 	transcriptDir := acpSessionTranscriptDir(acpSession.CWD)
-	if _, err := session.DeleteSession(session.DeleteOptions{
+	if _, err := a.config.RuntimeProfile.StorageProvider().Delete(session.DeleteOptions{
 		SessionID: string(acpSession.ID),
 		Dir:       transcriptDir,
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {

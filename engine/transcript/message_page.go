@@ -91,7 +91,9 @@ type MessagePageRequest struct {
 	SnapshotSize int64
 	Boundary     MessagePageBoundary
 	ExpectedFile os.FileInfo
-	Scope        MessagePageScope
+	// ExpectedRevision binds a continuation to a snapshot from a host-provided store.
+	ExpectedRevision string
+	Scope            MessagePageScope
 }
 
 // MessagePageEntry is one active-context message in transcript source order.
@@ -116,6 +118,8 @@ type MessagePageResult struct {
 	Corruptions        int
 	SnapshotSize       int64
 	FileInfo           os.FileInfo
+	// Revision is an opaque snapshot identity for backends without a file identity.
+	Revision string
 }
 
 type selectedMessageRecord struct {

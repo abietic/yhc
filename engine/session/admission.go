@@ -308,12 +308,18 @@ func AdmitDefaultSessionResume(
 	cwd string,
 	sessionID string,
 ) (SessionInfo, error) {
+	return AdmitDefaultSessionResumeWithStorage(ctx, NewJSONLStorage(nil), cwd, sessionID)
+}
+
+// AdmitDefaultSessionResumeWithStorage uses the same canonical and legacy catalogs
+// for configured CLI and protocol preflight without opening a writable session.
+func AdmitDefaultSessionResumeWithStorage(ctx context.Context, storage Storage, cwd, sessionID string) (SessionInfo, error) {
 	if _, err := statepath.ProjectRoots(cwd); err != nil {
 		return SessionInfo{}, errors.New("session resume roots are invalid")
 	}
 	catalogPath, legacyCatalogPath := DefaultCatalogPaths()
 	userRoots, _ := DefaultSessionImportUserRoots()
-	return AdmitSessionResume(ctx, ResumeAdmissionRequest{
+	return storage.AdmitResume(ctx, ResumeAdmissionRequest{
 		SessionID:         sessionID,
 		CWD:               cwd,
 		CatalogPath:       catalogPath,

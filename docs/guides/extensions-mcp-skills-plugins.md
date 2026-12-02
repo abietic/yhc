@@ -6,8 +6,8 @@
 > **Ownership:** supported extension setup and the boundary between active and loader-only capabilities
 
 These are three different extension paths. MCP adds external tools/resources,
-skills add reusable prompts, and current plugin bootstrap adds slash-command
-prompts.
+skills add reusable prompts, and packages add commands, skills, hooks and MCP
+servers. Linked Go modules can contribute trusted in-process tools.
 
 ## Connect MCP servers to conversations
 
@@ -124,6 +124,46 @@ invocation. See the [skill contract](../architecture/capabilities/skills.md).
 Restart or resume into a reloaded engine after adding or editing files; there
 is no general skill-reload slash command.
 
+## Install a package that contributes an MCP tool
+
+The catalog example exposes one external lookup tool. From the repository
+root, prepare a new local package directory using your Node.js executable.
+Keep that directory available while the package is installed.
+
+```sh
+node examples/plugins/catalog/prepare.mjs ./catalog-local
+yhc plugins install ./catalog-local
+yhc plugins validate --output-format json
+yhc exec "look up the catalog item build-cache"
+```
+
+The package's `plugin.json` uses `mcpServers`, and its server name is qualified
+as `catalog-ref`. Its published tool is therefore
+`mcp__catalog-ref__lookup`. `/mcp catalog-ref` reports the live connection after
+a conversation starts. `yhc plugins disable catalog` or `uninstall catalog`
+changes the next host. The currently running conversation keeps its own
+connection until it closes.
+
+To reproduce the full install, lookup and uninstall sequence with a local
+scripted provider, run `go test ./scripts/e2e -run '^TestInstalledCatalog' -count=1`.
+
+```json
+{
+  "name": "catalog",
+  "mcpServers": [{
+    "name": "ref",
+    "command": "/absolute/path/to/node",
+    "args": ["server.mjs"]
+  }]
+}
+```
+
+The manifest cannot declare an arbitrary in-process tool handler. Use a linked
+Go module for that case. Its `RuntimeModule.Tools` callback returns one batch of
+`tools.ToolImpl`; the module name owns that batch. Two owners with the same
+canonical name or alias are rejected before either batch changes the registry.
+Package tools also cannot replace built-ins or publish `mcp__` names directly.
+
 ## Add a plugin prompt command
 
 Place a directory containing `plugin.json` under `~/.claude/plugins/` or
@@ -166,12 +206,13 @@ yhc plugins reload
 Validation builds and collision-checks the whole bundled/configured candidate
 without replacing it. Reload uses the same atomic registry replacement, but
 only inside the short-lived inspection process; it does not signal another
-running agent. Install/uninstall/enable/disable/marketplace are intentionally
-absent until their containment, trust, persistence, and rollback gates close.
+running agent. Install, uninstall, enable and disable update the local host
+profile for subsequent launches.
 
-Current runtime bootstrap wires only `commands`. Loader methods exist for
-plugin-declared `skills`, `hooks`, and `mcpServers`, but production composition
-roots do not call them. Do not advertise those declarations as active.
+Installed packages wire declared commands, skills, hooks and `mcpServers` into
+new hosts. The normal package configuration and the standalone MCP server are
+separate surfaces. The standalone server keeps its explicit Task/Todo allowlist
+and does not publish installed package tools.
 
 The configured plugin-root path may itself be a symlink. Once opened, that
 target is the authority for the whole candidate: child plugin directories must

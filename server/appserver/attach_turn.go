@@ -258,6 +258,7 @@ func (s *Server) activateAttach(
 	owned, err = newSession(
 		s.ctx,
 		s.factory,
+		s.storage,
 		s.id,
 		CreateSessionRequest{
 			SessionID: sessionID,

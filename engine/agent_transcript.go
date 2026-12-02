@@ -88,16 +88,17 @@ type AgentTranscriptPage struct {
 }
 
 type agentTranscriptCursorState struct {
-	agentID      string
-	sessionID    string
-	threadID     string
-	generation   int64
-	path         string
-	snapshotSize int64
-	boundary     transcript.MessagePageBoundary
-	fileInfo     os.FileInfo
-	seenRecords  map[string]int64
-	nextToken    string
+	agentID         string
+	sessionID       string
+	threadID        string
+	generation      int64
+	path            string
+	snapshotSize    int64
+	boundary        transcript.MessagePageBoundary
+	fileInfo        os.FileInfo
+	storageRevision string
+	seenRecords     map[string]int64
+	nextToken       string
 }
 
 type agentTranscriptSelector struct {
@@ -112,7 +113,10 @@ type agentTranscriptSelector struct {
 func (e *QueryEngine) AgentTranscriptPage(
 	request AgentTranscriptPageRequest,
 ) (AgentTranscriptPage, bool, error) {
-	return e.agentTranscriptPage(request, transcript.LoadMessagePage)
+	if e == nil {
+		return AgentTranscriptPage{}, false, nil
+	}
+	return e.agentTranscriptPage(request, e.config.RuntimeProfile.StorageProvider().LoadMessagePage)
 }
 
 func (e *QueryEngine) agentTranscriptPage(
@@ -181,6 +185,7 @@ func (e *QueryEngine) agentTranscriptPage(
 		pageRequest.SnapshotSize = state.snapshotSize
 		pageRequest.Boundary = state.boundary
 		pageRequest.ExpectedFile = state.fileInfo
+		pageRequest.ExpectedRevision = state.storageRevision
 	}
 	durable, err := loadPage(pageRequest)
 	if err != nil {
@@ -195,10 +200,11 @@ func (e *QueryEngine) agentTranscriptPage(
 		currentAgent.TranscriptPath != agent.TranscriptPath {
 		return AgentTranscriptPage{}, true, ErrAgentTranscriptSelectionChanged
 	}
-	currentFile, statErr := os.Lstat(agent.TranscriptPath)
-	if durable == nil || durable.FileInfo == nil || statErr != nil || !currentFile.Mode().IsRegular() ||
-		!os.SameFile(durable.FileInfo, currentFile) || currentFile.Size() < durable.SnapshotSize {
+	if durable == nil {
 		return AgentTranscriptPage{}, true, transcript.ErrTranscriptRevisionChanged
+	}
+	if err := e.config.RuntimeProfile.StorageProvider().ValidateMessagePage(agent.TranscriptPath, durable); err != nil {
+		return AgentTranscriptPage{}, true, err
 	}
 	agent, thread = currentAgent, currentThread
 	mode, err = agentTranscriptAttachmentMode(agent, thread)
@@ -248,15 +254,16 @@ func (e *QueryEngine) agentTranscriptPage(
 	}
 	if durable.HasMore {
 		nextState := agentTranscriptCursorState{
-			agentID:      agent.AgentID,
-			sessionID:    agent.SessionID,
-			threadID:     agent.ThreadID,
-			generation:   agent.Generation,
-			path:         agent.TranscriptPath,
-			snapshotSize: durable.SnapshotSize,
-			boundary:     durable.Next,
-			fileInfo:     durable.FileInfo,
-			seenRecords:  seen,
+			agentID:         agent.AgentID,
+			sessionID:       agent.SessionID,
+			threadID:        agent.ThreadID,
+			generation:      agent.Generation,
+			path:            agent.TranscriptPath,
+			snapshotSize:    durable.SnapshotSize,
+			boundary:        durable.Next,
+			fileInfo:        durable.FileInfo,
+			storageRevision: durable.Revision,
+			seenRecords:     seen,
 		}
 		if request.Cursor == "" {
 			response.NextCursor = selector.add(nextState)
@@ -311,7 +318,7 @@ func validateAgentTranscriptCursor(
 	if state.agentID != request.AgentID || state.generation != request.Generation ||
 		state.agentID != agent.AgentID || state.sessionID != agent.SessionID ||
 		state.threadID != agent.ThreadID || state.path != agent.TranscriptPath ||
-		state.fileInfo == nil {
+		(state.fileInfo == nil && state.storageRevision == "") {
 		return ErrAgentTranscriptSelectionChanged
 	}
 	return nil

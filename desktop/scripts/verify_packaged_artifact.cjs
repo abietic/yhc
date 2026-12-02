@@ -16,6 +16,7 @@ const REQUIRED_ARCHIVE_FILES = Object.freeze([
   'package.json',
   'preload.cjs',
   'provider_setup.cjs',
+  'renderer.cjs',
   'request.cjs',
   'speech.cjs',
 ]);
@@ -113,19 +114,17 @@ function verifyArchive(resources, context) {
   }
 }
 
-function verifyWebUI(resources, projectDir) {
-  const source = path.resolve(projectDir, '..', 'internal', 'webui', 'assets');
-  const packaged = path.join(resources, 'webui');
-  const sourceFiles = regularFileList(source, 'source WebUI');
-  const packagedFiles = regularFileList(packaged, 'packaged WebUI');
+function verifyRendererAssets(source, packaged, label) {
+  const sourceFiles = regularFileList(source, `source ${label}`);
+  const packagedFiles = regularFileList(packaged, `packaged ${label}`);
   if (!sameList(sourceFiles, packagedFiles)) {
-    throw new Error('packaged WebUI file list does not match');
+    throw new Error(`packaged ${label} file list does not match`);
   }
   for (const filename of sourceFiles) {
     const sourceBytes = fs.readFileSync(path.join(source, filename));
     const packagedBytes = fs.readFileSync(path.join(packaged, filename));
     if (!sourceBytes.equals(packagedBytes)) {
-      throw new Error(`packaged WebUI file differs: ${filename}`);
+      throw new Error(`packaged ${label} file differs: ${filename}`);
     }
   }
 }
@@ -177,7 +176,8 @@ function verifyPackagedArtifact(context) {
   requireDirectory(resources, 'packaged application resources');
   verifyArchive(resources, context);
   verifyBrowserResources(resources, projectDir);
-  verifyWebUI(resources, projectDir);
+  verifyRendererAssets(path.resolve(projectDir, '..', 'internal', 'webui', 'assets'), path.join(resources, 'webui'), 'WebUI');
+  verifyRendererAssets(path.join(projectDir, 'renderers'), path.join(resources, 'desktop-renderers'), 'Desktop renderers');
   verifyBackend(resources, projectDir, context.electronPlatformName);
   if (context.electronPlatformName === 'darwin') {
     verifyBackend(resources, projectDir, 'darwin', 'yhc-textedit');

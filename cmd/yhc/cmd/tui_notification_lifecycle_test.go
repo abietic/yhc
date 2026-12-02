@@ -378,7 +378,7 @@ func TestP351ProductionAdapterLifecycleOrdering(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(sourceBytes)
-	programIndex := strings.Index(source, "p := tea.NewProgram(app, options...)")
+	programIndex := strings.Index(source, "p := tea.NewProgram(model, options...)")
 	adapterIndex := strings.Index(source, "notificationAdapter = newTUINotifyAdapter(p.Send)")
 	registerIndex := strings.Index(source, "engineCfg.NotifyManager.AddHandler(notificationAdapter)")
 	startIndex := strings.Index(source, "notificationAdapter.start()")

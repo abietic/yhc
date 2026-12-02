@@ -267,7 +267,7 @@ the Goal.
 | Capability and supported entrypoints | [`QueryEngine.goalWorkflowEnabled`](../../../engine/goal_capability.go#L40) |
 | Create, resume, and explicit budget transitions | [`goalService.create`](../../../engine/goal_state.go#L107), [`goalService.resume`](../../../engine/goal_state.go#L213), and [`goalService.setBudget`](../../../engine/goal_state.go#L251) |
 | Provider usage admission and settlement | [`goalService.admitProviderUsage`](../../../engine/goal_usage.go#L159) and transcript Goal usage records |
-| Durable state and validation | [`PersistedGoalState`](../../../engine/session/branch.go#L985) and [`restorePersistedGoalStateWithUsage`](../../../engine/goal_persistence.go#L56) |
+| Durable state and validation | [`PersistedGoalState`](../../../engine/session/branch.go#L1033) and [`restorePersistedGoalStateWithUsage`](../../../engine/goal_persistence.go#L56) |
 | Continuation identity and claim | [`newGoalContinuationCursor`](../../../engine/goal_continuation.go#L77) and [`validateGoalContinuationAdmission`](../../../engine/goal_continuation.go#L639) |
 | Coordinator-durable continuation payload | [`RuntimeGoalContinuation`](../../../engine/input_coordinator.go#L140) and [`RuntimeInputCoordinator.enqueueDormantGoalContinuation`](../../../engine/input_coordinator.go#L426) |
 | TUI and Plain create-and-dispatch | [`QueryEngine.applyGoalCommand`](../../../engine/goal_command.go#L13) and the entrypoint consumers |

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 
@@ -151,6 +150,14 @@ func LoadSessionReplaySnapshot(
 	ctx context.Context,
 	opts ResumeOptions,
 ) (*SessionReplaySnapshot, error) {
+	return loadSessionReplaySnapshotWithFactory(ctx, opts, nil)
+}
+
+func loadSessionReplaySnapshotWithFactory(
+	ctx context.Context,
+	opts ResumeOptions,
+	factory transcript.RecorderFactory,
+) (*SessionReplaySnapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -161,11 +168,14 @@ func LoadSessionReplaySnapshot(
 	if err != nil {
 		return nil, fmt.Errorf("resolve session: %w", err)
 	}
-	recorder := transcript.NewRecorder(sessionID, sessionDir)
+	recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, sessionDir)
+	if err != nil {
+		return nil, fmt.Errorf("create session recorder: %w", err)
+	}
 	if recorder.Path() == "" {
 		return nil, errors.New("session transcript path is empty")
 	}
-	if _, err := os.Stat(recorder.Path()); err != nil {
+	if _, err := recorder.Stat(); err != nil {
 		return nil, fmt.Errorf("stat session transcript: %w", err)
 	}
 	loaded, err := recorder.LoadFullContext(ctx)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/plugins"
 	enginesession "github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/identity"
 	"github.com/abietic/yhc/internal/webui"
@@ -85,7 +86,10 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		engineConfig.EnableLongSessionServices = true
 		engineConfig.EnablePromptSuggestions = appConfig.PromptSuggestions == nil || *appConfig.PromptSuggestions
 		engineConfig.CommandEntrypoint = commands.EntrypointAppServer
-		queryEngine := engine.NewQueryEngine(engineConfig)
+		queryEngine, err := engine.OpenQueryEngine(engineConfig)
+		if err != nil {
+			return nil, err
+		}
 		if input.Resume {
 			if _, err := queryEngine.ResumeSession(ctx, input.SessionID); err != nil {
 				queryEngine.Close()
@@ -100,6 +104,7 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Desktop speech unavailable: %s\n", err)
 	}
 	server, err := appserver.New(appserver.Config{
+		WorkbenchProfile: options.runtime.profile,
 		DesktopBrowser: appserver.DesktopBrowserLaunch{
 			Node:            os.Getenv("YHC_DESKTOP_BROWSER_NODE"),
 			Npx:             os.Getenv("YHC_DESKTOP_BROWSER_NPX"),
@@ -118,6 +123,7 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		WebAssets:          appWebAssets(options.web),
 		SessionCatalogPath: catalogPath,
 		DiscoveryCWD:       workspaceCWD,
+		Storage:            options.runtime.profile.StorageProvider(),
 	})
 	if err != nil {
 		return err
@@ -125,6 +131,10 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 	bootstrap, err := server.BootstrapFor(listener)
 	if err != nil {
 		return err
+	}
+	// Older shells and the default workbench share the original v2 bootstrap.
+	if renderer := options.runtime.profile.DesktopRenderer(); renderer != plugins.DesktopRendererWorkbench {
+		bootstrap.DesktopRenderer = renderer
 	}
 	if err := json.NewEncoder(cmd.OutOrStdout()).Encode(bootstrap); err != nil {
 		return fmt.Errorf("write app-server bootstrap: %w", err)

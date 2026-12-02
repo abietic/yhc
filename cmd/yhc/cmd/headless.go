@@ -182,7 +182,7 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 	if err != nil {
 		return renderHeadlessFailure(format, options, err, "usage_error", ExitUsage)
 	}
-	resumeSource, err := prepareConfiguredSessionResume(ctx, options.Resume, false)
+	resumeSource, err := prepareConfiguredSessionResume(ctx, options.Runtime.profile, options.Resume, false)
 	if err != nil {
 		return renderHeadlessFailure(
 			format,
@@ -208,7 +208,10 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 		}
 	}
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return renderHeadlessFailure(format, options, err, errorCodeForFailure(err, "runtime_error"), ExitCode(err))
+	}
 	emitExecutionContainmentStartupDiagnostic(options.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(options.Stderr, eng)

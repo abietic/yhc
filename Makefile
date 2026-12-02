@@ -271,7 +271,7 @@ test-pty:
 	@if [[ "$$($(GO) env GOOS)" == "windows" ]]; then \
 		echo "test-pty is Unix-only"; \
 	else \
-		$(GO) test ./cmd/yhc/cmd ./internal/tui -run '^(TestP245aPlainGoalWorkflowPTY|TestTUITerminalRestorationPTY|TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY|TestTUIWorkflowPTY)$$' -count=1 -timeout=$(TEST_PTY_TIMEOUT); \
+		$(GO) test ./cmd/yhc/cmd ./internal/tui -run '^(TestP245aPlainGoalWorkflowPTY|TestTUITerminalRestorationPTY|TestLinkedTerminalApplicationPTY|TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY|TestTUIWorkflowPTY)$$' -count=1 -timeout=$(TEST_PTY_TIMEOUT); \
 	fi
 
 # Go runs one fuzz target per invocation. Bound each smoke run so it remains a
@@ -313,7 +313,7 @@ test-pty-deep:
 	@if [[ "$$($(GO) env GOOS)" == "windows" ]]; then \
 		echo "test-pty-deep is Unix-only"; \
 	else \
-		$(GO) test ./cmd/yhc/cmd ./internal/tui -run '^(TestP245aPlainGoalWorkflowPTY|TestTUITerminalRestorationPTY|TestTUIWorkflowPTY)$$' -count=3 -timeout=$(TEST_DEEP_TIMEOUT); \
+		$(GO) test ./cmd/yhc/cmd ./internal/tui -run '^(TestP245aPlainGoalWorkflowPTY|TestTUITerminalRestorationPTY|TestLinkedTerminalApplicationPTY|TestTUIWorkflowPTY)$$' -count=3 -timeout=$(TEST_DEEP_TIMEOUT); \
 	fi
 
 # ── Run ────────────────────────────────────────────────

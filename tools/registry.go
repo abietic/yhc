@@ -247,6 +247,10 @@ func (r *Registry) Register(impl ToolImpl) {
 	}
 	r.mu.Lock()
 	name := impl.Info.Name
+	if r.hasOwnedNameLocked(name, impl.Aliases) {
+		r.mu.Unlock()
+		return
+	}
 	if _, exists := r.tools[name]; !exists {
 		r.order = append(r.order, name)
 	}
@@ -277,6 +281,24 @@ func (r *Registry) Register(impl ToolImpl) {
 	}
 }
 
+// Connection generations and module contributions are replaced or unloaded
+// through the owner batch API. Legacy host decorators may update the baseline.
+func (r *Registry) hasOwnedNameLocked(name string, aliases []string) bool {
+	owned := func(key string) bool {
+		owner := r.tools[key].RegistrationOwner
+		return owner != "" && owner != builtinToolOwner
+	}
+	if owned(name) {
+		return true
+	}
+	for _, alias := range aliases {
+		if owned(alias) {
+			return true
+		}
+	}
+	return false
+}
+
 // Unregister removes a tool from the registry by name.
 func (r *Registry) Unregister(name string) {
 	if r == nil || name == "" {
@@ -284,7 +306,7 @@ func (r *Registry) Unregister(name string) {
 	}
 	r.mu.Lock()
 	impl, ok := r.tools[name]
-	if !ok {
+	if !ok || r.hasOwnedNameLocked(name, nil) {
 		r.mu.Unlock()
 		return
 	}
@@ -585,7 +607,7 @@ func (r *Registry) replaceOwnedToolsDeferred(
 		)
 	}
 
-	candidateNames := make(map[string]struct{})
+	candidateNames := make(map[string]string)
 	for _, impl := range additions {
 		if impl.Info == nil ||
 			impl.Info.Name == "" ||
@@ -608,22 +630,21 @@ func (r *Registry) replaceOwnedToolsDeferred(
 					name,
 				)
 			}
-			if _, duplicate := candidateNames[name]; duplicate {
+			if prior, duplicate := candidateNames[name]; duplicate {
 				r.mu.Unlock()
 				return expectedGeneration, nil, fmt.Errorf(
-					"%w: duplicate candidate %q",
+					"%w: duplicate candidate %q in %q and %q",
 					ErrRegistryNameCollision,
-					name,
+					name, prior, impl.RegistrationOwner,
 				)
 			}
-			candidateNames[name] = struct{}{}
+			candidateNames[name] = impl.RegistrationOwner
 			if current, exists := r.tools[name]; exists {
 				if _, replaced := removedOwners[current.RegistrationOwner]; !replaced {
 					r.mu.Unlock()
 					return expectedGeneration, nil, fmt.Errorf(
-						"%w: %q",
-						ErrRegistryNameCollision,
-						name,
+						"%w: %q from %q is already registered by %q",
+						ErrRegistryNameCollision, name, impl.RegistrationOwner, current.RegistrationOwner,
 					)
 				}
 			}
@@ -840,7 +861,7 @@ func (r *Registry) Update(name string, impl ToolImpl) {
 		return
 	}
 	canonicalName := current.Info.Name
-	if canonicalName == "" || impl.Info.Name != canonicalName {
+	if canonicalName == "" || impl.Info.Name != canonicalName || r.hasOwnedNameLocked(canonicalName, impl.Aliases) {
 		return
 	}
 	r.tools[canonicalName] = impl
@@ -859,53 +880,151 @@ func (r *Registry) Update(name string, impl ToolImpl) {
 
 // RegisterDefaults registers all built-in tools on the registry.
 func RegisterDefaults(r *Registry) {
-	for _, impl := range []ToolImpl{
-		AgentTool(),
-		TaskOutputTool(),
-		withPrompt(BashTool(), bashToolPrompt),
-		withPrompt(GrepTool(), grepToolPrompt),
-		GlobTool(),
-		withPrompt(ReadTool(), readToolPrompt),
-		withPrompt(EditTool(), editToolPrompt),
-		withPrompt(WriteTool(), writeToolPromptSection),
-		WebFetchTool(),
-		WebSearchTool(),
-		AskUserQuestionTool(),
-		TaskStopTool(),
-		TaskCreateTool(),
-		TaskGetTool(),
-		TaskUpdateTool(),
-		TaskListTool(),
-		TaskTool(),
-		EnterPlanModeTool(),
-		ExitPlanModeTool(),
-		MonitorTool(),
-		SleepTool(),
-		ToolSearchTool(),
-		SkillTool(),
-		SendMessageTool(),
-		TodoWriteTool(),
-		NotebookEditTool(),
-		ScheduleCronTool(),
-		ScheduleWakeupTool(),
-		BashOutputTool(),
-		KillShellTool(),
-		TeamCreateTool(),
-		TeamDeleteTool(),
-		LSPTool(),
-		MCPTool(),
-		ListMcpResourcesTool(),
-		ReadMcpResourceTool(),
-		BriefTool(),
-		ConfigTool(),
-		McpAuthTool(),
-		GetGoalTool(),
-		UpdateGoalTool(),
-	} {
+	// Legacy callers can populate an existing registry. Preserve their
+	// registration hooks and replacement behavior for built-in names.
+	for _, impl := range builtinTools(ToolSearchTool(), ExitPlanModeTool(), SkillTool()) {
 		r.Register(impl)
 	}
-	applyToolContracts(r)
-	DefaultRegistry = r
+	storeDefaultRegistry(r)
+}
+
+// NewDefaultRegistry builds the standard host registry and exposes it to
+// legacy package-level helpers.
+func NewDefaultRegistry() *Registry {
+	r := NewRegistry()
+	publishBuiltinTools(r, ToolSearchTool(), ExitPlanModeTool(), SkillTool())
+	storeDefaultRegistry(r)
+	return r
+}
+
+// NewBuiltinRegistry constructs the ordered default inventory for one host.
+// Registry-sensitive tools close over this owner for their entire lifetime.
+func NewBuiltinRegistry() *Registry {
+	return NewBuiltinRegistryForGroups(nil)
+}
+
+// NewBuiltinRegistryForGroups constructs the standard inventory with only the
+// enabled built-in groups. A nil map selects every group, preserving the
+// inventory used by existing hosts and package-level callers.
+func NewBuiltinRegistryForGroups(groups map[string]bool) *Registry {
+	r := NewRegistry()
+	search := toolSearchTool(func() *Registry { return r })
+	exitPlan := exitPlanModeTool(func(name string) bool { return r.Resolve(name).Registered })
+	publishBuiltinToolsForGroups(r, search, exitPlan, SkillToolForRegistry(nil), groups)
+	return r
+}
+
+const builtinToolOwner = "builtin"
+
+func publishBuiltinTools(r *Registry, search, exitPlan, skill ToolImpl) {
+	if _, err := r.ReplaceOwnedTools(r.Generation(), nil, builtinTools(search, exitPlan, skill)); err != nil {
+		panic(fmt.Sprintf("invalid built-in tool catalog: %v", err))
+	}
+}
+
+func publishBuiltinToolsForGroups(r *Registry, search, exitPlan, skill ToolImpl, groups map[string]bool) {
+	if _, err := r.ReplaceOwnedTools(r.Generation(), nil, builtinToolsForGroups(search, exitPlan, skill, groups)); err != nil {
+		panic(fmt.Sprintf("invalid built-in tool catalog: %v", err))
+	}
+}
+
+func builtinTools(search, exitPlan, skill ToolImpl) []ToolImpl {
+	return builtinToolsForGroups(search, exitPlan, skill, nil)
+}
+
+// BuiltinToolGroup names are stable selection IDs for the compiled catalog.
+// They are intentionally coarse capability families, never permission grants.
+const (
+	BuiltinToolGroupAgents      = "agents"
+	BuiltinToolGroupWorkspace   = "workspace"
+	BuiltinToolGroupShell       = "shell"
+	BuiltinToolGroupWeb         = "web"
+	BuiltinToolGroupTasks       = "tasks"
+	BuiltinToolGroupInteraction = "interaction"
+	BuiltinToolGroupPlan        = "plan"
+	BuiltinToolGroupRuntime     = "runtime"
+	BuiltinToolGroupScheduling  = "scheduling"
+	BuiltinToolGroupMCP         = "mcp"
+	BuiltinToolGroupSession     = "session"
+)
+
+// BuiltinToolGroups returns the selectable group IDs in catalog order.
+func BuiltinToolGroups() []string {
+	return []string{
+		BuiltinToolGroupAgents,
+		BuiltinToolGroupWorkspace,
+		BuiltinToolGroupShell,
+		BuiltinToolGroupWeb,
+		BuiltinToolGroupTasks,
+		BuiltinToolGroupInteraction,
+		BuiltinToolGroupPlan,
+		BuiltinToolGroupRuntime,
+		BuiltinToolGroupScheduling,
+		BuiltinToolGroupMCP,
+		BuiltinToolGroupSession,
+	}
+}
+
+type builtinToolSpec struct {
+	group string
+	impl  ToolImpl
+}
+
+func builtinToolsForGroups(search, exitPlan, skill ToolImpl, groups map[string]bool) []ToolImpl {
+	specs := []builtinToolSpec{
+		{BuiltinToolGroupAgents, AgentTool()},
+		{BuiltinToolGroupAgents, TaskOutputTool()},
+		{BuiltinToolGroupShell, withPrompt(BashTool(), bashToolPrompt)},
+		{BuiltinToolGroupWorkspace, withPrompt(GrepTool(), grepToolPrompt)},
+		{BuiltinToolGroupWorkspace, GlobTool()},
+		{BuiltinToolGroupWorkspace, withPrompt(ReadTool(), readToolPrompt)},
+		{BuiltinToolGroupWorkspace, withPrompt(EditTool(), editToolPrompt)},
+		{BuiltinToolGroupWorkspace, withPrompt(WriteTool(), writeToolPromptSection)},
+		{BuiltinToolGroupWeb, WebFetchTool()},
+		{BuiltinToolGroupWeb, WebSearchTool()},
+		{BuiltinToolGroupInteraction, AskUserQuestionTool()},
+		{BuiltinToolGroupAgents, TaskStopTool()},
+		{BuiltinToolGroupTasks, TaskCreateTool()},
+		{BuiltinToolGroupTasks, TaskGetTool()},
+		{BuiltinToolGroupTasks, TaskUpdateTool()},
+		{BuiltinToolGroupTasks, TaskListTool()},
+		{BuiltinToolGroupAgents, TaskTool()},
+		{BuiltinToolGroupPlan, EnterPlanModeTool()},
+		{BuiltinToolGroupPlan, exitPlan},
+		{BuiltinToolGroupRuntime, MonitorTool()},
+		{BuiltinToolGroupRuntime, SleepTool()},
+		{BuiltinToolGroupRuntime, search},
+		{BuiltinToolGroupWorkspace, skill},
+		{BuiltinToolGroupAgents, SendMessageTool()},
+		{BuiltinToolGroupTasks, TodoWriteTool()},
+		{BuiltinToolGroupWorkspace, NotebookEditTool()},
+		{BuiltinToolGroupScheduling, ScheduleCronTool()},
+		{BuiltinToolGroupScheduling, ScheduleWakeupTool()},
+		{BuiltinToolGroupShell, BashOutputTool()},
+		{BuiltinToolGroupShell, KillShellTool()},
+		{BuiltinToolGroupAgents, TeamCreateTool()},
+		{BuiltinToolGroupAgents, TeamDeleteTool()},
+		{BuiltinToolGroupWorkspace, LSPTool()},
+		{BuiltinToolGroupMCP, MCPTool()},
+		{BuiltinToolGroupMCP, ListMcpResourcesTool()},
+		{BuiltinToolGroupMCP, ReadMcpResourceTool()},
+		{BuiltinToolGroupSession, BriefTool()},
+		{BuiltinToolGroupSession, ConfigTool()},
+		{BuiltinToolGroupMCP, McpAuthTool()},
+		{BuiltinToolGroupSession, GetGoalTool()},
+		{BuiltinToolGroupSession, UpdateGoalTool()},
+	}
+	implementations := make([]ToolImpl, 0, len(specs))
+	for _, spec := range specs {
+		if groups != nil && !groups[spec.group] {
+			continue
+		}
+		implementations = append(implementations, spec.impl)
+	}
+	for i := range implementations {
+		applyBuiltinContract(&implementations[i])
+	}
+	return implementations
 }
 
 // GetToolPrompts returns all non-empty tool prompt sections for system context.
@@ -1035,40 +1154,29 @@ var builtInToolCapabilities = map[string]ToolCapabilities{
 	"McpAuth":              {Declared: true, Origin: ToolOriginBuiltin, ActionKind: ToolActionDynamic, Network: true, Dynamic: true, RequiresUserInteraction: true},
 }
 
-// applyToolContracts sets behavioral metadata on all registered tools based on
-// the classification maps above.
-func applyToolContracts(r *Registry) {
-	if r == nil {
-		return
+// Apply trusted baseline metadata before either the canonical name or an
+// alias becomes visible. Never infer a plugin's capabilities from its name.
+func applyBuiltinContract(impl *ToolImpl) {
+	name := impl.Info.Name
+	impl.RegistrationOwner = builtinToolOwner
+	if readOnlyTools[name] {
+		impl.IsReadOnly = true
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, name := range r.order {
-		impl, ok := r.tools[name]
-		if !ok {
-			continue
-		}
-		if readOnlyTools[name] {
-			impl.IsReadOnly = true
-		}
-		if planModeTransitionTools[name] {
-			impl.IsPlanModeTransition = true
-		}
-		if defaultPermissionAllowedTools[name] {
-			impl.DefaultPermissionAllowed = true
-		}
-		if permissionRequiredTools[name] {
-			impl.NeedsPermissions = true
-		}
-		if destructiveTools[name] {
-			impl.IsDestructive = true
-		}
-		if capabilities, declared := builtInToolCapabilities[name]; declared {
-			impl.Capabilities = capabilities
-		}
-		r.tools[name] = impl
+	if planModeTransitionTools[name] {
+		impl.IsPlanModeTransition = true
 	}
-	r.generation++
+	if defaultPermissionAllowedTools[name] {
+		impl.DefaultPermissionAllowed = true
+	}
+	if permissionRequiredTools[name] {
+		impl.NeedsPermissions = true
+	}
+	if destructiveTools[name] {
+		impl.IsDestructive = true
+	}
+	if capabilities, declared := builtInToolCapabilities[name]; declared {
+		impl.Capabilities = capabilities
+	}
 }
 
 // ToolProgressEvent carries a complete replacement-safe progress snapshot from

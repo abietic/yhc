@@ -1327,12 +1327,15 @@ summary:focus-visible {
 .inspector-tabs {
   display: flex;
   gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
   padding: 2px;
   border-radius: 9px;
   background: var(--control);
 }
 
 .inspector-tab {
+  flex: 0 0 auto;
   min-height: 26px;
   padding: 3px 11px;
   border-radius: 7px;
@@ -1371,12 +1374,19 @@ summary:focus-visible {
 
 .activity,
 .tasks-view,
-.review-view {
+.review-view,
+.contributed-panel {
   display: grid;
   min-height: 0;
   align-content: start;
   gap: 6px;
 }
+
+.contributed-panel { min-width: 0; }
+.contributed-panel-empty { margin: 0; color: var(--text-muted); font-size: 12px; }
+.contributed-panel-facts { display: grid; gap: 4px 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); margin: 0; }
+.contributed-panel-facts dt { color: var(--text-faint); font-size: 11px; }
+.contributed-panel-facts dd { min-width: 0; margin: 0; color: var(--text-muted); font: 11px var(--mono); overflow-wrap: anywhere; }
 
 .task-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .task-toolbar label { display: grid; gap: 4px; color: var(--text-muted); font-size: 11px; min-width: 0; }

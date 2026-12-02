@@ -285,8 +285,7 @@ func TestP139aForegroundChildUsesProjectGraphWithExistingOwners(t *testing.T) {
 		PermissionPrompt: executor.ParentPermissionPrompt,
 	})
 	defer restarted.Close()
-	if restarted.queryKernelSelection.kernel == nil ||
-		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+	if restarted.queryKernelSelection.kind != queryKernelProjectGraph ||
 		restarted.queryKernelSelection.stage !=
 			queryKernelStageForegroundChild ||
 		restarted.projectGraphHITLEnabled {
@@ -589,8 +588,7 @@ func TestP139bBackgroundChildUsesProjectGraphAdmission(t *testing.T) {
 		},
 	})
 	defer restarted.Close()
-	if restarted.queryKernelSelection.kernel == nil ||
-		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+	if restarted.queryKernelSelection.kind != queryKernelProjectGraph ||
 		restarted.queryKernelSelection.stage !=
 			queryKernelStageBackgroundChild ||
 		restarted.projectGraphHITLEnabled {
@@ -1239,8 +1237,7 @@ func TestP139aForegroundChildPinCommitsBeforeExecutorEntry(t *testing.T) {
 		ChatModel:     model,
 		ToolRegistry:  tools.NewRegistry(),
 	})
-	if restarted.queryKernelSelection.kernel == nil ||
-		restarted.queryKernelSelection.kernel.kind() != queryKernelProjectGraph ||
+	if restarted.queryKernelSelection.kind != queryKernelProjectGraph ||
 		restarted.queryKernelSelection.stage !=
 			queryKernelStageForegroundChild {
 		t.Fatalf(

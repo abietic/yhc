@@ -22,9 +22,9 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/containment"
-	"github.com/abietic/yhc/engine/hooks"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/buildinfo"
@@ -50,6 +50,7 @@ var engineInitializationMu sync.Mutex
 
 // Config holds the configuration for the ACP agent.
 type Config struct {
+	RuntimeProfile         *plugins.RuntimeProfile
 	ProviderFlag           string
 	ModelFlag              string
 	ModelProfileFlag       string
@@ -585,7 +586,7 @@ func (a *Agent) ResumeSession(ctx context.Context, p acpsdk.ResumeSessionRequest
 	}
 	a.mu.Unlock()
 
-	resumeSource, err := admitACPSessionResume(ctx, sessionID, cwd)
+	resumeSource, err := a.admitACPSessionResume(ctx, sessionID, cwd)
 	if err != nil {
 		return acpsdk.ResumeSessionResponse{}, err
 	}
@@ -1102,7 +1103,7 @@ func (a *Agent) ListSessions(ctx context.Context, p acpsdk.ListSessionsRequest) 
 	if p.Cursor != nil {
 		cursor = *p.Cursor
 	}
-	page, err := session.QuerySessions(session.SessionQuery{
+	page, err := a.config.RuntimeProfile.StorageProvider().Query(session.SessionQuery{
 		Scope:                    session.SessionScopeCWD,
 		CWD:                      cwd,
 		TranscriptDir:            acpSessionTranscriptDir(cwd),
@@ -1374,7 +1375,8 @@ func (a *Agent) resolveModelRuntime(
 			ModelAliases: appConfig.ModelAliases,
 		}
 	}
-	runtime, err := provider.NewConfiguredRuntime(ctx, provider.ConfiguredRuntimeOptions{
+	factories := a.config.RuntimeProfile.Factories()
+	runtime, err := factories.NewModelRuntime(ctx, provider.ConfiguredRuntimeOptions{
 		Sources:              configSources,
 		ExplicitModelProfile: a.config.ModelProfileFlag,
 		ExplicitLegacyFields: a.explicitLegacyRuntimeFields(),
@@ -1515,6 +1517,9 @@ func (a *Agent) createEngineWithSessionMCP(
 		cwd = requestedCWD[0]
 	}
 
+	if err := a.config.RuntimeProfile.ValidateInstalledMCP(cwd); err != nil {
+		return nil, err
+	}
 	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
@@ -1537,22 +1542,26 @@ func (a *Agent) createEngineWithSessionMCP(
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
 
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg, err := a.config.RuntimeProfile.NewToolRegistry()
+	if err != nil {
+		return nil, err
+	}
 	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
 	if err != nil {
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
 	}
-	_ = tools.InitSkills(cwd)
-	tools.WebFetchSideModel = chatModel
+	if a.config.RuntimeProfile.UsesProcessDefaults() {
+		_ = tools.InitSkills(cwd)
+		tools.WebFetchSideModel = chatModel
+	}
 	var mcpManager *tools.MCPToolManager
 	if setup != nil && len(setup.servers) > 0 {
-		mcpManager, err = tools.PrepareSessionMCPManagerWithBinding(
+		mcpManager, err = tools.PrepareSessionMCPManagerWithConfigLoader(
 			ctx,
 			cwd,
 			reg,
 			setup.forCWD(cwd),
-			executionBindings.StdioMCP(),
+			executionBindings.StdioMCP(), a.config.RuntimeProfile.LoadMCPConfig,
 		)
 		if err != nil {
 			return nil, err
@@ -1569,6 +1578,8 @@ func (a *Agent) createEngineWithSessionMCP(
 	}
 
 	engineCfg := engine.QueryEngineConfig{
+		RuntimeProfile:            a.config.RuntimeProfile,
+		WebFetchModel:             chatModel,
 		SessionID:                 string(sessionID),
 		ThreadID:                  string(sessionID),
 		CWD:                       cwd,
@@ -1590,7 +1601,7 @@ func (a *Agent) createEngineWithSessionMCP(
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             string(sessionID),
-		HookExecutor:              hooks.NewExecutor(),
+		HookExecutor:              a.config.RuntimeProfile.Factories().NewHooks(),
 		EnableLongSessionServices: !a.config.DisableLongSessionServices,
 		CommandEntrypoint:         commands.EntrypointACP,
 		GoalCapability:            a.acpGoalCapabilityConfig(appConfig),
@@ -1618,7 +1629,10 @@ func (a *Agent) createEngineWithSessionMCP(
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(sessionID)
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(sessionID)
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return nil, err
+	}
 	a.emitExecutionContainmentStartupDiagnostic(eng)
 	return eng, nil
 }
@@ -2606,12 +2620,12 @@ func acpLegacySessionImportRequiredRequestError(
 	return acpsdk.NewRequestError(CodeLegacySessionImportRequired, "legacy_session_import_required", map[string]any{"sessionId": string(sessionID)})
 }
 
-func admitACPSessionResume(
+func (a *Agent) admitACPSessionResume(
 	ctx context.Context,
 	sessionID acpsdk.SessionId,
 	cwd string,
 ) (session.SessionInfo, error) {
-	info, err := session.AdmitDefaultSessionResume(ctx, cwd, string(sessionID))
+	info, err := session.AdmitDefaultSessionResumeWithStorage(ctx, a.config.RuntimeProfile.StorageProvider(), cwd, string(sessionID))
 	if errors.Is(err, session.ErrLegacySessionImportRequired) {
 		return session.SessionInfo{},
 			acpLegacySessionImportRequiredRequestError(sessionID)
@@ -2659,11 +2673,11 @@ func (a *Agent) LoadSession(ctx context.Context, p acpsdk.LoadSessionRequest) (a
 	}
 	a.mu.Unlock()
 
-	resumeSource, err := admitACPSessionResume(ctx, sessionID, cwd)
+	resumeSource, err := a.admitACPSessionResume(ctx, sessionID, cwd)
 	if err != nil {
 		return acpsdk.LoadSessionResponse{}, err
 	}
-	snapshot, err := session.LoadSessionReplaySnapshot(
+	snapshot, err := a.config.RuntimeProfile.StorageProvider().Replay(
 		ctx,
 		session.ResumeOptions{
 			SessionID:  resumeSource.SessionID,
@@ -2786,7 +2800,7 @@ func (a *Agent) DeleteSession(ctx context.Context, p acpsdk.DeleteSessionRequest
 			acpSessionRootConflictRequestError(sessionID)
 	}
 	transcriptDir := acpSessionTranscriptDir(root)
-	if _, err := session.DeleteSession(session.DeleteOptions{
+	if _, err := a.config.RuntimeProfile.StorageProvider().Delete(session.DeleteOptions{
 		SessionID: string(sessionID),
 		Dir:       transcriptDir,
 	}); err != nil {
@@ -2833,7 +2847,7 @@ func (a *Agent) createEngineForSession(sessionID, cwd string) (*engine.QueryEngi
 	return a.createEngineForSessionWithConstructor(
 		sessionID,
 		cwd,
-		engine.NewQueryEngine,
+		engine.OpenQueryEngine,
 	)
 }
 
@@ -2847,17 +2861,20 @@ func (a *Agent) createRestoreStagingEngineForSession(
 	return a.createEngineForSessionWithConstructor(
 		sessionID,
 		cwd,
-		engine.NewRestoreStagingQueryEngine,
+		engine.OpenRestoreStagingQueryEngine,
 	)
 }
 
 func (a *Agent) createEngineForSessionWithConstructor(
 	sessionID string,
 	cwd string,
-	construct func(engine.QueryEngineConfig) *engine.QueryEngine,
+	construct func(engine.QueryEngineConfig) (*engine.QueryEngine, error),
 ) (*engine.QueryEngine, error) {
 	if construct == nil {
 		return nil, errors.New("query engine constructor is unavailable")
+	}
+	if err := a.config.RuntimeProfile.ValidateInstalledMCP(cwd); err != nil {
+		return nil, err
 	}
 	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
@@ -2882,14 +2899,18 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	engineInitializationMu.Lock()
 	defer engineInitializationMu.Unlock()
 
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg, err := a.config.RuntimeProfile.NewToolRegistry()
+	if err != nil {
+		return nil, err
+	}
 	executionBindings, err := engine.ResolveExecutionBindings(ctx, cwd, commands.EntrypointACP, sandboxSelection)
 	if err != nil {
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
 	}
-	_ = tools.InitSkills(cwd)
-	tools.WebFetchSideModel = chatModel
+	if a.config.RuntimeProfile.UsesProcessDefaults() {
+		_ = tools.InitSkills(cwd)
+		tools.WebFetchSideModel = chatModel
+	}
 
 	permMode := a.resolvePermissionMode(appConfig)
 	maxTurns := a.config.MaxTurns
@@ -2903,6 +2924,8 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	transcriptDir := acpSessionTranscriptDir(cwd)
 
 	engineCfg := engine.QueryEngineConfig{
+		RuntimeProfile:            a.config.RuntimeProfile,
+		WebFetchModel:             chatModel,
 		SessionID:                 sessionID,
 		TranscriptDir:             transcriptDir,
 		CWD:                       cwd,
@@ -2924,7 +2947,7 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		PermissionRegistry:        a.permissionRegistry,
 		PermissionProjectRoot:     cwd,
 		RootSessionID:             sessionID,
-		HookExecutor:              hooks.NewExecutor(),
+		HookExecutor:              a.config.RuntimeProfile.Factories().NewHooks(),
 		EnableLongSessionServices: !a.config.DisableLongSessionServices,
 		CommandEntrypoint:         commands.EntrypointACP,
 		GoalCapability:            a.acpGoalCapabilityConfig(appConfig),
@@ -2945,7 +2968,10 @@ func (a *Agent) createEngineForSessionWithConstructor(
 	engineCfg.PermissionPrompt = a.makeACPPermissionPrompt(acpsdk.SessionId(sessionID))
 	engineCfg.RepeatedToolCallPrompt = a.makeACPRepeatedToolCallPrompt(acpsdk.SessionId(sessionID))
 
-	eng := construct(engineCfg)
+	eng, err := construct(engineCfg)
+	if err != nil {
+		return nil, err
+	}
 	a.emitExecutionContainmentStartupDiagnostic(eng)
 	return eng, nil
 }
@@ -2955,7 +2981,7 @@ func (a *Agent) restoreEngineForSession(
 	sessionID acpsdk.SessionId,
 	cwd string,
 ) (*engine.QueryEngine, *session.ResumedSession, error) {
-	source, err := admitACPSessionResume(ctx, sessionID, cwd)
+	source, err := a.admitACPSessionResume(ctx, sessionID, cwd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2963,7 +2989,7 @@ func (a *Agent) restoreEngineForSession(
 	// an engine because QueryEngine.Close persists a checkpoint; closing an
 	// engine after a failed restore must not create or rewrite the requested
 	// transcript.
-	if _, err := session.ResumeSession(ctx, session.ResumeOptions{
+	if _, err := a.config.RuntimeProfile.StorageProvider().Resume(ctx, session.ResumeOptions{
 		SessionID:        source.SessionID,
 		SessionDir:       source.TranscriptDir,
 		ProjectDir:       source.CWD,

@@ -220,7 +220,7 @@ func (e *QueryEngine) applyCommandAction(
 			)
 		}
 		preTokens := compact.EstimateTokenCount(messages)
-		compactedResult, err := compact.BuildLLMAutoCompact(ctx, messages, preTokens, compact.LLMCompactOptions{
+		compactedResult, err := e.config.RuntimeProfile.CompactionProvider().Manual(ctx, messages, preTokens, compact.LLMCompactOptions{
 			ChatModel:                 e.config.ChatModel,
 			ModelName:                 e.config.Model,
 			CustomInstructions:        customInstructions,

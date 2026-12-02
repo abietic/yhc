@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -13,7 +15,8 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	engineconfig "github.com/abietic/yhc/engine/config"
-	enginemcp "github.com/abietic/yhc/engine/mcp"
+
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/tools"
 )
@@ -23,6 +26,8 @@ type inspectionCommandOptions struct {
 }
 
 type inspectionAdministrationHost struct {
+	profile       *plugins.RuntimeProfile
+	selection     plugins.Selection
 	engine        *engine.QueryEngine
 	configLoadErr error
 }
@@ -57,11 +62,16 @@ type mcpInspectionToolOutput struct {
 }
 
 type pluginInspectionOutput struct {
-	Health         string                   `json:"health"`
-	ProcessScope   string                   `json:"process_scope"`
-	Candidate      pluginCandidateOutput    `json:"candidate"`
-	LiveGeneration pluginGenerationOutput   `json:"live_generation"`
-	Diagnostics    []pluginDiagnosticOutput `json:"diagnostics"`
+	WorkbenchPanels []plugins.WorkbenchPanel           `json:"workbench_panels,omitempty"`
+	CoreOptions     map[string][]string                `json:"core_options,omitempty"`
+	Core            *plugins.CoreSelection             `json:"core,omitempty"`
+	Modules         map[string]bool                    `json:"modules,omitempty"`
+	Packages        map[string]plugins.SelectedPackage `json:"packages,omitempty"`
+	Health          string                             `json:"health"`
+	ProcessScope    string                             `json:"process_scope"`
+	Candidate       pluginCandidateOutput              `json:"candidate"`
+	LiveGeneration  pluginGenerationOutput             `json:"live_generation"`
+	Diagnostics     []pluginDiagnosticOutput           `json:"diagnostics"`
 }
 
 type pluginCandidateOutput struct {
@@ -355,13 +365,13 @@ func newPluginsCommand() *cobra.Command {
 	options := &inspectionCommandOptions{outputFormat: string(outputFormatText)}
 	command := &cobra.Command{
 		Use:   "plugins",
-		Short: "Inspect and validate prompt-command plugin generations",
+		Short: "Manage installed packages, runtime modules and prompt commands",
 		Args:  inspectionAdministrationArgs("plugins", noArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return renderInspectionUsage(
 				cmd,
 				"plugins",
-				usageErrorf("plugins requires one of: list, validate, reload"),
+				usageErrorf("plugins requires list, validate, reload, install, uninstall, enable, disable or select"),
 			)
 		},
 	}
@@ -375,6 +385,11 @@ func newPluginsCommand() *cobra.Command {
 		newPluginsListCommand(options),
 		newPluginsValidateCommand(options),
 		newPluginsReloadCommand(options),
+		newPluginSelectionCommand("select", "role", "Select a core runtime provider", options),
+		newPluginSelectionCommand("install", "directory", "Enable a trusted local package from its current directory", options),
+		newPluginSelectionCommand("uninstall", "name", "Remove a local package registration", options),
+		newPluginSelectionCommand("enable", "name", "Enable an installed package or host module", options),
+		newPluginSelectionCommand("disable", "name", "Disable an installed package or host module", options),
 	)
 	return command
 }
@@ -392,8 +407,22 @@ func newPluginsListCommand(options *inspectionCommandOptions) *cobra.Command {
 				false,
 				false,
 				func(_ context.Context, host inspectionAdministrationHost) (administrationOutput, error) {
-					validated, validationErr := host.engine.ValidatePromptCommands()
+					validated, effective, validationErr := host.validatePlugins(commandRuntimeProfile(cmd))
 					result := projectPluginValidation(validated, validationErr)
+					core := host.profile.CoreSelection()
+					result.Core = &core
+					result.CoreOptions = effective.CoreOptions()
+					result.WorkbenchPanels = effective.WorkbenchPanels()
+					sel := host.selection
+					result.Modules = make(map[string]bool)
+					for _, name := range append(commandRuntimeProfile(cmd).ModuleNames(), "yhc.workflows") {
+						enabled, configured := sel.Modules[name]
+						if !configured {
+							enabled = name == "yhc.workflows" || commandRuntimeProfile(cmd).ModuleEnabled(name)
+						}
+						result.Modules[name] = enabled
+					}
+					result.Packages = sel.Packages
 					return administrationOutput{
 						text:   formatPluginInspection("Plugin generation inspection", result),
 						result: result,
@@ -402,6 +431,27 @@ func newPluginsListCommand(options *inspectionCommandOptions) *cobra.Command {
 			)
 		},
 	}
+}
+
+func (host inspectionAdministrationHost) validatePlugins(base *plugins.RuntimeProfile) (commands.PromptCommandValidationResult, *plugins.RuntimeProfile, error) {
+	result, err := host.engine.ValidatePromptCommands()
+	if err != nil || len(host.selection.Packages) == 0 {
+		return result, host.profile, err
+	}
+	effective := host.profile
+	cwd, err := os.Getwd()
+	if err == nil {
+		var installed *plugins.RuntimeProfile
+		installed, err = base.ConfigureInstalled("", host.selection)
+		if err == nil {
+			effective = installed
+			err = installed.ValidateInstalledMCP(cwd)
+		}
+	}
+	if err != nil {
+		result.Diagnostics = append(result.Diagnostics, commands.PluginDiagnostic{Severity: "error", Code: "installed_package", Message: err.Error()})
+	}
+	return result, effective, err
 }
 
 func newPluginsValidateCommand(options *inspectionCommandOptions) *cobra.Command {
@@ -417,8 +467,12 @@ func newPluginsValidateCommand(options *inspectionCommandOptions) *cobra.Command
 				false,
 				false,
 				func(_ context.Context, host inspectionAdministrationHost) (administrationOutput, error) {
-					validated, err := host.engine.ValidatePromptCommands()
+					validated, effective, err := host.validatePlugins(commandRuntimeProfile(cmd))
 					result := projectPluginValidation(validated, err)
+					core := host.profile.CoreSelection()
+					result.Core = &core
+					result.CoreOptions = effective.CoreOptions()
+					result.WorkbenchPanels = effective.WorkbenchPanels()
 					if err != nil {
 						return administrationOutput{}, &inspectionActionError{
 							code:   "plugin_validation_error",
@@ -499,7 +553,7 @@ func runInspectionAdministration(
 			nil,
 		)
 	}
-	host, err := newInspectionAdministrationHost(includeDiagnostics, includeMCP)
+	host, err := newInspectionAdministrationHost(commandRuntimeProfile(cmd), includeDiagnostics, includeMCP)
 	if err != nil {
 		return renderInspectionFailure(
 			format,
@@ -551,6 +605,7 @@ func runInspectionAdministration(
 }
 
 func newInspectionAdministrationHost(
+	profile *plugins.RuntimeProfile,
 	includeDiagnostics bool,
 	includeMCP bool,
 ) (inspectionAdministrationHost, error) {
@@ -578,26 +633,41 @@ func newInspectionAdministrationHost(
 		})
 	}
 
+	path := engineconfig.UserPluginProfilePath()
+	selection, err := plugins.ReadSelection(path)
+	if err != nil {
+		return inspectionAdministrationHost{}, err
+	}
+	if includeMCP {
+		profile, err = profile.ConfigureInstalled(path, selection)
+	} else {
+		profile, err = profile.CommandProfile(path, selection)
+	}
+	if err != nil {
+		return inspectionAdministrationHost{}, err
+	}
+
 	mcpManager := tools.NewMCPToolManager()
 	if includeMCP {
-		mcpConfig, err := enginemcp.LoadMCPConfig(cwd)
+		mcpConfig, err := profile.LoadMCPConfig(cwd)
 		if err != nil {
 			return inspectionAdministrationHost{}, fmt.Errorf("load MCP configuration: %w", err)
 		}
 		mcpManager = tools.NewMCPInspectionManager(mcpConfig)
 	}
-	toolRegistry := tools.NewRegistry()
-	tools.RegisterDefaults(toolRegistry)
-	eng := engine.NewInspectionAdministrationEngine(engine.InspectionAdministrationConfig{
+	eng, err := engine.OpenInspectionAdministrationEngine(engine.InspectionAdministrationConfig{
 		CWD:            cwd,
 		Model:          modelName,
 		FallbackModel:  resolveFallbackModel(appConfig, runtimeFlags{}),
 		ModelResolver:  resolver,
 		PermissionMode: resolvePermissionMode(appConfig, runtimeFlags{}),
-		ToolRegistry:   toolRegistry,
+		RuntimeProfile: profile,
 		MCPManager:     mcpManager,
 	})
-	return inspectionAdministrationHost{engine: eng, configLoadErr: configLoadErr}, nil
+	if err != nil {
+		return inspectionAdministrationHost{}, err
+	}
+	return inspectionAdministrationHost{profile: profile, engine: eng, configLoadErr: configLoadErr, selection: selection}, nil
 }
 
 func inspectionAdministrationArgs(
@@ -829,6 +899,23 @@ func formatPluginInspection(title string, result pluginInspectionOutput) string 
 			source.MCPServers,
 			source.Directory,
 		)
+	}
+	if result.Core != nil {
+		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s toolVisibility=%s modelRecovery=%s scheduling=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction, result.Core.ToolVisibility, result.Core.ModelRecovery, result.Core.Scheduling)
+		fmt.Fprintf(&output, "\n  tui=%s desktopRenderer=%s", result.Core.TUI, result.Core.DesktopRenderer)
+	}
+	for _, panel := range result.WorkbenchPanels {
+		fmt.Fprintf(&output, "\n  panel %s/%s %q", panel.Owner, panel.ID, panel.Title)
+	}
+	for _, role := range slices.Sorted(maps.Keys(result.CoreOptions)) {
+		fmt.Fprintf(&output, "\n  %s options: %s", role, strings.Join(result.CoreOptions[role], ", "))
+	}
+	for _, name := range slices.Sorted(maps.Keys(result.Modules)) {
+		fmt.Fprintf(&output, "\n  module %s enabled=%t", name, result.Modules[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(result.Packages)) {
+		pkg := result.Packages[name]
+		fmt.Fprintf(&output, "\n  package %s enabled=%t path=%q", name, pkg.Enabled, pkg.Path)
 	}
 	for _, diagnostic := range result.Diagnostics {
 		fmt.Fprintf(

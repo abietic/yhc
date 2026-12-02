@@ -130,6 +130,13 @@ func UserConfigDir() string {
 	return filepath.Join(home, ".claude")
 }
 
+const pluginProfileFilename = "plugin-profile.json"
+
+// UserPluginProfilePath isolates package activation from ordinary model settings.
+func UserPluginProfilePath() string {
+	return filepath.Join(UserConfigDir(), pluginProfileFilename)
+}
+
 // UserConfigPath returns the path to the user-level settings file (~/.claude/settings.json).
 func UserConfigPath() string {
 	return filepath.Join(UserConfigDir(), "settings.json")

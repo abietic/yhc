@@ -203,7 +203,7 @@ func TestTaskExplorerRouteBrowserOriginAndReadAdmission(t *testing.T) {
 
 func TestTaskExplorerRouteReadSerializesWithRealSessionClose(t *testing.T) {
 	runtime := &taskExplorerEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{SessionID: "owned-session"}, false), entered: make(chan struct{}), release: make(chan struct{})}
-	owned, err := newSession(context.Background(), func(context.Context, EngineOptions) (SessionEngine, error) { return runtime, nil }, "task-test-server",
+	owned, err := newSession(context.Background(), func(context.Context, EngineOptions) (SessionEngine, error) { return runtime, nil }, nil, "task-test-server",
 		CreateSessionRequest{SessionID: "owned-session", CWD: t.TempDir()}, nil, 128, time.Now())
 	if err != nil {
 		t.Fatal(err)

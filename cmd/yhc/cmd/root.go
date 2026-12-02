@@ -21,9 +21,9 @@ import (
 	"github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/containment"
 	promptctx "github.com/abietic/yhc/engine/context"
-	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/internal/identity"
@@ -33,6 +33,7 @@ import (
 )
 
 type runtimeFlags struct {
+	profile                *plugins.RuntimeProfile
 	provider               string
 	model                  string
 	modelProfile           string
@@ -70,12 +71,13 @@ type rootOptions struct {
 func newRootCommand() *cobra.Command {
 	options := &rootOptions{mouse: true, outputFormat: string(outputFormatText)}
 	root := &cobra.Command{
-		Use:           identity.CommandName + " [prompt]",
-		Short:         identity.ProductLongName + ", an AI coding assistant",
-		Long:          "An AI coding assistant with access to tools. Starts an interactive TUI by default; use exec or -p for non-interactive execution.",
-		Args:          maximumNArgs(1),
-		SilenceErrors: true,
-		SilenceUsage:  true,
+		Use:               identity.CommandName + " [prompt]",
+		Short:             identity.ProductLongName + ", an AI coding assistant",
+		Long:              "An AI coding assistant with access to tools. Starts an interactive TUI by default; use exec or -p for non-interactive execution.",
+		Args:              maximumNArgs(1),
+		SilenceErrors:     true,
+		PersistentPreRunE: bindPluginProfile,
+		SilenceUsage:      true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRoot(cmd, args, options)
 		},
@@ -124,11 +126,11 @@ func newResumeCommand() *cobra.Command {
 	confirmLegacyStopped := false
 	command := &cobra.Command{
 		Use:   "resume <session-id>",
-		Short: "Resume a previous session in the TUI",
+		Short: "Resume a previous session in the configured terminal interface",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags.captureExplicit(cmd)
-			return runTUI(
+			return runInteractiveTerminal(
 				cmd.Context(),
 				*flags,
 				mouse,
@@ -172,6 +174,7 @@ func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 }
 
 func (flags *runtimeFlags) captureExplicit(cmd *cobra.Command) {
+	flags.profile = commandRuntimeProfile(cmd)
 	flags.maxTurnsSet = cmd.Flags().Changed("max-turns")
 	flags.toolsSet = cmd.Flags().Changed("tools")
 	flags.sandboxSet = cmd.Flags().Changed("sandbox")
@@ -211,6 +214,21 @@ func ExecuteContext(ctx context.Context) error {
 	return newRootCommand().ExecuteContext(ctx)
 }
 
+// ExecuteWithProfile runs the normal CLI with a host's compiled-in modules.
+func ExecuteWithProfile(ctx context.Context, profile *plugins.RuntimeProfile) error {
+	return ExecuteContext(context.WithValue(ctx, runtimeProfileKey{}, profile))
+}
+
+type runtimeProfileKey struct{}
+
+func commandRuntimeProfile(cmd *cobra.Command) *plugins.RuntimeProfile {
+	if cmd.Context() == nil {
+		return nil
+	}
+	profile, _ := cmd.Context().Value(runtimeProfileKey{}).(*plugins.RuntimeProfile)
+	return profile
+}
+
 func runRoot(cmd *cobra.Command, args []string, options *rootOptions) error {
 	ctx := cmd.Context()
 	options.runtime.captureExplicit(cmd)
@@ -239,12 +257,24 @@ func runRoot(cmd *cobra.Command, args []string, options *rootOptions) error {
 		if options.outputFormat != string(outputFormatText) {
 			return usageErrorf("--output-format is available only with --print or exec")
 		}
-		return runPlainREPL(ctx, options.runtime, options.resume)
+		return runPlainREPL(ctx, options.runtime, options.resume, false)
 	}
 	if options.outputFormat != string(outputFormatText) {
 		return usageErrorf("--output-format is available only with --print or exec")
 	}
-	return runTUI(ctx, options.runtime, options.mouse, options.resume, false)
+	return runInteractiveTerminal(ctx, options.runtime, options.mouse, options.resume, false)
+}
+
+func runInteractiveTerminal(ctx context.Context, flags runtimeFlags, mouse bool, resumeID string, confirmLegacyStopped bool) error {
+	app := flags.profile.TUIApplication()
+	switch app.Driver {
+	case plugins.TerminalDriverBubbleTea:
+		return runTUI(ctx, flags, mouse, resumeID, confirmLegacyStopped, app.WrapModel)
+	case plugins.TerminalDriverPlain:
+		return runPlainREPL(ctx, flags, resumeID, confirmLegacyStopped)
+	default:
+		return fmt.Errorf("unsupported terminal application driver %q", app.Driver)
+	}
 }
 
 func runTUI(
@@ -253,9 +283,11 @@ func runTUI(
 	mouse bool,
 	resumeID string,
 	confirmLegacyStopped bool,
+	wrapModel func(tea.Model) tea.Model,
 ) error {
 	resumeSource, err := prepareConfiguredSessionResume(
 		ctx,
+		flags.profile,
 		resumeID,
 		confirmLegacyStopped,
 	)
@@ -293,7 +325,10 @@ func runTUI(
 
 	engineCfg.PermissionPrompt = app.MakePermissionPromptFn()
 	engineCfg.RepeatedToolCallPrompt = app.MakeRepeatedToolCallPromptFn()
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return err
+	}
 	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
@@ -303,6 +338,14 @@ func runTUI(
 	}
 
 	app.SetEngine(eng)
+
+	var model tea.Model = app
+	if wrapModel != nil {
+		model = wrapModel(app)
+		if model == nil {
+			return errors.New("configured terminal application returned a nil model")
+		}
+	}
 
 	terminalOutput, err := tui.NewTerminalOutput(os.Stdout)
 	if err != nil {
@@ -315,7 +358,7 @@ func runTUI(
 		tea.WithContext(ctx),
 		tea.WithOutput(tuiProgramOutput{Writer: terminalOutput, terminal: os.Stdout}),
 	}
-	p := tea.NewProgram(app, options...)
+	p := tea.NewProgram(model, options...)
 	app.SetProgram(p)
 
 	var notificationAdapter *tuiNotifyAdapter
@@ -398,8 +441,8 @@ func envFlagEnabled(name identity.RuntimeEnvName) bool {
 	return identity.EnvTruthy(name.Pair())
 }
 
-func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) error {
-	resumeSource, err := prepareConfiguredSessionResume(ctx, resumeID, false)
+func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string, confirmLegacyStopped bool) error {
+	resumeSource, err := prepareConfiguredSessionResume(ctx, flags.profile, resumeID, confirmLegacyStopped)
 	if err != nil {
 		return err
 	}
@@ -414,7 +457,10 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string) erro
 	plainPrompt := makePlainPermissionPrompt(input, os.Stdout)
 	engineCfg.PermissionPrompt = plainPrompt
 
-	eng := engine.NewQueryEngine(engineCfg)
+	eng, err := engine.OpenQueryEngine(engineCfg)
+	if err != nil {
+		return err
+	}
 	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
 	defer printResumeHint(os.Stderr, eng)
@@ -1188,6 +1234,9 @@ func buildEngineConfigForCWD(
 		stderr = io.Discard
 	}
 
+	if err := flags.profile.ValidateInstalledMCP(cwd); err != nil {
+		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, nil, err
+	}
 	configSources, err := config.LoadConfigSources(cwd)
 	if err != nil {
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, nil, fmt.Errorf("load config: %w", err)
@@ -1210,7 +1259,8 @@ func buildEngineConfigForCWD(
 	}
 
 	fallbackModel := resolveFallbackModel(appConfig, flags)
-	runtime, err := provider.NewConfiguredRuntime(ctx, provider.ConfiguredRuntimeOptions{
+	factories := flags.profile.Factories()
+	runtime, err := factories.NewModelRuntime(ctx, provider.ConfiguredRuntimeOptions{
 		Sources:              configSources,
 		ExplicitModelProfile: flags.modelProfile,
 		ExplicitLegacyFields: explicitLegacyRuntimeFields(flags),
@@ -1271,8 +1321,10 @@ func buildEngineConfigForCWD(
 		return engine.QueryEngineConfig{}, provCfg, appConfig, err
 	}
 
-	reg := tools.NewRegistry()
-	tools.RegisterDefaults(reg)
+	reg, err := flags.profile.NewToolRegistry()
+	if err != nil {
+		return engine.QueryEngineConfig{}, provCfg, appConfig, err
+	}
 	var toolSelection *tools.ToolSelection
 	if flags.toolsSet {
 		parsed := tools.ParseToolSelection(flags.tools)
@@ -1286,7 +1338,7 @@ func buildEngineConfigForCWD(
 		systemPrompt = appConfig.CustomSystemPrompt
 	}
 
-	hookExec := hooks.NewExecutor()
+	hookExec := factories.NewHooks()
 
 	// Create notification manager with default handlers.
 	notifyMgr := notify.NewNotificationManager()
@@ -1295,6 +1347,7 @@ func buildEngineConfigForCWD(
 	catalogPath, legacyCatalogPath := session.DefaultCatalogPaths()
 
 	engineCfg := engine.QueryEngineConfig{
+		RuntimeProfile:           flags.profile,
 		CWD:                      cwd,
 		CustomSystemPrompt:       systemPrompt,
 		MaxTurns:                 maxTurns,
@@ -1347,6 +1400,7 @@ func goalCapabilityConfig(appConfig *config.Config) *engine.GoalCapabilityConfig
 
 func prepareConfiguredSessionResume(
 	ctx context.Context,
+	profile *plugins.RuntimeProfile,
 	resumeID string,
 	confirmLegacyStopped bool,
 ) (*session.SessionInfo, error) {
@@ -1358,7 +1412,8 @@ func prepareConfiguredSessionResume(
 	if cwdErr != nil {
 		return nil, fmt.Errorf("resume session %s: resolve current directory: %w", resumeID, cwdErr)
 	}
-	info, err := session.AdmitDefaultSessionResume(ctx, cwd, resumeID)
+	storage := profile.StorageProvider()
+	info, err := session.AdmitDefaultSessionResumeWithStorage(ctx, storage, cwd, resumeID)
 	if err == nil {
 		return &info, nil
 	}
@@ -1385,7 +1440,7 @@ func prepareConfiguredSessionResume(
 	) {
 		return nil, fmt.Errorf("resume session %s: %w", resumeID, importErr)
 	}
-	info, err = session.AdmitDefaultSessionResume(ctx, cwd, resumeID)
+	info, err = session.AdmitDefaultSessionResumeWithStorage(ctx, storage, cwd, resumeID)
 	if err != nil {
 		return nil, fmt.Errorf("resume session %s after import: %w", resumeID, err)
 	}

@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/commands"
+	"github.com/abietic/yhc/engine/plugins"
 )
 
 // SessionAdministrationConfig identifies the local stores used by one
 // provider-free CLI administration process.
 type SessionAdministrationConfig struct {
+	RuntimeProfile           *plugins.RuntimeProfile
 	CWD                      string
 	TranscriptDir            string
 	SessionCatalogPath       string
@@ -23,6 +25,7 @@ type SessionAdministrationConfig struct {
 // administration command cannot create a synthetic transcript.
 func NewSessionAdministrationEngine(config SessionAdministrationConfig) *QueryEngine {
 	return newQueryEngineWithOptions(QueryEngineConfig{
+		RuntimeProfile:           config.RuntimeProfile,
 		CWD:                      config.CWD,
 		TranscriptDir:            config.TranscriptDir,
 		SessionCatalogPath:       config.SessionCatalogPath,

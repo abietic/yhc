@@ -242,6 +242,7 @@ func TestResumedSessionDefersRuntimePumpUntilExplicitAttachTurn(t *testing.T) {
 			created.ready <- struct{}{}
 			return created, nil
 		},
+		nil,
 		"test-server",
 		CreateSessionRequest{SessionID: sessionID, CWD: cwd, Resume: true},
 		&enginesession.SessionInfo{

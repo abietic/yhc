@@ -193,7 +193,7 @@ should not survive as alternate mutation owners.
 
 | Boundary | Direct source and focused evidence |
 |---|---|
-| Production composition and bounded adapter | [`runTUI`](../../../../cmd/yhc/cmd/root.go#L235), [`tuiNotifyAdapter.Notify`](../../../../cmd/yhc/cmd/root.go#L1405) |
+| Production composition and bounded adapter | [`runTUI`](../../../../cmd/yhc/cmd/root.go), [`tuiNotifyAdapter.Notify`](../../../../cmd/yhc/cmd/root.go#L1405) |
 | Synchronous notification handlers | [`NotificationManager.Send`](../../../../engine/notify/notify.go#L223) |
 | Current typed Update owner | [`App.MakePermissionPromptFn`](../../../../internal/tui/app.go), [`App.Update`](../../../../internal/tui/app.go) |
 | Current App mutation and pure status read | [`App.showNotification`](../../../../internal/tui/app.go), [`App.activeToast`](../../../../internal/tui/app.go) |

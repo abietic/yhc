@@ -27,7 +27,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abietic/yhc/engine/plugins"
 	enginesession "github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/internal/buildinfo"
 )
 
@@ -35,6 +37,7 @@ var bootstrapBuildVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63
 
 // Config defines the bounded local app-server runtime.
 type Config struct {
+	WorkbenchProfile   *plugins.RuntimeProfile
 	DesktopBrowser     DesktopBrowserLaunch
 	Speech             SpeechConfig
 	Factory            EngineFactory
@@ -49,11 +52,13 @@ type Config struct {
 	WorkspaceHandleTTL time.Duration
 	SessionCatalogPath string
 	DiscoveryCWD       string
+	Storage            enginesession.Storage
 	Now                func() time.Time
 }
 
 // Server owns every live Desktop runtime admitted by this process.
 type Server struct {
+	workbenchPanels        workbenchPanelCatalog
 	desktopBrowser         DesktopBrowserLaunch
 	mu                     sync.RWMutex
 	closeOnce              sync.Once
@@ -83,6 +88,7 @@ type Server struct {
 	authority              string
 	sessionCatalogPath     string
 	discoveryCWD           string
+	storage                enginesession.Storage
 	durableTranscripts     map[string]*transcriptPager
 	durableTranscriptOrder []string
 	ctx                    context.Context
@@ -142,9 +148,14 @@ func New(config Config) (*Server, error) {
 			return nil, fmt.Errorf("resolve app-server discovery workspace: %w", err)
 		}
 	}
+	storage := config.Storage
+	if storage == nil {
+		storage = enginesession.NewJSONLStorage(transcript.NewRecorder)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		id:                 uuid.NewString(),
+		workbenchPanels:    newWorkbenchPanelCatalog(config.WorkbenchProfile),
 		desktopBrowser:     config.DesktopBrowser,
 		token:              token,
 		startedAt:          now().UTC(),
@@ -164,6 +175,7 @@ func New(config Config) (*Server, error) {
 		webAssets:          config.WebAssets,
 		sessionCatalogPath: catalogPath,
 		discoveryCWD:       discoveryCWD,
+		storage:            storage,
 		durableTranscripts: make(map[string]*transcriptPager),
 		ctx:                ctx,
 		cancel:             cancel,
@@ -415,6 +427,7 @@ func (s *Server) routes() http.Handler {
 	api := http.NewServeMux()
 	s.speechRoutes(api)
 	api.HandleFunc("GET /v1/health", s.handleHealth)
+	api.HandleFunc("GET /v1/workbench/panels", s.handleWorkbenchPanels)
 	api.HandleFunc("POST /v1/workspaces", s.handleRegisterWorkspace)
 	api.HandleFunc("GET /v1/sessions", s.handleListSessions)
 	api.HandleFunc("GET /v1/durable-sessions", s.handleListDurableSessions)
@@ -745,6 +758,7 @@ var webAssetPaths = map[string]string{
 	"/markdown.mjs":               "assets/markdown.mjs",
 	"/provider_setup.mjs":         "assets/provider_setup.mjs",
 	"/workbench_home.mjs":         "assets/workbench_home.mjs",
+	"/workbench_panels.mjs":       "assets/workbench_panels.mjs",
 	"/state.mjs":                  "assets/state.mjs",
 	"/styles.css":                 "assets/styles.css",
 	"/transport.mjs":              "assets/transport.mjs",
@@ -799,6 +813,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	owned, err := newSession(
 		s.ctx,
 		s.factory,
+		s.storage,
 		s.id,
 		CreateSessionRequest{CWD: capability.cwd, Title: capability.label},
 		nil,

@@ -29,7 +29,9 @@ import (
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
+	"github.com/abietic/yhc/engine/scheduling"
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -83,6 +85,7 @@ type QueryEngine struct {
 	commandRegistry              *commands.Registry
 	sideQuestions                sideQuestionController
 	workspaceRevisions           workspaceRevisionController
+	pluginReloadMu               sync.Mutex
 	pluginDirs                   []string
 	skillRegistry                *skills.SkillRegistry
 	approvalTracker              *permission.ApprovalTracker
@@ -143,6 +146,9 @@ type QueryEngine struct {
 	sessionGitBranch             string
 	sessionStatus                string
 	queryKernelSelection         sessionQueryKernelSelection
+	traversalKernelOnce          sync.Once
+	traversalKernel              queryKernel
+	traversalKernelErr           error
 	asyncHookEvents              chan QueryEvent
 	asyncHookDone                chan struct{}
 	asyncHookMu                  sync.Mutex
@@ -153,6 +159,8 @@ type QueryEngine struct {
 	restoreStaging               *restoreStagingLifecycle
 	pendingRestoreActivation     *restoreStagingActivation
 	supportedInvocationPolicy    bool
+	lifetime                     sessionLifetime
+	profileScope                 *plugins.Scope
 	closeOnce                    sync.Once
 	permissionReviewMu           sync.Mutex
 	permissionReviewWG           sync.WaitGroup
@@ -177,6 +185,7 @@ func (g *sessionDeletionGate) open() bool {
 
 // QueryEngineConfig holds configuration for the QueryEngine.
 type QueryEngineConfig struct {
+	RuntimeProfile              *plugins.RuntimeProfile // trusted host factories; nil selects the built-ins
 	SessionID                   string
 	ThreadID                    string
 	ParentSessionID             string
@@ -191,13 +200,17 @@ type QueryEngineConfig struct {
 	MemoryProjectRoot           string // stable root shared by parent and child engines
 	EnablePersistentMemory      bool
 	Tools                       []*schema.ToolInfo
-	ToolRegistry                *tools.Registry
-	ToolSelection               *tools.ToolSelection
-	SimpleTools                 bool
-	ChatModel                   model.BaseChatModel
-	CustomSystemPrompt          string
-	AppendSystemPrompt          string
-	Model                       string
+	// toolScope narrows a child engine to its immutable caller and role scope.
+	// It is evaluated against the current shared registry at model boundaries.
+	// The callback is private because its contract depends on engine admission.
+	toolScope          func([]*schema.ToolInfo) []*schema.ToolInfo
+	ToolRegistry       *tools.Registry
+	ToolSelection      *tools.ToolSelection
+	SimpleTools        bool
+	ChatModel          model.BaseChatModel
+	CustomSystemPrompt string
+	AppendSystemPrompt string
+	Model              string
 	// ModelRole is the fixed provider-routing role for this engine. Empty means
 	// main for root engines and preserves legacy child behavior.
 	ModelRole string
@@ -233,6 +246,7 @@ type QueryEngineConfig struct {
 	NotifyManager             *notify.NotificationManager // notification dispatcher
 	SkillRegistry             *skills.SkillRegistry
 	AgentRunner               *tools.AgentRunner
+	scheduleScope             *tools.ScheduleScope // shared within a root and its children
 	TaskManager               *tools.TaskManager
 	WorkBoardShadow           bool // trusted, off-by-default P31.1a rollout switch
 	logicalWorkAdapter        *workboard.LogicalWorkAdapter
@@ -306,28 +320,51 @@ func NewRestoreStagingQueryEngine(config QueryEngineConfig) *QueryEngine {
 	})
 }
 
-func newQueryEngineWithOptions(
-	config QueryEngineConfig,
-	construction queryEngineConstructionOptions,
-) *QueryEngine {
+func newQueryEngineWithOptions(config QueryEngineConfig, construction queryEngineConstructionOptions) *QueryEngine {
+	eng, err := openQueryEngineWithOptions(config, construction)
+	if err != nil {
+		panic(err)
+	}
+	return eng
+}
+
+// OpenRestoreStagingQueryEngine constructs a passive owner. Its live plugins
+// start only when CommitRestoreStaging admits the resumed session.
+func OpenRestoreStagingQueryEngine(config QueryEngineConfig) (*QueryEngine, error) {
+	return openQueryEngineWithOptions(config, queryEngineConstructionOptions{restoreStaging: true})
+}
+
+// OpenQueryEngine starts a conversation and returns activation errors from its configured modules.
+func OpenQueryEngine(config QueryEngineConfig) (*QueryEngine, error) {
+	return openQueryEngineWithOptions(config, queryEngineConstructionOptions{})
+}
+
+func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngineConstructionOptions) (*QueryEngine, error) {
+	config.EnableLongSessionServices = config.EnableLongSessionServices && config.RuntimeProfile.ModuleEnabled(plugins.BackgroundModule)
+	config.EnablePromptSuggestions = config.EnablePromptSuggestions && config.RuntimeProfile.ModuleEnabled(plugins.PromptSuggestionsModule)
 	supportedInvocationPolicy := config.CommandEntrypoint != "" ||
 		strings.TrimSpace(config.AgentID) != ""
+	runtimePermissionInstalled := config.RuntimeProfile.PermissionProvider() != nil
 	policyInstalled := invocationPolicyBoundaryFor(
 		config.CanUseTool,
 		config.PermissionPrompt,
 	) == invocationPolicyInstalled ||
+		runtimePermissionInstalled ||
 		config.PermissionMode == permission.ModeAuto &&
 			supportedInvocationPolicy
-	if config.ToolRegistry == nil && policyInstalled {
-		config.ToolRegistry = tools.NewRegistry()
-		tools.RegisterDefaults(config.ToolRegistry)
+	if config.ToolRegistry == nil && (policyInstalled || config.RuntimeProfile.HasToolContributions()) {
+		registry, err := config.RuntimeProfile.NewToolRegistry()
+		if err != nil {
+			return nil, err
+		}
+		config.ToolRegistry = registry
 	}
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
 	}
 	if config.HookExecutor == nil {
-		config.HookExecutor = hooks.NewExecutor()
+		config.HookExecutor = config.RuntimeProfile.Factories().NewHooks()
 	}
 	config.Clock = clock
 	config.goalBinding = cloneGoalExecutionIdentity(config.goalBinding)
@@ -354,6 +391,20 @@ func newQueryEngineWithOptions(
 		} else {
 			config.TranscriptDir = filepath.Join(config.CWD, identity.ProjectDirName, "transcripts")
 		}
+	}
+	// Administration uses a synthetic ID until a real session is addressed.
+	// Its placeholder must not construct a host-owned persistence provider.
+	var recorder *transcript.Recorder
+	var err error
+	if construction.administration {
+		recorder = transcript.NewRecorder(config.SessionID, config.TranscriptDir)
+	} else {
+		recorder, err = config.RuntimeProfile.StorageProvider().OpenRecorder(
+			config.SessionID, config.TranscriptDir,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create session transcript recorder: %w", err)
 	}
 	if config.MemoryProjectRoot == "" {
 		config.MemoryProjectRoot = config.CWD
@@ -397,133 +448,18 @@ func newQueryEngineWithOptions(
 	agentRunner := config.AgentRunner
 	ownsAgentRunner := agentRunner == nil
 	if agentRunner == nil {
-		agentRunner = tools.NewAgentRunner(4)
+		policy := config.RuntimeProfile.SchedulingProvider()
+		agentRunner = tools.NewAgentRunnerWithAdmission(policy.AgentLimit(), policy.NewAgentLimit())
 	}
+	agentRunner.SetTranscriptOpener(config.RuntimeProfile.StorageProvider().OpenRecorder)
 	deletionGate := config.sessionDeletionGate
 	if deletionGate == nil {
 		deletionGate = &sessionDeletionGate{}
 		config.sessionDeletionGate = deletionGate
 	}
-	agentRunner.SetLifecycleAdmission(deletionGate.open)
 	taskManager := config.TaskManager
 	if taskManager == nil {
 		taskManager = tools.NewTaskManager()
-	}
-	var logicalWorkAdapter *workboard.LogicalWorkAdapter
-	var logicalWorkErr error
-	logicalWorkScope := tools.TodoScope{
-		SessionID: config.SessionID,
-		AgentID:   config.AgentID,
-	}
-	boundTaskAuthority, taskAuthorityBound := taskManager.BoundAuthority()
-	switch {
-	case config.logicalWorkAdapter != nil:
-		logicalWorkAdapter = config.logicalWorkAdapter
-		if !taskManager.AuthorityBound() {
-			logicalWorkErr = fmt.Errorf(
-				"workboard authority: shared TaskManager is not bound",
-			)
-		} else {
-			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
-				logicalWorkScope,
-				nil,
-			)
-		}
-	case construction.administration || construction.restoreStaging:
-		store, storeErr := workboard.NewStore(workboard.StoreConfig{
-			Dir:       config.TranscriptDir,
-			SessionID: config.SessionID,
-		})
-		if storeErr == nil {
-			_, storeErr = store.Inspect()
-		}
-		logicalWorkErr = storeErr
-	case taskAuthorityBound:
-		var ok bool
-		logicalWorkAdapter, ok = boundTaskAuthority.(*workboard.LogicalWorkAdapter)
-		if !ok {
-			logicalWorkErr = fmt.Errorf(
-				"workboard authority: shared TaskManager has an incompatible authority",
-			)
-		} else {
-			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
-				logicalWorkScope,
-				nil,
-			)
-		}
-	default:
-		logicalWorkAdapter, logicalWorkErr = workboard.BindLogicalWorkAdapter(
-			workboard.AdapterConfig{
-				SessionID:          config.SessionID,
-				Dir:                config.TranscriptDir,
-				LeaderScope:        logicalWorkScope,
-				Clock:              config.Clock,
-				SettlementSnapshot: workboardSettlementSnapshot(agentRunner),
-				MutationAdmission:  deletionGate.open,
-			},
-			taskManager,
-		)
-	}
-	if logicalWorkAdapter != nil {
-		logicalWorkAdapter.BindSettlementSnapshot(
-			workboardSettlementSnapshot(agentRunner),
-		)
-		logicalWorkAdapter.BindMutationAdmission(deletionGate.open)
-	}
-	workBoardShadow := config.workBoardShadow
-	if workBoardShadow == nil &&
-		config.WorkBoardShadow &&
-		strings.TrimSpace(config.AgentID) == "" &&
-		!construction.administration &&
-		!construction.restoreStaging {
-		workBoardShadow = workboard.NewShadow(workboard.Config{
-			SessionID: config.SessionID,
-			Dir:       config.TranscriptDir,
-		})
-	}
-	shellManager := config.ShellManager
-	ownsShellManager := shellManager == nil
-	guestBinding := config.ExecutionBindings.Guest()
-	if shellManager == nil {
-		var err error
-		shellManager, err = tools.NewShellManagerWithGuestBinding(guestBinding)
-		if err != nil {
-			panic(fmt.Sprintf("engine: initialize Guest shell binding: %v", err))
-		}
-	} else if err := shellManager.BindGuestBinding(guestBinding); err != nil {
-		panic(fmt.Sprintf("engine: bind Guest shell identity: %v", err))
-	}
-	if guestBinding.Availability() == containment.BindingAvailable && containment.IsContainedAdapter(guestBinding.AdapterFamily()) {
-		proof := shellManager.GuestExecutionProof()
-		if proof.BindingDigest != guestBinding.Digest() || proof.PolicyDigest != guestBinding.PolicyDigest() {
-			panic("engine: Guest execution proof does not match binding")
-		}
-	}
-	mcpManager := config.MCPManager
-	ownsMCPManager := mcpManager == nil || config.OwnsMCPManager
-	stdioMCPBinding := config.ExecutionBindings.StdioMCP()
-	if mcpManager == nil {
-		if construction.administration || construction.restoreStaging {
-			mcpManager = tools.NewMCPToolManager()
-		} else {
-			mcpManager, _ = tools.InitMCPManagerWithBinding(context.Background(), config.CWD, config.ToolRegistry, stdioMCPBinding)
-		}
-	}
-	if mcpManager == nil {
-		mcpManager = tools.NewMCPToolManager()
-	}
-	if digest := mcpManager.ExecutionBindingDigest(); digest == "" {
-		if policyDigest := mcpManager.ExecutionPolicyDigest(); policyDigest != "" && policyDigest != stdioMCPBinding.PolicyDigest() {
-			panic("engine: stdio MCP binding replacement rejected")
-		}
-		if err := mcpManager.BindExecutionBinding(stdioMCPBinding); err != nil {
-			panic(fmt.Sprintf("engine: bind stdio MCP identity: %v", err))
-		}
-	} else if digest != stdioMCPBinding.Digest() {
-		panic("engine: stdio MCP binding replacement rejected")
-	}
-	if err := config.HookExecutor.BindExecutionBinding(config.ExecutionBindings.ShellHooks()); err != nil {
-		panic(fmt.Sprintf("engine: bind shell-hook identity: %v", err))
 	}
 	eng := &QueryEngine{
 		config:                      config,
@@ -531,7 +467,7 @@ func newQueryEngineWithOptions(
 		totalUsage:                  &schema.TokenUsage{},
 		usageSummary:                transcript.UsageSummary{},
 		toolRegistry:                config.ToolRegistry,
-		transcript:                  transcript.NewRecorder(config.SessionID, config.TranscriptDir),
+		transcript:                  recorder,
 		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
 		permissionDenials:           make([]permission.Denial, 0),
 		denialTracking:              permission.NewDenialTrackingState(),
@@ -551,16 +487,9 @@ func newQueryEngineWithOptions(
 		memoryStore:                 memoryStore,
 		agentRunner:                 agentRunner,
 		taskManager:                 taskManager,
-		workBoardShadow:             workBoardShadow,
-		logicalWorkAdapter:          logicalWorkAdapter,
-		logicalWorkErr:              logicalWorkErr,
-		shellManager:                shellManager,
-		mcpManager:                  mcpManager,
 		executionPolicy:             config.ExecutionPolicy,
 		executionBindings:           config.ExecutionBindings,
 		ownsAgentRunner:             ownsAgentRunner,
-		ownsShellManager:            ownsShellManager,
-		ownsMCPManager:              ownsMCPManager,
 		sessionStartedAt:            clock().UTC(),
 		sessionGitBranch:            detectSessionGitBranch(config.CWD),
 		sessionStatus:               "idle",
@@ -582,277 +511,11 @@ func newQueryEngineWithOptions(
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
-	if config.ApprovalReviewAudit != nil {
-		eng.permissionReviewAudit = newReviewAuditDispatcher(
-			reviewAuditDispatcherOptions{
-				Capacity: permissionReviewAuditQueueCapacity,
-				Sink:     config.ApprovalReviewAudit,
-			},
-		)
-	}
-	if config.ModelBinding != nil {
-		eng.initializeAdmittedModelBinding(config.ModelBinding)
-	} else {
-		eng.initializeModelBinding()
-	}
-	eng.sessionService = &SessionService{engine: eng}
-	eng.goalService = &goalService{engine: eng}
-	eng.worktreeLifecycle = eng.newWorktreeLifecycleService(
-		config.MemoryProjectRoot,
-	)
-	if !construction.administration && !construction.restoreStaging {
-		eng.worktreeRecoveryWarnings = eng.restoreWorktreeRecoveryMetadata(
-			context.Background(),
-		)
-	}
-	eng.permissionCoordinator, eng.permissionProjectIdentity = permissionRegistry.acquire(
-		config.PermissionProjectRoot,
-		eng.permissionEngineID,
-	)
-	config.HookExecutor.SetAsyncShellCompletionHandler(eng.handleAsyncShellHookCompletion)
-	if eng.skillRegistry == nil && !construction.administration {
-		eng.skillRegistry, _ = skills.LoadDefaultSkills(config.CWD)
-	}
-	if eng.skillRegistry != nil && eng.toolRegistry != nil {
-		eng.toolRegistry.Register(tools.SkillToolForRegistry(eng.skillRegistry))
-	}
-	eng.webFetchModel = config.WebFetchModel
-	if eng.webFetchModel == nil {
-		eng.webFetchModel = tools.WebFetchSideModel
-	}
-	if config.SessionCatalogPath != "" && !construction.restoreStaging {
-		_ = session.RegisterSessionRoot(
-			config.SessionCatalogPath,
-			config.CWD,
-			config.TranscriptDir,
-			clock(),
-		)
-	}
-	if !construction.administration {
-		eng.reloadPermissionRules()
-		// Load persisted approvals from disk.
-		if loadApprovalTracker {
-			if approvalsPath, err := permission.ApprovalStorePath(config.PermissionProjectRoot); err == nil {
-				_ = eng.approvalTracker.LoadFrom(approvalsPath)
-			}
-		}
-	}
-	eng.wrappedCanUseTool = eng.wrapCanUseTool(config.CanUseTool)
 
-	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
-	if config.HookExecutor != nil &&
-		!construction.administration &&
-		!construction.restoreStaging {
-		shellCfg, _ := hooks.LoadShellHooks(config.CWD)
-		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0 || len(shellCfg.UserPromptHooks) > 0) {
-			config.HookExecutor.RegisterShellHooks(shellCfg)
-		}
+	if err := eng.startSessionRuntime(construction, loadApprovalTracker); err != nil {
+		return nil, err
 	}
-
-	var loadedTranscript *transcript.LoadResult
-	if loaded, err := eng.transcript.LoadFull(); err == nil {
-		loadedTranscript = loaded
-		eng.restoreUsageSummary(loaded.Usage)
-		if len(loaded.Messages) > 0 {
-			repaired, _ := repairLoadedMessagesWithInterruption(loaded.Messages)
-			promptErr := eng.transcript.RebindPromptRecords(
-				loaded.Messages,
-				repaired,
-			)
-			originErr := eng.transcript.RebindAssistantOrigins(
-				loaded.Messages,
-				repaired,
-			)
-			if promptErr != nil || originErr != nil {
-				eng.messages = append(
-					[]*schema.Message(nil),
-					loaded.Messages...,
-				)
-			} else {
-				eng.messages = repaired
-			}
-		}
-		if len(loaded.Replacements) > 0 {
-			eng.contentReplacementState = ReconstructContentReplacementState(
-				eng.messages, loaded.Replacements,
-			)
-		}
-		if len(loaded.FileSnapshots) > 0 {
-			eng.reconstructFileStateCache(loaded.FileSnapshots)
-		}
-	}
-	inputCoordinator, inputCoordinatorErr := NewRuntimeInputCoordinator(
-		RuntimeInputCoordinatorConfig{
-			SessionID: config.SessionID,
-			ThreadID:  config.ThreadID,
-			AgentID:   config.AgentID,
-			Path: RuntimeInputPersistencePath(
-				eng.transcript.Path(),
-			),
-			Clock:                    config.Clock,
-			DeliveryLookup:           eng.transcript.RuntimeItemDeliveryCoverage,
-			DeferRecoveryPersistence: construction.restoreStaging,
-			mediaStore: mediastore.New(
-				eng.transcript.Path() + ".media",
-			),
-		},
-		runtimeItemIDsFromLoadedTranscript(loadedTranscript),
-	)
-	eng.inputCoordinator = inputCoordinator
-	eng.inputCoordinatorErr = inputCoordinatorErr
-	eng.projectGraphCheckpoint, eng.projectGraphCheckpointErr = newProjectGraphCheckpointStore(
-		projectGraphCheckpointPath(eng.transcript.Path()),
-		RuntimeInputScope{
-			SessionID: config.SessionID,
-			ThreadID:  config.ThreadID,
-			AgentID:   config.AgentID,
-		},
-		config.Clock,
-	)
-	if !construction.administration {
-		eng.ensureCommandRegistry()
-		eng.pluginDirs = resolvePromptCommandDirs(config.PluginDirs, config.CWD)
-		_, _ = eng.ReloadPromptCommands()
-	}
-
-	// Check for model deprecation and store warning for callers.
-	if eng.config.Model != "" {
-		resolvedModel := eng.config.Model
-		if eng.modelBinding != nil &&
-			eng.modelBinding.ValidateV1() == nil {
-			resolvedModel = eng.modelBinding.APIModel
-		}
-		eng.deprecationWarning = modelcaps.CheckDeprecation(resolvedModel)
-	}
-
-	// Start settings hot-reload watcher.
-	if !construction.administration && !construction.restoreStaging {
-		eng.settingsWatcher = enginecfg.NewSettingsWatcher(config.PermissionProjectRoot, 0, func(newSettings *enginecfg.Settings) {
-			// Reload permission rules on settings change.
-			eng.reloadPermissionRules()
-		})
-		eng.settingsWatcher.Start()
-	}
-
-	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
-	if config.ChatModel != nil && config.ToolRegistry != nil {
-		subExec := NewSubAgentExecutor(config.ChatModel, config.ToolRegistry, config.CWD)
-		subExec.MemoryProjectRoot = config.MemoryProjectRoot
-		subExec.EnablePersistentMemory = config.EnablePersistentMemory
-		subExec.PermissionMode = config.PermissionMode
-		subExec.ParentCanUseTool = config.CanUseTool
-		subExec.ParentPermissionPrompt = config.PermissionPrompt
-		subExec.ParentRepeatedToolCallPrompt = config.RepeatedToolCallPrompt
-		subExec.ParentApprovals = eng.approvalTracker
-		subExec.PermissionRegistry = eng.permissionRegistry
-		subExec.PermissionProjectRoot = config.PermissionProjectRoot
-		subExec.RootSessionID = config.RootSessionID
-		subExec.ParentModelName = eng.config.Model
-		subExec.parentModelCallSnapshot = eng.modelCallIdentitySnapshot
-		subExec.ModelResolver = config.ModelResolver
-		subExec.PromptCapabilityResolver = config.PromptCapabilityResolver
-		subExec.RuntimeState = eng.runtimeState
-		subExec.ToolSelection = config.ToolSelection
-		subExec.SimpleTools = config.SimpleTools
-		subExec.AgentRunner = eng.agentRunner
-		subExec.TaskManager = eng.taskManager
-		subExec.workBoardShadow = eng.workBoardShadow
-		subExec.logicalWorkAdapter = eng.logicalWorkAdapter
-		subExec.sessionDeletionGate = deletionGate
-		subExec.MCPManager = eng.mcpManager
-		subExec.ExecutionPolicy = eng.executionPolicy
-		subExec.ExecutionBindings = eng.executionBindings
-		subExec.SkillRegistry = eng.skillRegistry
-		subExec.WebFetchModel = eng.webFetchModel
-		subExec.goalBindingSnapshot = eng.currentGoalExecutionIdentity
-		subExec.goalUsageReporterFactory = eng.bindGoalUsageReporterForChild
-		subExec.RunUsage = config.RunUsage
-		subExec.RunDeadline = config.RunDeadline
-		if strings.TrimSpace(config.AgentID) == "" {
-			subExec.beginGoalChildWait = eng.goalService.beginForegroundChildWait
-		}
-		subExec.bindAgentWorktreeRuntime(
-			eng.worktreeLifecycle,
-			config.CWD,
-			config.SessionID,
-		)
-		subExec.ParentFileState = eng.fileStateCache
-		if !construction.restoreStaging {
-			_ = subExec.InitializeAgentMemorySnapshots()
-		}
-		if config.SubagentModel != nil {
-			subExec.SubagentModel = config.SubagentModel
-			subExec.SubagentModelSelector = config.SubagentModelSelector
-		}
-		if eng.ownsAgentRunner || !eng.agentRunner.HasExecutor() {
-			eng.agentRunner.SetExecutor(subExec)
-			eng.subagentExecutorInstalled = true
-		}
-		eng.subagentExecutor = subExec
-
-		// Wire dynamic agent type descriptions into the Agent tool's prompt.
-		agentTypes := make([]tools.AgentTypeInfo, 0, len(subExec.AgentDefinitions))
-		for _, def := range subExec.AgentDefinitions {
-			agentTypes = append(agentTypes, tools.AgentTypeInfo{
-				Name:      def.Name,
-				WhenToUse: def.WhenToUse,
-				Tools:     def.Tools,
-			})
-		}
-		tools.SetAgentTypeDescriptionsForRegistry(eng.toolRegistry, agentTypes)
-	}
-
-	// Prompt suggestions are synchronous from the service's point of view. The
-	// Interactive client owns the cancellable request, so no resident goroutine or
-	// additional Close boundary is introduced here.
-	if config.ChatModel != nil &&
-		config.AgentID == "" &&
-		config.EnablePromptSuggestions &&
-		(config.CommandEntrypoint == commands.EntrypointTUI || config.CommandEntrypoint == commands.EntrypointAppServer) &&
-		!construction.administration &&
-		!construction.restoreStaging {
-		eng.promptSuggestionService = services.NewPromptSuggestionService(
-			eng.generatePromptSuggestionProvider,
-		)
-	}
-
-	// Start background services (session memory, auto-dream).
-	if config.ChatModel != nil &&
-		config.AgentID == "" &&
-		config.EnableLongSessionServices &&
-		!construction.restoreStaging {
-		eng.backgroundServices = newEngineBackgroundServices(
-			config.ChatModel,
-			config.TranscriptDir,
-			config.SessionID,
-			eng.memoryStore,
-			eng.callBackgroundProvider,
-		)
-		eng.backgroundServices.Start()
-	}
-	if construction.administration {
-		// Administration hosts do not submit turns. Keep the project-owned
-		// version/stage identity without compiling the shared Graph; an explicit
-		// resume or fork activation validates the selected durable session below.
-		eng.queryKernelSelection = sessionQueryKernelSelection{
-			version: queryKernelVersionProjectGraph,
-			stage:   queryKernelStageFull,
-		}
-	} else if construction.foregroundChild {
-		eng.queryKernelSelection = initialForegroundChildSessionQueryKernelSelection(
-			config.AgentID,
-			loadedTranscript,
-		)
-	} else {
-		eng.queryKernelSelection = initialSessionQueryKernelSelection(
-			loadedTranscript,
-		)
-	}
-	eng.projectGraphHITLEnabled = projectGraphDurableInterruptEnabled(
-		config.PermissionPrompt,
-		eng.queryKernelSelection,
-	)
-	return eng
+	return eng, nil
 }
 
 func workboardSettlementSnapshot(
@@ -1837,6 +1500,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		toolUseSummary := e.toolUseSummaryModelCall(ctx)
 
 		params := QueryParams{
+			RuntimeProfile:          e.config.RuntimeProfile,
 			RunUsage:                e.config.RunUsage,
 			Messages:                baseMessages,
 			SystemPrompt:            systemPrompt,
@@ -2541,6 +2205,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		ctx = tools.WithAgentID(ctx, e.config.AgentID)
 	}
 	ctx = tools.WithAgentRunner(ctx, e.agentRunner)
+	ctx = tools.WithScheduleScope(ctx, e.config.scheduleScope)
 	ctx = tools.WithTaskManager(ctx, e.taskManager)
 	ctx = tools.WithLogicalWorkAuthority(ctx, e.logicalWorkAdapter)
 	ctx = tools.WithWorkBoardShadowObserver(ctx, e.workBoardShadow)
@@ -2554,7 +2219,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	if e.skillRegistry != nil {
 		ctx = tools.WithSkillRegistry(ctx, e.skillRegistry)
 	}
-	if e.webFetchModel != nil {
+	if !e.config.RuntimeProfile.UsesProcessDefaults() {
+		ctx = tools.WithHostWebFetchModel(ctx, e.webFetchModel)
+	} else if e.webFetchModel != nil {
 		ctx = tools.WithWebFetchModel(ctx, e.webFetchModel)
 	}
 	ctx = execution.WithProviderUsageScope(
@@ -2642,73 +2309,8 @@ func (e *QueryEngine) Close() {
 
 func (e *QueryEngine) closeWithPersistence(persist bool) {
 	e.closeOnce.Do(func() {
-		e.closeSideQuestions()
-		e.closeWorkspaceRevisions()
-		e.mediaLifecycleMu.Lock()
-		e.mediaLifecycleClosed = true
-		e.mediaLifecycleMu.Unlock()
-		e.mu.Lock()
-		e.promptRouteClosed = true
-		e.promptRouteGeneration++
-		activePromptMedia := make([]*turnMediaStore, 0, len(e.activePromptMedia))
-		for store := range e.activePromptMedia {
-			activePromptMedia = append(activePromptMedia, store)
-			delete(e.activePromptMedia, store)
-		}
-		e.mu.Unlock()
-		for _, store := range activePromptMedia {
-			store.destroy()
-		}
-		e.cancelPermissionReviews()
-		if e.permissionReviewAudit != nil {
-			shutdownCtx, cancel := context.WithTimeout(
-				context.Background(),
-				permissionReviewAuditCloseTimeout,
-			)
-			e.permissionReviewAudit.Close(shutdownCtx)
-			cancel()
-		}
-		if e.permissionRegistry != nil {
-			e.permissionRegistry.release(e.permissionProjectIdentity, e.permissionEngineID)
-		}
-		if e.backgroundServices != nil {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = e.backgroundServices.Shutdown(shutdownCtx)
-			cancel()
-		}
-		e.asyncHookMu.Lock()
-		e.asyncHookClosed = true
-		close(e.asyncHookDone)
-		e.asyncHookMu.Unlock()
-		if e.config.HookExecutor != nil {
-			e.config.HookExecutor.CancelAsyncShellHooks()
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = e.config.HookExecutor.ShutdownAsyncShellHooks(shutdownCtx)
-			cancel()
-			e.config.HookExecutor.SetAsyncShellCompletionHandler(nil)
-		}
-		e.asyncHookWG.Wait()
-		close(e.asyncHookEvents)
-		if persist && !e.administrationOnly {
-			_ = e.persistSessionCheckpoint("")
-		}
-		if persist && e.transcript != nil {
-			_ = e.transcript.Close()
-		}
-		if e.settingsWatcher != nil {
-			e.settingsWatcher.Stop()
-		}
-		if e.ownsAgentRunner && e.agentRunner != nil {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = e.agentRunner.Shutdown(shutdownCtx)
-			cancel()
-		}
-		if e.ownsShellManager && e.shellManager != nil {
-			_ = e.shellManager.KillAll()
-		}
-		if e.ownsMCPManager && e.mcpManager != nil {
-			_ = e.mcpManager.DisconnectAll()
-		}
+		e.lifetime.persist = persist
+		e.lifetime.close()
 	})
 }
 
@@ -2821,6 +2423,7 @@ func newEngineBackgroundServices(
 	transcriptDir string,
 	sessionID string,
 	store *compact.MemoryStore,
+	policy scheduling.Policy,
 	callProvider func(
 		context.Context,
 		model.BaseChatModel,
@@ -2849,7 +2452,7 @@ func newEngineBackgroundServices(
 			return response.Content, nil
 		},
 		MemoryDir: filepath.Join(transcriptDir, sessionID), TranscriptDir: transcriptDir,
-		SessionID: sessionID, MemoryStore: store,
+		SessionID: sessionID, MemoryStore: store, Policy: policy,
 	})
 }
 
@@ -3063,6 +2666,7 @@ func (e *QueryEngine) rebindLongSessionServices() {
 			transcriptDir,
 			sessionID,
 			store,
+			e.config.RuntimeProfile.SchedulingProvider(),
 			e.callBackgroundProvider,
 		)
 		background.Start()
@@ -3240,9 +2844,15 @@ func (e *QueryEngine) permissionRulesSnapshot() *permission.RulesEngine {
 // supplied to the model. The projection is intentionally recomputed only at
 // query/turn boundaries through ToolUseOptions.RefreshTools.
 func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
+	return e.projectTools(tools.ToolPoolOptions{Visible: e.config.RuntimeProfile.ToolVisibilityProvider()})
+}
+
+func (e *QueryEngine) projectTools(options tools.ToolPoolOptions) []*schema.ToolInfo {
 	active := planPhaseRequiresContainment(e.PlanState().Phase)
 	projected := e.config.Tools
-	if projected == nil && e.toolRegistry != nil {
+	if e.config.toolScope != nil && e.toolRegistry != nil {
+		projected = e.config.toolScope(e.toolRegistry.List())
+	} else if projected == nil && e.toolRegistry != nil {
 		projected = e.toolRegistry.List()
 	}
 	// Freeze the complete visible name scope before assembly can evaluate
@@ -3252,16 +2862,11 @@ func (e *QueryEngine) modelVisibleTools() []*schema.ToolInfo {
 	if !e.goalModelToolsVisible() {
 		projected = filterGoalToolInfos(projected)
 	}
-	if e.toolRegistry != nil {
-		projected = assembleModelVisibleTools(
-			e.toolRegistry,
-			projected,
-			e.config.ToolSelection,
-			e.config.SimpleTools,
-			e.permissionRulesSnapshot(),
-		)
+	if e.toolRegistry == nil {
+		return visibleToolInfos(projected, options.Visible)
 	}
-	return projected
+	options.Simple = e.config.SimpleTools
+	return assembleModelVisibleTools(e.toolRegistry, projected, e.config.ToolSelection, e.permissionRulesSnapshot(), options)
 }
 
 func filterGoalToolInfos(infos []*schema.ToolInfo) []*schema.ToolInfo {
@@ -3293,8 +2898,8 @@ func assembleModelVisibleTools(
 	registry *tools.Registry,
 	scopedTools []*schema.ToolInfo,
 	selection *tools.ToolSelection,
-	simple bool,
 	rules *permission.RulesEngine,
+	options tools.ToolPoolOptions,
 ) []*schema.ToolInfo {
 	var allowedNames []string
 	if scopedTools != nil {
@@ -3309,14 +2914,10 @@ func assembleModelVisibleTools(
 	if selection != nil {
 		builtInNames = tools.ResolveToolSelection(registry, *selection)
 	}
-	return tools.AssembleToolPool(registry, tools.ToolPoolOptions{
-		AllowedNames: allowedNames,
-		BuiltInNames: builtInNames,
-		Simple:       simple,
-		BlanketDeniedFn: func(name string) bool {
-			return rules.IsToolBlanketDenied(name)
-		},
-	})
+	options.AllowedNames = allowedNames
+	options.BuiltInNames = builtInNames
+	options.BlanketDeniedFn = rules.IsToolBlanketDenied
+	return tools.AssembleToolPool(registry, options)
 }
 
 // toolSelectionDenyRules converts --tools into runtime blanket-deny rules for
@@ -3349,7 +2950,8 @@ func toolSelectionDenyRules(registry *tools.Registry, selection *tools.ToolSelec
 
 func (e *QueryEngine) wrapCanUseTool(inner CanUseToolFn) CanUseToolFn {
 	if invocationPolicyBoundaryFor(inner, e.config.PermissionPrompt) == invocationPolicyNoPolicyInstalled &&
-		!e.supportedAutoInvocationPolicyRequired() {
+		!e.supportedAutoInvocationPolicyRequired() &&
+		e.config.RuntimeProfile.PermissionProvider() == nil {
 		return nil
 	}
 	return func(ctx context.Context, toolName string, input map[string]any, toolCtx *ToolUseContext) (bool, string) {
@@ -3403,6 +3005,13 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	})
 	if !planDecision.Allowed {
 		return denyInvocationPolicy(planDecision.Reason)
+	}
+	if denied := runtimePermissionProviderDeny(
+		ctx,
+		e.config.RuntimeProfile.PermissionProvider(),
+		actionDescriptor,
+	); denied != "" {
+		return denyInvocationPolicy(denied)
 	}
 	if planActive && canonicalToolName == "ExitPlanMode" {
 		// Exit approval is never satisfied by a generic allow rule, a
@@ -3681,6 +3290,32 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		reason,
 		reviewFallback,
 	)
+}
+
+// runtimePermissionProviderDeny applies a host-compiled permission module only
+// after registry proof and all pre-existing deterministic denials. Providers
+// receive a value snapshot with read-only status derived exclusively from the
+// validated registry descriptor, so they can narrow authorization but cannot
+// promote a raw or unregistered action.
+func runtimePermissionProviderDeny(
+	ctx context.Context,
+	provider plugins.PermissionProvider,
+	action PermissionActionDescriptor,
+) string {
+	if provider == nil {
+		return ""
+	}
+	readOnly := action.Registered &&
+		action.Enabled &&
+		action.CapabilitiesDeclared &&
+		action.ReadOnly
+	if err := provider(ctx, plugins.PermissionAction{
+		Tool:     action.CanonicalToolName,
+		ReadOnly: readOnly,
+	}); err != nil {
+		return fmt.Sprintf("runtime permission provider denied tool use: %v", err)
+	}
+	return ""
 }
 
 func (e *QueryEngine) recordPromptPolicyOutcome(
@@ -4949,7 +4584,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		)
 	}
 
-	resumed, err := session.ResumeSession(ctx, opts)
+	resumed, err := e.config.RuntimeProfile.StorageProvider().Resume(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -4988,7 +4623,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		workboardSettlementSnapshot(e.agentRunner),
 	)
 	preparedLogicalWork.BindMutationAdmission(e.sessionDeletionGate.open)
-	recorder := transcript.NewRecorder(resumed.SessionID, sourceDir)
+	recorder, recorderErr := e.newTranscriptRecorder(resumed.SessionID, sourceDir)
+	if recorderErr != nil {
+		return nil, fmt.Errorf("create resumed session transcript recorder: %w", recorderErr)
+	}
 	loaded, loadErr := recorder.LoadFullContext(ctx)
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
@@ -5018,6 +4656,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			),
 			Clock:                    e.config.Clock,
 			DeliveryLookup:           recorder.RuntimeItemDeliveryCoverage,
+			QueueOrder:               e.config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
 			DeferRecoveryPersistence: stagedRestore,
 			mediaStore: mediastore.New(
 				recorder.Path() + ".media",
@@ -5043,8 +4682,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	)
 	var restoredGraphCheckpoint *projectGraphCheckpointStore
 	var restoredGraphInterrupt *projectGraphHITLRequest
-	if restoredKernelSelection.kernel != nil &&
-		restoredKernelSelection.kernel.kind() == queryKernelProjectGraph {
+	if restoredKernelSelection.kind == queryKernelProjectGraph {
 		restoredGraphCheckpoint, err = newProjectGraphCheckpointStore(
 			projectGraphCheckpointPath(recorder.Path()),
 			RuntimeInputScope{
@@ -5092,8 +4730,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
 	var restoredShellHooks *hooks.ShellHookConfig
 	if !e.administrationOnly {
+		if err := e.config.RuntimeProfile.ValidateInstalledMCP(restoreContext.cwd); err != nil {
+			return nil, fmt.Errorf("restore installed MCP servers: %w", err)
+		}
 		var hookErr error
-		restoredShellHooks, hookErr = hooks.LoadShellHooks(restoreContext.cwd)
+		restoredShellHooks, hookErr = e.config.RuntimeProfile.Factories().LoadShellHooks(restoreContext.cwd)
 		if hookErr != nil {
 			return nil, fmt.Errorf(
 				"restore project shell hooks: %w",
