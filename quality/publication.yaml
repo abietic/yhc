@@ -6399,6 +6399,83 @@ privacy:
       rule_id: private-url
       match_sha256: 58f52450644a25b0316fc1b85dcd6077fd2d79b8eaf63cc55fb32925882c0b3f
       purpose: synthetic-security-fixture
+
+    # Synthetic registry and rejection cases for offline dependency preparation.
+    - path: scripts/terminal_bench/test_prepare_dependencies.py
+      line: 27
+      rule_id: private-url
+      match_sha256: 294c4585a656ab28eccc5e7ee0509f8c4ca1e4c3f88ab46f2baf37e723f2a34f
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 18
+      rule_id: private-url
+      match_sha256: 24172da65da5de77f2aa8a66ab6dd58246885dbf556bc5391698aace1c9ec7c8
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 20
+      rule_id: private-url
+      match_sha256: c01607df873b000ad77c5e3b5c53d94f6026f81a916173ccce2a54e98dca5f2d
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 41
+      rule_id: private-url
+      match_sha256: 6ad41ae19422517183f1ad3e39ed0b404b0fa27c880f13ae97bf9be784683571
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 53
+      rule_id: private-url
+      match_sha256: 96ea316afa83927a4bd473b0cc7db56ac5c609864fb409875ab550b245b348a6
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 54
+      rule_id: private-url
+      match_sha256: 258db8143f3a7f7a76655b5f27f838f63e6ebc18406379e72b00ad20b120956f
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 54
+      rule_id: private-url
+      match_sha256: e7145db1485dbde72249ca16e7c52da2cedae935de8e0160bf1c97fb09bdf532
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 55
+      rule_id: private-url
+      match_sha256: 6dc57c63f3f7763442c3a98f986b19e4c22e25343eacd18d5a99d2be211f9ef2
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 71
+      rule_id: private-url
+      match_sha256: 62f1cf7df218c645b35d0c5726a57a3e381802366c08256db04a50e96a5ae7b0
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 79
+      rule_id: private-url
+      match_sha256: cae67533738f4f8fc081e8cdd7f57bfc8cefd2e18d3f9d4f4971f3fb6ba23a06
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 89
+      rule_id: private-url
+      match_sha256: 03fa06a40b6397ba5f5041905fc3da2fc6cb943866225a2a374207887e62e05d
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 91
+      rule_id: private-url
+      match_sha256: a09d8ba20921f0c73d88fd94833bffc08a477f90ba9c85371d49474b2fd8bd23
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 94
+      rule_id: private-url
+      match_sha256: 55d1ff538c7df460621386c46ab0cd46ebd6a8463303a18d4643041164645310
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 102
+      rule_id: private-url
+      match_sha256: 03fa06a40b6397ba5f5041905fc3da2fc6cb943866225a2a374207887e62e05d
+      purpose: synthetic-security-fixture
+    - path: scripts/terminal_bench/test_public_dependencies.py
+      line: 113
+      rule_id: private-url
+      match_sha256: 624a7d84c6bb298406824b13c19d63c483b22d59b7324a1c27975d4756b75474
+      purpose: synthetic-security-fixture
 dependencies:
   license_policy: quality/dependency-licenses.yaml
 rules:
