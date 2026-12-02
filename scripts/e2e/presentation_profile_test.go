@@ -79,24 +79,37 @@ type presentationBootstrap struct {
 	Renderer string `json:"desktop_renderer"`
 	URL      string `json:"url"`
 	Token    string `json:"token"`
+	WebURL   string `json:"web_url"`
 }
 
-func startPresentationServer(ctx context.Context, t *testing.T, binary, root, repo string) (presentationBootstrap, func()) {
+func startPresentationServer(ctx context.Context, t *testing.T, binary, root, repo string, flags ...string) (presentationBootstrap, func()) {
 	t.Helper()
 	serverCtx, cancel := context.WithCancel(ctx)
-	cmd := presentationCommand(serverCtx, binary, root, repo, "serve", "app", "--web")
-	stdout, err := cmd.StdoutPipe()
+	args := append([]string{"serve", "app", "--web", "--exit-on-stdin-close"}, flags...)
+	cmd := presentationCommand(serverCtx, binary, root, repo, args...)
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		cancel()
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
 		cancel()
 		t.Fatal(err)
 	}
 	stop := func() {
+		_ = stdin.Close()
+		err := cmd.Wait()
 		cancel()
-		_ = cmd.Wait()
+		if err != nil {
+			t.Errorf("app-server shutdown: %v", err)
+		}
 	}
 	line, err := bufio.NewReader(stdout).ReadBytes('\n')
 	var reply presentationBootstrap

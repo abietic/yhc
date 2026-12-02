@@ -99,13 +99,35 @@ sequenceDiagram
 |---|---|---|
 | CLI | [多个进程使用同一个 CLI 与真实 SQLite 插件](../../../scripts/e2e/session_storage_plugin_test.go) | 删除临时项目内的派生投影后，仍可列出、导出、恢复和 fork；切回 JSONL，再卸载和重装插件，双方历史都能找回。 |
 | ACP | [SDK 客户端、模拟模型与真实 SQLite 插件](../../../server/acp/runtime_profile_test.go) | 关闭会话并移除投影后，按 ID 重新列出并加载成功；删除后列表为空。 |
-| Desktop / Web | [serve app 注入所选存储](../../../cmd/yhc/cmd/serve_app.go)，[服务端分页测试](../../../server/appserver/durable_storage_test.go)用可追踪调用的替身 | 已验证历史页通过配置的存储读取，并按后端修订号继续翻页。真实 SQLite 下重启、翻页与续写是下一项验收。 |
+| Desktop / Web | [多个真实 serve app 进程、SQLite 与模拟模型](../../../scripts/e2e/workbench_storage_test.go)，分别走桌面宿主的 Bearer 请求和 Web 配对后的 Cookie、CSRF 请求 | 正常重启及移除投影后，均按同一 ID 逐页读回消息并续写。模型收到先前对话；再次冷启动可读回新回复，切回 JSONL 可读回原来的独立会话。 |
 
-从仓库根目录复核。前两条需要 Python 3 和 Go 工具链。带 `-v` 可以区分实际执行和缺少解释器时的跳过。
+工作台验收使用临时用户目录和临时 Git 项目。每次关闭服务都等待进程退出，只有派生的 `<会话 ID>.jsonl` 会被删除。图中每一行的读写均经过工作台 HTTP API。覆盖范围是两种客户端的鉴权、历史与续写协议，窗口渲染和真实供应商调用另行验收。
+
+```mermaid
+sequenceDiagram
+    accTitle: 工作台如何证明 SQLite 拥有已提交的会话
+    accDescr: 新的服务进程逐次读回同一会话。删除投影后从 SQLite 恢复并续写，切回 JSONL 后看到最初的默认会话。
+    participant W as Desktop 或配对的 Web 客户端
+    participant H as 当次启动的 serve app
+    participant S as 所选会话后端
+    Note over W,S: CLI 已在默认 JSONL 和 SQLite 各建一段不同的对话
+    W->>H: 浏览 SQLite 历史，关闭服务
+    W->>H: 重启后逐条翻页，以桌面身份续写
+    H->>S: 提交桌面回复
+    Note over H,S: 关闭服务，删除临时 SQLite 投影
+    W->>H: 重新配对，逐条读回原对话和桌面回复，续写
+    H->>S: 提交 Web 回复
+    Note over H,S: 再次关闭并删除投影
+    W->>H: 重启后读回三轮完整对话
+    W->>H: 切回 JSONL 并重启，读回原默认对话
+```
+
+从仓库根目录复核。三个使用真实插件的测试需要带 `sqlite3` 的 Python 3 和 Go 工具链。用 `-v` 可以区分实际执行和因缺少解释器而跳过。
 
 ```sh
 go test -v ./scripts/e2e -run '^TestInstalledSQLiteSessionStorageAcrossProcesses$' -count=1
 go test -v ./server/acp -run '^TestACPInstalledStorageSurvivesProjectionLoss$' -count=1
+go test -v ./scripts/e2e -run '^TestWorkbenchSQLiteRestartAndContinuation$' -count=1
 go test -v ./server/appserver -run '^TestDurable(TranscriptPagerUsesConfiguredStorage|PagerContinuesWithStorageRevisionAndNoFile)$' -count=1
 ```
 
