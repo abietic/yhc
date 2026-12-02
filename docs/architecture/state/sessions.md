@@ -1,7 +1,7 @@
 # Sessions
 
 **Status:** current
-**Last verified:** 2026-12-01
+**Last verified:** 2026-12-02
 
 > **Ownership:** This file owns session discovery, inspection, resume, branch,
 > export, immutable replay selection, restore staging, metadata including the
@@ -15,9 +15,11 @@
 
 Session creation, inspection, export, replay, resume and fork use the backend selected by `core.persistence`. See the [session backend diagram and configuration example](../runtime/core-module-composition.md).
 
-`engine/session` is an orchestration and catalog layer over transcript files.
-A conversation Session is discoverable because its JSONL transcript exists,
-not because an in-memory `QueryEngine` or runtime snapshot still exists. A
+`engine/session` queries the selected storage for durable sessions. With
+the default backend it discovers JSONL files. With the [installed SQLite
+backend](../runtime/installed-session-storage.md), the database restores the
+private files used for discovery, so closing the engine or losing a derived
+transcript file still allows the saved session to be found. A
 marked Session may additionally own a forward-only WorkBoard reader floor;
 partial deletion can therefore leave validated cleanup-pending artifacts after
 the transcript is gone.

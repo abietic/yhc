@@ -7,7 +7,18 @@
 
 Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，并让会话在单一生命周期内取得服务。YHC 保留 Go/Eino 的执行内核。插件包可声明策略配方，也可为会话存储提供独立运行的 Python 后端。原生 Go 模块在构建宿主时链接。
 
-## 已完成的装配面
+## 改一项能力，需要重编译吗？
+
+| 我想做什么 | 交付方式 | 何时生效 |
+|---|---|---|
+| 调整重试、压缩、工具可见性或 Agent 并发 | 选择内置模块，或用 `plugin.json` 组合宿主支持的策略。[配置示例](core-module-composition.md) | 新宿主读取配置 |
+| 提供自己的存储代码，或接入外部工具 | 安装实现存储协议 v1 的 Python 包，或声明一个 MCP 工具服务。[SQLite 示例](installed-session-storage.md) · [MCP 示例](../../guides/extensions-mcp-skills-plugins.md#install-a-package-that-contributes-an-mcp-tool) | 新宿主使用所选存储或连接所配置的工具服务 |
+| 改终端界面、桌面页面或面板 | 包可选择已有终端驱动和随宿主发布的桌面页面，也可声明只读面板。[界面示例](core-module-composition.md#切换终端和桌面界面) | 驱动和页面在启动时选择，面板布局支持运行中刷新 |
+| 编写新的 Go 策略或包装 Bubble Tea 模型 | 实现 `RuntimeModule` 并链接进宿主，再按名称选择。[模块契约](../../../engine/plugins/core_modules.go) | 构建包含该模块的宿主后可选 |
+
+例如，让新会话在模型首次失败后停止可选重试，可以选 `yhc.fail-fast`。要让记录写入 SQLite，安装包提供的是实际执行事务的程序。两者都通过配置选择，代码的发布方式不同。[策略清单解析](../../../engine/plugins/package_core.go) · [存储进程](../../../engine/plugins/storage_process.go)
+
+## 各模块的可配置范围与默认行为
 
 | 状态 | 模块 | 当前装配方式 | 默认行为 |
 |---|---|---|---|
@@ -34,20 +45,15 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 
 ```mermaid
 flowchart TD
-    accTitle: 配置选择与引擎固定边界
-    accDescr: 配置只能选定受信模块。模型可见性在模型调用前缩小 schema，权限和执行仍由引擎拥有。
-    C["plugin profile"] --> P["RuntimeProfile"]
-    P --> R["按角色选中的 core provider"]
-    P --> F["Go modules / installed packages"]
-    R --> Q["QueryEngine"]
-    F --> Q
-    F --> T["one owned tool registry"]
-    T --> Q
-    Q --> V["model-visible schema"]
-    V --> M["model call"]
-    M --> A["固定审批与 dispatch"]
-    A --> S["固定 checkpoint / event state"]
-    X["独立 MCP 服务"] --> D["独立 registry dispatch"]
+    accTitle: 切换后端时谁负责恢复会话
+    accDescr: 配置选定一个会话存储。引擎通过统一接口访问默认 JSONL 或进程插件，宿主负责恢复准入与检查点。
+    C["配置 core.persistence"] --> P["RuntimeProfile 选择实现"]
+    E["QueryEngine 与会话管理入口"] --> S["session.Storage"]
+    P --> S
+    S --> J["内置 JSONL"]
+    S --> V["v1 事务与私有 JSONL 投影"]
+    V --> D["插件进程持久提交到 SQLite"]
+    E --> R["宿主检查会话身份和恢复检查点"]
 ```
 
 ## 可见性示例
@@ -148,3 +154,13 @@ sequenceDiagram
 ## P9 输入调度与 Agent 准入
 
 同优先级的输入可以选择用户优先，根会话可以为子代理续跑预留并发名额。[可安装的策略示例、顺序图与默认值](scheduling-policies.md)
+
+## 下一阶段建议
+
+以下按对用户操作的影响排序，供选择下一次迭代。正式执行队列由[演进计划](../../migration/PLAN.md)维护。
+
+| 顺序 | 为什么现在做 | 可验收的结果 |
+|---|---|---|
+| 1 · 工作台重启后读取 SQLite | CLI、ACP 已用真实后端验证。Desktop/Web 共用的服务已接入存储，现有分页测试用替身验证调用。[各入口的证据](installed-session-storage.md#哪些入口已经用真实后端验证) | 在临时项目用 CLI 写入 SQLite 会话，关闭宿主并移除派生投影。启动真实 `yhc serve app`，按 ID 找回会话、翻到第二页、续写；重启后读回新消息，切回 JSONL 后仍可读取原 JSONL 会话。 |
+| 2 · 插件作者自测 | 当前有示例程序测试和宿主故障测试。独立作者需要用自己的包核对同一份协议。[协议与故障行为](installed-session-storage.md#插件作者实现什么) | 将任意待测包路径交给一套契约测试，分别报告握手、提交、回滚、崩溃后重开，以及提交结果不确定时的行为。 |
+| 3 · 大项目存储成本 | 示例按事务校验项目转录。大历史量下的开销尚需实测。[示例的 hydrate 与 capture](../../../examples/plugins/sqlite-session/backend.py) | 在相同会话数、消息大小下对比两种后端的追加、列表、分页延迟与峰值内存，再决定是否值得修改协议。 |

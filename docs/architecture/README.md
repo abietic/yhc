@@ -46,7 +46,7 @@ execution kernel.
 | Task | Process-local work item tracked by the active task manager; not synonymous with a model turn or durable Agent transcript. |
 | Agent | Child coding-agent execution with its own identity, lifecycle, transcript, and controls. |
 | Command | Slash-command input resolved before ordinary model submission. |
-| Transcript | Durable JSONL conversation authority; distinct from prompt-recall history and bounded runtime state. |
+| Transcript | Durable conversation records held by the selected session backend. The default stores JSONL directly. The [SQLite plugin](runtime/installed-session-storage.md) commits records to its database and reconstructs a private JSONL projection for the host. |
 | Runtime snapshot | Bounded engine-owned read model derived from events for TUI/ACP consumers. |
 
 ## Composition roots
