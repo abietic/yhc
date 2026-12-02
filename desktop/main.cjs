@@ -702,7 +702,7 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
       message: 'The agent can read and append to this plain text document. The floating preview shows its TextEdit window.',
       buttonLabel: 'Share document', properties: ['openFile'], filters: [{name:'Plain text', extensions:['txt']}],
     });
-    assertTrustedWorkbenchFrame(event);
+    assertTrustedFrame(event);
     if (!choice.canceled && choice.filePaths.length === 1) {
       const document = choice.filePaths[0];
       if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
@@ -714,22 +714,23 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
         return {kind:'textedit', state:'unavailable', issue:permission};
       }
       if (permission !== 'ready') throw new Error('TextEdit access is unavailable.');
-      assertTrustedWorkbenchFrame(event);
+      assertTrustedFrame(event);
       if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
       reply = await backendRequest(endpoint, 'POST', {kind:'textedit', document});
     }
   } else if (action === 'chrome') {
+    if (!owner) throw new Error('Select the conversation before connecting Chrome.');
     const roots = {darwin: ['Google', 'Chrome'], win32: ['Google', 'Chrome', 'User Data'], linux: ['google-chrome']};
     const base = process.platform === 'win32' ? process.env.LOCALAPPDATA : app.getPath('appData');
     const selection = await dialog.showOpenDialog(mainWindow, {
       title: 'Choose the Chrome profile with Playwright Extension installed',
-      message: 'Choose a trusted profile. The extension lets you select tabs and can access browser-level data such as cookies.' + (process.platform === 'darwin' ? ' A floating preview will show the selected tab.' : ''),
+      message: 'Choose a trusted profile. Allow grants the client browser-wide access, including other tabs, signed-in sessions and cookies. The extension may allow future connections without another prompt.' + (process.platform === 'darwin' ? ' A floating preview will show the selected tab.' : ''),
       defaultPath: path.join(base || app.getPath('home'), ...(roots[process.platform] || [])),
       buttonLabel: 'Use this profile', properties: ['openDirectory', 'showHiddenFiles'],
     });
     assertTrustedFrame(event);
     if (!selection.canceled && selection.filePaths[0]) {
-      if (owner && owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
+      if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
       const profile = selection.filePaths[0];
       validateProfile(profile);
       // Chrome may defer writing Preferences until a fresh profile closes.
@@ -743,6 +744,28 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
     if (typeof value !== 'string' || !value || value.length > 128) throw new Error('Refresh the browser session first.');
     if (owner && floatingPreview.bound(value)) floatingPreview.close();
     reply = await backendRequest(endpoint, 'DELETE', {id:value});
+  } else if (action === 'pause' || action === 'resume') {
+    if (!owner || owner !== floatingPreview.ownerFor(sessionID) || !value || typeof value !== 'object' ||
+        typeof value.session !== 'string' || !value.session || value.session.length > 256 ||
+        !Number.isSafeInteger(value.epoch) || value.epoch < 0) {
+      throw new Error('Refresh the selected browser before changing control.');
+    }
+    // Read the binding before deciding which control plane owns it. Chrome
+    // gates agent work in the backend; previews and TextEdit retain their
+    // existing private socket control path below.
+    const binding = await backendRequest(endpoint);
+    assertTrustedFrame(event);
+    if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
+    if (binding.kind === 'chrome') {
+      const chromeHandoff = (binding.state === 'ready' || binding.state === 'pausing' || binding.state === 'paused') &&
+        typeof binding.id === 'string' && binding.id.length > 0 && typeof binding.session === 'string' &&
+        binding.session === value.session && Number.isSafeInteger(binding.epoch) && binding.epoch === value.epoch;
+      if (!chromeHandoff) throw new Error('Refresh the selected Chrome tab before changing control.');
+      if (action === 'pause') floatingPreview.close();
+      reply = await backendRequest(endpoint, 'PATCH', {id:value.session, epoch:value.epoch, action});
+    } else {
+      reply = binding;
+    }
   } else if (!['status','pause','resume','watch'].includes(action)) {
     throw new Error('Invalid chat browser request.');
   }
@@ -751,15 +774,18 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   const {id, kind, state, floating} = reply;
   const selected = owner && owner === floatingPreview.ownerFor(sessionID);
   const chromeReady = kind === 'chrome' && state === 'ready' && floating === true;
+  const chromeHandoff = kind === 'chrome' && (state === 'ready' || state === 'pausing' || state === 'paused') &&
+    typeof reply.session === 'string' && reply.session.length > 0 && Number.isSafeInteger(reply.epoch) && reply.epoch >= 0;
   if (action === 'watch' && (!selected || !floating || !id || value !== id || (state !== 'active' && !chromeReady))) {
     throw new Error('Refresh the selected preview.');
   }
   const viewable = kind === 'preview' || kind === 'textedit';
   if (selected && ['preview', 'textedit', 'chrome'].includes(action) && floating) owner.awaiting = id;
   const changeControl = action === 'pause' || action === 'resume';
-  if (changeControl && (!viewable || !selected || state !== 'active')) throw new Error('Refresh the current preview.');
+  if (changeControl && (!selected || (kind === 'chrome' ? !chromeHandoff : !viewable || state !== 'active'))) throw new Error('Refresh the current preview.');
+  if (selected && kind === 'chrome' && id && (state === 'pausing' || state === 'paused') && floatingPreview.bound(id)) floatingPreview.close();
   if (chromeReady) {
-    if (selected && (action === 'watch' || owner.awaiting === id)) {
+    if (selected && (action === 'watch' || action === 'resume' || owner.awaiting === id)) {
       try {
         const status = await browserControl(reply.directory, 'status', undefined, 'chrome');
         await floatingPreview.open(owner, reply, status);
@@ -767,7 +793,7 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
         if (action === 'watch') throw new Error('Chrome preview unavailable. Refresh and try again.');
       }
     }
-    return {id, kind, state, floating, origin:reply.origin, page:reply.page};
+    return {id, kind, state, floating, origin:reply.origin, page:reply.page, ...(chromeHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
   }
   if (selected && kind === 'chrome' && id && state === 'unavailable' && floatingPreview.bound(id)) floatingPreview.close();
   if (viewable && state === 'active') {
@@ -782,7 +808,7 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
     }
     return {id, kind, floating, ...status};
   }
-  return {id, kind, state, origin:reply.origin, page:reply.page};
+  return {id, kind, state, floating, origin:reply.origin, page:reply.page, ...(chromeHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
 });
 
 // Operator selection belongs to the Desktop host, independently of the active chat.

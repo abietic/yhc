@@ -443,7 +443,11 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 		s.mu.Unlock()
 		return StartTurnResponse{}, errSessionBusy
 	}
-	turnCtx, cancel := context.WithCancel(s.rootCtx)
+	parent := s.rootCtx
+	if binding := s.chatBrowser; binding != nil && binding.gate != nil {
+		parent = binding.gate.BindContext(parent)
+	}
+	turnCtx, cancel := context.WithCancel(parent)
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID
 	s.activePrompt = prompt

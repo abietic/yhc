@@ -11,6 +11,7 @@ test('chat browser validates response ownership and ports', () => {
   assert.deepEqual(chatBrowserStatus({ state: 'unavailable', id: 'stale' }), { state: 'unavailable', id: 'stale' });
   assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true, origin: 'file:///private/document.txt' }), { state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true });
   assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' });
+  assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, session: 'lease', epoch: 3 }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true, session: 'lease', epoch: 3 });
   assert.equal(parsePreviewPort('080'), null); assert.equal(parsePreviewPort('3000x'), null); assert.equal(parsePreviewPort('65536'), null); assert.equal(parsePreviewPort('4173'), 4173);
 });
 
@@ -33,6 +34,8 @@ test('ready and unavailable states remain safe, refreshable and disconnect by br
   const view = createChatBrowserView({ bridge, document, window, sessionID: () => 'A', isCurrent: () => true });
   nodes.get('chat-browser-chrome').click(); await settled();
   assert.equal(view.status.state, 'ready'); assert.equal(nodes.get('chat-browser-preview').disabled, true);
+  assert.equal(nodes.get('chat-browser-control').hidden, true);
+  assert.doesNotMatch(nodes.get('chat-browser-detail').textContent, /Take over/);
   nodes.get('chat-browser-refresh').click(); await settled();
   assert.equal(view.status.state, 'unavailable'); assert.match(nodes.get('chat-browser-detail').textContent, /unavailable/);
   nodes.get('chat-browser-disconnect').click(); await settled();
@@ -75,20 +78,48 @@ test('show preview uses only the current floating browser binding', async () => 
   assert.deepEqual(calls.at(-1), ['select','']);
 });
 
-test('a ready Chrome connection exposes its passive floating preview without a takeover control', async () => {
+test('a paused project preview can be shown again while the operator has control', async () => {
   const { nodes, document, window } = fixture();
   const calls = [];
+  const bridge = { chatBrowser: async (action, chat, value) => {
+    calls.push([action, chat, value]);
+    return {id:'bound', kind:'preview', state:'paused', session:'driver', epoch:2, floating:true};
+  } };
+  const view = createChatBrowserView({bridge, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  await view.refresh();
+  assert.equal(nodes.get('chat-browser-watch').hidden, false);
+  assert.equal(nodes.get('chat-browser-watch').disabled, false);
+  nodes.get('chat-browser-watch').click(); await settled();
+  assert.deepEqual(calls.at(-1), ['watch', 'A', 'bound']);
+});
+
+test('a ready Chrome connection exposes passive viewing and a generation-bound takeover control', async () => {
+  const { nodes, document, window } = fixture();
+  const calls = [];
+  let state = 'ready';
+  let epoch = 2;
   const bridge = {
     selectPreviewChat: async id => calls.push(['select', id]),
     chatBrowser: async (action, chat, id) => {
       calls.push([action, chat, id]);
-      return {id:'chrome', kind:'chrome', state:'ready', floating:true};
+      if (action === 'pause') { state = 'paused'; epoch = 3; }
+      if (action === 'resume') { state = 'ready'; epoch = 4; }
+      return {id:'chrome', kind:'chrome', state, floating:true, session:'lease', epoch};
     },
   };
   const view = createChatBrowserView({bridge, document, window, sessionID:()=> 'A', isCurrent:()=>true});
   await view.refresh();
   assert.equal(nodes.get('chat-browser-watch').hidden, false);
-  assert.equal(nodes.get('chat-browser-control').hidden, true);
+  assert.equal(nodes.get('chat-browser-control').hidden, false);
+  assert.equal(nodes.get('chat-browser-control').textContent, 'Take over');
+  nodes.get('chat-browser-control').click(); await settled();
+  assert.deepEqual(calls.at(-1), ['pause', 'A', {session:'lease', epoch:2}]);
+  assert.equal(view.status.state, 'paused');
+  assert.equal(nodes.get('chat-browser-watch').hidden, true);
+  assert.equal(nodes.get('chat-browser-control').textContent, 'Return control');
+  nodes.get('chat-browser-control').click(); await settled();
+  assert.deepEqual(calls.at(-1), ['resume', 'A', {session:'lease', epoch:3}]);
+  assert.equal(view.status.state, 'ready');
   nodes.get('chat-browser-watch').click(); await settled();
   assert.deepEqual(calls.at(-1), ['watch', 'A', 'chrome']);
   bridge.chatBrowser = async () => { throw new Error('preview unavailable'); };
@@ -96,6 +127,45 @@ test('a ready Chrome connection exposes its passive floating preview without a t
   assert.equal(view.status.state, 'ready');
   assert.equal(nodes.get('chat-browser-watch').hidden, false);
   assert.match(nodes.get('chat-browser-status').textContent, /Show preview to retry/);
+});
+
+test('a dropped Chrome handoff response confirms ownership with a status refresh', async () => {
+  const { nodes, document, window } = fixture();
+  let resolveStatus;
+  let statusCalls = 0;
+  const bridge = { chatBrowser: action => {
+    if (action === 'pause') throw new Error('offline');
+    if (action === 'status' && statusCalls++ > 0) return new Promise(resolve => { resolveStatus = resolve; });
+    return Promise.resolve({id:'chrome', kind:'chrome', state:'ready', floating:true, session:'lease', epoch:2});
+  } };
+  const view = createChatBrowserView({bridge, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  await view.refresh();
+  nodes.get('chat-browser-control').click(); await settled();
+  assert.equal(nodes.get('chat-browser-control').hidden, true);
+  assert.equal(nodes.get('chat-browser-watch').hidden, true);
+  assert.match(nodes.get('chat-browser-detail').textContent, /Confirming Chrome control ownership/);
+  resolveStatus({id:'chrome', kind:'chrome', state:'paused', floating:true, session:'lease', epoch:3}); await settled();
+  assert.equal(view.status.state, 'paused');
+  assert.equal(nodes.get('chat-browser-control').textContent, 'Return control');
+  assert.match(nodes.get('chat-browser-status').textContent, /ownership was refreshed/);
+});
+
+test('an unconfirmed Chrome handoff keeps only refresh and disconnect available', async () => {
+  const { nodes, document, window } = fixture();
+  let statusCalls = 0;
+  const bridge = { chatBrowser: async action => {
+    if (action === 'pause' || (action === 'status' && statusCalls++ > 0)) throw new Error('offline');
+    return {id:'chrome', kind:'chrome', state:'ready', floating:true, session:'lease', epoch:2};
+  } };
+  const view = createChatBrowserView({bridge, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  await view.refresh();
+  nodes.get('chat-browser-control').click(); await settled();
+  assert.equal(view.status.state, 'unavailable');
+  assert.equal(nodes.get('chat-browser-control').hidden, true);
+  assert.equal(nodes.get('chat-browser-watch').hidden, true);
+  assert.equal(nodes.get('chat-browser-refresh').disabled, false);
+  assert.equal(nodes.get('chat-browser-disconnect').hidden, false);
+  assert.match(nodes.get('chat-browser-status').textContent, /could not be confirmed/);
 });
 
 test('TextEdit stays opt-in, never sends a path, and pauses the agent from its own document', async () => {

@@ -1,6 +1,8 @@
 const LIVE = new Set(['active', 'paused', 'pausing']);
 const STATES = new Set(['none', 'connecting', 'active', 'paused', 'pausing', 'ready', 'unavailable', 'unsupported']);
 const browserID = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
+const handoffBinding = value => value && typeof value.session === 'string' && value.session.length > 0 && value.session.length <= 256 &&
+  Number.isSafeInteger(value.epoch) && value.epoch >= 0;
 
 export function chatBrowserStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state)) return { state: 'unavailable' };
@@ -12,6 +14,11 @@ export function chatBrowserStatus(value) {
   if (value.kind === 'chrome' && typeof value.origin === 'string' && /^https?:\/\/[^\s/?#@]+$/.test(value.origin)) base.origin = value.origin;
   else if (value.kind !== 'textedit' && typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
   if (value.kind !== 'textedit' && typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
+  if (value.kind === 'chrome' && value.state === 'ready') {
+    // Older backends can report a connected tab without a handoff lease.
+    // It stays observable, but cannot offer control without that binding.
+    return handoffBinding(value) ? { ...base, session:value.session, epoch:value.epoch } : base;
+  }
   if (!LIVE.has(value.state)) return base;
   if (!base.kind || !base.id || typeof value.session !== 'string' || !Number.isSafeInteger(value.epoch) || value.epoch < 0) return { state: 'unavailable', ...(base.id ? { id: base.id } : {}) };
   return { ...base, session: value.session, epoch: value.epoch };
@@ -41,6 +48,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   let busy = false;
   let generation = 0;
   let message = '';
+  let ownershipPending = false;
   let timer = null;
   let destroyed = false;
 
@@ -52,17 +60,18 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     const next = selected();
     if (next === owner) return next;
     void bridge?.selectPreviewChat?.(next)?.catch(() => {});
-    owner = next; generation++; busy = false; current = { state: 'none' }; message = '';
+    owner = next; generation++; busy = false; current = { state: 'none' }; message = ''; ownershipPending = false;
     return next;
   }
   function visible() { return supported() && Boolean(selected()); }
   function show() {
     sync(); root.hidden = !visible(); if (root.hidden) return;
     target.textContent = current.kind === 'preview' ? 'Project preview' : current.kind === 'chrome' ? 'Signed-in Chrome' : current.kind === 'textedit' ? 'TextEdit document' : 'Browser';
-    if (current.state === 'connecting') detail.textContent = current.kind === 'chrome'
+    if (ownershipPending) detail.textContent = 'Confirming Chrome control ownership. Pause, return control, and preview actions are unavailable until the status refresh completes.';
+    else if (current.state === 'connecting') detail.textContent = current.kind === 'chrome'
       ? 'Connecting Chrome. If the Playwright Extension opens, select the intended tab and allow access.'
       : current.kind === 'textedit' ? 'Binding the selected TextEdit document…' : 'Opening the project preview…';
-    else if (current.state === 'ready') detail.textContent = `Chrome connected${current.origin ? ' · Initially selected '+current.origin+(current.page || '/') : ''}. Manage the allowed tabs in the Playwright Extension.`;
+    else if (current.state === 'ready') detail.textContent = `Chrome connected${current.origin ? ' · Initially selected '+current.origin+(current.page || '/') : ''}.${handoffBinding(current) ? ' Agent has control. Take over to use the approved tab directly.' : ' Manage the allowed tabs in the Playwright Extension.'}`;
     else if (current.state === 'none') detail.textContent = bridge?.textEditSupported === true
       ? 'Open one isolated local preview, use your signed-in Chrome tab, or select an open plain TextEdit document.'
       : 'Open one isolated local preview, or use your signed-in Chrome tab.';
@@ -77,13 +86,15 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
       detail.textContent = current.state === 'paused' ? 'You have control in TextEdit. Resume the agent when you finish editing.'
         : current.state === 'pausing' ? 'Waiting for the current TextEdit action to finish.' : 'Agent has control. Pause the agent to edit the document in TextEdit.';
     }
-    else { const ownership = current.state === 'paused' ? 'You have control' : current.state === 'pausing' ? 'Waiting for agent actions to stop' : 'Agent has control'; detail.textContent = `${ownership}${current.origin ? ` · ${current.origin}` : ''}${current.page ? ` · ${current.page}` : ''}. Preview navigation stays within its approved local origin.`; }
+    else { const ownership = current.state === 'paused' ? 'You have control' : current.state === 'pausing' ? 'Waiting for agent actions to stop' : 'Agent has control'; detail.textContent = `${ownership}${current.origin ? ` · ${current.origin}` : ''}${current.page ? ` · ${current.page}` : ''}.${current.kind === 'chrome' ? ' You can work directly in the approved tab.' : ' Preview navigation stays within its approved local origin.'}`; }
     status.textContent = message; status.hidden = !message;
     const blocked = busy || Boolean(current.id) || connected();
     preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = bridge?.textEditSupported !== true; textedit.disabled = blocked || bridge?.textEditSupported !== true; port.disabled = blocked;
     refreshButton.disabled = busy;
-    watch.hidden = !current.floating || !(live() || current.state === 'ready'); watch.disabled = busy || current.state === 'pausing';
-    control.hidden = !live(); control.textContent = current.kind === 'textedit' ? (current.state === 'paused' ? 'Resume agent' : 'Pause agent') : current.state === 'paused' ? 'Return control' : 'Take over'; control.disabled = busy || current.state === 'pausing';
+    const chromeHandoff = current.kind === 'chrome' && ['ready', 'pausing', 'paused'].includes(current.state) && handoffBinding(current);
+    const canWatch = current.kind === 'chrome' ? current.state === 'ready' : live() || current.state === 'ready';
+    watch.hidden = ownershipPending || !current.floating || !canWatch; watch.disabled = busy || current.state === 'pausing';
+    control.hidden = ownershipPending || !(live() || chromeHandoff); control.textContent = current.kind === 'textedit' ? (current.state === 'paused' ? 'Resume agent' : 'Pause agent') : current.state === 'paused' ? 'Return control' : 'Take over'; control.disabled = busy || current.state === 'pausing';
     disconnect.hidden = !current.id; disconnect.disabled = busy;
   }
   async function request(action, value) {
@@ -99,6 +110,24 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
       if (action !== 'status' || next.state !== 'none' || !current.issue) current = next;
     } catch {
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
+      if ((action === 'pause' || action === 'resume') && current.kind === 'chrome') {
+        ownershipPending = true;
+        message = 'Chrome control response was interrupted. Confirming ownership…';
+        show();
+        try {
+          const confirmed = chatBrowserStatus(await bridge.chatBrowser('status', selectedOwner));
+          if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
+          current = confirmed;
+          ownershipPending = false;
+          message = 'Chrome control ownership was refreshed.';
+        } catch {
+          if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
+          ownershipPending = false;
+          current = { state: 'unavailable', ...(current.id ? { id: current.id } : {}) };
+          message = 'Chrome control ownership could not be confirmed. Refresh or disconnect before continuing.';
+        }
+        return current;
+      }
       if (action === 'watch' && current.kind === 'chrome' && current.state === 'ready') {
         message = 'Chrome is connected. The preview could not open. Use Show preview to retry.';
         return current;
@@ -116,7 +145,10 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   textedit.addEventListener('click', () => void request('textedit'));
   refreshButton.addEventListener('click', () => void refresh());
   watch.addEventListener('click', () => void request('watch', current.id));
-  control.addEventListener('click', () => void request(current.state === 'paused' ? 'resume' : 'pause', { session: current.session, epoch: current.epoch }));
+  control.addEventListener('click', () => {
+    if (!handoffBinding(current)) return;
+    void request(current.state === 'paused' ? 'resume' : 'pause', { session: current.session, epoch: current.epoch });
+  });
   disconnect.addEventListener('click', () => void request('disconnect', current.id));
   const onVisible = () => { if (!document.hidden) void refresh(); };
   document.addEventListener?.('visibilitychange', onVisible); window?.addEventListener?.('focus', onVisible);
