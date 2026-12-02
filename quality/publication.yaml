@@ -5931,22 +5931,22 @@ privacy:
       match_sha256: ca596ae86d2e18746b0c83440bfa88150cb12b64e2a32554882cdfb442c2fd69
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 104
+      line: 107
       rule_id: credential-assignment
       match_sha256: c09eb36fcc6af7593256999af93603a1ea47c204fdbbc1631bf97bc7257af66f
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 104
+      line: 107
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 154
+      line: 160
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 282
+      line: 308
       rule_id: credential-assignment
       match_sha256: eacb9ab8f6db03232e40f809d83464809bdfd41203c70051cc4b42e380732afa
       purpose: synthetic-security-fixture
@@ -6029,7 +6029,7 @@ privacy:
       purpose: synthetic-security-fixture
 
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 453
+      line: 479
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
