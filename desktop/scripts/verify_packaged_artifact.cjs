@@ -137,7 +137,7 @@ function backendName(platform) {
 
 const browserResources = [
   'floating-preview/index.html', 'floating-preview/style.css', 'floating-preview/view.js', 'floating-preview/preload.cjs',
-  'browser_control.cjs', 'browser-use/cli.cjs', 'browser-use/lib.cjs', 'browser-use/chrome-preview.cjs',
+  'browser_control.cjs', 'browser-use/cli.cjs', 'browser-use/lib.cjs', 'browser-use/chromium-owner.cjs', 'browser-use/chrome-preview.cjs',
   ...['index.js', 'browsers.json', 'lib/coreBundle.js', 'lib/utilsBundle.js', 'package.json',
     'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'lib/utilsBundle.js.LICENSE', 'lib/serverRegistry.js.LICENSE',
   ].map(file => 'node_modules/playwright-core/' + file),

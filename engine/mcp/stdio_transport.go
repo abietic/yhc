@@ -29,6 +29,7 @@ type stdioProcessTransport struct {
 	policy                *containment.Snapshot
 	binding               *containment.Binding
 	preparedBindingDigest string
+	onClose               func()
 
 	mu       sync.Mutex
 	stdin    io.WriteCloser
@@ -84,7 +85,7 @@ func newStdioProcessTransport(config ServerConfig) (*stdioProcessTransport, erro
 	if err := configureStdioProcess(cmd); err != nil {
 		return nil, err
 	}
-	return &stdioProcessTransport{cmd: cmd, policy: config.ExecutionPolicy, binding: config.ExecutionBinding, preparedBindingDigest: preparedBindingDigest}, nil
+	return &stdioProcessTransport{cmd: cmd, policy: config.ExecutionPolicy, binding: config.ExecutionBinding, preparedBindingDigest: preparedBindingDigest, onClose: config.OnClose}, nil
 }
 
 func validStdioExecutionBinding(binding *containment.Binding) bool {
@@ -167,7 +168,7 @@ func (t *stdioProcessTransport) Connect(ctx context.Context) (sdkmcp.Connection,
 func (t *stdioProcessTransport) Close() error {
 	t.closeOnce.Do(func() {
 		t.mu.Lock()
-		stdin, stdout, tree, waitDone := t.stdin, t.stdout, t.tree, t.waitDone
+		stdin, stdout, tree, waitDone, onClose := t.stdin, t.stdout, t.tree, t.waitDone, t.onClose
 		t.mu.Unlock()
 		if waitDone == nil {
 			return
@@ -194,6 +195,11 @@ func (t *stdioProcessTransport) Close() error {
 		case <-waitDone:
 		case <-time.After(stdioGracePeriod):
 			t.closeErr = errors.New("mcp: stdio process did not exit")
+		}
+		// The runtime callback is intentionally last: its owner may delete
+		// process-private files only after this transport has closed its tree.
+		if t.closeErr == nil && onClose != nil {
+			onClose()
 		}
 	})
 	return t.closeErr

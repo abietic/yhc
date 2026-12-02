@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { fork } = require('node:child_process');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
 const net = require('node:net');
@@ -21,6 +22,131 @@ const actionableSelector = [
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 const MAX_PREVIEW_INPUTS = 8;
 const PREVIEW_CAPTURE_TIMEOUT_MS = 3500;
+// The owner launches and closes Chromium with two separate bounded 5s waits.
+// Never kill its process group before those waits can call BrowserServer.kill.
+const OWNER_TIMEOUT_MS = 12000;
+const OWNER_KILL_GRACE_MS = 500;
+
+function ownerProcessPath() {
+  return path.join(__dirname, 'chromium-owner.cjs');
+}
+
+function signalOwner(child, signal) {
+  if (!child?.pid) return;
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (_) {
+      // The child may have exited before its process group exists.
+    }
+  }
+  child.kill(signal);
+}
+
+function ownerExit(child) {
+  return new Promise(resolve => child.once('exit', resolve));
+}
+
+function stopOwner(child, nonce, type = 'close') {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const exited = ownerExit(child);
+  let killTimer;
+  const timedOut = new Promise(resolve => {
+    killTimer = setTimeout(() => {
+      signalOwner(child, 'SIGKILL');
+      killTimer = setTimeout(resolve, OWNER_KILL_GRACE_MS);
+      killTimer.unref?.();
+    }, OWNER_TIMEOUT_MS);
+    killTimer.unref?.();
+  });
+  try {
+    if (child.connected) child.send({ type, nonce }, () => {});
+    else signalOwner(child, 'SIGTERM');
+  } catch (_) {
+    signalOwner(child, 'SIGTERM');
+  }
+  return Promise.race([exited, timedOut]).finally(() => clearTimeout(killTimer));
+}
+
+function closeWithinTimeout(close) {
+  if (!close) return Promise.resolve();
+  let timer;
+  const timedOut = new Promise(resolve => {
+    timer = setTimeout(resolve, OWNER_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  return Promise.race([Promise.resolve().then(close), timedOut]).finally(() => clearTimeout(timer));
+}
+
+// The optional dependencies are test-only injection for this internal helper.
+// BrowserUseSession always follows the single production path below.
+function startChromiumOwner(options, dependencies = {}) {
+  const forkProcess = dependencies.fork || fork;
+  const connect = dependencies.connect || chromium.connect.bind(chromium);
+  const child = forkProcess(dependencies.ownerPath || ownerProcessPath(), [], {
+    detached: process.platform !== 'win32',
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  const nonce = crypto.randomUUID();
+  let browser;
+  let closed;
+  let settled = false;
+  return new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.off('message', onMessage);
+      child.off('exit', onExit);
+      child.off('error', onError);
+    };
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void stopOwner(child, nonce, 'kill');
+      reject(new Error('isolated browser owner failed to start'));
+    };
+    const onMessage = message => {
+      if (!message || message.nonce !== nonce) return;
+      if (message.type === 'ready' && typeof message.endpoint === 'string' && message.endpoint.startsWith('ws://127.0.0.1:')) {
+        settled = true;
+        cleanup();
+        resolve({
+          async connect() {
+            try {
+              browser = await connect(message.endpoint);
+              return browser;
+            } catch (error) {
+              await stopOwner(child, nonce, 'kill');
+              throw error;
+            }
+          },
+          close() {
+            if (!closed) {
+              closed = Promise.allSettled([closeWithinTimeout(() => browser?.close()), stopOwner(child, nonce)]).then(() => {});
+            }
+            return closed;
+          },
+        });
+      } else if (message.type === 'failed') {
+        fail();
+      }
+    };
+    const onExit = () => fail();
+    const onError = () => fail();
+    child.on('message', onMessage);
+    child.once('exit', onExit);
+    child.once('error', onError);
+    timer = setTimeout(fail, OWNER_TIMEOUT_MS);
+    timer.unref?.();
+    try {
+      child.send({ type: 'start', nonce, options });
+    } catch (_) {
+      fail();
+    }
+  });
+}
 
 // Runs in the page, both before moving the pointer and after hover handlers run.
 function validateCanvasDrag(node, { bounds, startX, startY, endX, endY, generation, steps }) {
@@ -147,7 +273,7 @@ class BrowserUseSession {
   async start() {
     try {
       this.proxy = await createLoopbackProxy(this.origin);
-      this.browser = await chromium.launch({
+      this.browserOwner = await startChromiumOwner({
         headless: this.floatingPreview,
         executablePath: this.executablePath,
         chromiumSandbox: true,
@@ -161,6 +287,7 @@ class BrowserUseSession {
           '--no-first-run',
         ],
       });
+      this.browser = await this.browserOwner.connect();
       this.context = await this.browser.newContext({
         acceptDownloads: false,
         serviceWorkers: 'block',
@@ -721,10 +848,10 @@ class BrowserUseSession {
     await this.inputTail;
     await Promise.allSettled([
       controlClosed,
-      this.browser?.close(),
+      this.browserOwner?.close() || closeWithinTimeout(() => this.browser?.close()),
       serverClose(this.proxy?.server),
     ]);
   }
 }
 
-module.exports = { BrowserUseSession, control, exactLoopbackOrigin, safePath };
+module.exports = { BrowserUseSession, control, exactLoopbackOrigin, safePath, startChromiumOwner };
