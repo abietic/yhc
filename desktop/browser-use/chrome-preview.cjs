@@ -20,7 +20,7 @@ class ChromePreview {
 
   add(page, tab) {
     if (this.pages.has(page)) return;
-    const entry = { page, tab, document:++this.generation };
+    const entry = { page, tab, identity:randomUUID(), document:++this.generation };
     this.pages.set(page, entry);
     page.on('framenavigated', frame => {
       if (frame === page.mainFrame()) entry.document = ++this.generation;
@@ -91,6 +91,7 @@ class ChromePreview {
 
   async request({action, binding}) {
     if (action === 'status') return this.status();
+    if (action === 'current-page') return { page:this.current()?.identity || '' };
     if (action !== 'preview' || binding?.session !== this.session || binding.epoch !== 0 || this.busy) throw new Error('Invalid preview request');
     this.busy = true;
     this.watching = true;

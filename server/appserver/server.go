@@ -443,7 +443,7 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("PATCH /v1/permission-settings", s.handleUpdatePermissionSettings)
 	api.HandleFunc("GET /v1/sessions/{session_id}/snapshot", s.handleSnapshot)
 	api.HandleFunc("GET /v1/sessions/{session_id}/tasks", s.handleTaskExplorer)
-	for _, method := range []string{"GET", "POST", "DELETE"} {
+	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
 		api.HandleFunc(method+" /v1/sessions/{session_id}/chat-browser", s.handleChatBrowser)
 	}
 	api.HandleFunc("GET /v1/sessions/{session_id}/mcp-inventory", s.handleMCPInventory)

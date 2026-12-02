@@ -76,6 +76,12 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
 
   async function open(expected, reply, status, focus = false) {
     if (owner !== expected || !owner.chat) return;
+    if (reply.kind === 'chrome' && status.state !== 'active') {
+      // Chrome takeover happens in its real tab. Do not keep a stale image
+      // open while the operator owns the tab or the gate is draining.
+      if (current && current.id === reply.id) close();
+      return;
+    }
     owner.awaiting = undefined;
     if (current && current.id === reply.id && current.binding.session === status.session) {
       present(current, status, focus);

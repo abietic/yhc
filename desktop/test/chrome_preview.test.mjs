@@ -75,3 +75,17 @@ test('Chrome preview permits only watching and releases capture when demand stop
   await assert.rejects(preview.request({action:'preview',binding}), /Waiting/);
   await preview.expire();
 });
+
+test('handoff follows the same page across navigation and rejects a replacement at the same URL', async () => {
+  const preview = new adapter.ChromePreview();
+  const selected = tab(preview);
+  const current = async () => (await preview.request({action:'current-page'})).page;
+  const original = await current();
+  assert.ok(original);
+  selected.navigate(selected.page.url() + 'changed');
+  assert.equal(await current(), original);
+  selected.page.emit('close');
+  assert.equal(await current(), '');
+  tab(preview);
+  assert.notEqual(await current(), original);
+});

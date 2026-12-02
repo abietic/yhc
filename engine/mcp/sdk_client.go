@@ -314,6 +314,7 @@ type MCPToolCallTarget struct {
 	session    *sdkmcp.ClientSession
 	generation uint64
 	timeout    time.Duration
+	toolGate   *ToolCallGate
 }
 
 // BindToolCallTarget captures the current connected SDK session for one exact
@@ -328,6 +329,7 @@ func (c *MCPClient) BindToolCallTarget() (*MCPToolCallTarget, error) {
 		session:    c.session,
 		generation: c.connectionGeneration,
 		timeout:    c.config.Timeout,
+		toolGate:   c.config.ToolGate,
 	}
 	c.mu.Unlock()
 	return target, nil
@@ -346,6 +348,10 @@ func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[
 	if t == nil || t.session == nil {
 		return nil, fmt.Errorf("mcp: tool call target is unavailable")
 	}
+	admission, err := t.toolGate.begin(ctx, name)
+	if err != nil {
+		return nil, err
+	}
 	timeout := t.timeout
 
 	// Determine timeout.
@@ -362,14 +368,27 @@ func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[
 		Arguments: args,
 	})
 	if err != nil {
+		if admission != nil {
+			admission.finish(true, false)
+		}
 		return nil, fmt.Errorf("mcp: tools/call failed: %w", err)
+	}
+	if result == nil {
+		if admission != nil {
+			admission.finish(true, false)
+		}
+		return nil, fmt.Errorf("mcp: tools/call returned no result")
 	}
 
 	// Convert SDK result to our ToolResult.
 	toolResult := sdkResultToToolResult(result)
 
 	// Apply truncation.
-	return TruncateToolResult(toolResult), nil
+	toolResult = TruncateToolResult(toolResult)
+	if admission != nil {
+		admission.finish(false, toolResult != nil && !toolResult.IsError)
+	}
+	return toolResult, nil
 }
 
 // ListResources sends a resources/list request and returns available resources.

@@ -136,3 +136,15 @@ test('signed-in Chrome stays a passive viewer and refreshes its frame identity a
   await f.call('hide', win);
   assert.deepEqual(f.releases, []);
 });
+
+test('Chrome handoff closes the passive viewer and does not reopen it while paused', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  const reply = {id:'chrome', kind:'chrome', directory:'/fixture/socket'};
+  await f.host.open(owner, reply, f.binding);
+  const win = f.windows[0];
+  await f.host.open(owner, reply, {...f.binding, state:'pausing', epoch:1});
+  assert.equal(win.isDestroyed(), true);
+  await f.host.open(owner, reply, {...f.binding, state:'paused', epoch:2});
+  assert.equal(f.windows.length, 1);
+});
