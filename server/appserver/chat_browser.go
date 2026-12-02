@@ -2,7 +2,10 @@ package appserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/tools"
+	"github.com/google/uuid"
 )
 
 // DesktopBrowserLaunch is supplied by the host when starting its backend.
@@ -29,26 +33,32 @@ type DesktopBrowserLaunch struct {
 const chatBrowserServer = "yhc-chat-browser"
 
 type chatBrowserRequest struct {
-	Kind     string `json:"kind"`
-	Port     int    `json:"port,omitempty"`
-	Profile  string `json:"profile,omitempty"`
-	Document string `json:"document,omitempty"`
-	ID       string `json:"id,omitempty"`
+	Action   string  `json:"action,omitempty"`
+	Epoch    *uint64 `json:"epoch,omitempty"`
+	Kind     string  `json:"kind"`
+	Port     int     `json:"port,omitempty"`
+	Profile  string  `json:"profile,omitempty"`
+	Document string  `json:"document,omitempty"`
+	ID       string  `json:"id,omitempty"`
 }
 
 type chatBrowserBinding struct {
-	ID       string `json:"id,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	State    string `json:"state"`
-	Origin   string `json:"origin,omitempty"`
-	Page     string `json:"page,omitempty"`
-	Floating bool   `json:"floating,omitempty"`
+	Session  string  `json:"session,omitempty"`
+	Epoch    *uint64 `json:"epoch,omitempty"`
+	ID       string  `json:"id,omitempty"`
+	Kind     string  `json:"kind,omitempty"`
+	State    string  `json:"state"`
+	Origin   string  `json:"origin,omitempty"`
+	Page     string  `json:"page,omitempty"`
+	Floating bool    `json:"floating,omitempty"`
 	// Returned only to the trusted Desktop host for the private control socket.
 	Directory string `json:"directory,omitempty"`
 }
 
 type sessionBrowser struct {
 	chatBrowserBinding
+	handoffPage  string // access serialized by turnAdmissionMu
+	gate         *mcp.ToolCallGate
 	cancel       context.CancelFunc
 	done         chan struct{}
 	connected    bool   // published by closing done
@@ -160,23 +170,41 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 	manager := host.GetMCPManager()
 	binding := owned.chatBrowser
 	if r.Method == http.MethodGet {
-		reply := chatBrowserBinding{State: "none"}
-		if binding != nil {
-			reply = binding.chatBrowserBinding
-			select {
-			case <-binding.done:
-				if status, err := manager.ServerStatus(chatBrowserServer); !binding.connected || err != nil || status != mcp.StatusConnected {
-					reply.State = "unavailable"
-				} else if binding.Kind == "chrome" {
-					reply.State = "ready"
-					reply.Origin, reply.Page = binding.origin, binding.page
-				} else {
-					reply.State = "active"
-				}
-			default:
+		writeJSON(w, http.StatusOK, browserStatus(binding, manager))
+		return
+	}
+	if r.Method == http.MethodPatch {
+		if binding == nil || binding.gate == nil || req.ID != binding.ID || req.Epoch == nil || (req.Action != "pause" && req.Action != "resume") || req.Kind != "" || req.Port != 0 || req.Document != "" || req.Profile != "" {
+			writeError(w, 409, "browser_changed", "refresh the current Chrome connection")
+			return
+		}
+		current := browserStatus(binding, manager)
+		if (req.Action == "pause" && current.State != "ready") || (req.Action == "resume" && current.State != "paused") {
+			writeError(w, 409, "browser_changed", "Chrome control state changed")
+			return
+		}
+		// The private Playwright hook identifies the Page object independently
+		// of its URL, title, contents and current foreground window.
+		var selected string
+		if binding.Floating {
+			selected = selectedChromePage(r.Context(), binding.Directory)
+			if req.Action == "resume" && (selected == "" || selected != binding.handoffPage) {
+				writeError(w, 409, "browser_changed", "restore the approved tab or reconnect Chrome")
+				return
 			}
 		}
-		writeJSON(w, 200, reply)
+		if err := binding.gate.Transition(req.Action, *req.Epoch); err != nil {
+			writeError(w, 409, "browser_changed", "Chrome control state changed")
+			return
+		}
+		if req.Action == "pause" {
+			binding.handoffPage = selected
+		}
+		writeJSON(w, http.StatusOK, browserStatus(binding, manager))
+		return
+	}
+	if req.Action != "" || req.Epoch != nil {
+		writeError(w, 400, "invalid_request", "unexpected control fields")
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -231,6 +259,9 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "browser_setup", "browser identity unavailable")
 		return
 	}
+	if req.Kind == "chrome" {
+		cfg.ToolGate = mcp.NewToolCallGate("browser_snapshot")
+	}
 	cfg.Name = chatBrowserServer
 	if _, err := manager.ServerStatus(cfg.Name); err == nil {
 		writeError(w, 409, "browser_collision", "a configured MCP server already owns this name")
@@ -244,7 +275,7 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 			ID: id, Kind: req.Kind, State: "connecting", Directory: dir,
 			Floating: s.desktopBrowser.floating(req.Kind),
 		},
-		cancel: cancel, done: make(chan struct{}),
+		gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
 	}
 	owned.chatBrowser = binding
 	owned.wg.Add(1)
@@ -268,6 +299,70 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		binding.connected = true
 	}()
 	writeJSON(w, http.StatusAccepted, binding.chatBrowserBinding)
+}
+
+// done publishes handshake results; the gate is bound to this exact attachment.
+func browserStatus(binding *sessionBrowser, manager *tools.MCPToolManager) chatBrowserBinding {
+	if binding == nil {
+		return chatBrowserBinding{State: "none"}
+	}
+	reply := binding.chatBrowserBinding
+	select {
+	case <-binding.done:
+		if status, err := manager.ServerStatus(chatBrowserServer); !binding.connected || err != nil || status != mcp.StatusConnected {
+			reply.State = "unavailable"
+		} else if binding.gate != nil {
+			state, epoch := binding.gate.Status()
+			if binding.Floating && state == mcp.ToolGatePaused && binding.handoffPage == "" {
+				state = "unavailable"
+			} else if state == mcp.ToolGateActive {
+				state = "ready"
+			}
+			reply.State, reply.Session, reply.Epoch = state, reply.ID, &epoch
+			reply.Origin, reply.Page = binding.origin, binding.page
+		} else {
+			reply.State = "active"
+		}
+	default:
+	}
+	return reply
+}
+
+// selectedChromePage reads only an opaque page identity from the attachment's
+// private Unix socket. A revoked or ambiguous target has no identity.
+func selectedChromePage(ctx context.Context, directory string) string {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", filepath.Join(directory, "browser-use.sock"))
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return ""
+	}
+	socket, ok := conn.(*net.UnixConn)
+	if !ok {
+		return ""
+	}
+	if _, err := io.WriteString(socket, `{"action":"current-page"}`); err != nil {
+		return ""
+	}
+	if err := socket.CloseWrite(); err != nil {
+		return ""
+	}
+	var reply struct {
+		Page string `json:"page"`
+	}
+	if err := json.NewDecoder(io.LimitReader(socket, 512)).Decode(&reply); err != nil {
+		return ""
+	}
+	if id, err := uuid.Parse(reply.Page); err == nil {
+		return id.String()
+	}
+	return ""
 }
 
 // Only display an unambiguous HTTP(S) target from the pinned extension's tab

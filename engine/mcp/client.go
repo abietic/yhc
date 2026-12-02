@@ -99,6 +99,9 @@ type ServerConfig struct {
 	// ExecutionBinding is the explicit identity for a stdio child. HTTP and SSE
 	// retain it only as metadata and never claim containment.
 	ExecutionBinding *containment.Binding
+	// ToolGate optionally controls tool-call admission for this client. It is
+	// runtime-only state and is never persisted with server configuration.
+	ToolGate *ToolCallGate `json:"-" yaml:"-"`
 }
 
 // ContentBlock represents a single content block in a tool result.

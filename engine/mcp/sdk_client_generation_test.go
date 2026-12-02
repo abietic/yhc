@@ -48,6 +48,67 @@ func TestMCPToolCallTarget_BindsExactSessionAndGeneration(t *testing.T) {
 	}
 }
 
+func TestMCPToolCallTargetAppliesGateToBoundAndCurrentCalls(t *testing.T) {
+	session := newGenerationTestSession(t, "gated")
+	gate := NewToolCallGate("identity")
+	client := NewMCPClient(ServerConfig{Name: "test", Timeout: time.Second, ToolGate: gate})
+	client.mu.Lock()
+	client.session, client.connected, client.connectionGeneration = session, true, 1
+	client.mu.Unlock()
+	target, err := client.BindToolCallTarget()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.CallTool(t.Context(), "identity", nil); err != nil {
+		t.Fatal(err)
+	}
+	oldContext := gate.BindContext(t.Context())
+	_, epoch := gate.Status()
+	if err := gate.Transition("pause", epoch); err != nil {
+		t.Fatal(err)
+	}
+	_, epoch = gate.Status()
+	if err := gate.Transition("resume", epoch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.CallTool(t.Context(), "wait", nil); err == nil {
+		t.Fatal("bound target bypassed gate after return")
+	}
+	if _, err := client.CallTool(t.Context(), "wait", nil); err == nil {
+		t.Fatal("current client call bypassed gate after return")
+	}
+	if _, err := client.CallTool(t.Context(), "identity", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.CallTool(oldContext, "wait", nil); err == nil {
+		t.Fatal("bound target admitted a call prepared before manual control")
+	}
+}
+
+func TestMCPToolCallTargetDoesNotUseBusinessErrorAsObservation(t *testing.T) {
+	session := newGenerationTestSession(t, "gated")
+	gate := NewToolCallGate("business_error")
+	client := NewMCPClient(ServerConfig{Name: "test", Timeout: time.Second, ToolGate: gate})
+	client.mu.Lock()
+	client.session, client.connected, client.connectionGeneration = session, true, 1
+	client.mu.Unlock()
+	_, epoch := gate.Status()
+	if err := gate.Transition("pause", epoch); err != nil {
+		t.Fatal(err)
+	}
+	_, epoch = gate.Status()
+	if err := gate.Transition("resume", epoch); err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.CallTool(t.Context(), "business_error", nil)
+	if err != nil || !result.IsError {
+		t.Fatalf("business error result = %#v, %v", result, err)
+	}
+	if _, err := client.CallTool(t.Context(), "identity", nil); err == nil {
+		t.Fatal("business error result opened write admission")
+	}
+}
+
 func TestMCPClient_GenerationCallbacksCaptureNotificationGeneration(t *testing.T) {
 	client := NewMCPClient(ServerConfig{Name: "test"})
 	gotGeneration := make(chan uint64, 1)
@@ -170,6 +231,11 @@ func newGenerationTestSession(t *testing.T, identity string) *sdkmcp.ClientSessi
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
+	})
+	server.AddTool(&sdkmcp.Tool{
+		Name: "business_error", Description: "returns a protocol business error", InputSchema: map[string]any{"type": "object"},
+	}, func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		return &sdkmcp.CallToolResult{IsError: true, Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "declined"}}}, nil
 	})
 
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()

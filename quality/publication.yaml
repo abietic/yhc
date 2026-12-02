@@ -4413,7 +4413,7 @@ privacy:
       match_sha256: 0398673719884a6295ed087fe9520379ddb77f6a812044908fca120b687cc4b2
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser.go
-      line: 81
+      line: 91
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
@@ -5931,22 +5931,22 @@ privacy:
       match_sha256: ca596ae86d2e18746b0c83440bfa88150cb12b64e2a32554882cdfb442c2fd69
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 79
+      line: 104
       rule_id: credential-assignment
       match_sha256: c09eb36fcc6af7593256999af93603a1ea47c204fdbbc1631bf97bc7257af66f
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 79
+      line: 104
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 128
+      line: 154
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 236
+      line: 282
       rule_id: credential-assignment
       match_sha256: eacb9ab8f6db03232e40f809d83464809bdfd41203c70051cc4b42e380732afa
       purpose: synthetic-security-fixture
@@ -6029,7 +6029,7 @@ privacy:
       purpose: synthetic-security-fixture
 
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 407
+      line: 453
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture

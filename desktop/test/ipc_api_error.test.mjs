@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
 import { createTransport } from '../../internal/webui/assets/transport.mjs';
 
 const mainPath = new URL('../main.cjs', import.meta.url);
 const preloadPath = new URL('../preload.cjs', import.meta.url);
+const rendererPath = new URL('../../internal/webui/assets/index.html', import.meta.url);
 const mainRequire = createRequire(mainPath);
 const message = 'settings changed elsewhere; reload before saving';
 const permissionRequests = [
@@ -49,18 +51,44 @@ function controlledTimers() {
   };
 }
 
-function hostFixture(fetch, timers = globalThis, renderer = 'workbench') {
+function hostFixture(fetch, timers = globalThis, control = async (_directory, action) => ({
+  state: action === 'pause' ? 'paused' : 'active', session: 'fixture-driver', epoch: 1,
+})) {
+  let renderer = 'workbench';
+  if (typeof control === 'string') { renderer = control; control = async (_directory, action) => ({ state: action === 'pause' ? 'paused' : 'active', session: 'fixture-driver', epoch: 1 }); }
   const handlers = new Map();
-  const sender = {};
+  const sender = { mainFrame: { url: pathToFileURL(fileURLToPath(rendererPath)).href } };
+  class BrowserWindow extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = new EventEmitter();
+      this.webContents.mainFrame = { url: 'file:///fixture/floating-preview/index.html' };
+      this.webContents.setWindowOpenHandler = () => {};
+    }
+    async loadFile() {}
+    setMenuBarVisibility() {}
+    showInactive() {}
+    isDestroyed() { return false; }
+    destroy() { this.emit('closed'); }
+    isFocused() { return false; }
+    setFocusable() {}
+    getBounds() { return {x:0, y:0, width:400, height:300}; }
+    setBounds() {}
+  }
   const electron = {
     app: { requestSingleInstanceLock: () => false, quit: () => {} },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    BrowserWindow,
+    screen: { getDisplayMatching: () => ({workArea:{x:0, y:0, width:1000, height:800}}) },
   };
   const context = vm.createContext({
     require: (name) => {
       if (name === 'electron') return electron;
       if (name === 'node:child_process') {
         return { spawn: () => assert.fail('fixture must not launch a backend') };
+      }
+      if (typeof name === 'string' && name.endsWith('/browser_control.cjs')) {
+        return { browserControl: control, previewFrame: async () => ({}), previewInput: async () => {}, releasePreviewInput: async () => {} };
       }
       return mainRequire(name);
     },
@@ -77,7 +105,7 @@ function hostFixture(fetch, timers = globalThis, renderer = 'workbench') {
   vm.runInContext(readFileSync(mainPath, 'utf8'), context, { filename: 'main.cjs' });
   vm.runInContext(`
     bootstrap = { url: 'http://fixture.invalid', token: 'fixture-only-token' };
-    mainWindow = { isDestroyed: () => false, webContents: fixtureSender };
+    mainWindow = { isDestroyed: () => false, webContents: fixtureSender, getBounds: () => ({x:0, y:0, width:900, height:800}) };
     const mounted = rendererPath(fixtureRenderer);
     windowRendererPaths.set(mainWindow, mounted);
     fixtureSender.mainFrame = { url: pathToFileURL(mounted).href };
@@ -107,6 +135,10 @@ function hostFixture(fetch, timers = globalThis, renderer = 'workbench') {
     },
   }, { filename: 'preload.cjs' });
   return { bridge, handlers, sender };
+}
+
+function backendReply(value) {
+  return { ok: true, status: 200, json: async () => value };
 }
 
 async function withTransport(bridge, invoke) {
@@ -206,6 +238,46 @@ test('success data and 204 null round trip without changing legacy API results',
       assert.deepEqual(await transport.api('listSessions'), value);
     });
   }
+});
+
+test('chat browser keeps preview and TextEdit control on the private socket, and PATCHes only a fresh Chrome lease', async () => {
+  const preview = {id:'preview', kind:'preview', state:'active', floating:false, directory:'/fixture/preview', session:'driver', epoch:1};
+  const textedit = {id:'textedit', kind:'textedit', state:'active', floating:true, directory:'/fixture/textedit', session:'native', epoch:2};
+  const chrome = {id:'chrome-connection', kind:'chrome', state:'ready', floating:true, directory:'/fixture/chrome', session:'chrome-browser', epoch:3};
+  const requests = [];
+  const controls = [];
+  let phase = 'preview';
+  const { bridge } = hostFixture(async (_url, init) => {
+    requests.push({method:init.method, body:init.body});
+    if (phase === 'chrome' && init.method === 'PATCH') return backendReply({...chrome, state:'paused', epoch:4});
+    return backendReply(phase === 'preview' ? preview : phase === 'textedit' ? textedit : chrome);
+  }, globalThis, async (directory, action, binding, kind) => {
+    controls.push({directory, action, binding, kind});
+    return {state: action === 'pause' ? 'paused' : 'active', session:'fixture-driver', epoch:9};
+  });
+  await bridge.selectPreviewChat('A');
+
+  await bridge.chatBrowser('pause', 'A', {session:'driver', epoch:1});
+  assert.deepEqual(requests.map(request => request.method), ['GET']);
+  assert.deepEqual(controls.at(-1), {directory:'/fixture/preview', action:'pause', binding:{session:'driver', epoch:1}, kind:'preview'});
+
+  phase = 'textedit'; requests.length = 0;
+  await bridge.chatBrowser('watch', 'A', 'textedit');
+  assert.deepEqual(requests.map(request => request.method), ['GET']);
+  assert.deepEqual(controls.at(-1), {directory:'/fixture/textedit', action:'status', binding:'textedit', kind:'textedit'});
+
+  phase = 'chrome'; requests.length = 0;
+  await assert.rejects(
+    bridge.chatBrowser('pause', 'A', {session:'stale-browser', epoch:3}),
+    /Refresh the selected Chrome tab/,
+  );
+  assert.deepEqual(requests.map(request => request.method), ['GET']);
+
+  requests.length = 0;
+  await bridge.chatBrowser('pause', 'A', {session:'chrome-browser', epoch:3});
+  assert.deepEqual(requests.map(request => request.method), ['GET', 'PATCH']);
+  assert.deepEqual(JSON.parse(requests[1].body), {id:'chrome-browser', epoch:3, action:'pause'});
+  assert.equal(controls.length, 2, 'Chrome handoff must not use the private socket control path');
 });
 
 test('both API channels retain sender, operation and native picker restrictions', async () => {
