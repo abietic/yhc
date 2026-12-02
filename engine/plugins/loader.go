@@ -416,6 +416,10 @@ func InspectLocalPackage(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Explicit installation validates the entry file without executing it.
+	if _, err := pkg.coreModules(true); err != nil {
+		return "", err
+	}
 	return pluginKey(pkg.Name), nil
 }
 

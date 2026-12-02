@@ -1,6 +1,6 @@
 //go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
 
-package config
+package filelease
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func tryLockWorkbenchSettings(file *os.File) (bool, error) {
+func TryExclusive(file *os.File) (bool, error) {
 	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	switch {
 	case err == nil:
@@ -21,6 +21,6 @@ func tryLockWorkbenchSettings(file *os.File) (bool, error) {
 	}
 }
 
-func unlockWorkbenchSettings(file *os.File) error {
+func Unlock(file *os.File) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
 }

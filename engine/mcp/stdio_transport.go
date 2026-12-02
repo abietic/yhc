@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/processtree"
+
 	"github.com/abietic/yhc/engine/containment"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -34,7 +36,7 @@ type stdioProcessTransport struct {
 	mu       sync.Mutex
 	stdin    io.WriteCloser
 	stdout   io.ReadCloser
-	tree     stdioProcessTree
+	tree     processtree.Tree
 	waitDone chan struct{}
 
 	closeOnce sync.Once
@@ -44,7 +46,7 @@ type stdioProcessTransport struct {
 var _ sdkmcp.Transport = (*stdioProcessTransport)(nil)
 
 func newStdioProcessTransport(config ServerConfig) (*stdioProcessTransport, error) {
-	if err := stdioPlatformSupported(); err != nil {
+	if err := processtree.Supported(); err != nil {
 		return nil, err
 	}
 	if config.Command == "" {
@@ -82,7 +84,7 @@ func newStdioProcessTransport(config ServerConfig) (*stdioProcessTransport, erro
 	cmd := exec.Command(path, args...)
 	cmd.Env = environment
 	cmd.Dir = dir
-	if err := configureStdioProcess(cmd); err != nil {
+	if err := processtree.Configure(cmd); err != nil {
 		return nil, err
 	}
 	return &stdioProcessTransport{cmd: cmd, policy: config.ExecutionPolicy, binding: config.ExecutionBinding, preparedBindingDigest: preparedBindingDigest, onClose: config.OnClose}, nil
@@ -142,7 +144,7 @@ func (t *stdioProcessTransport) Connect(ctx context.Context) (sdkmcp.Connection,
 		close(t.waitDone)
 	}()
 
-	tree, err := attachStdioProcessTree(t.cmd)
+	tree, err := processtree.Attach(t.cmd)
 	if err != nil {
 		// This is startup cleanup, never a direct-child lifecycle fallback.
 		_ = t.cmd.Process.Kill()
@@ -181,12 +183,12 @@ func (t *stdioProcessTransport) Close() error {
 		// empty: descendants may still hold the process tree alive.
 		time.Sleep(stdioGracePeriod)
 		if tree != nil {
-			_ = tree.terminate()
+			_ = tree.Terminate()
 		}
 		time.Sleep(stdioGracePeriod)
 		if tree != nil {
-			_ = tree.kill()
-			_ = tree.close()
+			_ = tree.Kill()
+			_ = tree.Close()
 		}
 		if stdout != nil {
 			_ = stdout.Close()

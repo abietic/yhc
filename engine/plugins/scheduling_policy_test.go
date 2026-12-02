@@ -16,7 +16,7 @@ func TestSchedulingRecipeBoundsAndDefaults(t *testing.T) {
 		`{"scheduling":{"skipActivities":["shell"]}}`, `{"scheduling":{"skipActivities":["wakeup","wakeup"]}}`,
 	} {
 		pkg := Plugin{Name: "ops", coreProviders: json.RawMessage(raw)}
-		if _, err := pkg.coreModules(); err == nil {
+		if _, err := pkg.coreModules(false); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
@@ -25,7 +25,7 @@ func TestSchedulingRecipeBoundsAndDefaults(t *testing.T) {
 	}
 	var base *RuntimeProfile
 	pkg := Plugin{Name: "ops", coreProviders: json.RawMessage(`{"scheduling":{"maxConcurrentAgents":2,"reserveResumeSlots":1,"queueOrder":"user-first","skipActivities":["extraction"]}}`)}
-	host, err := base.withPackageCore([]*Plugin{&pkg})
+	host, err := base.withPackageCore([]*Plugin{&pkg}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

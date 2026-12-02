@@ -209,7 +209,7 @@ claim.
 |---|---|
 | Persistent Bash lifecycle | [`ShellManager.startShell`](../../../../tools/bash_shell.go), [`BashTool.Execute`](../../../../tools/bash.go) |
 | Shell hooks and async ownership | [`ExecuteShellHook`](../../../../engine/hooks/shell.go), [`Executor`](../../../../engine/hooks/hooks.go) |
-| stdio MCP process tree | [`newStdioProcessTransport`](../../../../engine/mcp/stdio_transport.go), [`stdio_transport_unix.go`](../../../../engine/mcp/stdio_transport_unix.go), [`stdio_transport_windows.go`](../../../../engine/mcp/stdio_transport_windows.go) |
+| stdio MCP process tree | [`newStdioProcessTransport`](../../../../engine/mcp/stdio_transport.go), [`unix.go`](../../../../engine/internal/processtree/unix.go), [`windows.go`](../../../../engine/internal/processtree/windows.go) |
 | Unreached LSP process owner | [`LSPServiceManager.Start`](../../../../engine/services/lsp_manager.go) |
 | Child Agent construction | [`SubAgentExecutor.Execute`](../../../../engine/subagent.go) |
 | Standalone MCP allowlist | [`standaloneMCPToolAllowlist`](../../../../server/mcp/server.go) |

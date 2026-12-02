@@ -150,6 +150,7 @@ var defaultCore = CoreSelection{
 }
 
 type coreProviders struct {
+	externalStorage *storageProcess
 	tui             TerminalApplication
 	desktopRenderer string
 	scheduling      *scheduling.Policy
@@ -366,7 +367,7 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 		modelRecovery: retry.modelRecovery,
 		visibility:    visibility.visibility,
 		query:         query.query, permission: permission.permission,
-		persistence: persistence.persistence, storage: persistence.storage,
+		persistence: persistence.persistence, storage: persistence.storage, externalStorage: persistence.externalStorage,
 		preparation: preparation.preparation, compaction: compaction.compaction,
 		tui: tui.tui, desktopRenderer: desktop.desktopRenderer,
 	}, nil

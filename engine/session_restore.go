@@ -206,7 +206,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	})
 	e.settingsWatcher = watcher
 	catalogPath := e.config.SessionCatalogPath
-	transcriptDir := e.config.TranscriptDir
+	transcriptDir := e.config.RuntimeProfile.SessionCatalogRoot(e.config.TranscriptDir)
 	clock := e.config.Clock
 	e.mu.Unlock()
 

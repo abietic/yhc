@@ -84,7 +84,7 @@ func (p *RuntimeProfile) readWorkbenchPanelCatalog(path string) (WorkbenchPanelC
 	if err != nil {
 		return WorkbenchPanelCatalog{}, err
 	}
-	source, err := p.withPackageCore(packages)
+	source, err := p.withPackageCore(packages, "")
 	if err != nil {
 		return WorkbenchPanelCatalog{}, err
 	}

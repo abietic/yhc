@@ -351,7 +351,7 @@ func (s *SessionService) Query(ctx context.Context, query session.SessionQuery) 
 	if err := session.RegisterSessionRoot(
 		query.CatalogPath,
 		query.CWD,
-		query.TranscriptDir,
+		s.engine.config.RuntimeProfile.SessionCatalogRoot(query.TranscriptDir),
 		now,
 	); err != nil {
 		return nil, err

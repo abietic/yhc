@@ -34,7 +34,7 @@ func (p *RuntimeProfile) commandProfile(path string, selection Selection, packag
 	}
 	// Settings are shared by binaries with different compiled modules. Keep
 	// foreign selections on disk for the host that owns those module names.
-	source, err := p.withPackageCore(packages)
+	source, err := p.withPackageCore(packages, selection.Core.Persistence)
 	if err != nil {
 		return nil, err
 	}

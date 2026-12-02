@@ -99,6 +99,13 @@ func QuerySessions(query SessionQuery) (*SessionPage, error) {
 	if err != nil {
 		return nil, err
 	}
+	return querySessionsWithRoots(query, roots)
+}
+
+// querySessionsWithRoots runs the JSONL query codec against roots that have
+// already been selected by the caller. Storage adapters use this seam to keep
+// catalog ownership in logical roots while reading their private projections.
+func querySessionsWithRoots(query SessionQuery, roots []sessionQueryRoot) (*SessionPage, error) {
 	candidates, err := gatherSessionCandidates(roots, query.Filter)
 	if err != nil {
 		return nil, err
@@ -177,6 +184,13 @@ func ResolveSession(query SessionQuery, sessionID string) (SessionInfo, error) {
 	if err != nil {
 		return SessionInfo{}, err
 	}
+	return resolveSessionWithRoots(sessionID, roots)
+}
+
+// resolveSessionWithRoots is the root-selected counterpart of ResolveSession.
+// It deliberately retains physical paths in SessionInfo so file identity checks
+// and message-page cursors continue to bind the projected transcript inode.
+func resolveSessionWithRoots(sessionID string, roots []sessionQueryRoot) (SessionInfo, error) {
 	candidates := make([]sessionCandidate, 0, len(roots))
 	for _, root := range roots {
 		path := filepath.Join(root.TranscriptDir, sessionID+".jsonl")
