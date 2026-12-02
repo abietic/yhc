@@ -99,6 +99,9 @@ type ServerConfig struct {
 	// ExecutionBinding is the explicit identity for a stdio child. HTTP and SSE
 	// retain it only as metadata and never claim containment.
 	ExecutionBinding *containment.Binding
+	// OnClose runs only after an owned stdio process tree has been closed. It is
+	// runtime-only state and must never cross a configuration boundary.
+	OnClose func() `json:"-" yaml:"-"`
 }
 
 // ContentBlock represents a single content block in a tool result.
