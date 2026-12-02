@@ -557,6 +557,11 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: synthetic-security-fixture
+    - path: desktop/browser-use/lib.cjs
+      line: 112
+      rule_id: private-url
+      match_sha256: bac199bf60353843a6aa9850b856d0513e6525de8dba42e14425a4fb64252523
+      purpose: runtime-loopback
     - path: desktop/test/browser_model_acceptance.test.mjs
       line: 52
       rule_id: credential-assignment
@@ -4418,42 +4423,42 @@ privacy:
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
     - path: server/appserver/chat_browser_test.go
-      line: 24
+      line: 26
       rule_id: private-url
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 167
+      line: 342
       rule_id: private-url
       match_sha256: bcfbb74452509b0166eaa55b8f2db8e0a7583a15f782226aafddab8e131e93cf
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 167
+      line: 342
       rule_id: private-url
       match_sha256: d484cacec13b360310eea40a4e8bc76922ea7081c21b05c6d1ff2700918916e0
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 168
+      line: 343
       rule_id: private-url
       match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 171
+      line: 346
       rule_id: private-email
       match_sha256: 8d7c2a69ba47c49aa681d2375df5143bb4b19455cd58b9f3f8442ff4d616edd4
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 171
+      line: 346
       rule_id: private-url
       match_sha256: 4dcc29a838e4e9a207466ce01a0bd401538cbda5f9485d132fe535cd410bbd21
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 171
+      line: 346
       rule_id: private-url
       match_sha256: a60fdbd2b03afca32fbe311103fb429857961fc577d1d9db1fe3ec912c69e074
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 171
+      line: 346
       rule_id: private-url
       match_sha256: b8171599076834fe8e3ef6b87f0bdd7ce965998c347e33d1217c3a38b0457eb0
       purpose: synthetic-security-fixture

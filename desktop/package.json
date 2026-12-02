@@ -54,6 +54,7 @@
         "filter": [
           "cli.cjs",
           "lib.cjs",
+          "chromium-owner.cjs",
           "chrome-preview.cjs"
         ]
       },
