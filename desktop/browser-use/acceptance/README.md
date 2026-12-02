@@ -1,4 +1,9 @@
-# 浏览器真实模型验收
+# 打包版浏览器交互与真实模型任务验收
+
+**Status:** verification
+**Last verified:** 2026-12-03
+
+> **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、检验真实模型选择共享标签的结果，以及如何通过 CLI 验收隔离网页任务。
 
 ## 验收打包的 macOS Desktop
 
@@ -20,6 +25,32 @@ npm --prefix desktop run acceptance:browser
 | 从仓库根运行 `npm exec --cache "$PWD/build/desktop/browser-acceptance/tools/npm-cache" --yes --package=@playwright/mcp@0.0.86 -- playwright-mcp --version`。 | 测试进程离线从该缓存启动固定版本的 MCP，也可使用 `YHC_TEST_NPM_CACHE` 指定已预热的缓存。 |
 
 测试程序代选新建的工作目录和 Profile，并将扩展连接请求定向到这次启动的 Chrome for Testing。标签选择、扩展的 Allow、MCP 工具、人工接管和退出经过实际程序。该命令不需要个人账号或模型密钥。下面的 CLI 验收可单独检查真实模型的工具使用。
+
+### 如何读验收结果
+
+命令成功退出后，打开它打印的 `verification.json`。先看顶层 `passed`，再查看 `cases` 中各场景的结果。报告中的 `appArchiveSHA256` 和 `backendSHA256` 对应本次实际运行的应用归档和后端二进制。
+
+| 要判断的问题 | 验收依据 |
+| --- | --- |
+| 面板和浮窗跟到了同一张标签吗？ | `handoff` 依次核对两处的第一页、第二页地址，并检查操作后浮窗像素改变。目标失效时，`clearedTarget` 为真。 |
+| 打字和接管是否可靠？ | `foregroundTyping` 中至少发出 10 个按键，收发数相等，采样时前台编辑器失去焦点的次数（`outside`）为 0。暂停时工具被拒绝，关闭原标签后归还被拒绝。服务端收到的 Agent 点击请求 `clickRequests` 为 1。 |
+| 本轮资源是否已清理？ | `disconnect`、`drop`、`crash` 分别检查正常断开、驱动终止、Desktop 终止后的进程和目录。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
+
+2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
+
+## 让真实模型选择共享的 Chrome 标签
+
+先准备上表中的 macOS 测试资产，并在调用环境中设置 YHC 的 `PROV` 和 `PROV_API_KEY`。需要指定模型或入口时设置与该 provider 配套的 `PROV_MODEL`、`PROV_BASE_URL`。在仓库根目录显式运行：
+
+```sh
+npm --prefix desktop run acceptance:browser -- --live-selection
+```
+
+这条命令在打包的 Desktop 新对话里通过 **Use Chrome** 共享两张合成货单。脚本根据初始选中页指定另一张货单，只把货单编号、确认提货和读回回执的业务目标交给模型。两张页面都能提交。服务端分别计数，收到第一次确认后才生成随机回执，重复请求也计数。普通四场景命令仍使用本机脚本化模型。
+
+在 `verification.json` 中查看 `cases["live-selection"]`。通过时，回合正常完成，运行记录包含标签、快照和点击工具的结果，面板与浮窗均在本轮操作中显示过目标货单。目标页写入一次（`targetWrites`），另一页写入零次（`otherWrites`），模型最终回答含目标页实际回执（`receiptReadBack`）。此模式会调用所选 provider，配置模型最多 12 轮，等待回合完成的时限为 120 秒。清理和包摘要沿用上节的顶层字段。
+
+2026-12-03，在上述同一 macOS ARM64 打包版和微软扩展上，DeepSeek V4 Pro 完成了一次真实选页。目标货单收到 1 次写入，另一张收到 0 次，模型读回了正确回执。日常 Chrome 进程保留，临时 Profile 已删除。
 
 ## 使用真实模型验收隔离网页
 
