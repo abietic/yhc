@@ -49,6 +49,121 @@ privacy:
   test_sentinels:
     - sentinel-provider-credential
   reviewed_findings:
+    - path: desktop/browser-use/acceptance/packaged-handoff.cjs
+      line: 94
+      rule_id: private-url
+      match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
+      purpose: runtime-loopback
+    - path: desktop/browser-use/test/floating-preview.test.cjs
+      line: 59
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/browser-use/test/floating-preview.test.cjs
+      line: 67
+      rule_id: private-url
+      match_sha256: 961e348dfc56f9b030d8439645d18b409dc5eb4e2524312d8bed8834b4016143
+      purpose: synthetic-security-fixture
+    - path: desktop/browser-use/test/floating-preview.test.cjs
+      line: 68
+      rule_id: private-url
+      match_sha256: 677cdcbc3a719679e332dc475248ee69e0198100e15624cc0007b47d9bc25940
+      purpose: synthetic-security-fixture
+    - path: desktop/browser-use/test/floating-preview.test.cjs
+      line: 69
+      rule_id: private-url
+      match_sha256: 4c06238ca20542746b9a0b8b5995128fb2d960b5704ba14648c5ea055a6b76c1
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_control.test.mjs
+      line: 40
+      rule_id: private-url
+      match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_control.test.mjs
+      line: 49
+      rule_id: private-email
+      match_sha256: 8be3ec8514e85ca9143a7b1258a1f503b398958fee28bf9b5f6ee4c2a0f7eddf
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_control.test.mjs
+      line: 49
+      rule_id: private-url
+      match_sha256: d57ccf84e04809fa0bba278c3ea09d958d8f31e1eaa1ebc73cf02726d6e02838
+      purpose: synthetic-security-fixture
+    - path: desktop/test/browser_control.test.mjs
+      line: 49
+      rule_id: private-url
+      match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 15
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 16
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 17
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 24
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 25
+      rule_id: private-url
+      match_sha256: 677cdcbc3a719679e332dc475248ee69e0198100e15624cc0007b47d9bc25940
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 26
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chrome_preview.test.mjs
+      line: 40
+      rule_id: private-url
+      match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chrome_preview.test.mjs
+      line: 57
+      rule_id: private-url
+      match_sha256: 2654b8eb89291ac88533353876b46343fffe00fe6649bd02b3c039fcacf314fb
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chrome_preview.test.mjs
+      line: 58
+      rule_id: private-url
+      match_sha256: 2654b8eb89291ac88533353876b46343fffe00fe6649bd02b3c039fcacf314fb
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chrome_preview.test.mjs
+      line: 60
+      rule_id: private-url
+      match_sha256: 2654b8eb89291ac88533353876b46343fffe00fe6649bd02b3c039fcacf314fb
+      purpose: synthetic-security-fixture
+    - path: desktop/test/ipc_api_error.test.mjs
+      line: 256
+      rule_id: private-url
+      match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
+      purpose: synthetic-security-fixture
+    - path: desktop/test/ipc_api_error.test.mjs
+      line: 284
+      rule_id: private-url
+      match_sha256: 7ed5a52165e5df0f9007b07faf013ea74523fecf1b7ef47c2fad31a92cd012f3
+      purpose: synthetic-security-fixture
+    - path: server/appserver/chat_browser_handoff_test.go
+      line: 81
+      rule_id: private-url
+      match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
+      purpose: synthetic-security-fixture
+    - path: server/appserver/chat_browser_handoff_test.go
+      line: 110
+      rule_id: private-url
+      match_sha256: 7ed5a52165e5df0f9007b07faf013ea74523fecf1b7ef47c2fad31a92cd012f3
+      purpose: synthetic-security-fixture
     - path: desktop/test/chat_browser_ui.test.mjs
       line: 13
       rule_id: private-url
@@ -60,9 +175,9 @@ privacy:
       match_sha256: 0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7
       purpose: synthetic-security-fixture
     - path: desktop/test/chrome_preview.test.mjs
-      line: 49
+      line: 51
       rule_id: private-url
-      match_sha256: c724bb33f1aba9c942f18836bf188b2e13ab711fd6bf308f697001417c296e7b
+      match_sha256: 2e6f7c355549d1b1955c44bcaa734a8ade23898e209c11178c2ef4955d8366c0
       purpose: synthetic-security-fixture
     - path: Makefile
       line: 165
@@ -4418,7 +4533,7 @@ privacy:
       match_sha256: 0398673719884a6295ed087fe9520379ddb77f6a812044908fca120b687cc4b2
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser.go
-      line: 91
+      line: 93
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
@@ -5951,7 +6066,7 @@ privacy:
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 308
+      line: 312
       rule_id: credential-assignment
       match_sha256: eacb9ab8f6db03232e40f809d83464809bdfd41203c70051cc4b42e380732afa
       purpose: synthetic-security-fixture
@@ -6034,7 +6149,7 @@ privacy:
       purpose: synthetic-security-fixture
 
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 479
+      line: 483
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
