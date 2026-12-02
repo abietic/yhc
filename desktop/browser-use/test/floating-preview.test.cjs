@@ -48,3 +48,25 @@ for (const [button, action] of [['control', 'resume'], ['hide', 'hide']]) {
     assert.deepEqual(await page.evaluate(()=>window.fixture.calls), ['click','a','b','好','Shift+Tab',action]);
   });
 }
+
+test('signed-in Chrome labels the current safe tab and clears a missing target', async t => {
+  const browser = await chromium.launch({ headless:true, executablePath:process.env.BROWSER_USE_CHROMIUM_EXECUTABLE });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const jpeg = document.createElement('canvas').toDataURL('image/jpeg').split(',')[1];
+    window.fixture = { frame: {kind:'chrome', state:'active', session:'fixture', epoch:0, document:1,
+      origin:'https://first.example', page:'/one', width:300, height:150, jpeg, marker:null} };
+    window.yhcPreview = {
+      frame: async () => window.fixture.frame,
+      input: async () => {}, control: async () => {}, hide: async () => {},
+    };
+  });
+  await page.goto(pathToFileURL(path.join(__dirname,'../../floating-preview/index.html')).href);
+  await page.locator('#frame.ready').waitFor();
+  assert.equal(await page.locator('#target').textContent(), 'Signed-in Chrome · https://first.example/one');
+  await page.evaluate(() => { window.fixture.frame = {...window.fixture.frame, document:2, origin:'https://second.example', page:'/two'}; });
+  await page.waitForFunction(() => document.querySelector('#target').textContent === 'Signed-in Chrome · https://second.example/two');
+  await page.evaluate(() => { window.fixture.frame = {...window.fixture.frame, document:3, origin:undefined, page:undefined}; });
+  await page.waitForFunction(() => document.querySelector('#target').textContent === 'Signed-in Chrome');
+});

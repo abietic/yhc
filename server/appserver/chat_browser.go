@@ -43,21 +43,23 @@ type chatBrowserRequest struct {
 }
 
 type chatBrowserBinding struct {
-	Session  string  `json:"session,omitempty"`
-	Epoch    *uint64 `json:"epoch,omitempty"`
-	ID       string  `json:"id,omitempty"`
-	Kind     string  `json:"kind,omitempty"`
-	State    string  `json:"state"`
-	Origin   string  `json:"origin,omitempty"`
-	Page     string  `json:"page,omitempty"`
-	Floating bool    `json:"floating,omitempty"`
+	Session      string  `json:"session,omitempty"`
+	Epoch        *uint64 `json:"epoch,omitempty"`
+	ID           string  `json:"id,omitempty"`
+	Kind         string  `json:"kind,omitempty"`
+	State        string  `json:"state"`
+	Origin       string  `json:"origin,omitempty"`
+	Page         string  `json:"page,omitempty"`
+	ResumeOrigin string  `json:"resumeOrigin,omitempty"`
+	ResumePage   string  `json:"resumePage,omitempty"`
+	Floating     bool    `json:"floating,omitempty"`
 	// Returned only to the trusted Desktop host for the private control socket.
 	Directory string `json:"directory,omitempty"`
 }
 
 type sessionBrowser struct {
 	chatBrowserBinding
-	handoffPage  string // access serialized by turnAdmissionMu
+	handoffPage  chromeHandoffTarget // access serialized by turnAdmissionMu
 	gate         *mcp.ToolCallGate
 	cancel       context.CancelFunc
 	done         chan struct{}
@@ -185,11 +187,11 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		}
 		// The private Playwright hook identifies the Page object independently
 		// of its URL, title, contents and current foreground window.
-		var selected string
+		var selected chromeHandoffTarget
 		if binding.Floating {
 			selected = selectedChromePage(r.Context(), binding.Directory)
-			if req.Action == "resume" && (selected == "" || selected != binding.handoffPage) {
-				writeError(w, 409, "browser_changed", "restore the approved tab or reconnect Chrome")
+			if req.Action == "resume" && (selected.Page == "" || selected.Page != binding.handoffPage.Page) {
+				writeError(w, 409, "chrome_target_changed", "restore the approved tab or reconnect Chrome")
 				return
 			}
 		}
@@ -199,6 +201,8 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Action == "pause" {
 			binding.handoffPage = selected
+		} else {
+			binding.handoffPage = chromeHandoffTarget{}
 		}
 		writeJSON(w, http.StatusOK, browserStatus(binding, manager))
 		return
@@ -323,13 +327,17 @@ func browserStatus(binding *sessionBrowser, manager *tools.MCPToolManager) chatB
 			reply.State = "unavailable"
 		} else if binding.gate != nil {
 			state, epoch := binding.gate.Status()
-			if binding.Floating && state == mcp.ToolGatePaused && binding.handoffPage == "" {
+			if binding.Floating && state == mcp.ToolGatePaused && binding.handoffPage.Page == "" {
 				state = "unavailable"
+			} else if state == mcp.ToolGatePaused {
+				reply.ResumeOrigin, reply.ResumePage = binding.handoffPage.Origin, binding.handoffPage.Path
 			} else if state == mcp.ToolGateActive {
 				state = "ready"
 			}
 			reply.State, reply.Session, reply.Epoch = state, reply.ID, &epoch
-			reply.Origin, reply.Page = binding.origin, binding.page
+			if !binding.Floating {
+				reply.Origin, reply.Page = binding.origin, binding.page
+			}
 		} else {
 			reply.State = "active"
 		}
@@ -338,41 +346,53 @@ func browserStatus(binding *sessionBrowser, manager *tools.MCPToolManager) chatB
 	return reply
 }
 
-// selectedChromePage reads only an opaque page identity from the attachment's
-// private Unix socket. A revoked or ambiguous target has no identity.
-func selectedChromePage(ctx context.Context, directory string) string {
+type chromeHandoffTarget struct {
+	Page   string `json:"page"` // opaque identity used for the control decision
+	Origin string `json:"origin"`
+	Path   string `json:"path"`
+}
+
+// Only the Page identity admits a handback. The bounded location, when
+// available, helps the operator find that tab after a rejected handback.
+func selectedChromePage(ctx context.Context, directory string) chromeHandoffTarget {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", filepath.Join(directory, "browser-use.sock"))
 	if err != nil {
-		return ""
+		return chromeHandoffTarget{}
 	}
 	defer conn.Close()
 	if err := conn.SetDeadline(deadline); err != nil {
-		return ""
+		return chromeHandoffTarget{}
 	}
 	socket, ok := conn.(*net.UnixConn)
 	if !ok {
-		return ""
+		return chromeHandoffTarget{}
 	}
 	if _, err := io.WriteString(socket, `{"action":"current-page"}`); err != nil {
-		return ""
+		return chromeHandoffTarget{}
 	}
 	if err := socket.CloseWrite(); err != nil {
-		return ""
+		return chromeHandoffTarget{}
 	}
-	var reply struct {
-		Page string `json:"page"`
+	var reply chromeHandoffTarget
+	if err := json.NewDecoder(io.LimitReader(socket, 4096)).Decode(&reply); err != nil {
+		return chromeHandoffTarget{}
 	}
-	if err := json.NewDecoder(io.LimitReader(socket, 512)).Decode(&reply); err != nil {
-		return ""
+	id, err := uuid.Parse(reply.Page)
+	if err != nil {
+		return chromeHandoffTarget{}
 	}
-	if id, err := uuid.Parse(reply.Page); err == nil {
-		return id.String()
+	reply.Page = id.String()
+	u, err := url.Parse(reply.Origin + reply.Path)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Hostname() == "" ||
+		u.Scheme+"://"+u.Host != reply.Origin || len(u.Host) > 255 || !strings.HasPrefix(reply.Path, "/") ||
+		strings.HasPrefix(reply.Path, "//") || len(reply.Path) > 1024 || u.EscapedPath() != reply.Path {
+		reply.Origin, reply.Path = "", ""
 	}
-	return ""
+	return reply
 }
 
 // chromeHandshake joins transport teardown before releasing this attachment's

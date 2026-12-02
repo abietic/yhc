@@ -9,6 +9,14 @@ const { createRequire } = require('node:module');
 const size = { width:960, height:640 };
 const idleMs = 1500;
 
+function pageLocation(entry) {
+  if (!entry) return {};
+  const url = new URL(entry.page.url());
+  if (url.username || url.password || url.host.length > 255 || url.pathname.length > 1024 ||
+      url.pathname.startsWith('//')) return {};
+  return {origin:url.origin, page:url.pathname};
+}
+
 class ChromePreview {
   constructor() {
     this.session = randomUUID();
@@ -43,8 +51,8 @@ class ChromePreview {
     return selected;
   }
 
-  status() {
-    return {kind:'chrome', state:'active', session:this.session, epoch:0};
+  status(entry = this.current()) {
+    return {kind:'chrome', state:'active', session:this.session, epoch:0, ...pageLocation(entry)};
   }
 
   async stopStream() {
@@ -91,7 +99,11 @@ class ChromePreview {
 
   async request({action, binding}) {
     if (action === 'status') return this.status();
-    if (action === 'current-page') return { page:this.current()?.identity || '' };
+    if (action === 'current-page') {
+      const entry = this.current();
+      const location = pageLocation(entry);
+      return {page:entry?.identity || '', origin:location.origin, path:location.page};
+    }
     if (action !== 'preview' || binding?.session !== this.session || binding.epoch !== 0 || this.busy) throw new Error('Invalid preview request');
     this.busy = true;
     this.watching = true;
@@ -108,7 +120,7 @@ class ChromePreview {
       const stream = this.stream;
       if (!this.watching || this.current() !== entry || stream.document !== entry.document || !stream.frame) throw new Error('Waiting for frame');
       const {width, height, data} = stream.frame;
-      return {...this.status(), document:stream.document, width, height, jpeg:data.toString('base64'), marker:null};
+      return {...this.status(entry), document:stream.document, width, height, jpeg:data.toString('base64'), marker:null};
     } finally {
       if (!this.watching) await this.stopStream();
       this.busy = false;

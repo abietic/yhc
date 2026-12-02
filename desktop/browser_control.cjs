@@ -27,7 +27,15 @@ function validPage(page, origin) {
 function validReply(value, kind = 'preview') {
   if (!value || typeof value !== 'object' || !['active', 'pausing', 'paused'].includes(value.state)) return false;
   if (!validBinding(value)) return false;
-  if (kind === 'chrome') return value.kind === 'chrome' && value.state === 'active' && value.epoch === 0;
+  if (kind === 'chrome') {
+    if (value.kind !== 'chrome' || value.state !== 'active' || value.epoch !== 0) return false;
+    if (value.origin === undefined && value.page === undefined) return true;
+    try {
+      const url = new URL(value.origin);
+      return ['https:', 'http:'].includes(url.protocol) && url.origin === value.origin && url.host.length <= 255 &&
+        typeof value.page === 'string' && value.page.length <= 1024 && validPage(value.page, url.origin);
+    } catch { return false; }
+  }
   if (kind === 'textedit') return value.kind === 'textedit';
   if (value.kind === 'textedit' || value.kind === 'chrome' || typeof value.origin !== 'string') return false;
   try {
@@ -109,7 +117,7 @@ async function browserControl(controlDir, action, binding, kind = 'preview') {
     if (!validBinding(binding)) throw new Error('pause and resume require a current session and epoch');
     request.binding = { session: binding.session, epoch: binding.epoch };
   }
-  const output = await exchange(controlDir, JSON.stringify(request));
+  const output = await exchange(controlDir, JSON.stringify(request), kind === 'chrome' ? 4096 : MAX_RESPONSE_BYTES);
   const reply = JSON.parse(output);
   if (reply?.error) throw new Error('Request rejected; refresh the current browser status.');
   if (!validReply(reply, kind)) throw new Error('browser-use control returned an invalid response');
@@ -118,7 +126,9 @@ async function browserControl(controlDir, action, binding, kind = 'preview') {
       state !== (action === 'pause' ? 'paused' : 'active'))) {
     throw new Error('Unexpected browser control acknowledgement.');
   }
-  return kind === 'textedit' || kind === 'chrome' ? {kind, state, session, epoch} : {state, origin, page, session, epoch};
+  if (kind === 'textedit') return {kind, state, session, epoch};
+  if (kind === 'chrome') return {kind, state, session, epoch, origin, page};
+  return {state, origin, page, session, epoch};
 }
 
 async function previewFrame(controlDir, binding, kind = 'preview') {
@@ -130,6 +140,7 @@ async function previewFrame(controlDir, binding, kind = 'preview') {
     const {state, session, epoch, document, width, height, jpeg} = reply;
     const frame = {kind, state, session, epoch, document, width, height, jpeg, marker:null};
     if (kind === 'textedit') frame.lastAction = reply.lastAction === 'append' ? 'append' : null;
+    else if (reply.origin) Object.assign(frame, {origin:reply.origin, page:reply.page});
     return frame;
   }
   return reply;

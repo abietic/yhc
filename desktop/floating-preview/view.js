@@ -56,11 +56,24 @@
   }
   function label(value) {
     if (value.kind === 'textedit') return 'TextEdit';
-    if (value.kind === 'chrome') return 'Signed-in Chrome';
+    if (value.kind === 'chrome') {
+      const target = chromeTarget(value);
+      return target ? 'Signed-in Chrome · ' + target : 'Signed-in Chrome';
+    }
     try {
       const url = new URL(value.origin);
       return url.host + (value.page && value.page !== '/' ? value.page : '');
     } catch (_) { return 'Local preview'; }
+  }
+  function chromeTarget(value) {
+    if (value.origin === undefined && value.page === undefined) return '';
+    if (typeof value.origin !== 'string' || typeof value.page !== 'string' || !/^\/[^?#]*$/.test(value.page) || value.page.startsWith('//')) return '';
+    try {
+      const origin = new URL(value.origin);
+      if (!['http:', 'https:'].includes(origin.protocol) || !origin.hostname || origin.username || origin.password ||
+          origin.pathname !== '/' || origin.search || origin.hash) return '';
+      return origin.origin + value.page;
+    } catch (_) { return ''; }
   }
   function valid(value) {
     return value && (value.state === 'active' || value.state === 'paused') &&
@@ -69,7 +82,8 @@
       Number.isInteger(value.width) && value.width > 0 && value.width <= 4096 &&
       Number.isInteger(value.height) && value.height > 0 && value.height <= 4096 &&
       typeof value.jpeg === 'string' && value.jpeg.length > 0 && value.jpeg.length <= 1400000 &&
-      (value.kind === 'textedit' || value.kind === 'chrome' || (typeof value.origin === 'string' && (typeof value.page === 'string' || value.page === null)));
+      (value.kind === 'textedit' || (value.kind === 'chrome' && (value.origin === undefined && value.page === undefined || Boolean(chromeTarget(value)))) ||
+        (typeof value.origin === 'string' && (typeof value.page === 'string' || value.page === null)));
   }
   function showMarker(value) {
     marker.classList.remove('visible');

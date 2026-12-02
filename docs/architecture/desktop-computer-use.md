@@ -21,7 +21,7 @@ Desktop 主进程负责选取 Profile 或文档。App Server 只接受带 Deskto
 
 **已登录 Chrome** 用 `--extension --background` 连接。在 macOS 上，Playwright MCP 进程加载页面钩子，以目标 5 fps 接收当前受控 HTTP(S) 页面的 JPEG 帧，并尝试叠加操作指针。切换受控页面或发生主文档导航后，旧帧失效。没有唯一可预览的页面时，浮窗清空画面。这个入口从网页取帧，无需 macOS 屏幕录制权限。[取帧和页面身份 `ChromePreview`](../../desktop/browser-use/chrome-preview.cjs) · [浮窗渲染](../../desktop/floating-preview/view.js)
 
-浮窗跟随当前受控页，工作台连接面板上的来源和路径则取自首次握手。当 Agent 从页面 A 切换到另一张已共享的页面 B 时，浮窗可显示 B，面板的「Initially selected」仍指 A。归还时校验的是接管瞬间的页面身份。[面板状态投影](../../internal/webui/assets/chat_browser.mjs) · [握手和目标提取 `initialChromePage`](../../server/appserver/chat_browser.go)
+在 macOS 上，如果 Agent 从共享标签 A 切到共享标签 B，浮窗随新画面显示 B 的来源和路径，可见的工作台面板每秒刷新一次。目标被撤销或无法唯一确定时，两处在各自下次刷新时清除旧目标。查询参数和片段不进入地址标签。其他平台的工作台显示首次选中的页面。[面板状态投影](../../internal/webui/assets/chat_browser.mjs) · [Chrome 当前页与取帧](../../desktop/browser-use/chrome-preview.cjs)
 
 **TextEdit** 才需要 macOS 辅助功能与屏幕录制权限。Swift helper 用辅助功能定位绑定窗口的编辑控件，按上一次读取的文本版本追加，再从编辑器读回结果。ScreenCaptureKit 按窗口 ID 和进程匹配同一个窗口，采集画面时关闭音频。窗口被替换或文件身份改变后，需要重新共享。[窗口绑定、追加与取帧 `TextEditWindow`](../../desktop/native-use/TextEditWindow.swift) · [暂停与版本检查 `TextEditSession`](../../desktop/native-use/textedit-server.cjs)
 
@@ -54,7 +54,7 @@ sequenceDiagram
 ```
 
 - **等待接管。** 有工具调用尚未返回时，面板处于 `pausing`。面板确认 `paused` 后再手工操作。如果已派发调用的结果无法确定，连接转为 `unavailable`；先核实页面结果，再断开并重连。[调用完成与错误处理 `MCPToolCallTarget.CallTool`](../../engine/mcp/sdk_client.go)
-- **核对目标。** macOS 浮窗连接用 Playwright `Page` 对象的私有 ID 校验归还。同一标签内导航可保留身份，关闭后新开相同 URL 会产生新身份。恢复原受控标签或重新连接后再继续。[页面匹配回归](../../desktop/test/chrome_preview.test.mjs)
+- **核对目标。** macOS 浮窗连接用 Playwright `Page` 对象的私有 ID 校验归还。同一标签内导航可保留身份，关闭后新开相同 URL 会产生新身份。如果当前目标变了，工作台会提示恢复接管时的原标签，并在能识别地址时给出它当时的来源和路径。若原标签已关闭，需重新连接。[页面匹配回归](../../desktop/test/chrome_preview.test.mjs)
 - **重新观察。** 归还后，只有本次版本内成功的 `browser_snapshot` 才能解锁其他工具。浮窗已经显示新画面，或一次快照返回了业务错误，都不足以解锁。这个检查只约束该连接的 MCP 调用。[准入检查 `ToolCallGate`](../../engine/mcp/tool_gate.go) · [对话接管测试](../../server/appserver/chat_browser_handoff_test.go)
 
 ## 断开、撤权和异常退出

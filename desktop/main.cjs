@@ -692,6 +692,7 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   const endpoint = '/v1/sessions/' + encodeURIComponent(requireSessionID(sessionID)) + '/chat-browser';
   const owner = floatingPreview.ownerFor(sessionID);
   let reply;
+  let handoffIssue;
   if (action === 'preview') {
     if (!Number.isInteger(value) || value < 1 || value > 65535 || value === 80) throw new Error('Invalid project port.');
     reply = await backendRequest(endpoint, 'POST', {kind: 'preview', port: value});
@@ -762,7 +763,14 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
         binding.session === value.session && Number.isSafeInteger(binding.epoch) && binding.epoch === value.epoch;
       if (!chromeHandoff) throw new Error('Refresh the selected Chrome tab before changing control.');
       if (action === 'pause') floatingPreview.close();
-      reply = await backendRequest(endpoint, 'PATCH', {id:value.session, epoch:value.epoch, action});
+      try {
+        reply = await backendRequest(endpoint, 'PATCH', {id:value.session, epoch:value.epoch, action});
+      } catch (error) {
+        if (action !== 'resume' || error.code !== 'chrome_target_changed') throw error;
+        reply = await backendRequest(endpoint);
+        if (reply.id !== value.session || reply.state !== 'paused' || reply.epoch !== value.epoch) throw error;
+        handoffIssue = 'chrome-target-changed';
+      }
     } else {
       reply = binding;
     }
@@ -784,16 +792,20 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   const changeControl = action === 'pause' || action === 'resume';
   if (changeControl && (!selected || (kind === 'chrome' ? !chromeHandoff : !viewable || state !== 'active'))) throw new Error('Refresh the current preview.');
   if (selected && kind === 'chrome' && id && (state === 'pausing' || state === 'paused') && floatingPreview.bound(id)) floatingPreview.close();
-  if (chromeReady) {
-    if (selected && (action === 'watch' || action === 'resume' || owner.awaiting === id)) {
-      try {
-        const status = await browserControl(reply.directory, 'status', undefined, 'chrome');
+  if (chromeReady || (kind === 'chrome' && floating && chromeHandoff)) {
+    let status;
+    try {
+      status = await browserControl(reply.directory, 'status', undefined, 'chrome');
+      if (selected && chromeReady && (action === 'watch' || action === 'resume' || owner.awaiting === id)) {
         await floatingPreview.open(owner, reply, status);
-      } catch {
-        if (action === 'watch') throw new Error('Chrome preview unavailable. Refresh and try again.');
       }
+    } catch {
+      if (action === 'watch') throw new Error('Chrome preview unavailable. Refresh and try again.');
     }
-    return {id, kind, state, floating, origin:reply.origin, page:reply.page, ...(chromeHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
+    assertTrustedFrame(event);
+    if (!owner || owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
+    return {id, kind, state, floating, ...(chromeHandoff ? {session:reply.session, epoch:reply.epoch} : {}), origin:status?.origin, page:status?.page,
+      resumeOrigin:reply.resumeOrigin, resumePage:reply.resumePage, issue:handoffIssue};
   }
   if (selected && kind === 'chrome' && id && state === 'unavailable' && floatingPreview.bound(id)) floatingPreview.close();
   if (viewable && state === 'active') {
