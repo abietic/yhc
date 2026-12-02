@@ -3,11 +3,9 @@ package engine
 import (
 	"strings"
 
-	"github.com/abietic/yhc/engine/commands"
 	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	modelcaps "github.com/abietic/yhc/engine/model"
-	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
@@ -184,42 +182,6 @@ func (e *QueryEngine) initializeSubagentExecutor(construction queryEngineConstru
 			})
 		}
 		tools.SetAgentTypeDescriptionsForRegistry(e.toolRegistry, agentTypes)
-	}
-}
-
-func (e *QueryEngine) initializePromptSuggestions(construction queryEngineConstructionOptions) {
-	config := e.config
-	// Prompt suggestions are synchronous from the service's point of view. The
-	// Interactive client owns the cancellable request, so no resident goroutine or
-	// additional Close boundary is introduced here.
-	if config.ChatModel != nil &&
-		config.AgentID == "" &&
-		config.EnablePromptSuggestions &&
-		(config.CommandEntrypoint == commands.EntrypointTUI || config.CommandEntrypoint == commands.EntrypointAppServer) &&
-		!construction.administration &&
-		!construction.restoreStaging {
-		e.promptSuggestionService = services.NewPromptSuggestionService(
-			e.generatePromptSuggestionProvider,
-		)
-	}
-}
-
-func (e *QueryEngine) startInitialBackgroundServices(construction queryEngineConstructionOptions) {
-	config := e.config
-	// Start background services (session memory, auto-dream).
-	if config.ChatModel != nil &&
-		config.AgentID == "" &&
-		config.EnableLongSessionServices &&
-		!construction.restoreStaging {
-		e.backgroundServices = newEngineBackgroundServices(
-			config.ChatModel,
-			config.TranscriptDir,
-			config.SessionID,
-			e.memoryStore,
-			config.RuntimeProfile.SchedulingProvider(),
-			e.callBackgroundProvider,
-		)
-		e.backgroundServices.Start()
 	}
 }
 

@@ -26,6 +26,9 @@ flowchart LR
     A --> E
     R --> J["scheduling · 后台活动与并发上限"]
     J --> E
+    R --> L["promptSuggestions · background"]
+    L --> O["每个会话独立创建和释放实例"]
+    O --> E
     H --> E
     K --> E
     Q --> E["QueryEngine"]
@@ -48,8 +51,62 @@ flowchart LR
 | `compaction` | `yhc.compaction` · 原有自动、手动和溢出处理 | `yhc.partial-compact` · 自动摘要时优先尝试只总结较旧的前缀，保留近期消息。 |
 | `modelRecovery` | `yhc.model-recovery` · 原有重试、回退和恢复顺序 | `yhc.fail-fast` · 首次失败就停止可选重试、回退或恢复。 |
 | `scheduling` | `yhc.scheduling` · 原有活动和 Agent 并发上限 4 | `yhc.serial-agents` · 一个根会话及其子代理共享一个 Agent 名额。 |
+| `promptSuggestions` | `yhc.model-suggestions` · 下一条输入建议 | 受信 Go 模块为每个合格会话提供同步建议服务。 |
+| `background` | `yhc.session-memory` · 后台记忆、提取与整理 | 受信 Go 模块接收工具完成和回合结束通知，关闭时取消并等待自己的作业。 |
 | `tui` | `yhc.bubble-tea` · 全屏交互 | `yhc.plain` · 行式交互，也适用于 `yhc resume`。 |
 | `desktopRenderer` | `yhc.workbench` · 完整工作台 | `yhc.sessions` · 只读浏览已保存的会话。 |
+
+### 替换一个会话活动
+
+例如，测试宿主可以给工作台提供确定性的下一条输入建议。把实现链接进宿主一次，随后同一个二进制可在它和默认模型建议之间切换。[可运行的双入口示例](../../../engine/session_activity_providers_test.go)
+
+```go
+type reviewDraft struct{}
+
+func (reviewDraft) IsEnabled() bool { return true }
+func (reviewDraft) GenerateSuggestionResult(context.Context, []string, int) (services.PromptSuggestionResult, error) {
+    return services.PromptSuggestionResult{Status: services.PromptSuggestionAvailable, Suggestion: "查看改动"}, nil
+}
+
+func reviewModule() plugins.RuntimeModule {
+    return plugins.NewPromptSuggestionsModule("review.draft", func(services.PromptSuggestionModelFn) plugins.PromptSuggestions {
+        return reviewDraft{}
+    })
+}
+```
+
+在宿主的模块列表加入 `reviewModule()` 后，可以按配置使用它。保留现有开关的配置也能继续使用。
+
+```json
+{"plugin_profile":{"version":1,"core":{"promptSuggestions":"review.draft","background":"yhc.session-memory"}}}
+```
+
+```sh
+yhc plugins select promptSuggestions yhc.model-suggestions
+yhc plugins disable yhc.background
+yhc plugins enable yhc.background
+```
+
+后台模块通过 `NewBackgroundModule` 注册工厂。工厂收到恢复后的会话目录、记忆存储、调度策略和经宿主裁决的模型调用函数。`Start` 可返回错误；`Stop` 须取消并等待已启动的作业，包括部分启动失败的情况。普通恢复先停止旧实例，再绑定新身份。启动错误会使新建会话失败，普通恢复中后台启动错误会进入恢复警告，已经提交的会话仍可使用。[活动契约](../../../engine/plugins/session_activities.go) · [恢复入口](../../../engine/restore_staging.go)
+
+```mermaid
+sequenceDiagram
+    accTitle: 恢复和关闭会话时谁拥有后台作业
+    accDescr: 暂存恢复先提交持久状态和验证模块。成功后才为目标身份创建活动。关闭时作用域等待后台作业退出，引擎随后落盘。
+    participant E as 引擎
+    participant S as 会话作用域
+    participant B as 选中的后台实现
+    E->>E: 准备恢复目标，提交持久状态
+    E->>S: 按依赖装配已启用的模块
+    S->>B: 按恢复后的身份创建实例并启动
+    E->>B: 分发工具完成和回合结束通知
+    E->>S: 关闭会话或回滚启动
+    S->>B: Stop，等待作业退出
+    B-->>S: 已释放
+    opt 正常关闭
+        S-->>E: 可以写最后一次检查点
+    end
+```
 
 ### 切换终端和桌面界面
 

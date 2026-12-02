@@ -901,7 +901,7 @@ func formatPluginInspection(title string, result pluginInspectionOutput) string 
 		)
 	}
 	if result.Core != nil {
-		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s toolVisibility=%s modelRecovery=%s scheduling=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction, result.Core.ToolVisibility, result.Core.ModelRecovery, result.Core.Scheduling)
+		fmt.Fprintf(&output, "\n  query=%s permission=%s persistence=%s context=%s compaction=%s toolVisibility=%s modelRecovery=%s scheduling=%s promptSuggestions=%s background=%s", result.Core.Query, result.Core.Permission, result.Core.Persistence, result.Core.Context, result.Core.Compaction, result.Core.ToolVisibility, result.Core.ModelRecovery, result.Core.Scheduling, result.Core.PromptSuggestions, result.Core.Background)
 		fmt.Fprintf(&output, "\n  tui=%s desktopRenderer=%s", result.Core.TUI, result.Core.DesktopRenderer)
 	}
 	for _, panel := range result.WorkbenchPanels {

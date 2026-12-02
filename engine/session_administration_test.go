@@ -23,7 +23,7 @@ func TestSessionAdministrationEngineIsProviderFreeAndCreatesNoSyntheticTranscrip
 	if eng.config.ChatModel != nil || eng.config.CommandEntrypoint != commands.EntrypointAdministration {
 		t.Fatalf("administration engine config = %#v", eng.config)
 	}
-	if eng.settingsWatcher != nil || eng.skillRegistry != nil || eng.backgroundServices != nil {
+	if eng.settingsWatcher != nil || eng.skillRegistry != nil || hasSessionBackground(eng) {
 		t.Fatal("administration engine initialized interactive/runtime services")
 	}
 	if eng.queryKernelSelection.kind != "" || eng.queryKernelSelection.err != nil ||
@@ -75,7 +75,7 @@ func TestSessionAdministrationResumeUsesDurableIdentityWithoutSyntheticSource(t 
 		t.Fatalf("resumed = %#v, active=%q", resumed, eng.SessionID())
 	}
 	if eng.settingsWatcher != nil || eng.skillRegistry != nil ||
-		eng.mcpManager != initialMCP || eng.backgroundServices != nil {
+		eng.mcpManager != initialMCP || hasSessionBackground(eng) {
 		t.Fatal("administration resume activated project runtime dependencies")
 	}
 	afterResume, err := os.ReadFile(sourcePath)

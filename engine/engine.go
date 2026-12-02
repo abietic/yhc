@@ -31,7 +31,7 @@ import (
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/provider"
-	"github.com/abietic/yhc/engine/scheduling"
+
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
@@ -124,14 +124,13 @@ type QueryEngine struct {
 	sessionService               *SessionService
 	worktreeLifecycle            *worktree.Service
 	worktreeRecoveryWarnings     []string
-	backgroundServices           *services.BackgroundServices
+	activities                   plugins.SessionActivities
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
 	taskManager                  *tools.TaskManager
 	workBoardShadow              *workboard.Shadow
 	logicalWorkAdapter           *workboard.LogicalWorkAdapter
 	logicalWorkErr               error
-	promptSuggestionService      *services.PromptSuggestionService
 	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
 	executionPolicy              *containment.Snapshot
@@ -428,13 +427,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	if runtimeState == nil {
 		runtimeState = NewRuntimeStateStore()
 	}
-	memoryDir := filepath.Join(config.TranscriptDir, config.SessionID)
-	memoryLimit := 100
-	if config.EnableLongSessionServices {
-		memoryDir = filepath.Join(config.TranscriptDir, "memory")
-		memoryLimit = 500
-	}
-	memoryStore := compact.NewMemoryStore(memoryDir, memoryLimit)
+	memoryStore := sessionMemoryStore(config.TranscriptDir, config.SessionID, config.EnableLongSessionServices)
 	fileStateCache := config.FileStateCache
 	if fileStateCache == nil {
 		fileStateCache = NewFileStateCache()
@@ -1716,11 +1709,12 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if evt.Type == EventCompactBoundary {
 				e.observeCompactBoundaryUsageMessage(evt.CompactBoundaryMessage)
 			}
-			if evt.Type == EventToolResult &&
-				!evt.modelRoundRejected &&
-				e.backgroundServices != nil &&
-				!e.goalProviderUsageRequired() {
-				e.backgroundServices.RecordToolCall(backgroundMessageStrings(history.Messages()))
+			if evt.Type == EventToolResult && !evt.modelRoundRejected {
+				e.activities.WithBackground(func(worker plugins.BackgroundEvents) {
+					if !e.goalProviderUsageRequired() {
+						worker.RecordToolCall(backgroundMessageStrings(history.Messages()))
+					}
+				})
 			}
 			if evt.Type == EventCompactBoundary &&
 				evt.compactBoundaryCommitted {
@@ -1899,12 +1893,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					_ = e.memoryStore.AddAll(entries)
 				}
 			}
-			if e.backgroundServices != nil &&
-				!e.goalProviderUsageRequired() {
-				e.backgroundServices.RecordTurn(
-					backgroundMessageStrings(finalMessages),
-				)
-			}
+			e.activities.WithBackground(func(worker plugins.BackgroundEvents) {
+				if !e.goalProviderUsageRequired() {
+					worker.RecordTurn(backgroundMessageStrings(finalMessages))
+				}
+			})
 		}
 
 		if initialRuntimeItemID != "" && transcriptPersistenceErr == nil {
@@ -2423,44 +2416,6 @@ func backgroundMessageStrings(messages []*schema.Message) []string {
 	return result
 }
 
-func newEngineBackgroundServices(
-	chatModel model.BaseChatModel,
-	transcriptDir string,
-	sessionID string,
-	store *compact.MemoryStore,
-	policy scheduling.Policy,
-	callProvider func(
-		context.Context,
-		model.BaseChatModel,
-		[]*schema.Message,
-		...model.Option,
-	) (*schema.Message, error),
-) *services.BackgroundServices {
-	return services.NewBackgroundServices(services.BackgroundServicesConfig{
-		ModelFn: func(ctx context.Context, systemPrompt string, messages []string) (string, error) {
-			modelMessages := []*schema.Message{{Role: schema.System, Content: systemPrompt}}
-			for _, message := range messages {
-				modelMessages = append(modelMessages, &schema.Message{Role: schema.User, Content: message})
-			}
-			if callProvider == nil {
-				return "", fmt.Errorf(
-					"long-session provider entry is unavailable",
-				)
-			}
-			response, err := callProvider(ctx, chatModel, modelMessages)
-			if err != nil {
-				return "", err
-			}
-			if response == nil {
-				return "", nil
-			}
-			return response.Content, nil
-		},
-		MemoryDir: filepath.Join(transcriptDir, sessionID), TranscriptDir: transcriptDir,
-		SessionID: sessionID, MemoryStore: store, Policy: policy,
-	})
-}
-
 type promptSuggestionCallSnapshot struct {
 	chatModel       model.BaseChatModel
 	options         execution.SideQueryOptions
@@ -2640,46 +2595,6 @@ func (e *QueryEngine) callBackgroundProvider(
 	modelName := e.config.Model
 	e.mu.Unlock()
 	return execution.GenerateWithUsage(ctx, chatModel, messages, e.currentProviderUsageAdmitter(), execution.ProviderUsageDescriptor{Model: modelName, QuerySource: "long_session_background"}, opts...)
-}
-
-func (e *QueryEngine) rebindLongSessionServices() {
-	e.mu.Lock()
-	oldServices := e.backgroundServices
-	e.backgroundServices = nil
-	transcriptDir := e.config.TranscriptDir
-	sessionID := e.config.SessionID
-	enabled := e.config.EnableLongSessionServices && e.config.AgentID == "" && e.config.ChatModel != nil
-	chatModel := e.config.ChatModel
-	e.mu.Unlock()
-
-	if oldServices != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = oldServices.Shutdown(ctx)
-		cancel()
-	}
-	memoryDir := filepath.Join(transcriptDir, sessionID)
-	memoryLimit := 100
-	if enabled {
-		memoryDir = filepath.Join(transcriptDir, "memory")
-		memoryLimit = 500
-	}
-	store := compact.NewMemoryStore(memoryDir, memoryLimit)
-	var background *services.BackgroundServices
-	if enabled {
-		background = newEngineBackgroundServices(
-			chatModel,
-			transcriptDir,
-			sessionID,
-			store,
-			e.config.RuntimeProfile.SchedulingProvider(),
-			e.callBackgroundProvider,
-		)
-		background.Start()
-	}
-	e.mu.Lock()
-	e.memoryStore = store
-	e.backgroundServices = background
-	e.mu.Unlock()
 }
 
 // GetMessages returns the full conversation history.
@@ -5074,7 +4989,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		restoredPermissionMode:   restoredPermissionMode,
 		preserveLivePlanApproval: preserveLivePlanApproval,
 		restoredInputCoordinator: restoredInputCoordinator,
-		initializeAgentMemory:    stagedRestore,
+		staged:                   stagedRestore,
 		cancelPlanApprovals:      stagedRestore && !preserveLivePlanApproval,
 		persistGoalCheckpoint:    stagedRestore && goalCheckpointRequired,
 		logicalWorkAdapter:       preparedLogicalWork,

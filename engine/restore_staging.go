@@ -45,7 +45,7 @@ type restoreStagingActivation struct {
 	restoredPermissionMode   permission.Mode
 	preserveLivePlanApproval bool
 	restoredInputCoordinator *RuntimeInputCoordinator
-	initializeAgentMemory    bool
+	staged                   bool
 	cancelPlanApprovals      bool
 	persistGoalCheckpoint    bool
 	preparedMCP              *tools.MCPToolManager
@@ -275,7 +275,11 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			err,
 		)
 	}
+	// A later plugin can reject activation. On retry this authority is
+	// already live; applying it to itself would acquire the same lock twice.
+	activation.logicalWorkAdapter = nil
 
+	e.resetResumedMemoryStore()
 	if err := e.startProfileScope(queryEngineConstructionOptions{restoreStaging: true}); err != nil {
 		return fmt.Errorf("%w: activate session plugins: %w", ErrRestoreStagingTransition, err)
 	}
@@ -423,7 +427,12 @@ func (e *QueryEngine) activateResumedRuntime(
 	if e.administrationOnly {
 		return
 	}
-	e.rebindLongSessionServices()
+	if !activation.staged {
+		e.resetResumedMemoryStore()
+		if err := e.activities.Rebind(e.sessionActivityInputs()); err != nil {
+			appendWarning("could not rebind session activities: " + err.Error())
+		}
+	}
 	if activation.restoredGraphInterrupt != nil {
 		e.reprojectProjectGraphInterrupt(*activation.restoredGraphInterrupt)
 	}
@@ -433,7 +442,7 @@ func (e *QueryEngine) activateResumedRuntime(
 		activation.restoredShellHooks,
 		activation.preparedMCP,
 	)
-	if activation.initializeAgentMemory && e.subagentExecutor != nil {
+	if activation.staged && e.subagentExecutor != nil {
 		_ = e.subagentExecutor.InitializeAgentMemorySnapshots()
 	}
 	e.rebindWorktreeLifecycle(activation.restoreContext.cwd)

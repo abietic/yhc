@@ -53,8 +53,8 @@ func (e *QueryEngine) GeneratePromptSuggestionResult(ctx context.Context) (servi
 		return services.PromptSuggestionErrorResult(err), err
 	}
 	e.mu.Lock()
-	service := e.promptSuggestionService
 	enabled := e.config.EnablePromptSuggestions
+	closed := e.promptRouteClosed
 	mode := e.config.PermissionMode
 	routeGeneration := e.promptRouteGeneration
 	conversation := backgroundMessageStrings(e.messages)
@@ -68,7 +68,8 @@ func (e *QueryEngine) GeneratePromptSuggestionResult(ctx context.Context) (servi
 	if !enabled {
 		return suppressed("disabled"), nil
 	}
-	if service == nil {
+	service := e.activities.Suggestions()
+	if closed || service == nil {
 		return suppressed("unavailable"), nil
 	}
 	hasPendingPermission := e.permissionCoordinator != nil && e.permissionCoordinator.PendingCount() > 0
@@ -79,6 +80,9 @@ func (e *QueryEngine) GeneratePromptSuggestionResult(ctx context.Context) (servi
 		return suppressed("goal_active"), nil
 	}
 	result, err := service.GenerateSuggestionResult(ctx, conversation, assistantTurnCount)
+	if ctx.Err() != nil {
+		return services.PromptSuggestionErrorResult(ctx.Err()), ctx.Err()
+	}
 	switch {
 	case errors.Is(err, errPromptSuggestionGoal):
 		return suppressed("goal_active"), nil

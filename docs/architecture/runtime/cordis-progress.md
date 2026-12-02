@@ -11,12 +11,12 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 
 | 层次 | 已经拆开 | 仍由谁负责 |
 |---|---|---|
-| 配置与工厂 | `RuntimeProfile` 按名称选择 10 个核心角色；宿主通过 `RuntimeFactories` 创建工具、命令、Hooks、Skills 和模型等依赖。 | 配置项的语义和允许的接口由宿主定义。[角色选择](../../../engine/plugins/core_modules.go) · [工厂与模块](../../../engine/plugins/runtime_profile.go) |
+| 配置与工厂 | `RuntimeProfile` 按名称选择 12 个核心角色；宿主通过 `RuntimeFactories` 创建工具、命令、Hooks、Skills 和模型等依赖。 | 配置项的语义和允许的接口由宿主定义。[角色选择](../../../engine/plugins/core_modules.go) · [工厂与模块](../../../engine/plugins/runtime_profile.go) |
 | 会话生命周期 | 模块声明依赖，作用域检查依赖并排序启动。启动失败会回滚，已注册的资源随作用域释放。 | `startSessionRuntime` 仍逐项声明内核服务及其顺序。正常退出时，引擎先停止产生新事件的服务，再做最后一次检查点。[会话装配](../../../engine/session_scope.go) · [生命周期测试](../../../engine/session_scope_test.go) |
-| 功能实现 | 工具可由模块贡献；存储可独立安装。同一个会话能从 CLI 写入、从工作台恢复、再由配对的 Web 客户端续写。[跨入口验收](installed-session-storage.md#哪些入口已经用真实后端验证) | 提示建议和后台服务已有模块开关，但具体实例仍由 `QueryEngine` 创建。WorkBoard、子代理执行器也仍在引擎内装配。[活动模块](../../../engine/plugins/session_services.go) · [服务构造](../../../engine/session_bootstrap.go) |
+| 功能实现 | 工具可由模块贡献；存储可独立安装。同一个会话能从 CLI 写入、从工作台恢复、再由配对的 Web 客户端续写。[跨入口验收](installed-session-storage.md#哪些入口已经用真实后端验证) | 提示建议和后台工作器按会话创建并由作用域释放。引擎提供准入与恢复身份，WorkBoard 和子代理执行器仍由引擎装配。[活动模块](../../../engine/plugins/session_activities.go) · [装配入口](../../../engine/session_scope.go) |
 | 固定内核 | 策略可调整工具可见性、否决某次调用、限制恢复或调度。 | 宿主负责审批与执行顺序、会话身份和检查点、取消及终态。这些约束对所有模块生效。[执行契约](query-engine.md) |
 
-因此，10 个可选角色可以衡量配置覆盖；判断某个功能是否解耦，还要看谁创建它、谁持有它，以及关闭或恢复会话时谁释放它。
+因此，12 个可选角色可以衡量配置覆盖；判断某个功能是否解耦，还要看谁创建它、谁持有它，以及关闭或恢复会话时谁释放它。
 
 ## 改一项能力，需要重编译吗？
 
@@ -42,7 +42,8 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可按组启停 | 内置工具 | `yhc.tools.<group>` 控制 11 组工具在新宿主中的注册。主会话和子代理使用同一目录，独立 MCP 服务继续筛选其允许导出的工具。 | 全部组开启 |
 | 可装配内容 | 工具注册、MCP | 内置工具、链接进宿主的 Go 模块工具与已安装包的 `mcpServers` 汇入一个 registry | 内置工具表和已有 MCP 连接流程 |
 | 可替换 | 模型重试、回退与恢复 | `core.modelRecovery` 筛选同路重试、换路、输入或输出恢复。模型及备用路由来自 portfolio | `yhc.model-recovery` 允许已有候选，引擎负责预算、取消与提交 |
-| 可启停 | 工作流、后台服务、提示建议 | 配置决定服务是否启动，会话作用域负责回滚与释放 | 保留各入口原有开关 |
+| 可启停 | 工作流 | 按配置启停工作流贡献 | 保留原有开关 |
+| 可替换 | 提示建议、后台会话服务 | `core.promptSuggestions`、`core.background` 选择已链接 Go 工厂；原有模块开关决定是否启用。每个会话拥有独立实例。[示例与生命周期图](core-module-composition.md#替换一个会话活动) | `yhc.model-suggestions`、`yhc.session-memory` |
 | 可替换 | 后台调度与子代理并发 | `core.scheduling` 可以收紧根会话的 Agent 并发上限，分别筛选记忆更新、提取、整理、cron 创建和唤醒计时器 | `yhc.scheduling` 保留四个 Agent 名额、原有后台触发和合并规则 |
 | 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
 | 固定内核 | 会话恢复、检查点 | 存储可替换；引擎核对会话身份、图版本和历史阶段，提交恢复 | 原有重放与失败语义 |
@@ -52,7 +53,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可装配 | 工作台检查器面板 | `plugin_profile.nativePanels` 排列或隐藏宿主 Activity、Tasks、Changes；受信 Go 模块和显式安装包追加只读面板 | 省略字段保留三项；`[]` 隐藏全部宿主标签，插件标签仍可出现 |
 | 固定协议 | 事件、回放、ACP 与界面宿主生命周期 | 引擎发布事件，终端宿主恢复终端模式，Electron 管理窗口、IPC 和后端进程 | 原有事件与回放协议、窗口与进程退出流程 |
 
-装配入口见[核心角色](../../../engine/plugins/core_modules.go)、[宿主工厂](../../../engine/plugins/runtime_profile.go)、[插件包贡献](../../../engine/plugins/loader.go)和[会话活动](../../../engine/plugins/session_services.go)。跨入口的职责见[运行架构总图](../README.md)。
+装配入口见[核心角色](../../../engine/plugins/core_modules.go)、[宿主工厂](../../../engine/plugins/runtime_profile.go)、[插件包贡献](../../../engine/plugins/loader.go)和[会话活动](../../../engine/plugins/session_activities.go)。跨入口的职责见[运行架构总图](../README.md)。
 
 ```mermaid
 flowchart TD
@@ -168,11 +169,11 @@ sequenceDiagram
 
 ## 下一阶段建议
 
-工作台跨重启的存储验收已完成。下列建议按功能解耦的依赖顺序排列，正式执行队列由[演进计划](../../migration/PLAN.md)维护。
+提示建议和后台会话服务已完成按配置装配。[回归用例](../../../engine/session_activity_providers_test.go)覆盖两个交互入口、独立实例、启动失败回滚、暂存恢复重试和关闭检查点。剩余主线可按以下顺序评估，正式执行队列由[演进计划](../../migration/PLAN.md)维护。
 
-| 顺序 | 为什么现在做 | 可验收的结果 |
+| 顺序 | 仍耦合的位置 | 下一项验收 |
 |---|---|---|
-| 1 · 提示建议 | `yhc.prompt-suggestions` 已有开关，启用后仍回调引擎来构造具体服务。它适合作为第一个由会话模块完整创建的可选功能。[初始化](../../../engine/session_bootstrap.go) · [调用入口](../../../engine/prompt_suggestion.go) | 在同一构建中按配置选用默认或测试实现。TUI 与 AppServer 请求经过同一契约；子代理、管理入口和禁用配置均不创建实例。保留取消、权限等待与 Goal 抑制语义。 |
-| 2 · 后台会话服务 | `yhc.background` 的默认实例也由引擎构造，且拥有异步任务。在第一项验证按会话创建实例后，再迁移它的启停和资源释放。 | 两个会话各自持有实例。启动失败能回滚；关闭时后台任务在最后一次检查点前结束；恢复准备阶段不提前启动任务。[资源释放](../../../engine/session_resources.go) |
+| 1 · 子代理执行器装配 | 会话启动直接创建执行器，并绑定父工具、权限和任务所有者。[装配代码](../../../engine/session_bootstrap.go) | 提取构造边界，用两个根会话验证继承与隔离、子代理关闭及父会话继续使用工具。 |
+| 2 · WorkBoard 任务绑定 | 启动与恢复分别绑定任务权威和已准备的逻辑工作状态。[启动](../../../engine/session_scope.go) · [恢复](../../../engine/restore_staging.go) | 分离绑定生命周期，验证恢复失败及重试时的任务归属和防重复发布。 |
 
 存储还有两项可单独推进的工作：为独立作者提供 v1 契约自测，以及测量大历史量下追加、列表和分页的成本。两者服务于存储生态，优先级独立于上述会话服务拆分。[存储协议与失败分支](installed-session-storage.md#插件作者实现什么)

@@ -266,8 +266,10 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 	run("select", "query", "yhc.bounded-graph")
 	run("select", "permission", "yhc.read-only")
 	run("select", "persistence", "yhc.jsonl-sync")
+	run("select", "promptSuggestions", "yhc.model-suggestions")
+	run("select", "background", "yhc.session-memory")
 	run("disable", "yhc.workflows")
-	want := plugins.CoreSelection{TUI: "yhc.bubble-tea", DesktopRenderer: "yhc.workbench", Scheduling: "yhc.scheduling", ModelRecovery: "yhc.model-recovery", ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync"}
+	want := plugins.CoreSelection{TUI: "yhc.bubble-tea", DesktopRenderer: "yhc.workbench", Scheduling: "yhc.scheduling", ModelRecovery: "yhc.model-recovery", ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction", Query: "yhc.bounded-graph", Permission: "yhc.read-only", Persistence: "yhc.jsonl-sync", PromptSuggestions: "yhc.model-suggestions", Background: "yhc.session-memory"}
 	for _, verb := range []string{"list", "validate"} {
 		var result pluginInspectionOutput
 		if err := json.Unmarshal(run(verb).Result, &result); err != nil || result.Core == nil || *result.Core != want {
@@ -279,7 +281,7 @@ func TestPluginCLISelectCoreAndRejectInvalidEditsAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"select", "permission", "yhc.jsonl"}, {"disable", "yhc.read-only"}, {"select", "query", "missing"}, {"select", "other", "yhc.jsonl"}} {
+	for _, args := range [][]string{{"select", "permission", "yhc.jsonl"}, {"disable", "yhc.read-only"}, {"select", "query", "missing"}, {"select", "promptSuggestions", "missing"}, {"select", "background", "missing"}, {"select", "other", "yhc.jsonl"}} {
 		if _, _, err := executeSessionCLI(t.Context(), t, append([]string{"plugins"}, args...)...); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
@@ -334,7 +336,13 @@ func TestPluginCLIInstallsAndSelectsPackageCoreRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := profile.CoreSelection(); got != saved.Core || got.Persistence != "package.review.persistence" {
+	want := base.CoreSelection()
+	for _, role := range roles {
+		if err := want.Set(role, "package.review."+role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := profile.CoreSelection(); got != want {
 		t.Fatalf("active: %+v", got)
 	}
 	if err := profile.PermissionProvider()(t.Context(), plugins.PermissionAction{Tool: "Bash"}); err == nil {

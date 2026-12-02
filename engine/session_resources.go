@@ -254,14 +254,6 @@ func (e *QueryEngine) releaseSessionPermissions() {
 	}
 }
 
-func (e *QueryEngine) stopSessionBackground() {
-	if e.backgroundServices != nil {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = e.backgroundServices.Shutdown(shutdownCtx)
-		cancel()
-	}
-}
-
 func (e *QueryEngine) stopSessionHooks() {
 	e.asyncHookMu.Lock()
 	e.asyncHookClosed = true

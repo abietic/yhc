@@ -1,18 +1,19 @@
 # Runtime Services
 
 **Status:** current
-**Last verified:** 2026-10-24
+**Last verified:** 2026-12-02
 
 > **Ownership:** entrypoint-specific background-service construction, rebinding, shutdown, and disconnected helpers
 
-`engine/services` mixes an active engine-owned background-service group with helper APIs that currently have no production caller. Service availability is entrypoint-specific; package reachability is not lifecycle wiring.
+`engine/services` mixes a default session-scoped background worker with helper APIs that currently have no production caller. Service availability is entrypoint-specific; package reachability is not lifecycle wiring.
 
 ## Entrypoint lifecycle matrix
 
-| Surface | Constructs `QueryEngine` | `EnableLongSessionServices` | Engine-owned memory/extraction/dream | Close owner |
+| Surface | Constructs `QueryEngine` | `EnableLongSessionServices` | Default memory/extraction/dream | Close owner |
 |---|---:|---:|---:|---|
 | TUI | yes, [`runTUI`](../../../cmd/yhc/cmd/root.go) | true | active for main engine with a non-nil model | `defer engine.Close()` in entrypoint |
 | Plain REPL | yes, [`runPlainREPL`](../../../cmd/yhc/cmd/root.go) | true | active for main engine with a non-nil model | `defer engine.Close()` in entrypoint |
+| Desktop/Web AppServer | yes, [app host](../../../cmd/yhc/cmd/serve_app.go) | true | active for interactive root sessions with a model | app session close |
 | Headless | yes, [`runHeadless`](../../../cmd/yhc/cmd/headless.go) | false/default | not started | `defer engine.Close()` in entrypoint |
 | Session administration | lightweight host, [`NewSessionAdministrationEngine`](../../../engine/session_administration.go) | false/default | not started | one command invocation closes the host |
 | Diagnostic/extension administration | lightweight host, [`NewInspectionAdministrationEngine`](../../../engine/inspection_administration.go) | false/default | not started | one command invocation closes the host; no provider runtime, MCP connection, Graph, watcher, hook, skill, worktree recovery, or Agent replay is started |
@@ -21,9 +22,9 @@
 | Standalone MCP server | no; [`Serve`](../../../server/mcp/server.go) builds a direct tool registry | n/a | n/a | stdio server lifecycle |
 | Sub-agent | yes, with non-empty `AgentID` in [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go) | false/default | not started; `AgentID` is also an explicit guard | sub-agent executor defers `Close` |
 
-At engine construction, services start only when all three conditions hold: a non-nil chat model, empty `AgentID`, and `EnableLongSessionServices`. See [`NewQueryEngine`](../../../engine/engine.go).
+The `yhc.background` module obtains the selected `core.background` factory. The host supplies inputs for a root session with a model and long-session services enabled. A staged restore defers construction until commit. [Admission](../../../engine/session_activities.go) · [Scope ownership](../../../engine/plugins/session_activities.go)
 
-## Active engine-owned group
+## Default background worker
 
 [`BackgroundServices`](../../../engine/services/background_services.go) owns three cooperating services:
 
@@ -33,22 +34,13 @@ At engine construction, services start only when all three conditions hold: a no
 
 [`RecordToolCall`](../../../engine/services/background_services.go) is invoked after tool execution. [`RecordTurn`](../../../engine/services/background_services.go) schedules extraction and dream work after the loop reaches a natural turn boundary. Each job type is coalesced: a pending request replaces/merges work while its single worker is running.
 
-The service model function is adapted from the engine chat model in [`newEngineBackgroundServices`](../../../engine/engine.go). The shared memory store uses `<transcript-dir>/memory` with a larger limit when long-session services are enabled; ordinary engines use a per-session memory directory.
+The service model function is adapted from the engine chat model in [`backgroundModelCall`](../../../engine/session_activities.go). The shared memory store uses `<transcript-dir>/memory` with a larger limit when long-session services are enabled; ordinary engines use a per-session memory directory.
 
 ## Resume and shutdown
 
-Resume changes session-scoped paths. [`rebindLongSessionServices`](../../../engine/engine.go) shuts down the old group with a two-second deadline, creates the correct memory store for the resumed session, and starts a replacement only if the same enablement guards still hold. Resume invokes this after rebinding permission state in [`engine.go`](../../../engine/engine.go).
+An ordinary resume rebinds the selected factories to the target session. The old worker stops before its replacement starts. A staged restore validates the live module graph at commit and starts the activities once for the restored identity. A failed activation rolls back the acquired owners. [Session activities](../../../engine/plugins/session_activities.go) · [Restore](../../../engine/restore_staging.go)
 
-[`QueryEngine.Close`](../../../engine/engine.go) is the resource owner for more than `engine/services`:
-
-1. release permission registry ownership;
-2. shut down background services with a two-second deadline;
-3. cancel and join async shell hooks;
-4. persist and close transcripts;
-5. stop the settings watcher;
-6. shut down an owned agent runner;
-7. kill all persistent shells in an owned per-engine `tools.ShellManager`; and
-8. disconnect an owned MCP manager.
+On close the engine quiesces ingress and disposes session extensions. The background module cancels and joins its workers here. Audit, permissions, scheduling and hooks release before the final transcript checkpoint. Watchers, owned agent runners, shells and MCP connections release afterwards. A custom worker must complete its join before returning from `Stop`. [Shutdown order](../../../engine/session_scope.go)
 
 The Bash family resolves this manager and the engine execution CWD from tool
 context. A child engine closes its shells before `AgentRunner` asks the durable
@@ -132,12 +124,7 @@ Entrypoints that construct an engine must close it. Adding a goroutine without a
 
 ## Interactive prompt suggestions
 
-The root TUI sets `EnablePromptSuggestions` from the merged
-`prompt_suggestions` setting. `NewQueryEngine` constructs
-[`PromptSuggestionService`](../../../engine/services/prompt_suggestion.go) only
-for a non-nil model, empty `AgentID`, TUI or AppServer entrypoint, and non-administration,
-non-restore-staging engine. Plain, headless, ACP, child, and administration
-engines do not construct it.
+The root TUI and AppServer read the merged `prompt_suggestions` setting. For an eligible session the `yhc.prompt-suggestions` module constructs the selected `core.promptSuggestions` implementation. Both clients request a result through the same engine method. The default implementation uses the guarded model call below. [Selection example](../runtime/core-module-composition.md#替换一个会话活动) · [Request boundary](../../../engine/prompt_suggestion.go)
 
 After a successful completed turn, the App runs the service's synchronous
 generation method inside a cancellable Bubble Tea command. The service applies
