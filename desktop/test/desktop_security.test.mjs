@@ -100,7 +100,7 @@ test('platform package resources match each staged desktop backend name', async 
   ]);
   const build = manifest.build;
 
-  assert.equal(manifest.devDependencies?.['@electron/asar'], '4.3.0');
+  assert.equal(manifest.devDependencies?.['@electron/asar'], '4.3.4');
   assert.match(manifest.version, /^[0-9][0-9A-Za-z.+-]{0,63}$/);
 
   assert.deepEqual(build.files, [
@@ -261,7 +261,8 @@ test('main process owns encrypted launch profile and keeps backend argv secret-f
   assert.match(source, /provider-profile\.v1\.json/);
   assert.match(source, /ipcMain\.handle\('app:provider-status'/);
   assert.match(source, /ipcMain\.handle\('app:configure-provider'/);
-  assert.match(source, /spawn\(resolveBackend\(\), \['serve', 'app', '--web'\], \{/);
+  assert.match(source, /spawn\(resolveBackend\(\), \['serve', 'app', '--web', '--exit-on-stdin-close'\], \{/);
+  assert.match(source, /stdio: \['pipe', 'pipe', 'pipe'\]/);
   assert.match(source, /env:\s*launchEnvironment/);
   assert.match(source, /const owned = backend === child/);
   assert.match(source, /owned && !stoppingBackends\.has\(child\)/);
