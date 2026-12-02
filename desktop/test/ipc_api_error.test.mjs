@@ -253,6 +253,7 @@ test('chat browser keeps preview and TextEdit control on the private socket, and
     return backendReply(phase === 'preview' ? preview : phase === 'textedit' ? textedit : chrome);
   }, globalThis, async (directory, action, binding, kind) => {
     controls.push({directory, action, binding, kind});
+    if (kind === 'chrome') return {state:'active', session:'viewer', epoch:0, origin:'https://example.test', page:'/second'};
     return {state: action === 'pause' ? 'paused' : 'active', session:'fixture-driver', epoch:9};
   });
   await bridge.selectPreviewChat('A');
@@ -274,10 +275,13 @@ test('chat browser keeps preview and TextEdit control on the private socket, and
   assert.deepEqual(requests.map(request => request.method), ['GET']);
 
   requests.length = 0;
-  await bridge.chatBrowser('pause', 'A', {session:'chrome-browser', epoch:3});
+  const paused = await bridge.chatBrowser('pause', 'A', {session:'chrome-browser', epoch:3});
   assert.deepEqual(requests.map(request => request.method), ['GET', 'PATCH']);
   assert.deepEqual(JSON.parse(requests[1].body), {id:'chrome-browser', epoch:3, action:'pause'});
-  assert.equal(controls.length, 2, 'Chrome handoff must not use the private socket control path');
+  assert.deepEqual(controls.slice(2), [{directory:'/fixture/chrome', action:'status', binding:undefined, kind:'chrome'}]);
+  assert.equal(paused.state, 'paused');
+  assert.equal(paused.epoch, 4, 'only the backend owns Chrome control');
+  assert.equal(paused.origin + paused.page, 'https://example.test/second');
 });
 
 test('both API channels retain sender, operation and native picker restrictions', async () => {

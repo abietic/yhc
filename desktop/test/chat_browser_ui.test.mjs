@@ -3,16 +3,42 @@ import test from 'node:test';
 import { chatBrowserStatus, createChatBrowserView, parsePreviewPort } from '../../internal/webui/assets/chat_browser.mjs';
 
 class Element { constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.value = '3000'; this.listeners = new Map(); } addEventListener(k, f) { this.listeners.set(k, f); } click() { this.listeners.get('click')?.(); } }
-function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-textedit', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-watch', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {} } }; }
+function fixture() { const ids = ['chat-browser', 'chat-browser-target', 'chat-browser-detail', 'chat-browser-status', 'chat-browser-port', 'chat-browser-preview', 'chat-browser-chrome', 'chat-browser-textedit', 'chat-browser-refresh', 'chat-browser-control', 'chat-browser-watch', 'chat-browser-disconnect']; const nodes = new Map(ids.map(id => [id, new Element()])); const listeners = new Map(); const delays = []; return { nodes, delays, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {} }, window: { addEventListener() {}, removeEventListener() {}, setTimeout: (_fn, delay) => { delays.push(delay); return delays.length; }, clearTimeout() {} } }; }
 async function settled() { await new Promise(resolve => setImmediate(resolve)); }
 
 test('chat browser validates response ownership and ports', () => {
   assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000', page: '/?secret' }), { state: 'active', kind: 'preview', id: 'browser', session: 's', epoch: 2, origin: 'http://127.0.0.1:3000' });
   assert.deepEqual(chatBrowserStatus({ state: 'unavailable', id: 'stale' }), { state: 'unavailable', id: 'stale' });
   assert.deepEqual(chatBrowserStatus({ state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true, origin: 'file:///private/document.txt' }), { state: 'active', kind: 'textedit', id: 'document', session: 'native', epoch: 0, floating: true });
-  assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' });
+  assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://example.com' }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true });
   assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, session: 'lease', epoch: 3 }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true, session: 'lease', epoch: 3 });
+  assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://first.example', page: '/settings' }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://first.example', page: '/settings' });
+  assert.deepEqual(chatBrowserStatus({ state: 'ready', kind: 'chrome', id: 'chrome', floating: true, origin: 'https://first.example', page: '/settings?token=private' }), { state: 'ready', kind: 'chrome', id: 'chrome', floating: true });
+  assert.deepEqual(chatBrowserStatus({ state: 'paused', kind: 'chrome', id: 'chrome', floating: true, session: 'lease', epoch: 3, issue: 'chrome-target-changed', resumeOrigin: 'https://first.example', resumePage: '/settings' }), { state: 'paused', kind: 'chrome', id: 'chrome', floating: true, session: 'lease', epoch: 3, issue: 'chrome-target-changed', resumeOrigin: 'https://first.example', resumePage: '/settings' });
   assert.equal(parsePreviewPort('080'), null); assert.equal(parsePreviewPort('3000x'), null); assert.equal(parsePreviewPort('65536'), null); assert.equal(parsePreviewPort('4173'), 4173);
+});
+
+test('a floating Chrome status replaces its displayed current tab and keeps a failed return target explicit', async () => {
+  const { nodes, delays, document, window } = fixture();
+  const responses = [
+    {state:'ready', kind:'chrome', id:'chrome', floating:true, session:'lease', epoch:0, origin:'https://first.example', page:'/one'},
+    {state:'ready', kind:'chrome', id:'chrome', floating:true, session:'lease', epoch:0, origin:'https://second.example', page:'/two'},
+    {state:'paused', kind:'chrome', id:'chrome', floating:true, session:'lease', epoch:1, issue:'chrome-target-changed', resumeOrigin:'https://first.example', resumePage:'/one'},
+    {state:'paused', kind:'chrome', id:'chrome', floating:true, session:'lease', epoch:1},
+  ];
+  const view = createChatBrowserView({bridge:{chatBrowser:async()=>responses.shift()}, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  assert.equal(delays.at(-1), 5000);
+  await view.refresh();
+  assert.equal(delays.at(-1), 1000);
+  assert.match(nodes.get('chat-browser-detail').textContent, /Current tab https:\/\/first\.example\/one/);
+  await view.refresh();
+  assert.match(nodes.get('chat-browser-detail').textContent, /Current tab https:\/\/second\.example\/two/);
+  assert.doesNotMatch(nodes.get('chat-browser-detail').textContent, /first\.example/);
+  await view.refresh();
+  assert.match(nodes.get('chat-browser-detail').textContent, /Restore https:\/\/first\.example\/one, then Return control/);
+  await view.refresh();
+  assert.match(nodes.get('chat-browser-detail').textContent, /Current shared tab is unavailable/);
+  assert.doesNotMatch(nodes.get('chat-browser-detail').textContent, /first\.example|second\.example/);
 });
 
 test('chat browser binds an action and its late receipt to the selected chat', async () => {

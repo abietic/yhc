@@ -33,3 +33,23 @@ test('browser control requires an absolute private directory', { skip: process.p
   await chmod(directory, 0o755);
   await assert.rejects(() => control.browserControl(directory, 'status'), /private and owned/);
 });
+
+test('Chrome control projects only a bounded web location from its private socket', {skip:process.platform === 'win32'}, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'yhc-chrome-target-'));
+  const socketPath = path.join(directory, 'browser-use.sock');
+  let target = {origin:'https://example.test', page:'/' + 'a'.repeat(1023)};
+  const server = net.createServer(socket => socket.on('data', () => socket.end(JSON.stringify({
+    kind:'chrome', state:'active', session:'test', epoch:0, ...target,
+  }))));
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await rm(directory, {recursive:true, force:true}); });
+  await new Promise((resolve, reject) => server.listen(socketPath, resolve).once('error', reject));
+  await chmod(socketPath, 0o600);
+  const read = () => control.browserControl(directory, 'status', undefined, 'chrome');
+  assert.equal((await read()).page, target.page);
+  for (const unsafe of [{origin:'https://user@example.test', page:'/'}, {origin:'https://example.test', page:'/settings?private=value'}]) {
+    target = unsafe;
+    await assert.rejects(read(), /invalid response/);
+  }
+  target = {};
+  assert.equal((await read()).origin, undefined);
+});

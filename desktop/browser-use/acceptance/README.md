@@ -1,5 +1,28 @@
 # 浏览器真实模型验收
 
+## 验收打包的 macOS Desktop
+
+在已构建 Desktop 的 Mac 上，从仓库根目录运行：
+
+```sh
+npm --prefix desktop run acceptance:browser
+```
+
+这条命令启动打包的 YHC、Chrome for Testing、微软 Playwright 扩展和本机脚本化 provider。它在新建的 Profile 中授权两张本机页面，通过模型工具切换标签，核对工作台与浮窗上的地址，再在第二页接管、手工编辑并归还。一个单独的原生编辑器会短暂成为前台应用，接收定向测试按键。最终同时检查编辑器收到的按键、页面实际收到的提交请求数和浮窗中的像素变化。
+
+同一次运行还会分别断开隔离预览、终止其驱动、终止测试 Desktop，检查本次 Chromium 进程、Profile 和控制目录是否消失，并核对日常 Chrome 进程。每次运行的聚合记录写入 `build/desktop/browser-acceptance/runs/`，命令会打印实际文件名。运行需要已登录的 macOS 图形会话、Xcode 命令行工具和供测试使用的本地资产。
+
+| 首次准备 | 再次运行时的查找方式 |
+| --- | --- |
+| 在 Apple Silicon 上运行 `make desktop-package-smoke-darwin-arm64`（Intel 用 `darwin-amd64`）。 | 默认使用 `desktop/dist` 中当前架构的 YHC.app。可用 `YHC_ACCEPTANCE_APP` 指定另一个打包好的 `.app`。 |
+| 在 `desktop` 目录运行 `npx playwright install chromium`，或准备独立 Chrome for Testing。 | 默认使用已安装的 Playwright 浏览器。可用 `YHC_TEST_CHROMIUM` 指定 Chrome for Testing 可执行文件。 |
+| 准备微软 Playwright Extension 解包目录，含 `manifest.json`、服务工作线程和 `connect.html`。本次使用微软源码 `f1b88380ff01` 的 `packages/extension/dist`（0.6.0）。 | 放入 `build/desktop/browser-acceptance/tools/playwright-extension`，或用 `YHC_TEST_EXTENSION` 指定目录。 |
+| 从仓库根运行 `npm exec --cache "$PWD/build/desktop/browser-acceptance/tools/npm-cache" --yes --package=@playwright/mcp@0.0.86 -- playwright-mcp --version`。 | 测试进程离线从该缓存启动固定版本的 MCP，也可使用 `YHC_TEST_NPM_CACHE` 指定已预热的缓存。 |
+
+测试程序代选新建的工作目录和 Profile，并将扩展连接请求定向到这次启动的 Chrome for Testing。标签选择、扩展的 Allow、MCP 工具、人工接管和退出经过实际程序。该命令不需要个人账号或模型密钥。下面的 CLI 验收可单独检查真实模型的工具使用。
+
+## 使用真实模型验收隔离网页
+
 这个 harness 用一次性 loopback 网页和一次性工作目录验证三类真实模型任务。它不读取个人浏览器 Profile、Cookie 或 API key，也不会把模型输出当作成功依据。
 
 每个 case 都创建私有工作目录与 `.mcp.json`，再直接调用打包的 `desktop/resources/bin/yhc exec`。可用 `YHC_BROWSER_MODEL_BIN` 指向另一个绝对路径的生产二进制。开始模型回合前，harness 用生产 `yhc mcp get local-browser` 核对隔离项目配置。CLI 明确禁用内建工具，只留下此工作目录配置的 `mcp__local-browser__*` 工具，且 JSONL 必须包含实际 `open`、`observe` 和 completed result。模型回合中的工具事件才是 MCP 运行时发布与调用的证据。harness 从独立服务器状态判定结果。

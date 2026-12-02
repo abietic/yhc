@@ -32,6 +32,7 @@ execution kernel.
 | Change sessions, transcripts, result offload, or memory files | [`state/`](state/README.md) |
 | Change terminal UI, replay, composer, queue, or terminal lifecycle | [`tui/`](tui/README.md) |
 | Change the Electron workbench, app-server protocol, or browser projections | [`desktop-workbench.md`](desktop-workbench.md) |
+| Trace background Chrome or TextEdit actions, floating preview focus, handoff, or Chromium cleanup | [Desktop 后台网页与原生窗口操作](desktop-computer-use.md) |
 | Change Goal state, continuation, or entrypoint exposure | [`runtime/query-engine.md`](runtime/query-engine.md) and [`platform/entrypoints-and-transports.md`](platform/entrypoints-and-transports.md) |
 | Find the owner for a Go package | [`code-map.md`](code-map.md) |
 | Use the product rather than modify it | [`guides/`](../guides/README.md) |

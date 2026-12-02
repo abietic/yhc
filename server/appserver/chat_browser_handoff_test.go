@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,7 +78,7 @@ lines.on('line', line=>{
 					Action string `json:"action"`
 				}
 				if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&req) == nil && req.Action == "current-page" {
-					_ = json.NewEncoder(conn).Encode(map[string]any{"page": selected.Load()})
+					_ = json.NewEncoder(conn).Encode(map[string]any{"page": selected.Load(), "origin": "https://example.test", "path": "/second"})
 				}
 				_ = conn.Close()
 			}
@@ -106,11 +107,20 @@ lines.on('line', line=>{
 	}
 	request("PATCH", chatBrowserRequest{ID: start.ID, Action: "resume", Epoch: &zero}, 409)
 	if runtime.GOOS == "darwin" {
+		if paused.ResumeOrigin+paused.ResumePage != "https://example.test/second" {
+			t.Fatal("operator needs the location captured when control changed")
+		}
 		selected.Store("ae175cb4-5bba-4558-85e8-19ee743a787d")
-		request("PATCH", chatBrowserRequest{ID: start.ID, Action: "resume", Epoch: paused.Epoch}, 409)
+		mismatch := doJSON(t, endpoint, "task-explorer-token", "PATCH", chatBrowserRequest{ID: start.ID, Action: "resume", Epoch: paused.Epoch})
+		if mismatch.StatusCode != 409 || !strings.Contains(readBody(t, mismatch), "chrome_target_changed") {
+			t.Fatal("a replacement tab with the same location must report the target mismatch")
+		}
 		selected.Store(original)
 	}
 	ready := request("PATCH", chatBrowserRequest{ID: start.ID, Action: "resume", Epoch: paused.Epoch}, 200)
+	if ready.ResumePage != "" || ready.ResumeOrigin != "" {
+		t.Fatal("handback retained a stale recovery hint")
+	}
 	if ready.State != "ready" || ready.Epoch == nil || *ready.Epoch != 2 {
 		t.Fatal("did not return control")
 	}

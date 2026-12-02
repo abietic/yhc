@@ -4,16 +4,41 @@ const browserID = value => typeof value === 'string' && value.length > 0 && valu
 const handoffBinding = value => value && typeof value.session === 'string' && value.session.length > 0 && value.session.length <= 256 &&
   Number.isSafeInteger(value.epoch) && value.epoch >= 0;
 
+function chromeTarget(value, originName = 'origin', pageName = 'page') {
+  const origin = value?.[originName];
+  const page = value?.[pageName];
+  if (origin === undefined && page === undefined) return undefined;
+  if (typeof origin !== 'string' || typeof page !== 'string' || !/^\/[^?#]*$/.test(page)) return undefined;
+  try {
+    const parsed = new URL(origin);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password ||
+        parsed.pathname !== '/' || parsed.search || parsed.hash || page.startsWith('//')) return undefined;
+    return { origin: parsed.origin, page };
+  } catch (_) { return undefined; }
+}
+
+function targetLabel(target) {
+  return target ? target.origin + (target.page || '/') : '';
+}
+
 export function chatBrowserStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state)) return { state: 'unavailable' };
   const base = { state: value.state };
   if ((value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') && value.floating === true) base.floating = true;
   if (value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') base.kind = value.kind;
   if (value.kind === 'textedit' && ['accessibility-required', 'screen-recording-required'].includes(value.issue)) base.issue = value.issue;
+  if (value.kind === 'chrome' && value.state === 'paused' && value.issue === 'chrome-target-changed') base.issue = value.issue;
   if (browserID(value.id)) base.id = value.id;
-  if (value.kind === 'chrome' && typeof value.origin === 'string' && /^https?:\/\/[^\s/?#@]+$/.test(value.origin)) base.origin = value.origin;
-  else if (value.kind !== 'textedit' && typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
-  if (value.kind !== 'textedit' && typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
+  if (value.kind === 'chrome') Object.assign(base, chromeTarget(value));
+  else if (value.kind !== 'chrome' && value.kind !== 'textedit' && typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
+  if (value.kind !== 'chrome' && value.kind !== 'textedit' && typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
+  if (value.kind === 'chrome' && value.state === 'paused') {
+    const resumeTarget = chromeTarget(value, 'resumeOrigin', 'resumePage');
+    if (resumeTarget) {
+      base.resumeOrigin = resumeTarget.origin;
+      base.resumePage = resumeTarget.page;
+    }
+  }
   if (value.kind === 'chrome' && value.state === 'ready') {
     // Older backends can report a connected tab without a handoff lease.
     // It stays observable, but cannot offer control without that binding.
@@ -64,6 +89,21 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     return next;
   }
   function visible() { return supported() && Boolean(selected()); }
+  function currentChromeTarget() { return targetLabel(chromeTarget(current)); }
+  function resumeChromeTarget() { return targetLabel(chromeTarget(current, 'resumeOrigin', 'resumePage')); }
+  function nextPollInterval() {
+    return current.kind === 'chrome' && current.floating && connected() ? Math.min(1000, pollInterval) : pollInterval;
+  }
+  function schedulePoll() {
+    if (timer !== null) window?.clearTimeout?.(timer);
+    timer = null;
+    if (!supported() || destroyed) return;
+    timer = window?.setTimeout?.(() => {
+      timer = null;
+      if (!document.hidden && selected()) void request('status');
+      schedulePoll();
+    }, nextPollInterval()) ?? null;
+  }
   function show() {
     sync(); root.hidden = !visible(); if (root.hidden) return;
     target.textContent = current.kind === 'preview' ? 'Project preview' : current.kind === 'chrome' ? 'Signed-in Chrome' : current.kind === 'textedit' ? 'TextEdit document' : 'Browser';
@@ -71,7 +111,13 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     else if (current.state === 'connecting') detail.textContent = current.kind === 'chrome'
       ? 'Connecting Chrome. If the Playwright Extension opens, select the intended tab and allow access.'
       : current.kind === 'textedit' ? 'Binding the selected TextEdit document…' : 'Opening the project preview…';
-    else if (current.state === 'ready') detail.textContent = `Chrome connected${current.origin ? ' · Initially selected '+current.origin+(current.page || '/') : ''}.${handoffBinding(current) ? ' Agent has control. Take over to use the approved tab directly.' : ' Manage the allowed tabs in the Playwright Extension.'}`;
+    else if (current.state === 'ready') {
+      const label = current.kind === 'chrome' && current.floating ? currentChromeTarget() : current.origin ? current.origin + (current.page || '/') : '';
+      const location = current.kind === 'chrome' && current.floating
+        ? label ? ` · Current tab ${label}` : ' · Current shared tab is unavailable'
+        : label ? ` · Initially selected ${label}` : '';
+      detail.textContent = `Chrome connected${location}.${handoffBinding(current) ? ' Agent has control. Take over to use the approved tab directly.' : ' Manage the allowed tabs in the Playwright Extension.'}`;
+    }
     else if (current.state === 'none') detail.textContent = bridge?.textEditSupported === true
       ? 'Open one isolated local preview, use your signed-in Chrome tab, or select an open plain TextEdit document.'
       : 'Open one isolated local preview, or use your signed-in Chrome tab.';
@@ -86,7 +132,23 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
       detail.textContent = current.state === 'paused' ? 'You have control in TextEdit. Resume the agent when you finish editing.'
         : current.state === 'pausing' ? 'Waiting for the current TextEdit action to finish.' : 'Agent has control. Pause the agent to edit the document in TextEdit.';
     }
-    else { const ownership = current.state === 'paused' ? 'You have control' : current.state === 'pausing' ? 'Waiting for agent actions to stop' : 'Agent has control'; detail.textContent = `${ownership}${current.origin ? ` · ${current.origin}` : ''}${current.page ? ` · ${current.page}` : ''}.${current.kind === 'chrome' ? ' You can work directly in the approved tab.' : ' Preview navigation stays within its approved local origin.'}`; }
+    else {
+      const ownership = current.state === 'paused' ? 'You have control' : current.state === 'pausing' ? 'Waiting for agent actions to stop' : 'Agent has control';
+      if (current.kind === 'chrome' && current.floating) {
+        const label = currentChromeTarget();
+        const resume = resumeChromeTarget();
+        detail.textContent = current.issue === 'chrome-target-changed'
+          ? `${ownership}. ${label ? 'Current tab ' + label : 'Current shared tab is unavailable'}. Restore ${resume || 'the original shared tab'}, then Return control. Reconnect if the tab was closed.`
+          : label ? `${ownership} · Current tab ${label}. You can work directly in the approved tab.`
+          : resume ? `${ownership} · Current shared tab is unavailable. Restore ${resume}, then Return control. Reconnect if the tab was closed.`
+          : `${ownership} · Current shared tab is unavailable. Reconnect Chrome if it was closed.`;
+      } else if (current.kind === 'chrome') {
+        const label = currentChromeTarget();
+        detail.textContent = ownership + (label ? ' · Initially selected ' + label : '') + '. You can work directly in the approved tab.';
+      } else {
+        detail.textContent = `${ownership}${current.origin ? ` · ${current.origin}` : ''}${current.page ? ` · ${current.page}` : ''}. Preview navigation stays within its approved local origin.`;
+      }
+    }
     status.textContent = message; status.hidden = !message;
     const blocked = busy || Boolean(current.id) || connected();
     preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = bridge?.textEditSupported !== true; textedit.disabled = blocked || bridge?.textEditSupported !== true; port.disabled = blocked;
@@ -107,7 +169,11 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     try {
       const next = chatBrowserStatus(await bridge.chatBrowser(action, selectedOwner, value));
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
-      if (action !== 'status' || next.state !== 'none' || !current.issue) current = next;
+      if (action === 'status' && current.issue === 'chrome-target-changed' &&
+          next.id === current.id && next.epoch === current.epoch && next.state === 'paused') {
+        next.issue = current.issue;
+      }
+      if (action !== 'status' || next.state !== 'none' || current.kind !== 'textedit' || !current.issue) current = next;
     } catch {
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
       if ((action === 'pause' || action === 'resume') && current.kind === 'chrome') {
@@ -135,7 +201,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
       current = { state: 'unavailable', ...(current.id ? { id: current.id } : {}) };
       message = action === 'textedit' ? 'Could not share this document. Open the .txt file in TextEdit and check Accessibility and Screen Recording access.' : action === 'preview' ? 'Preview could not start. Check its local port and try again.' : action === 'chrome' ? 'Chrome connection is unavailable. Check Desktop setup and retry.' : action === 'status' ? 'Browser status could not be read. Refresh to retry.' : 'Browser request was interrupted. Refresh before continuing.';
     } finally {
-      if (requestGeneration === generation) { busy = false; show(); onChange(current); }
+      if (requestGeneration === generation) { busy = false; show(); schedulePoll(); onChange(current); }
     }
     return current;
   }
@@ -152,7 +218,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   disconnect.addEventListener('click', () => void request('disconnect', current.id));
   const onVisible = () => { if (!document.hidden) void refresh(); };
   document.addEventListener?.('visibilitychange', onVisible); window?.addEventListener?.('focus', onVisible);
-  if (supported()) timer = window?.setInterval?.(() => { if (!document.hidden && selected()) void refresh(); }, pollInterval);
+  schedulePoll();
   show();
-  return { refresh, show, sync, get status() { return current; }, destroy() { void bridge?.selectPreviewChat?.('')?.catch(() => {}); destroyed = true; generation++; if (timer !== null) window?.clearInterval?.(timer); document.removeEventListener?.('visibilitychange', onVisible); window?.removeEventListener?.('focus', onVisible); } };
+  return { refresh, show, sync, get status() { return current; }, destroy() { void bridge?.selectPreviewChat?.('')?.catch(() => {}); destroyed = true; generation++; if (timer !== null) window?.clearTimeout?.(timer); document.removeEventListener?.('visibilitychange', onVisible); window?.removeEventListener?.('focus', onVisible); } };
 }
