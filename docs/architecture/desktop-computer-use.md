@@ -65,11 +65,11 @@ sequenceDiagram
 
 ## 如何验证改动
 
-在仓库根目录安装好 Desktop 开发依赖后，可分别检查后端接管顺序、浮窗焦点策略和隔离驱动断连。这些测试使用受控替身；系统前台应用、实际按键和 Dock 清理需要在打包的 macOS App 上另行观察。
+在仓库根目录安装好 Desktop 开发依赖后，可分别检查后端接管顺序、浮窗焦点策略和隔离驱动断连。这些测试使用受控替身。实际按键和系统焦点由打包版验收中的原生前台编辑器核对。
 
 ```sh
 go test -race ./engine/mcp ./server/appserver -run 'TestToolCallGate|TestChatBrowserChromeHandoff'
 node --test desktop/test/chrome_preview.test.mjs desktop/test/floating_preview.test.mjs desktop/test/chromium_owner.test.mjs
 ```
 
-实机验收时，可以分别用外部编辑器的输入、测试页收到的提交次数、退出后的进程和临时目录作为判据。若要验证模型能否在隔离网页完成任务，仓库另有使用真实 provider、由本机服务读回结果的验收入口。[浏览器真实模型验收](../../desktop/browser-use/acceptance/README.md) · [TextEdit 窗口验收](../../desktop/native-use/README.md)
+在已准备好测试资产的 Mac 上运行 `npm --prefix desktop run acceptance:browser`，可一起验证两个共享标签上的目标跟随、人工接管，以及隔离 Chromium 在正常断开和异常退出后的回收。真实模型在隔离网页上的任务和 TextEdit 原生窗口各有独立验收入口。[打包版与真实模型验收说明](../../desktop/browser-use/acceptance/README.md) · [TextEdit 窗口验收](../../desktop/native-use/README.md)
