@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
+    "acceptance:browser": "node browser-use/acceptance/run-packaged.cjs",
     "package": "electron-builder --dir",
     "package:mac": "electron-builder --mac",
     "package:linux": "electron-builder --linux",
