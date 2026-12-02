@@ -167,9 +167,9 @@ async function startBackend() {
   ].find(candidate => candidate && path.isAbsolute(candidate) && fs.existsSync(candidate));
   launchEnvironment.YHC_DESKTOP_BROWSER_CHROMIUM = chromium || '';
   return new Promise((resolve, reject) => {
-    const child = spawn(resolveBackend(), ['serve', 'app', '--web'], {
+    const child = spawn(resolveBackend(), ['serve', 'app', '--web', '--exit-on-stdin-close'], {
       env: launchEnvironment,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
     backend = child;

@@ -14,11 +14,15 @@
     "package:win": "electron-builder --win"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.0",
+    "@electron/asar": "4.3.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "electron": "44.10.0",
     "electron-builder": "26.15.7",
     "playwright": "1.65.1"
+  },
+  "overrides": {
+    "tar@7": "8.0.5",
+    "minimatch@9 || 10": "11.0.10"
   },
   "build": {
     "appId": "com.abietic.yhc.desktop",
@@ -50,6 +54,7 @@
         "filter": [
           "cli.cjs",
           "lib.cjs",
+          "chromium-owner.cjs",
           "chrome-preview.cjs"
         ]
       },

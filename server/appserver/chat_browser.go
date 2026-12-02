@@ -277,21 +277,31 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		},
 		gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
 	}
+	// Keep this closure attached to the immutable private directory. The stdio
+	// transport invokes it only after an established peer's tree is closed; the
+	// binding intentionally remains so status continues to report unavailable.
+	cfg.OnClose = func() { _ = os.RemoveAll(dir) }
 	owned.chatBrowser = binding
 	owned.wg.Add(1)
 	go func() {
 		defer owned.wg.Done()
 		defer close(binding.done)
 		defer cancel()
+		defer func() {
+			// Build/start failures and handshake cancellation have no established
+			// runtime transport callback, so release the reserved directory here.
+			if !binding.connected {
+				_ = os.RemoveAll(dir)
+			}
+		}()
 		if err := manager.ConnectServer(ctx, cfg.Name, &cfg); err != nil {
 			return
 		}
 		if req.Kind == "chrome" {
 			// Selecting this mode explicitly requests the extension's tab picker.
 			// Listing tabs starts consent even on versions that discover tools lazily.
-			list, err := manager.CallServerTool(ctx, cfg.Name, "browser_tabs", map[string]any{"action": "list"})
+			list, err := chromeHandshake(ctx, manager)
 			if err != nil {
-				_ = manager.DisconnectServer(cfg.Name)
 				return
 			}
 			binding.origin, binding.page = initialChromePage(list)
@@ -363,6 +373,29 @@ func selectedChromePage(ctx context.Context, directory string) string {
 		return id.String()
 	}
 	return ""
+}
+
+// chromeHandshake joins transport teardown before releasing this attachment's
+// reservation. This also interrupts a pending extension picker on setup timeout.
+func chromeHandshake(ctx context.Context, manager *tools.MCPToolManager) (string, error) {
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		_ = manager.DisconnectServer(chatBrowserServer)
+	})
+	list, err := manager.CallServerTool(ctx, chatBrowserServer, "browser_tabs", map[string]any{"action": "list"})
+	if !stop() {
+		<-stopped
+		return "", ctx.Err()
+	}
+	if err != nil || ctx.Err() != nil {
+		_ = manager.DisconnectServer(chatBrowserServer)
+		if err == nil {
+			err = ctx.Err()
+		}
+		return "", err
+	}
+	return list, nil
 }
 
 // Only display an unambiguous HTTP(S) target from the pinned extension's tab

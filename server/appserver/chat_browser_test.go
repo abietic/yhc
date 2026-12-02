@@ -2,11 +2,13 @@ package appserver
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,6 +163,179 @@ readline.on('line', line => {
 	}
 	start = call("POST", chatBrowserRequest{Kind: "preview", Port: 4173}, 202)
 	call("DELETE", chatBrowserRequest{ID: start.ID}, 200)
+	// browser_tabs is part of the Chrome handshake. Keep it pending until the
+	// request cancellation below proves that the exact private directory is
+	// reclaimed without waiting for a peer response.
+	tabsPeer := filepath.Join(project, "tabs-peer.cjs")
+	marker := filepath.Join(project, "browser-tabs-started")
+	t.Setenv("YHC_BROWSER_TABS_MARKER", marker)
+	const tabsFixture = `
+const fs = require('node:fs');
+const readline = require('node:readline').createInterface({input:process.stdin});
+readline.on('line', line => {
+  const q = JSON.parse(line); if (q.id === undefined) return;
+  fs.appendFileSync(process.env.YHC_BROWSER_TABS_MARKER, q.method+'\n');
+  if (q.method === 'tools/call' && q.params.name === 'browser_tabs') { fs.writeFileSync(process.env.YHC_BROWSER_TABS_MARKER, 'started'); return; }
+  let result = {};
+  if (q.method === 'initialize') result = {protocolVersion:q.params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:'fixture',version:'1'}};
+  if (q.method === 'tools/list') result = {tools:[{name:'browser_tabs',inputSchema:{type:'object'}}]};
+  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\n');
+});
+`
+	if err := os.WriteFile(tabsPeer, []byte(tabsFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(project, "Chrome", "Default")
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server.desktopBrowser.Npx = tabsPeer
+	start = call("POST", chatBrowserRequest{Kind: "chrome", Profile: profile}, 202)
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if data, err := os.ReadFile(marker); err == nil && strings.Contains(string(data), "started") {
+			break
+		}
+		if time.Now().After(deadline) {
+			data, _ := os.ReadFile(marker)
+			t.Fatalf("browser_tabs handshake never reached the peer: %q", data)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	call("DELETE", chatBrowserRequest{ID: start.ID}, 200)
+	if _, err := os.Stat(start.Directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("cancelled handshake retained private directory")
+	}
+}
+
+func TestChatBrowserPeerExitReleasesPrivateDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("preview requires a Unix control socket")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is needed for the synthetic stdio peer")
+	}
+	project := t.TempDir()
+	manager, err := tools.InitMCPManager(t.Context(), project, tools.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.DisconnectAll() })
+	peer := filepath.Join(project, "exit-peer.cjs")
+	const fixture = `
+const readline = require('node:readline').createInterface({input:process.stdin});
+readline.on('line', line => {
+  const q = JSON.parse(line); if (q.id === undefined) return;
+  let result = {};
+  if (q.method === 'initialize') result = {protocolVersion:q.params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:'fixture',version:'1'}};
+  if (q.method === 'tools/list') { result = {tools:[{name:'watch',inputSchema:{type:'object'}}]}; setTimeout(() => process.exit(0), 300); }
+  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\n');
+});
+`
+	if err := os.WriteFile(peer, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := &browserTestEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{}, false), manager: manager}
+	server, httpServer := newTaskExplorerServer(t, e)
+	server.sessions["owned-session"].rootCtx = t.Context()
+	server.desktopBrowser = DesktopBrowserLaunch{Node: node, Preview: peer}
+	endpoint := httpServer.URL + "/v1/sessions/owned-session/chat-browser"
+	resp := doJSON(t, endpoint, "task-explorer-token", http.MethodPost, chatBrowserRequest{Kind: "preview", Port: 4173})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start: %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var binding chatBrowserBinding
+	decodeResponse(t, resp, &binding)
+	if binding.Directory == "" {
+		t.Fatal("missing private directory")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp = doJSON(t, endpoint, "task-explorer-token", http.MethodGet, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status: %d: %s", resp.StatusCode, readBody(t, resp))
+		}
+		var status chatBrowserBinding
+		decodeResponse(t, resp, &status)
+		if status.State == "active" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("peer never reached active state: %q", status.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(binding.Directory); err != nil {
+		t.Fatalf("connected peer lost private directory: %v", err)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		resp = doJSON(t, endpoint, "task-explorer-token", http.MethodGet, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status: %d: %s", resp.StatusCode, readBody(t, resp))
+		}
+		var status chatBrowserBinding
+		decodeResponse(t, resp, &status)
+		if status.State == "unavailable" {
+			if status.ID != binding.ID {
+				t.Fatal("peer exit replaced the browser binding")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("peer exit left binding in state %q", status.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(binding.Directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("peer exit retained private directory: %v", err)
+	}
+}
+
+func TestChatBrowserStartFailureReleasesPrivateDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("preview requires a Unix control socket")
+	}
+	project := t.TempDir()
+	manager, err := tools.InitMCPManager(t.Context(), project, tools.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.DisconnectAll() })
+	e := &browserTestEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{}, false), manager: manager}
+	server, httpServer := newTaskExplorerServer(t, e)
+	server.sessions["owned-session"].rootCtx = t.Context()
+	server.desktopBrowser = DesktopBrowserLaunch{Node: filepath.Join(project, "missing-node"), Preview: filepath.Join(project, "peer.cjs")}
+	endpoint := httpServer.URL + "/v1/sessions/owned-session/chat-browser"
+	resp := doJSON(t, endpoint, "task-explorer-token", http.MethodPost, chatBrowserRequest{Kind: "preview", Port: 4173})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start: %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var binding chatBrowserBinding
+	decodeResponse(t, resp, &binding)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp = doJSON(t, endpoint, "task-explorer-token", http.MethodGet, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status: %d: %s", resp.StatusCode, readBody(t, resp))
+		}
+		var status chatBrowserBinding
+		decodeResponse(t, resp, &status)
+		if status.State == "unavailable" {
+			if status.ID != binding.ID {
+				t.Fatal("start failure replaced the browser binding")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("start failure left binding in state %q", status.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(binding.Directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("start failure retained private directory: %v", err)
+	}
 }
 
 func TestInitialChromePageProjectsOnlyTheSelectedLocation(t *testing.T) {

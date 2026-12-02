@@ -102,6 +102,9 @@ type ServerConfig struct {
 	// ToolGate optionally controls tool-call admission for this client. It is
 	// runtime-only state and is never persisted with server configuration.
 	ToolGate *ToolCallGate `json:"-" yaml:"-"`
+	// OnClose runs only after an owned stdio process tree has been closed. It is
+	// runtime-only state and must never cross a configuration boundary.
+	OnClose func() `json:"-" yaml:"-"`
 }
 
 // ContentBlock represents a single content block in a tool result.
