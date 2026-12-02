@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/abietic/yhc/engine/internal/filelease"
 )
 
 var (
@@ -649,7 +651,7 @@ func (s *workbenchSettingsStore) lockContext(ctx context.Context) error {
 			_ = file.Close()
 			return err
 		}
-		locked, err := tryLockWorkbenchSettings(file)
+		locked, err := filelease.TryExclusive(file)
 		if err != nil {
 			_ = file.Close()
 			return ErrSettingsUnsafePath
@@ -683,7 +685,7 @@ func (s *workbenchSettingsStore) unlock() {
 	if s.lockFile == nil {
 		return
 	}
-	_ = unlockWorkbenchSettings(s.lockFile)
+	_ = filelease.Unlock(s.lockFile)
 	_ = s.lockFile.Close()
 	s.lockFile = nil
 }

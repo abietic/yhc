@@ -33,7 +33,7 @@ func (s *presentationSelector) UnmarshalJSON(raw []byte) error {
 
 // Installed packages can contribute bounded policies using data alone. Only the
 // installed-package composition root turns these declarations into Go recipes.
-func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
+func (pkg *Plugin) coreModules(captureStorage bool) ([]RuntimeModule, error) {
 	if len(pkg.coreProviders) == 0 {
 		return nil, nil
 	}
@@ -46,13 +46,14 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 			QueueOrder          json.RawMessage       `json:"queueOrder"`
 			SkipActivities      []scheduling.Activity `json:"skipActivities"`
 		} `json:"scheduling"`
-		SkipRecovery  []recovery.Action `json:"skipRecovery"`
-		Context       string            `json:"context"`
-		Compaction    string            `json:"compaction"`
-		MaxGraphSteps *int              `json:"maxGraphSteps"`
-		DenyTools     []string          `json:"denyTools"`
-		HideTools     []string          `json:"hideTools"`
-		Transcript    string            `json:"transcript"`
+		SkipRecovery   []recovery.Action   `json:"skipRecovery"`
+		Context        string              `json:"context"`
+		Compaction     string              `json:"compaction"`
+		MaxGraphSteps  *int                `json:"maxGraphSteps"`
+		DenyTools      []string            `json:"denyTools"`
+		HideTools      []string            `json:"hideTools"`
+		SessionStorage *storageDeclaration `json:"sessionStorage"`
+		Transcript     string              `json:"transcript"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(pkg.coreProviders))
 	decoder.DisallowUnknownFields()
@@ -144,6 +145,16 @@ func (pkg *Plugin) coreModules() ([]RuntimeModule, error) {
 			return !hidden[strings.ToLower(name)]
 		}))
 	}
+	if spec.SessionStorage != nil {
+		if spec.Transcript != "" {
+			return nil, fmt.Errorf("package %q declares two persistence providers", pkg.Name)
+		}
+		module, err := pkg.storageModule(prefix+"persistence", *spec.SessionStorage, captureStorage)
+		if err != nil {
+			return nil, err
+		}
+		modules = append(modules, module)
+	}
 	if spec.Transcript != "" {
 		if spec.Transcript != "sync" {
 			return nil, fmt.Errorf("package %q: unknown transcript policy %q", pkg.Name, spec.Transcript)
@@ -209,10 +220,10 @@ func readInstalledPackages(selection Selection, read func(string) (*Plugin, erro
 	return packages, nil
 }
 
-func (p *RuntimeProfile) withPackageCore(packages []*Plugin) (*RuntimeProfile, error) {
+func (p *RuntimeProfile) withPackageCore(packages []*Plugin, persistence string) (*RuntimeProfile, error) {
 	var additions []RuntimeModule
 	for _, pkg := range packages {
-		modules, err := pkg.coreModules()
+		modules, err := pkg.coreModules(persistence == "package."+pluginKey(pkg.Name)+".persistence")
 		if err != nil {
 			return nil, err
 		}

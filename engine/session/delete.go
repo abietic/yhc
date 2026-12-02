@@ -59,6 +59,9 @@ type DeleteOptions struct {
 	Dir string
 	// ProjectDir is used to resolve Dir when Dir is empty.
 	ProjectDir string
+	// A transactional volume commits transcript removal before touching sidecars.
+	transcriptOnly bool
+	cleanupOnly    bool
 	// beforeMutation is a deterministic link-replacement test seam.
 	beforeMutation func()
 	// removeWorkBoard is a deterministic post-transcript cleanup seam.
@@ -145,12 +148,26 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 			return nil, err
 		}
 	}
-	if info == nil && mediaPlan == nil && workBoardPlan == nil && !historyPlan.present {
-		return nil, fmt.Errorf(
-			"session %s does not exist: %w",
-			opts.SessionID,
-			os.ErrNotExist,
-		)
+	if opts.cleanupOnly && info != nil {
+		return nil, errors.New("session was recreated before cleanup")
+	}
+	if !opts.cleanupOnly && info == nil && mediaPlan == nil && workBoardPlan == nil && !historyPlan.present {
+		// A volume may have committed the removal just before its host exited.
+		// Recover the validated, transcript-owned small sidecars on retry.
+		resumeCleanup := false
+		if opts.transcriptOnly {
+			for _, suffix := range []string{".tmp", runtimeInputSidecarSuffix, projectGraphSidecarSuffix} {
+				if _, statErr := os.Lstat(transcriptPath + suffix); statErr == nil {
+					resumeCleanup = true
+					break
+				} else if !errors.Is(statErr, os.ErrNotExist) {
+					return nil, statErr
+				}
+			}
+		}
+		if !resumeCleanup {
+			return nil, fmt.Errorf("session %s does not exist: %w", opts.SessionID, os.ErrNotExist)
+		}
 	}
 	workBoardShadowPath, err := workboard.SidecarPath(
 		filepath.Dir(transcriptPath),
@@ -232,6 +249,16 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		TranscriptRemoved: transcriptRemoved,
 		BytesFreed:        bytesFreed,
 	}
+	updateParent := func() {
+		if parentSessionID != "" {
+			remaining, err := ListBranches(parentSessionID, dir)
+			result.ParentUpdated = err == nil && len(remaining) == 0
+		}
+	}
+	if opts.transcriptOnly {
+		updateParent()
+		return result, nil
+	}
 	cleanupFailure := func(cause error) (*DeleteResult, error) {
 		return result, &CleanupPendingError{
 			SessionID: opts.SessionID,
@@ -293,18 +320,7 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 	result.MediaRemoved = mediaRemoved
 	result.WorkBoardShadowRemoved = result.WorkBoardShadowRemoved || workBoardShadowRemoved
 	result.CleanupCompleted = true
-
-	// If the deleted session had a parent, check if the parent should be marked as leaf.
-	// A parent becomes a leaf if this was its only child branch.
-	if parentSessionID != "" {
-		remaining, err := ListBranches(parentSessionID, dir)
-		if err == nil && len(remaining) == 0 {
-			// Parent has no more children — it is now a leaf.
-			// We don't rewrite the parent's metadata here since IsLeaf is derived
-			// from ListBranches at read time. The lineage is consistent.
-			result.ParentUpdated = true
-		}
-	}
+	updateParent()
 
 	return result, nil
 }

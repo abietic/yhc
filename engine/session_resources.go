@@ -210,7 +210,7 @@ func (e *QueryEngine) registerSessionCatalog(construction queryEngineConstructio
 		_ = session.RegisterSessionRoot(
 			config.SessionCatalogPath,
 			config.CWD,
-			config.TranscriptDir,
+			config.RuntimeProfile.SessionCatalogRoot(config.TranscriptDir),
 			config.Clock(),
 		)
 	}

@@ -283,6 +283,8 @@ flowchart LR
     S --> G["同宿主注册的 Go 后端"]
 ```
 
+需要独立发布存储实现的团队可以[安装 SQLite 会话后端](installed-session-storage.md)，无需重新编译宿主。
+
 例如团队选择 `yhc.jsonl-sync` 后创建会话，另一进程选回 `yhc.jsonl` 仍能恢复它。两个模块共享记录格式。新 Go 后端通过 `NewSessionStorageModule` 注册，在 `OpenRecorder` 中可以用 `transcript.NewRecorderWithJournal` 绑定自己的读写实现。页游标要绑定同一快照，fork 要核对父会话、子会话和操作标识。WorkBoard、私有媒体和租约各有自己的本地所有者。[存储接口](../../../engine/session/storage.go) · [六入口测试](../../../engine/session_storage_profile_test.go)
 
 ## 只改变上下文准备或摘要方式

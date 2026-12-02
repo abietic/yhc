@@ -1,0 +1,12 @@
+{
+  "name": "sqlite-session",
+  "version": "1.0.0",
+  "description": "Durable SQLite implementation of the session storage service protocol.",
+  "coreProviders": {
+    "sessionStorage": {
+      "protocolVersion": 1,
+      "runtime": "python3",
+      "entry": "backend.py"
+    }
+  }
+}

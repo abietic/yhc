@@ -154,6 +154,11 @@ func changePluginSelection(ctx context.Context, profile *plugins.RuntimeProfile,
 		if err != nil {
 			return pluginChange{}, err
 		}
+		if verb == "select" && name == "persistence" {
+			if err := candidate.ProbePersistence(ctx); err != nil {
+				return pluginChange{}, err
+			}
+		}
 		if verb == "select" && candidate.HasToolContributions() {
 			if _, err := candidate.NewToolRegistry(); err != nil {
 				return pluginChange{}, err

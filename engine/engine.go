@@ -392,6 +392,11 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 			config.TranscriptDir = filepath.Join(config.CWD, identity.ProjectDirName, "transcripts")
 		}
 	}
+	dataDir, dirErr := config.RuntimeProfile.SessionDataDirectory(config.TranscriptDir)
+	if dirErr != nil {
+		return nil, fmt.Errorf("resolve session data directory: %w", dirErr)
+	}
+	config.TranscriptDir = dataDir
 	// Administration uses a synthetic ID until a real session is addressed.
 	// Its placeholder must not construct a host-owned persistence provider.
 	var recorder *transcript.Recorder
@@ -4584,6 +4589,13 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		)
 	}
 
+	if opts.SessionDir != "" {
+		dir, err := e.config.RuntimeProfile.SessionDataDirectory(opts.SessionDir)
+		if err != nil {
+			return nil, err
+		}
+		opts.SessionDir = dir
+	}
 	resumed, err := e.config.RuntimeProfile.StorageProvider().Resume(ctx, opts)
 	if err != nil {
 		return nil, err

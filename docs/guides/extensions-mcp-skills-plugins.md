@@ -124,6 +124,8 @@ invocation. See the [skill contract](../architecture/capabilities/skills.md).
 Restart or resume into a reloaded engine after adding or editing files; there
 is no general skill-reload slash command.
 
+A storage package can supply an out-of-process session backend. See the [SQLite installation example and protocol](../architecture/runtime/installed-session-storage.md).
+
 ## Install a package that contributes an MCP tool
 
 The catalog example exposes one external lookup tool. From the repository

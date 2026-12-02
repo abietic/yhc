@@ -14,7 +14,7 @@ import (
 func TestInstalledRecoveryPolicyOnlyNarrowsSelectedHost(t *testing.T) {
 	var defaults *RuntimeProfile
 	pkg := Plugin{Name: "ops", coreProviders: json.RawMessage(`{"skipRecovery":["switch_route","recover_media"]}`)}
-	base, err := defaults.withPackageCore([]*Plugin{&pkg})
+	base, err := defaults.withPackageCore([]*Plugin{&pkg}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestInstalledRecoveryPolicyOnlyNarrowsSelectedHost(t *testing.T) {
 	}
 	for _, data := range []string{`{"skipRecovery":["retry"]}`, `{"skipRecovery":[]}`, `{"skipRecovery":["switch_route","switch_route"]}`} {
 		pkg.coreProviders = json.RawMessage(data)
-		if _, err := pkg.coreModules(); err == nil {
+		if _, err := pkg.coreModules(false); err == nil {
 			t.Fatalf("accepted invalid recipe %s", data)
 		}
 	}
@@ -78,7 +78,7 @@ func TestCoreSelectionValidatesRolesBeforeStartingContributions(t *testing.T) {
 func TestPackageRejectsMalformedHideTools(t *testing.T) {
 	for _, raw := range []string{`{"hideTools":[]}`, `{"hideTools":[""]}`, `{"hideTools":[" Write"]}`, `{"hideTools":"Write"}`} {
 		pkg := Plugin{Name: "review", coreProviders: json.RawMessage(raw)}
-		if _, err := pkg.coreModules(); err == nil {
+		if _, err := pkg.coreModules(false); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
@@ -199,7 +199,7 @@ func TestPresentationCoreRolesRejectInvalidOrMismatchedProviders(t *testing.T) {
 func TestPackagePresentationRecipesAreBoundedAndSelectable(t *testing.T) {
 	pkg := Plugin{Name: "screen", coreProviders: json.RawMessage(`{"tui":"plain","desktopRenderer":"sessions"}`)}
 	var base *RuntimeProfile
-	profile, err := base.withPackageCore([]*Plugin{&pkg})
+	profile, err := base.withPackageCore([]*Plugin{&pkg}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestPackagePresentationRecipesAreBoundedAndSelectable(t *testing.T) {
 		`{"tui":null,"desktopRenderer":"workbench"}`, `{"tui":"plain","desktopRenderer":null}`,
 	} {
 		pkg.coreProviders = json.RawMessage(raw)
-		if _, err := pkg.coreModules(); err == nil {
+		if _, err := pkg.coreModules(false); err == nil {
 			t.Fatalf("accepted invalid presentation recipe %s", raw)
 		}
 	}

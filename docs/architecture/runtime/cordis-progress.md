@@ -5,7 +5,7 @@
 
 > **Ownership:** 读者据此判断一项能力能否由配置选择实现。源码的 `RuntimeProfile`、`RuntimeFactories`、`QueryEngine` 或会话作用域的职责变化时更新本页。
 
-Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，并让会话在单一生命周期内取得服务。YHC 保留 Go/Eino 的执行内核。插件包声明的是受限策略配方，任意 Go 实现须链接进宿主。
+Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，并让会话在单一生命周期内取得服务。YHC 保留 Go/Eino 的执行内核。插件包可声明策略配方，也可为会话存储提供独立运行的 Python 后端。原生 Go 模块在构建宿主时链接。
 
 ## 已完成的装配面
 
@@ -14,7 +14,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | `query` | `core.query` 选择 traversal provider | `yhc.project-graph` |
 | 可替换 | `toolVisibility` | `core.toolVisibility` 只缩小模型 schema | `yhc.tool-visibility` |
 | 可替换 | `permission` | `core.permission` 在原有裁决之前增加可信 veto | `yhc.permission` |
-| 可替换 | `persistence` | `core.persistence` 选择同一 `session.Storage` 后端 | `yhc.jsonl` |
+| 可安装替换 | `persistence` | 同一宿主可选择已安装的 SQLite 进程插件，写入、查看、导出、回放、恢复和 fork 共用后端。[安装示例与架构图](installed-session-storage.md) | `yhc.jsonl`，原有会话目录 |
 | 可替换 | `context`、`compaction` | `core.context`、`core.compaction` 选择准备与摘要策略 | `yhc.context`、`yhc.compaction` |
 | 可配置内容 | 命令、Skills、Hooks | 安装包可增加命令、技能与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
 | 可按组启停 | 内置工具 | `yhc.tools.<group>` 控制 11 组工具在新宿主中的注册。主会话和子代理使用同一目录，独立 MCP 服务继续筛选其允许导出的工具。 | 全部组开启 |
