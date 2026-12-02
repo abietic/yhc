@@ -64,6 +64,7 @@ type providerStep struct {
 	Text        string            `json:"text,omitempty"`
 	ExpectModel string            `json:"expect_model,omitempty"`
 	ExpectPrior []priorToolResult `json:"expect_prior,omitempty"`
+	checkInput  func(json.RawMessage) bool
 }
 type priorToolResult struct {
 	CallID   string `json:"call_id"`
@@ -483,6 +484,11 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 	lane, step, request, ok := p.takeStep(got)
 	if !ok {
 		http.Error(w, "contract", 400)
+		return
+	}
+	if step.checkInput != nil && !step.checkInput(q.Input) {
+		p.t.Error("scripted provider received unexpected conversation history")
+		http.Error(w, "history", http.StatusBadRequest)
 		return
 	}
 	prior, consistent := p.observePriorOutputs(q.Input)
