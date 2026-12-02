@@ -11,11 +11,23 @@ import (
 )
 
 func TestReservedSlotsAdmitStoppedAndEvictedSendMessageResume(t *testing.T) {
-	t.Run("stopped agent", func(t *testing.T) {
+	newRunner := func(t *testing.T) (*AgentRunner, chan struct{}) {
 		runner := NewAgentRunnerWithAdmission(2, 1)
 		runner.SetOutputDir(t.TempDir())
-		blockerStarted := make(chan struct{})
 		release := make(chan struct{})
+		t.Cleanup(func() {
+			close(release)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := runner.Shutdown(ctx); err != nil {
+				t.Errorf("join background agents: %v", err)
+			}
+		})
+		return runner, release
+	}
+	t.Run("stopped agent", func(t *testing.T) {
+		runner, release := newRunner(t)
+		blockerStarted := make(chan struct{})
 		resumed := make(chan struct{})
 		var once sync.Once
 		runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
@@ -59,15 +71,12 @@ func TestReservedSlotsAdmitStoppedAndEvictedSendMessageResume(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("stopped resume did not run")
 		}
-		close(release)
 		waitForAgentStatus(t, runner, target.ID, "completed")
 	})
 
 	t.Run("evicted agent", func(t *testing.T) {
-		runner := NewAgentRunnerWithAdmission(2, 1)
-		runner.SetOutputDir(t.TempDir())
+		runner, release := newRunner(t)
 		blockerStarted := make(chan struct{})
-		release := make(chan struct{})
 		resumed := make(chan struct{})
 		runner.SetExecutor(fakeAgentExecutor{onExecute: func(ctx context.Context, opts AgentExecOptions) (*AgentExecResult, error) {
 			switch opts.Task {
@@ -108,7 +117,6 @@ func TestReservedSlotsAdmitStoppedAndEvictedSendMessageResume(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("evicted resume did not run")
 		}
-		close(release)
 		waitForAgentStatus(t, runner, target.ID, "completed")
 	})
 }
