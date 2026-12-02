@@ -1,6 +1,7 @@
 # 安装 SQLite 会话后端
 
 **Status:** current
+**Last verified:** 2026-12-02
 
 > **Ownership:** 想更换会话存储的用户可以在这里完成安装、切换、验证和卸载。协议消息、存储目录或选择生效时间变化时更新本页。
 
@@ -59,7 +60,19 @@ sequenceDiagram
 
 ## 插件作者实现什么
 
-清单的 `coreProviders.sessionStorage` 指定 `protocolVersion: 1`、`runtime: "python3"` 和包根内的单文件入口。宿主按包名注册唯一的持久化角色。选择该角色会先握手；直接编辑配置的宿主在实际访问时执行握手。每个事务启动一个子进程，标准输入、输出每行一条 JSON 消息。
+将以下清单保存为 `plugin.json`，与单文件入口 `backend.py` 放在同一目录。本例的包名为 `sqlite-session`，对应角色名为 `package.sqlite-session.persistence`。安装登记包路径，选择时宿主启动解释器握手，第一次访问会话时才打开数据库。[完整示例包](../../../examples/plugins/sqlite-session/plugin.json)
+
+```json
+{
+  "name": "sqlite-session",
+  "version": "1.0.0",
+  "coreProviders": {
+    "sessionStorage": {"protocolVersion": 1, "runtime": "python3", "entry": "backend.py"}
+  }
+}
+```
+
+每次事务启动一个子进程，标准输入、输出每行一条 JSON 消息。直接编辑配置时，宿主在使用该后端时握手。
 
 | 宿主请求 | 插件回复 `{"version":1,"status":"ok"}` 前的责任 |
 |---|---|
@@ -72,13 +85,29 @@ sequenceDiagram
 
 | 故障 | 用户观察到的行为 |
 |---|---|
-| 清单版本未知、缺少解释器或握手失败 | 选择命令报错，原设置仍有效。 |
+| 清单声明了未知的存储协议，或选择时找不到解释器、握手失败 | 不兼容的声明会被拒绝；选择失败会保留原设置。 |
 | SQLite 文件格式未知、数据库丢失但投影仍在 | 拒绝打开，保留现有记录。可切回 JSONL 查看独立的默认会话。 |
 | 插件崩溃、回复超时或宿主写入失败 | 当前操作报错。协议往返和目录锁等待各有 30 秒期限。 |
 | 已发送写提交，确认丢失 | 宿主报告持久性不确定。重新打开同一后端核对会话后再决定是否重试。 |
 | 尝试卸载正在配置中使用的后端 | 配置校验拒绝操作。先选择 `yhc.jsonl`，再卸载。 |
 
 示例每次访问校验该项目的转录文件，同目录写入串行；项目历史较大时应评估一次读取或写入的成本。协议 v1 约定本机文件投影和单文件 Python 入口。[协议失败测试](../../../engine/plugins/storage_process_test.go) · [数据库恢复测试](../../../examples/plugins/sqlite-session/backend_test.py)
+
+## 哪些入口已经用真实后端验证
+
+| 入口 | 当前验证方式 | 能据此确认什么 |
+|---|---|---|
+| CLI | [多个进程使用同一个 CLI 与真实 SQLite 插件](../../../scripts/e2e/session_storage_plugin_test.go) | 删除临时项目内的派生投影后，仍可列出、导出、恢复和 fork；切回 JSONL，再卸载和重装插件，双方历史都能找回。 |
+| ACP | [SDK 客户端、模拟模型与真实 SQLite 插件](../../../server/acp/runtime_profile_test.go) | 关闭会话并移除投影后，按 ID 重新列出并加载成功；删除后列表为空。 |
+| Desktop / Web | [serve app 注入所选存储](../../../cmd/yhc/cmd/serve_app.go)，[服务端分页测试](../../../server/appserver/durable_storage_test.go)用可追踪调用的替身 | 已验证历史页通过配置的存储读取，并按后端修订号继续翻页。真实 SQLite 下重启、翻页与续写是下一项验收。 |
+
+从仓库根目录复核。前两条需要 Python 3 和 Go 工具链。带 `-v` 可以区分实际执行和缺少解释器时的跳过。
+
+```sh
+go test -v ./scripts/e2e -run '^TestInstalledSQLiteSessionStorageAcrossProcesses$' -count=1
+go test -v ./server/acp -run '^TestACPInstalledStorageSurvivesProjectionLoss$' -count=1
+go test -v ./server/appserver -run '^TestDurable(TranscriptPagerUsesConfiguredStorage|PagerContinuesWithStorageRevisionAndNoFile)$' -count=1
+```
 
 ## 对照 dsh/Cordis
 

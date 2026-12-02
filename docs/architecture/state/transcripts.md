@@ -2,7 +2,7 @@
 
 **Status:** current
 **Authority:** durable conversation history
-**Last verified:** 2026-08-09
+**Last verified:** 2026-12-02
 
 > **Ownership:** This file owns transcript JSONL format, append/rewrite/load,
 > corruption recovery, and conversation durability. Session orchestration belongs
@@ -11,8 +11,10 @@
 
 ## Authority Boundary
 
-The transcript JSONL is an append-only durable audit for production turns and
-the authority for the current replayable conversation state. Ordinary messages,
+The recorder uses JSONL to encode the audit for production turns. The default
+backend persists these files directly. With the [installed SQLite backend](../runtime/installed-session-storage.md),
+the database holds the committed records and the host reads or writes a private
+JSONL projection inside a storage transaction. Ordinary messages,
 content replacements, file-state snapshots, and metadata append as individual
 records. Version-tolerant lifecycle records select a new active state without
 deleting earlier lines:
@@ -125,6 +127,12 @@ from payload-specific versions. Existing readers ignore it without losing the
 record payload.
 
 ## Write and Recovery Semantics
+
+The filesystem sync and repair details below describe the default JSONL recorder.
+For SQLite, each journal operation uses that codec on the private projection.
+A successful write also requires the plugin's commit acknowledgement. If the
+acknowledgement is lost, reopen the same backend to inspect its committed history.
+See the [transactional journal](../../../engine/transcript/transactional_journal.go).
 
 - `RecordMessages` appends role-derived message envelopes. Production
   checkpoints append and sync only messages not already durable, so transcript
