@@ -352,6 +352,13 @@ func (w *SettingsWatcher) pollLoop(stop <-chan struct{}, lastHash string) {
 		case <-stop:
 			return
 		case <-ticker.C:
+			// A tick may already be ready when a callback stops this run.
+			// select can choose that tick even though stop is also closed.
+			select {
+			case <-stop:
+				return
+			default:
+			}
 			hash := w.computeHash()
 			if hash == lastHash {
 				continue
