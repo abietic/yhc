@@ -444,23 +444,13 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 		s.mu.Unlock()
 		return StartTurnResponse{}, errSessionBusy
 	}
-	parent := s.rootCtx
-	for _, binding := range []*capabilityMount{s.browserUse, s.computerUse} {
-		if binding == nil {
-			continue
-		}
-		// Discovery publishes a client before the Chrome consent handshake
-		// finishes. Start the turn with a settled tool inventory.
-		select {
-		case <-binding.done:
-		default:
-			s.mu.Unlock()
-			return StartTurnResponse{}, errSessionBusy
-		}
-		if binding.gate != nil {
-			parent = binding.gate.BindContext(parent)
-		}
+	browser, browserReady := s.browserUse.turnGate()
+	computer, computerReady := s.computerUse.turnGate()
+	if !browserReady || !computerReady {
+		s.mu.Unlock()
+		return StartTurnResponse{}, errSessionBusy
 	}
+	parent := computer.BindContext(browser.BindContext(s.rootCtx))
 	turnCtx, cancel := context.WithCancel(parent)
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID

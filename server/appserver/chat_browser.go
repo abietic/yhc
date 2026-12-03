@@ -73,6 +73,20 @@ type capabilityMount struct {
 	origin, page string // initially selected Chrome target, published with connected
 }
 
+// Discovery may publish a client before the operator finishes Chrome consent.
+// A new turn takes its tool snapshot once both mounts have settled.
+func (binding *capabilityMount) turnGate() (*mcp.ToolCallGate, bool) {
+	if binding == nil {
+		return nil, true
+	}
+	select {
+	case <-binding.done:
+		return binding.gate, true
+	default:
+		return nil, false
+	}
+}
+
 func (host DesktopBrowserLaunch) floating(kind string) bool {
 	if !host.FloatingPreview || runtime.GOOS != "darwin" {
 		return false
