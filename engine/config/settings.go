@@ -282,9 +282,8 @@ type SettingsWatcher struct {
 	interval   time.Duration
 	callback   SettingsChangeCallback
 	stop       chan struct{}
+	done       chan struct{}
 	mu         sync.Mutex
-	lastHash   string
-	running    bool
 }
 
 // NewSettingsWatcher creates a watcher that checks for settings changes every interval.
@@ -297,54 +296,68 @@ func NewSettingsWatcher(projectDir string, interval time.Duration, cb SettingsCh
 		projectDir: projectDir,
 		interval:   interval,
 		callback:   cb,
-		stop:       make(chan struct{}),
 	}
 }
 
 // Start begins the polling loop in a background goroutine.
 func (w *SettingsWatcher) Start() {
 	w.mu.Lock()
-	if w.running {
-		w.mu.Unlock()
+	defer w.mu.Unlock()
+	if w.stop != nil {
 		return
 	}
-	w.running = true
-	// Capture initial hash.
-	w.lastHash = w.computeHash()
-	w.mu.Unlock()
-
-	go w.pollLoop()
+	previous := w.done
+	stop, done := make(chan struct{}), make(chan struct{})
+	w.stop, w.done = stop, done
+	initial := w.computeHash()
+	go func() {
+		defer close(done)
+		// A callback may stop and restart its own watcher. The next run
+		// waits for that callback to return before it can publish again.
+		if previous != nil {
+			<-previous
+		}
+		w.pollLoop(stop, initial)
+	}()
 }
 
-// Stop terminates the polling loop.
+// Stop requests shutdown and can be called by the watcher's callback.
 func (w *SettingsWatcher) Stop() {
+	w.stopRun()
+}
+
+// StopAndWait stops polling and joins callbacks from this and earlier runs.
+// Owners call this from outside the callback.
+func (w *SettingsWatcher) StopAndWait() {
+	if done := w.stopRun(); done != nil {
+		<-done
+	}
+}
+
+func (w *SettingsWatcher) stopRun() <-chan struct{} {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !w.running {
-		return
+	if w.stop != nil {
+		close(w.stop)
+		w.stop = nil
 	}
-	w.running = false
-	close(w.stop)
+	return w.done
 }
 
-func (w *SettingsWatcher) pollLoop() {
+func (w *SettingsWatcher) pollLoop(stop <-chan struct{}, lastHash string) {
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
-
 	for {
 		select {
-		case <-w.stop:
+		case <-stop:
 			return
 		case <-ticker.C:
-			newHash := w.computeHash()
-			w.mu.Lock()
-			changed := newHash != w.lastHash
-			if changed {
-				w.lastHash = newHash
+			hash := w.computeHash()
+			if hash == lastHash {
+				continue
 			}
-			w.mu.Unlock()
-
-			if changed && w.callback != nil {
+			lastHash = hash
+			if w.callback != nil {
 				settings, err := LoadSettings(w.projectDir)
 				if err == nil && settings != nil {
 					w.callback(settings)

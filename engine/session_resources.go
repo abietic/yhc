@@ -143,9 +143,7 @@ func (e *QueryEngine) checkpointClosingSession() {
 }
 
 func (e *QueryEngine) stopSettingsWatcher() {
-	if e.settingsWatcher != nil {
-		e.settingsWatcher.Stop()
-	}
+	e.stopSessionSettingsWatcher()
 }
 
 func (e *QueryEngine) stopAgentRunner() {

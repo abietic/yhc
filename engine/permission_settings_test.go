@@ -101,7 +101,7 @@ func TestPermissionRuleSettingsDirectApplyLeavesOtherEngineCache(t *testing.T) {
 	t.Cleanup(other.Close)
 	// Isolate this method's direct target from the existing background watcher.
 	// Production watchers may later consume the same shared file, as with TUI.
-	other.settingsWatcher.Stop()
+	other.sessionSettingsBinding.settingsWatcher.Stop()
 	snapshot, err := first.PermissionRuleSettings("project")
 	if err != nil {
 		t.Fatal(err)

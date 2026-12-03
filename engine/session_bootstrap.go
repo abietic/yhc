@@ -1,7 +1,6 @@
 package engine
 
 import (
-	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/transcript"
@@ -100,13 +99,8 @@ func (e *QueryEngine) initializeModelDeprecation() {
 }
 
 func (e *QueryEngine) startInitialSettingsWatcher(construction queryEngineConstructionOptions) {
-	// Start settings hot-reload watcher.
 	if !construction.administration && !construction.restoreStaging {
-		e.settingsWatcher = enginecfg.NewSettingsWatcher(e.config.PermissionProjectRoot, 0, func(newSettings *enginecfg.Settings) {
-			// Reload permission rules on settings change.
-			e.reloadPermissionRules()
-		})
-		e.settingsWatcher.Start()
+		e.installSessionSettingsWatcher(e.config.PermissionProjectRoot)
 	}
 }
 
