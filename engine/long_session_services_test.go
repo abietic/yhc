@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/compact"
-	"github.com/abietic/yhc/engine/scheduling"
+	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -143,13 +143,10 @@ func TestP242bQueuedLongSessionCallRechecksProviderBoundaryAtDispatch(
 	release := make(chan struct{})
 	var enteredOnce sync.Once
 	var goalActive atomic.Bool
-	background := newEngineBackgroundServices(
-		chatModel,
-		root,
-		"queued-before-goal",
-		compact.NewMemoryStore(filepath.Join(root, "memory"), 10),
-		scheduling.Policy{},
-		func(
+	background := services.NewBackgroundServices(services.BackgroundServicesConfig{
+		MemoryDir: filepath.Join(root, "queued-before-goal"), TranscriptDir: root, SessionID: "queued-before-goal",
+		MemoryStore: compact.NewMemoryStore(filepath.Join(root, "memory"), 10),
+		ModelFn: backgroundModelCall(chatModel, func(
 			ctx context.Context,
 			chatModel model.BaseChatModel,
 			messages []*schema.Message,
@@ -161,8 +158,8 @@ func TestP242bQueuedLongSessionCallRechecksProviderBoundaryAtDispatch(
 				return nil, errGoalUsageCapabilityUnavailable
 			}
 			return chatModel.Generate(ctx, messages, opts...)
-		},
-	)
+		}),
+	})
 	background.Start()
 	for range 5 {
 		background.RecordToolCall([]string{"queued before Goal activation"})

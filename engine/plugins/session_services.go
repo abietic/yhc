@@ -27,37 +27,3 @@ var (
 	SessionCommandsService = NewScopeService[*commands.Registry]("engine.commands")
 	SessionHooksService    = NewScopeService[*hooks.Executor]("engine.hooks")
 )
-
-type sessionActivities struct {
-	StartBackground        func()
-	StartPromptSuggestions func()
-}
-
-var sessionActivitiesService = NewScopeService[sessionActivities]("session activities")
-
-// BindSessionActivities gives the built-in activity modules their per-host implementations.
-func BindSessionActivities(scope *ModuleScope, startBackground, startSuggestions func()) error {
-	return sessionActivitiesService.Provide(scope, sessionActivities{startBackground, startSuggestions})
-}
-
-const (
-	BackgroundModule        = "yhc.background"
-	PromptSuggestionsModule = "yhc.prompt-suggestions"
-)
-
-func builtinSessionActivities() []RuntimeModule {
-	activity := func(name string, start func(sessionActivities)) RuntimeModule {
-		return RuntimeModule{Name: name, SessionRequires: []string{"engine.activities"}, Session: func(scope *ModuleScope) error {
-			host, err := sessionActivitiesService.Get(scope)
-			if err != nil {
-				return err
-			}
-			start(host)
-			return nil
-		}}
-	}
-	return []RuntimeModule{
-		activity(PromptSuggestionsModule, func(host sessionActivities) { host.StartPromptSuggestions() }),
-		activity(BackgroundModule, func(host sessionActivities) { host.StartBackground() }),
-	}
-}

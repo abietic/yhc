@@ -133,7 +133,6 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 		module("deprecation", []string{"model-and-session"}, e.initializeModelDeprecation),
 		module("settings", []string{"permissions"}, func() { e.startInitialSettingsWatcher(mode) }, sessionEffect{closeWatcher, e.stopSettingsWatcher}),
 		module("subagents", []string{"workboard", "shell", "mcp", "model-and-session", "skills", "permissions"}, func() { e.initializeSubagentExecutor(mode) }),
-		module("background", []string{"model-and-session", "input"}, nil, sessionEffect{closeBackground, e.stopSessionBackground}),
 		{Name: "query-kernel", Requires: []string{"input", "transcript"}, Start: func(s *plugins.ModuleScope) error {
 			loaded, err := bootstrapTranscript.Get(s)
 			if err != nil {
@@ -146,7 +145,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 	// The staging owner can acquire an extension scope only after it commits
 	// the resumed session. A diagnostic or administration host never runs it.
 	modules = append(modules, module("extensions-lifetime", []string{"session"}, nil, sessionEffect{closeExtensions, func() { e.profileScope.Close() }}))
-	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "commands", "hooks", "query-kernel", "background"}, Start: func(*plugins.ModuleScope) error {
+	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "commands", "hooks", "query-kernel", "model-and-session"}, Start: func(*plugins.ModuleScope) error {
 		if mode.administration || mode.restoreStaging {
 			return nil
 		}
@@ -163,9 +162,18 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 // A profile scope is a child of one engine instance. Resume can replace the
 // durable identity of that instance, so consumers receive a live accessor.
 func (e *QueryEngine) startProfileScope(mode queryEngineConstructionOptions) error {
+	inputs := e.sessionActivityInputs()
+	if mode.foregroundChild {
+		inputs = plugins.ActivityInputs{}
+	}
+	startInputs := inputs
+	if mode.restoreStaging {
+		// Admit every other module before starting work for a staged identity.
+		startInputs = plugins.ActivityInputs{}
+	}
 	modules := []plugins.ScopeModule{
 		{Name: "engine.activities", Start: func(s *plugins.ModuleScope) error {
-			return plugins.BindSessionActivities(s, func() { e.startInitialBackgroundServices(mode) }, func() { e.initializePromptSuggestions(mode) })
+			return e.config.RuntimeProfile.BindActivities(s, &e.activities, startInputs)
 		}},
 		{Name: "engine.session", Start: func(s *plugins.ModuleScope) error {
 			return plugins.SessionIdentityService.Provide(s, e.profileSessionIdentity)
@@ -181,6 +189,18 @@ func (e *QueryEngine) startProfileScope(mode queryEngineConstructionOptions) err
 	scope, err := plugins.OpenScope(append(modules, e.config.RuntimeProfile.SessionModules()...)...)
 	if err != nil {
 		return err
+	}
+	if mode.restoreStaging {
+		// OpenScope has returned. Retain rollback ownership until the selected
+		// activity factories also finish, including a panic from a linked module.
+		defer func() {
+			if e.profileScope != scope {
+				scope.Close()
+			}
+		}()
+		if err := e.activities.Rebind(inputs); err != nil {
+			return err
+		}
 	}
 	e.profileScope = scope
 	return nil

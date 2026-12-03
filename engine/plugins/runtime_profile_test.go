@@ -218,7 +218,7 @@ func TestRuntimeProfileWithModulesPreservesRecipesAndDependencies(t *testing.T) 
 		"yhc.tools.interaction", "yhc.tools.plan", "yhc.tools.runtime", "yhc.tools.scheduling", "yhc.tools.mcp", "yhc.tools.session",
 		PromptSuggestionsModule, BackgroundModule,
 		"yhc.bubble-tea", "yhc.plain", "yhc.workbench", "yhc.sessions",
-		"yhc.scheduling", "yhc.serial-agents",
+		"yhc.scheduling", "yhc.serial-agents", "yhc.model-suggestions", "yhc.session-memory",
 		"yhc.model-recovery", "yhc.fail-fast",
 		"yhc.project-graph", "yhc.permission", "yhc.jsonl", "yhc.bounded-graph", "yhc.read-only", "yhc.jsonl-sync",
 		"yhc.context", "yhc.compaction", "yhc.budget-only", "yhc.partial-compact",

@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/abietic/yhc/engine/recovery"
+	"github.com/abietic/yhc/engine/services"
 )
 
 func TestInstalledRecoveryPolicyOnlyNarrowsSelectedHost(t *testing.T) {
@@ -108,7 +109,7 @@ func TestCoreProfilesPreserveDefaultsAndCanRereadSettings(t *testing.T) {
 }
 
 func TestCoreSelectionJSONValidatesRoleShape(t *testing.T) {
-	for _, core := range []string{`null`, `[]`, `{"unknown":"x"}`, `{"query":null}`, `{"query":"bad id"}`, `{"permission":""}`, `{"tui":""}`, `{"desktopRenderer":""}`} {
+	for _, core := range []string{`null`, `[]`, `{"unknown":"x"}`, `{"query":null}`, `{"query":"bad id"}`, `{"permission":""}`, `{"tui":""}`, `{"desktopRenderer":""}`, `{"promptSuggestions":""}`, `{"background":""}`} {
 		if _, err := decodeSelection(json.RawMessage(`{"version":1,"core":` + core + `}`)); err == nil {
 			t.Fatalf("accepted %s", core)
 		}
@@ -116,6 +117,30 @@ func TestCoreSelectionJSONValidatesRoleShape(t *testing.T) {
 	encoded, err := json.Marshal(defaultSelection())
 	if err != nil || string(encoded) != `{"version":1}` {
 		t.Fatalf("legacy encoding: %s, %v", encoded, err)
+	}
+}
+
+func TestActivityCoreRolesAreSelectedIndependently(t *testing.T) {
+	var base *RuntimeProfile
+	if base.PromptSuggestionsProvider() == nil || base.BackgroundProvider() == nil {
+		t.Fatal("default activity providers are missing")
+	}
+	prompt := NewPromptSuggestionsModule("package.ops.prompt-suggestions", func(services.PromptSuggestionModelFn) PromptSuggestions { return nil })
+	background := NewBackgroundModule("package.ops.background", func(services.BackgroundServicesConfig) BackgroundWorker { return nil })
+	profile, err := NewRuntimeProfile(prompt, background)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := profile.WithCore(CoreSelection{PromptSuggestions: prompt.Name, Background: background.Name})
+	if err != nil || selected.PromptSuggestionsProvider() == nil || selected.BackgroundProvider() == nil {
+		t.Fatalf("selected activity providers: %v", err)
+	}
+	if profile.CoreSelection().PromptSuggestions != defaultCore.PromptSuggestions || profile.CoreSelection().Background != defaultCore.Background {
+		t.Fatal("activity selection leaked into the source profile")
+	}
+	options := profile.CoreOptions()
+	if !slices.Contains(options["promptSuggestions"], prompt.Name) || !slices.Contains(options["background"], background.Name) {
+		t.Fatalf("activity options: %v", options)
 	}
 }
 

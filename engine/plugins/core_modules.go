@@ -10,6 +10,7 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/recovery"
 	"github.com/abietic/yhc/engine/scheduling"
+	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -59,20 +60,22 @@ type TerminalApplication struct {
 
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.
 type CoreSelection struct {
-	TUI             string `json:"tui,omitempty"`
-	DesktopRenderer string `json:"desktopRenderer,omitempty"`
-	Scheduling      string `json:"scheduling,omitempty"`
-	ModelRecovery   string `json:"modelRecovery,omitempty"`
-	ToolVisibility  string `json:"toolVisibility,omitempty"`
-	Context         string `json:"context,omitempty"`
-	Compaction      string `json:"compaction,omitempty"`
-	Query           string `json:"query,omitempty"`
-	Permission      string `json:"permission,omitempty"`
-	Persistence     string `json:"persistence,omitempty"`
+	TUI               string `json:"tui,omitempty"`
+	DesktopRenderer   string `json:"desktopRenderer,omitempty"`
+	Scheduling        string `json:"scheduling,omitempty"`
+	ModelRecovery     string `json:"modelRecovery,omitempty"`
+	ToolVisibility    string `json:"toolVisibility,omitempty"`
+	Context           string `json:"context,omitempty"`
+	Compaction        string `json:"compaction,omitempty"`
+	Query             string `json:"query,omitempty"`
+	Permission        string `json:"permission,omitempty"`
+	Persistence       string `json:"persistence,omitempty"`
+	PromptSuggestions string `json:"promptSuggestions,omitempty"`
+	Background        string `json:"background,omitempty"`
 }
 
 func (s CoreSelection) names() []string {
-	return []string{s.TUI, s.DesktopRenderer, s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery, s.Scheduling}
+	return []string{s.TUI, s.DesktopRenderer, s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery, s.Scheduling, s.PromptSuggestions, s.Background}
 }
 
 // Set selects one role by its configuration name.
@@ -101,6 +104,10 @@ func (s *CoreSelection) Set(role, name string) error {
 		s.Permission = name
 	case "persistence":
 		s.Persistence = name
+	case "promptSuggestions":
+		s.PromptSuggestions = name
+	case "background":
+		s.Background = name
 	default:
 		return fmt.Errorf("unknown core role %q", role)
 	}
@@ -138,6 +145,12 @@ func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
 	if next.Persistence != "" {
 		s.Persistence = next.Persistence
 	}
+	if next.PromptSuggestions != "" {
+		s.PromptSuggestions = next.PromptSuggestions
+	}
+	if next.Background != "" {
+		s.Background = next.Background
+	}
 	return s
 }
 
@@ -147,21 +160,24 @@ var defaultCore = CoreSelection{
 	ModelRecovery:  "yhc.model-recovery",
 	ToolVisibility: "yhc.tool-visibility", Context: "yhc.context", Compaction: "yhc.compaction",
 	Query: "yhc.project-graph", Permission: "yhc.permission", Persistence: "yhc.jsonl",
+	PromptSuggestions: "yhc.model-suggestions", Background: "yhc.session-memory",
 }
 
 type coreProviders struct {
-	externalStorage *storageProcess
-	tui             TerminalApplication
-	desktopRenderer string
-	scheduling      *scheduling.Policy
-	modelRecovery   recovery.Policy
-	visibility      func(string) bool
-	preparation     compact.ContextPreparation
-	compaction      compact.CompactionPolicy
-	query           TraversalProvider
-	permission      PermissionProvider
-	persistence     PersistenceProvider
-	storage         session.Storage
+	externalStorage   *storageProcess
+	tui               TerminalApplication
+	desktopRenderer   string
+	scheduling        *scheduling.Policy
+	modelRecovery     recovery.Policy
+	visibility        func(string) bool
+	preparation       compact.ContextPreparation
+	compaction        compact.CompactionPolicy
+	query             TraversalProvider
+	permission        PermissionProvider
+	persistence       PersistenceProvider
+	storage           session.Storage
+	promptSuggestions PromptSuggestionsFactory
+	background        BackgroundFactory
 }
 
 type coreModule struct {
@@ -236,6 +252,18 @@ func NewSchedulingModule(name string, policy scheduling.Policy) RuntimeModule {
 	return RuntimeModule{Name: name, core: &coreModule{role: "scheduling", coreProviders: coreProviders{scheduling: &policy}}}
 }
 
+// NewPromptSuggestionsModule registers a session-local prompt-suggestion factory.
+// The session module retains request admission and cancellation at the engine boundary.
+func NewPromptSuggestionsModule(name string, factory PromptSuggestionsFactory) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "promptSuggestions", coreProviders: coreProviders{promptSuggestions: factory}}}
+}
+
+// NewBackgroundModule registers a session-local background-service factory.
+// The session module starts, joins, and releases each returned instance.
+func NewBackgroundModule(name string, factory BackgroundFactory) RuntimeModule {
+	return RuntimeModule{Name: name, core: &coreModule{role: "background", coreProviders: coreProviders{background: factory}}}
+}
+
 // NewTUIModule registers a linked terminal descriptor. It cannot own the
 // terminal because the CLI host owns recovery and cleanup.
 func NewTUIModule(name string, app TerminalApplication) RuntimeModule {
@@ -269,6 +297,12 @@ func builtinCoreModules() []RuntimeModule {
 		NewDesktopRendererModule("yhc.sessions", DesktopRendererSessions),
 		NewSchedulingModule(defaultCore.Scheduling, scheduling.Policy{}),
 		NewSchedulingModule("yhc.serial-agents", scheduling.Policy{MaxConcurrentAgents: 1}),
+		NewPromptSuggestionsModule(defaultCore.PromptSuggestions, func(modelFn services.PromptSuggestionModelFn) PromptSuggestions {
+			return services.NewPromptSuggestionService(modelFn)
+		}),
+		NewBackgroundModule(defaultCore.Background, func(config services.BackgroundServicesConfig) BackgroundWorker {
+			return memoryWorker{services.NewBackgroundServices(config)}
+		}),
 		NewModelRecoveryModule(defaultCore.ModelRecovery, func(recovery.Action) bool { return true }),
 		NewModelRecoveryModule("yhc.fail-fast", func(recovery.Action) bool { return false }),
 		NewTraversalModule(defaultCore.Query, func(compile CompileTraversal) (Traversal, error) { return compile(0) }),
@@ -303,7 +337,7 @@ func (c *coreModule) valid() bool {
 			c.scheduling.ReserveResumeSlots >= 0 && c.scheduling.ReserveResumeSlots < c.scheduling.AgentLimit() &&
 			(c.scheduling.QueueOrder == "" || c.scheduling.QueueOrder == scheduling.QueueOrderFIFO || c.scheduling.QueueOrder == scheduling.QueueOrderUserFirst)
 	}
-	return c.modelRecovery != nil || c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
+	return c.modelRecovery != nil || c.preparation != nil || c.compaction != nil || c.query != nil || c.permission != nil || c.storage != nil || c.promptSuggestions != nil || c.background != nil || c.nativePermission || c.visibility != nil || c.nativeVisibility
 }
 
 // resolveCore validates every selected role before any module callback runs.
@@ -362,6 +396,14 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 	if err != nil {
 		return coreProviders{}, err
 	}
+	promptSuggestions, err := lookup("promptSuggestions", selection.PromptSuggestions)
+	if err != nil {
+		return coreProviders{}, err
+	}
+	background, err := lookup("background", selection.Background)
+	if err != nil {
+		return coreProviders{}, err
+	}
 	return coreProviders{
 		scheduling:    scheduler.scheduling,
 		modelRecovery: retry.modelRecovery,
@@ -370,6 +412,8 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 		persistence: persistence.persistence, storage: persistence.storage, externalStorage: persistence.externalStorage,
 		preparation: preparation.preparation, compaction: compaction.compaction,
 		tui: tui.tui, desktopRenderer: desktop.desktopRenderer,
+		promptSuggestions: promptSuggestions.promptSuggestions,
+		background:        background.background,
 	}, nil
 }
 
@@ -399,6 +443,14 @@ func (p *RuntimeProfile) ModelRecoveryProvider() recovery.Policy {
 
 func (p *RuntimeProfile) SchedulingProvider() scheduling.Policy {
 	return *p.compiled().providers.scheduling
+}
+
+func (p *RuntimeProfile) PromptSuggestionsProvider() PromptSuggestionsFactory {
+	return p.compiled().providers.promptSuggestions
+}
+
+func (p *RuntimeProfile) BackgroundProvider() BackgroundFactory {
+	return p.compiled().providers.background
 }
 
 // TUIApplication returns the selected terminal descriptor for a host-owned run.

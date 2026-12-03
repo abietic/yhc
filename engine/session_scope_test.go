@@ -310,8 +310,10 @@ func TestConfiguredActivitiesStayDisabledOnRebind(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	e.rebindLongSessionServices()
-	if e.backgroundServices != nil || e.promptSuggestionService != nil || e.LongSessionServicesEnabled() {
+	if err := e.activities.Rebind(e.sessionActivityInputs()); err != nil {
+		t.Fatal(err)
+	}
+	if hasSessionBackground(e) || e.activities.Suggestions() != nil || e.LongSessionServicesEnabled() {
 		t.Fatal("disabled activity started")
 	}
 }
@@ -345,4 +347,10 @@ func TestSessionDisposerPanicStillFinishesCheckpoint(t *testing.T) {
 		t.Fatalf("final checkpoint: %v", err)
 	}
 	e.Close()
+}
+
+func hasSessionBackground(e *QueryEngine) bool {
+	active := false
+	e.activities.WithBackground(func(plugins.BackgroundEvents) { active = true })
+	return active
 }
