@@ -55,6 +55,7 @@
     control.disabled = true;
   }
   function label(value) {
+    if (value.kind === 'computer') return 'Shared window';
     if (value.kind === 'textedit') return 'TextEdit';
     if (value.kind === 'chrome') {
       const target = chromeTarget(value);
@@ -82,7 +83,7 @@
       Number.isInteger(value.width) && value.width > 0 && value.width <= 4096 &&
       Number.isInteger(value.height) && value.height > 0 && value.height <= 4096 &&
       typeof value.jpeg === 'string' && value.jpeg.length > 0 && value.jpeg.length <= 1400000 &&
-      (value.kind === 'textedit' || (value.kind === 'chrome' && (value.origin === undefined && value.page === undefined || Boolean(chromeTarget(value)))) ||
+      (value.kind === 'textedit' || value.kind === 'computer' || (value.kind === 'chrome' && (value.origin === undefined && value.page === undefined || Boolean(chromeTarget(value)))) ||
         (typeof value.origin === 'string' && (typeof value.page === 'string' || value.page === null)));
   }
   function showMarker(value) {
@@ -104,12 +105,12 @@
     if (current && (current.session !== value.session || current.epoch !== value.epoch || current.document !== value.document)) revokeInput();
     current = value;
     const native = value.kind === 'textedit';
-    const watching = value.kind === 'chrome';
+    const watching = value.kind === 'chrome' || value.kind === 'computer';
     acceptingInput = value.state === 'paused' && !native && !watching;
     monitor.className = value.state;
     target.textContent = label(value);
     if (watching) {
-      status.textContent = 'Watching selected Chrome tab';
+      status.textContent = value.kind === 'computer' ? 'Watching shared window' : 'Watching selected Chrome tab';
       control.hidden = true;
       composition.hidden = true;
     } else if (native) {
@@ -193,7 +194,7 @@
     });
   }
   async function toggle() {
-    if (!current || current.kind === 'chrome' || controlBusy) return;
+    if (!current || current.kind === 'chrome' || current.kind === 'computer' || controlBusy) return;
     const previous = current;
     controlBusy = true; control.disabled = true;
     frameGeneration++;

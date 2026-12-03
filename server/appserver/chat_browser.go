@@ -26,11 +26,15 @@ import (
 type DesktopBrowserLaunch struct {
 	Node, Preview, Npx, Chromium string
 	TextEdit, TextEditDriver     string
+	Computer, ComputerDriver     string
 	ChromePreview                string
 	FloatingPreview              bool
 }
 
-const chatBrowserServer = "yhc-chat-browser"
+const (
+	chatBrowserServer  = "yhc-chat-browser"
+	chatComputerServer = "yhc-computer-use"
+)
 
 type chatBrowserRequest struct {
 	Action   string  `json:"action,omitempty"`
@@ -39,6 +43,7 @@ type chatBrowserRequest struct {
 	Port     int     `json:"port,omitempty"`
 	Profile  string  `json:"profile,omitempty"`
 	Document string  `json:"document,omitempty"`
+	Window   string  `json:"window,omitempty"`
 	ID       string  `json:"id,omitempty"`
 }
 
@@ -57,14 +62,29 @@ type chatBrowserBinding struct {
 	Directory string `json:"directory,omitempty"`
 }
 
-type sessionBrowser struct {
+type capabilityMount struct {
 	chatBrowserBinding
+	serverName   string
 	handoffPage  chromeHandoffTarget // access serialized by turnAdmissionMu
 	gate         *mcp.ToolCallGate
 	cancel       context.CancelFunc
 	done         chan struct{}
 	connected    bool   // published by closing done
 	origin, page string // initially selected Chrome target, published with connected
+}
+
+// Discovery may publish a client before the operator finishes Chrome consent.
+// A new turn takes its tool snapshot once both mounts have settled.
+func (binding *capabilityMount) turnGate() (*mcp.ToolCallGate, bool) {
+	if binding == nil {
+		return nil, true
+	}
+	select {
+	case <-binding.done:
+		return binding.gate, true
+	default:
+		return nil, false
+	}
 }
 
 func (host DesktopBrowserLaunch) floating(kind string) bool {
@@ -74,13 +94,16 @@ func (host DesktopBrowserLaunch) floating(kind string) bool {
 	if kind == "chrome" {
 		return filepath.IsAbs(host.ChromePreview)
 	}
-	return kind == "preview" || kind == "textedit"
+	return kind == "preview" || kind == "textedit" || kind == "computer"
 }
 
 func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp.ServerConfig, error) {
 	cfg := mcp.ServerConfig{Command: host.Node, Type: "stdio", CWD: dir}
 	if !filepath.IsAbs(host.Node) {
 		return cfg, errors.New("install Node.js and npm, then restart Desktop")
+	}
+	if req.Kind != "computer" && req.Window != "" {
+		return cfg, errors.New("unexpected window selection")
 	}
 	switch req.Kind {
 	case "preview":
@@ -111,6 +134,13 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 		} else {
 			cfg.Env["YHC_CHROME_PREVIEW_DIR"] = ""
 		}
+	case "computer":
+		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.Computer) || !filepath.IsAbs(host.ComputerDriver) ||
+			!validWindowToken(req.Window) || req.Port != 0 || req.Profile != "" || req.Document != "" || req.ID != "" {
+			return cfg, errors.New("choose a window in the macOS window picker")
+		}
+		cfg.Args = []string{host.ComputerDriver, "--helper", host.Computer, "--window", req.Window, "--control-dir", dir}
+		cfg.Env = map[string]string{}
 	case "textedit":
 		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.TextEdit) || !filepath.IsAbs(host.TextEditDriver) ||
 			!filepath.IsAbs(req.Document) || filepath.Clean(req.Document) != req.Document ||
@@ -133,7 +163,22 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 	return cfg, nil
 }
 
-func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
+// The trusted picker identifies a process instance and a window within it.
+func validWindowToken(token string) bool {
+	parts := strings.Split(token, ":")
+	if len(parts) != 3 {
+		return false
+	}
+	for i, bits := range []int{31, 32, 63} {
+		value, err := strconv.ParseUint(parts[i], 10, bits)
+		if err != nil || value == 0 || strconv.FormatUint(value, 10) != parts[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request) {
 	principal, ok := requestPrincipalFromContext(r.Context())
 	if !ok || !principal.bearer {
 		writeError(w, 403, "bearer_required", "Desktop host required")
@@ -170,25 +215,55 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	manager := host.GetMCPManager()
-	binding := owned.chatBrowser
+	capability := r.PathValue("capability")
+	slot, name := &owned.browserUse, chatBrowserServer
+	switch capability {
+	case "computer-use":
+		slot, name = &owned.computerUse, chatComputerServer
+	case "browser-use":
+	case "":
+		// Existing clients expect the TextEdit pilot in the old tool namespace.
+		if owned.computerUse != nil && owned.computerUse.serverName == chatBrowserServer || req.Kind == "textedit" {
+			slot = &owned.computerUse
+		}
+	default:
+		writeError(w, 404, "unknown_capability", "unknown desktop capability")
+		return
+	}
+	if r.Method == http.MethodPost {
+		isBrowser := req.Kind == "chrome" || req.Kind == "preview"
+		isNative := req.Kind == "computer" || req.Kind == "textedit"
+		if capability == "browser-use" && !isBrowser || capability == "computer-use" && !isNative || capability == "" && !isBrowser && req.Kind != "textedit" {
+			writeError(w, 400, "invalid_request", "unsupported target for this capability")
+			return
+		}
+		// A connecting legacy pilot may have reserved the browser namespace
+		// before the MCP manager publishes its client.
+		if name == chatBrowserServer && ((slot != &owned.browserUse && owned.browserUse != nil) ||
+			(slot != &owned.computerUse && owned.computerUse != nil && owned.computerUse.serverName == name)) {
+			writeError(w, 409, "browser_busy", "disconnect the existing legacy connection first")
+			return
+		}
+	}
+	binding := *slot
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, browserStatus(binding, manager))
 		return
 	}
 	if r.Method == http.MethodPatch {
-		if binding == nil || binding.gate == nil || req.ID != binding.ID || req.Epoch == nil || (req.Action != "pause" && req.Action != "resume") || req.Kind != "" || req.Port != 0 || req.Document != "" || req.Profile != "" {
-			writeError(w, 409, "browser_changed", "refresh the current Chrome connection")
+		if binding == nil || binding.gate == nil || req.ID != binding.ID || req.Epoch == nil || (req.Action != "pause" && req.Action != "resume") || req.Kind != "" || req.Port != 0 || req.Document != "" || req.Profile != "" || req.Window != "" {
+			writeError(w, 409, "browser_changed", "refresh the current capability connection")
 			return
 		}
 		current := browserStatus(binding, manager)
 		if (req.Action == "pause" && current.State != "ready") || (req.Action == "resume" && current.State != "paused") {
-			writeError(w, 409, "browser_changed", "Chrome control state changed")
+			writeError(w, 409, "browser_changed", "capability control state changed")
 			return
 		}
 		// The private Playwright hook identifies the Page object independently
 		// of its URL, title, contents and current foreground window.
 		var selected chromeHandoffTarget
-		if binding.Floating {
+		if binding.Kind == "chrome" && binding.Floating {
 			selected = selectedChromePage(r.Context(), binding.Directory)
 			if req.Action == "resume" && (selected.Page == "" || selected.Page != binding.handoffPage.Page) {
 				writeError(w, 409, "chrome_target_changed", "restore the approved tab or reconnect Chrome")
@@ -196,7 +271,7 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := binding.gate.Transition(req.Action, *req.Epoch); err != nil {
-			writeError(w, 409, "browser_changed", "Chrome control state changed")
+			writeError(w, 409, "browser_changed", "capability control state changed")
 			return
 		}
 		if req.Action == "pause" {
@@ -212,7 +287,7 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		if binding == nil || req.ID != binding.ID || req.Kind != "" || req.Port != 0 || req.Profile != "" || req.Document != "" {
+		if binding == nil || req.ID != binding.ID || req.Kind != "" || req.Port != 0 || req.Profile != "" || req.Document != "" || req.Window != "" {
 			writeError(w, 409, "browser_changed", "refresh the current browser")
 			return
 		}
@@ -220,19 +295,19 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		binding.cancel()
 		<-binding.done
 		// Revocation is allowed even when a turn is using this browser.
-		if _, err := manager.ServerStatus(chatBrowserServer); err == nil {
-			if err := manager.DisconnectServer(chatBrowserServer); err != nil {
+		if _, err := manager.ServerStatus(binding.serverName); err == nil {
+			if err := manager.DisconnectServer(binding.serverName); err != nil {
 				writeError(w, 503, "browser_disconnect_failed", "could not confirm browser shutdown")
 				return
 			}
 		}
-		owned.chatBrowser = nil
+		*slot = nil
 		_ = os.RemoveAll(binding.Directory)
 		writeJSON(w, 200, chatBrowserBinding{State: "none"})
 		return
 	}
 	if active || binding != nil {
-		writeError(w, 409, "browser_busy", "finish the turn and disconnect any attached browser first")
+		writeError(w, 409, "browser_busy", "finish the turn and disconnect this capability first")
 		return
 	}
 	if req.Kind == "preview" && r.Host == "127.0.0.1:"+strconv.Itoa(req.Port) {
@@ -249,7 +324,7 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() {
-		if owned.chatBrowser == nil {
+		if *slot == nil {
 			_ = os.RemoveAll(dir)
 		}
 	}()
@@ -266,7 +341,10 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 	if req.Kind == "chrome" {
 		cfg.ToolGate = mcp.NewToolCallGate("browser_snapshot")
 	}
-	cfg.Name = chatBrowserServer
+	if req.Kind == "computer" {
+		cfg.ToolGate = mcp.NewToolCallGate("observe")
+	}
+	cfg.Name = name
 	if _, err := manager.ServerStatus(cfg.Name); err == nil {
 		writeError(w, 409, "browser_collision", "a configured MCP server already owns this name")
 		return
@@ -274,18 +352,18 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 	// Network setup and the extension consent screen may take time. Reserve the
 	// slot before returning, so the operator can still see or cancel setup.
 	ctx, cancel := context.WithTimeout(owned.rootCtx, 2*time.Minute)
-	binding = &sessionBrowser{
+	binding = &capabilityMount{
 		chatBrowserBinding: chatBrowserBinding{
 			ID: id, Kind: req.Kind, State: "connecting", Directory: dir,
 			Floating: s.desktopBrowser.floating(req.Kind),
 		},
-		gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
+		serverName: name, gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
 	}
 	// Keep this closure attached to the immutable private directory. The stdio
 	// transport invokes it only after an established peer's tree is closed; the
 	// binding intentionally remains so status continues to report unavailable.
 	cfg.OnClose = func() { _ = os.RemoveAll(dir) }
-	owned.chatBrowser = binding
+	*slot = binding
 	owned.wg.Add(1)
 	go func() {
 		defer owned.wg.Done()
@@ -316,18 +394,18 @@ func (s *Server) handleChatBrowser(w http.ResponseWriter, r *http.Request) {
 }
 
 // done publishes handshake results; the gate is bound to this exact attachment.
-func browserStatus(binding *sessionBrowser, manager *tools.MCPToolManager) chatBrowserBinding {
+func browserStatus(binding *capabilityMount, manager *tools.MCPToolManager) chatBrowserBinding {
 	if binding == nil {
 		return chatBrowserBinding{State: "none"}
 	}
 	reply := binding.chatBrowserBinding
 	select {
 	case <-binding.done:
-		if status, err := manager.ServerStatus(chatBrowserServer); !binding.connected || err != nil || status != mcp.StatusConnected {
+		if status, err := manager.ServerStatus(binding.serverName); !binding.connected || err != nil || status != mcp.StatusConnected {
 			reply.State = "unavailable"
 		} else if binding.gate != nil {
 			state, epoch := binding.gate.Status()
-			if binding.Floating && state == mcp.ToolGatePaused && binding.handoffPage.Page == "" {
+			if binding.Kind == "chrome" && binding.Floating && state == mcp.ToolGatePaused && binding.handoffPage.Page == "" {
 				state = "unavailable"
 			} else if state == mcp.ToolGatePaused {
 				reply.ResumeOrigin, reply.ResumePage = binding.handoffPage.Origin, binding.handoffPage.Path

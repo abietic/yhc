@@ -26,12 +26,7 @@ type ToolCallGate struct {
 	observedEpoch   uint64
 }
 
-type toolGateContextKey struct{}
-
-type toolGateContextBinding struct {
-	gate  *ToolCallGate
-	epoch uint64
-}
+type toolGateContextKey struct{ gate *ToolCallGate }
 
 func NewToolCallGate(observationTool string) *ToolCallGate {
 	return &ToolCallGate{observationTool: observationTool}
@@ -54,7 +49,7 @@ func (g *ToolCallGate) BindContext(ctx context.Context) context.Context {
 		return ctx
 	}
 	_, epoch := g.Status()
-	return context.WithValue(ctx, toolGateContextKey{}, toolGateContextBinding{gate: g, epoch: epoch})
+	return context.WithValue(ctx, toolGateContextKey{g}, epoch)
 }
 
 // Transition closes future admission immediately. It does not wait for an
@@ -104,14 +99,14 @@ func (g *ToolCallGate) begin(ctx context.Context, tool string) (*toolGateAdmissi
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if binding, ok := ctx.Value(toolGateContextKey{}).(toolGateContextBinding); ok && binding.gate == g && binding.epoch != g.epoch {
+	if epoch, ok := ctx.Value(toolGateContextKey{g}).(uint64); ok && epoch != g.epoch {
 		return nil, fmt.Errorf("mcp: tool call belongs to an earlier manual-control epoch")
 	}
 	if g.normalizedState() != ToolGateActive {
 		return nil, fmt.Errorf("mcp: manual control is active")
 	}
 	if g.observationTool != "" && tool != g.observationTool && g.observedEpoch != g.epoch {
-		return nil, fmt.Errorf("mcp: observe the shared tab before another tool call")
+		return nil, fmt.Errorf("mcp: observe the shared target before another tool call")
 	}
 	g.inFlight++
 	return &toolGateAdmission{gate: g, epoch: g.epoch, tool: tool}, nil

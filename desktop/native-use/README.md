@@ -1,5 +1,11 @@
 # 在 macOS 上验收一个原生窗口
 
+## 在对话中共享一个应用窗口
+
+在 macOS 14 或更新版本打开 Desktop 对话，在 **Computer use** 面板点 **Use computer**，选择应用窗口并确认。辅助功能用于读取和操作控件，屏幕录制用于窗口截图和浮窗。工作台、终端和系统认证界面不进入选择范围。可同时用 **Open preview** 或 **Use Chrome** 挂载网页。
+
+例如，在测试窗口里放一个按钮，让 Agent 读出按钮名称并按一次，然后重新观察结果。点 **Pause agent** 可接管该窗口，点 **Resume agent** 后用新回合继续。点 **Disconnect** 撤销该能力，再试同一动作时这组工具已从对话中移除。不同应用暴露的 AX 动作各异，观察结果列出当前控件可用的动作。[会话契约与工具列表](../../docs/architecture/desktop-computer-use.md)
+
 ## 在工作台共享一个 TextEdit 窗口
 
 在装有 Node.js 和 npm 的 macOS 14 及以上版本，用系统自带的 TextEdit 单独打开一份自己的 UTF-8 `.txt` 文档（上限 64 KiB），然后在 YHC Desktop 的当前对话点 **Use TextEdit**，从系统文件选择器选中同一份文件。按系统提示允许辅助功能及屏幕录制。如果文档在标签页中，先把它移到独立窗口，保持窗口打开并取消最小化。

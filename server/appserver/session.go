@@ -91,7 +91,8 @@ type EngineOptions struct {
 type EngineFactory func(context.Context, EngineOptions) (SessionEngine, error)
 
 type session struct {
-	chatBrowser     *sessionBrowser // guarded by turnAdmissionMu
+	computerUse     *capabilityMount // guarded by turnAdmissionMu
+	browserUse      *capabilityMount // guarded by turnAdmissionMu
 	mu              sync.Mutex
 	turnAdmissionMu sync.Mutex
 	cancelRequestMu sync.Mutex
@@ -443,10 +444,13 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 		s.mu.Unlock()
 		return StartTurnResponse{}, errSessionBusy
 	}
-	parent := s.rootCtx
-	if binding := s.chatBrowser; binding != nil && binding.gate != nil {
-		parent = binding.gate.BindContext(parent)
+	browser, browserReady := s.browserUse.turnGate()
+	computer, computerReady := s.computerUse.turnGate()
+	if !browserReady || !computerReady {
+		s.mu.Unlock()
+		return StartTurnResponse{}, errSessionBusy
 	}
+	parent := computer.BindContext(browser.BindContext(s.rootCtx))
 	turnCtx, cancel := context.WithCancel(parent)
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID
@@ -854,8 +858,10 @@ func (s *session) closeResources() {
 	_ = s.engine.RequestStop(engine.RuntimeStopImmediate, "app-server session closed")
 	s.wg.Wait()
 	s.engine.Close()
-	if s.chatBrowser != nil {
-		_ = os.RemoveAll(s.chatBrowser.Directory)
+	for _, binding := range []*capabilityMount{s.browserUse, s.computerUse} {
+		if binding != nil {
+			_ = os.RemoveAll(binding.Directory)
+		}
 	}
 	s.publishSynthetic("session.closed", "", map[string]any{})
 	s.events.close()

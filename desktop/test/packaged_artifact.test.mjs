@@ -76,10 +76,13 @@ async function createArtifactFixture(platform, arch = 1) {
     helper.writeUInt32LE(arch === 3 ? 0x0100000c : 0x01000007, 4);
     for (const directory of [path.dirname(sourceBackend), path.dirname(packagedBackend)]) {
       fs.writeFileSync(path.join(directory, 'yhc-textedit'), helper, {mode:0o755});
+      fs.writeFileSync(path.join(directory, 'yhc-computer'), helper, {mode:0o755});
     }
     for (const directory of [projectDir, path.join(resources, 'chat-browser')]) {
       fs.mkdirSync(path.join(directory, 'native-use'), {recursive:true});
       fs.writeFileSync(path.join(directory, 'native-use', 'textedit-server.cjs'), 'fixture');
+      fs.writeFileSync(path.join(directory, 'native-use', 'computer-server.cjs'), 'fixture');
+      fs.writeFileSync(path.join(directory, 'native-use', 'sidecar.cjs'), 'fixture');
     }
   }
   for (const filename of REQUIRED_ARCHIVE_FILES) {
