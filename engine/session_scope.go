@@ -142,7 +142,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 		module("skills", []string{"session"}, func() { e.initializeSessionSkills(mode) }),
 		module("catalog", []string{"extensions"}, func() { e.registerSessionCatalog(mode) }),
 		module("permissions", []string{"permission-coordinator"}, func() { e.initializeSessionPermissions(mode, loadApprovals) }),
-		module("shell-hooks", []string{"hooks", "permissions"}, func() { e.loadInitialShellHooks(mode) }),
+		module("shell-hooks", []string{"hooks", "permissions"}, func() { e.bindInitialProjectHooks(mode) }),
 		{Name: "transcript", Requires: []string{"session"}, Start: func(s *plugins.ModuleScope) error {
 			return bootstrapTranscript.Provide(s, e.loadBootstrapTranscript())
 		}},
