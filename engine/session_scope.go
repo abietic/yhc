@@ -39,15 +39,22 @@ type sessionEffect struct {
 	stop  func()
 }
 
+func (l *sessionLifetime) addEffect(s *plugins.ModuleScope, effect sessionEffect) error {
+	var once sync.Once
+	stop := func() { once.Do(effect.stop) }
+	if err := s.OnDispose(stop); err != nil {
+		return err
+	}
+	l.release[effect.stage] = append(l.release[effect.stage], stop)
+	return nil
+}
+
 func (l *sessionLifetime) module(name string, requires []string, start func(), effects ...sessionEffect) plugins.ScopeModule {
 	return plugins.ScopeModule{Name: name, Requires: requires, Start: func(s *plugins.ModuleScope) error {
 		for _, effect := range effects {
-			var once sync.Once
-			stop := func() { once.Do(effect.stop) }
-			if err := s.OnDispose(stop); err != nil {
+			if err := l.addEffect(s, effect); err != nil {
 				return err
 			}
-			l.release[effect.stage] = append(l.release[effect.stage], stop)
 		}
 		if start != nil {
 			start()
@@ -107,7 +114,9 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 			e.sessionWorkBinding.start(&e.config, mode)
 			return sessionWorkService.Provide(s, &e.sessionWorkBinding)
 		}},
-		module("shell", []string{"session"}, e.initializeShell, sessionEffect{closeShell, e.stopShellManager}),
+		{Name: "shell", Requires: []string{"session"}, Start: func(s *plugins.ModuleScope) error {
+			return e.startSessionShell(s, mode)
+		}},
 		module("mcp", []string{"session"}, func() { e.initializeMCP(mode) }, sessionEffect{closeMCP, e.stopMCPManager}),
 		module("hook-binding", []string{"session"}, func() {
 			if err := e.config.HookExecutor.BindExecutionBinding(e.config.ExecutionBindings.ShellHooks()); err != nil {

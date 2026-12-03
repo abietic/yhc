@@ -184,8 +184,6 @@ func NewShellManager() *ShellManager {
 	}
 }
 
-// NewShellManagerWithGuestBinding pins an immutable Guest binding. An
-// unavailable binding remains composable but fails closed on its first spawn.
 func validateGuestBindingForShell(binding *containment.Binding) (containment.ExecutionProof, error) {
 	if binding == nil || binding.ProcessClass() != containment.ProcessClassGuest || binding.Digest() == "" || binding.Policy() == nil {
 		return containment.ExecutionProof{}, fmt.Errorf("shell guest binding must be valid")
@@ -205,6 +203,8 @@ func validateGuestBindingForShell(binding *containment.Binding) (containment.Exe
 	return containment.ExecutionProof{}, nil
 }
 
+// NewShellManagerWithGuestBinding pins an immutable Guest binding. An
+// unavailable binding remains composable but fails closed on its first spawn.
 func NewShellManagerWithGuestBinding(binding *containment.Binding) (*ShellManager, error) {
 	proof, err := validateGuestBindingForShell(binding)
 	if err != nil {
@@ -215,12 +215,25 @@ func NewShellManagerWithGuestBinding(binding *containment.Binding) (*ShellManage
 
 // BindGuestBinding atomically pins the first Guest binding and rejects replacement.
 func (m *ShellManager) BindGuestBinding(binding *containment.Binding) error {
+	return m.bindGuestBinding(binding, false)
+}
+
+// BindFreshGuestBinding claims an initialized, unused manager returned by a
+// session factory. A rejected claim leaves the existing owner untouched.
+func (m *ShellManager) BindFreshGuestBinding(binding *containment.Binding) error {
+	return m.bindGuestBinding(binding, true)
+}
+
+func (m *ShellManager) bindGuestBinding(binding *containment.Binding, fresh bool) error {
 	proof, err := validateGuestBindingForShell(binding)
 	if m == nil || err != nil {
 		return fmt.Errorf("shell guest binding must be valid")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if fresh && (m.shells == nil || m.binding != nil || m.policy != nil || len(m.shells) != 0) {
+		return fmt.Errorf("shell constructor must return a fresh, unbound manager")
+	}
 	if m.binding != nil && m.binding.Digest() != binding.Digest() {
 		return fmt.Errorf("shell guest binding replacement rejected")
 	}

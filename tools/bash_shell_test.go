@@ -787,3 +787,24 @@ func assertShellCommandCompletes(t *testing.T, mgr *ShellManager, command string
 		t.Fatalf("command %q completed too slowly: %v", command, time.Since(start))
 	}
 }
+
+func TestBindFreshGuestBindingHasSingleOwner(t *testing.T) {
+	guest, _ := p51GuestBinding(t)
+	manager := NewShellManager()
+	claims := make(chan error, 2)
+	for range 2 {
+		go func() { claims <- manager.BindFreshGuestBinding(guest) }()
+	}
+	first, second := <-claims, <-claims
+	if (first == nil) == (second == nil) || manager.GuestBindingDigest() != guest.Digest() {
+		t.Fatalf("claim results %v, %v; bound digest %s", first, second, manager.GuestBindingDigest())
+	}
+	if err := manager.BindGuestBinding(guest); err != nil {
+		t.Fatalf("explicit borrower of pinned identity: %v", err)
+	}
+	for _, invalid := range []*ShellManager{nil, {}} {
+		if err := invalid.BindFreshGuestBinding(guest); err == nil {
+			t.Fatal("accepted an uninitialized manager")
+		}
+	}
+}

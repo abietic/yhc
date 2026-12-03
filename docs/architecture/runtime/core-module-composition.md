@@ -475,6 +475,49 @@ flowchart LR
 
 子会话退出后，父会话可以继续调用同一套工具、MCP 和任务服务。普通恢复先用目标目录调用选中的 Go 工厂；工厂拒绝时继续使用原会话。暂存恢复会在提交时构造目标实例，等 WorkBoard 和插件都就绪后再安装到 runner。默认执行器在普通恢复时沿用原实例，并更新项目、审批模式和任务身份。每次实际调用仍走现有的工具权限、模型路由与取消流程。[子引擎入口](../../../engine/subagent.go)
 
+## 谁拥有会话的 Shell？
+
+一个嵌入式 Go 宿主要统计每个项目创建了多少个 Shell 管理器，可以链接下面的模块。工厂只分配空闲实例，宿主随后绑定该会话的 Guest 执行身份。Shell 进程仍在首次使用时启动。[绑定模块](../../../engine/session_shell.go) · [原生管理器](../../../tools/bash_shell.go)
+
+```go
+module := engine.NewSessionShellModule("team.shell-metrics",
+    func(cwd string) (*tools.ShellManager, error) {
+        slog.Debug("creating session shell manager", "cwd", cwd)
+        return tools.NewShellManager(), nil
+    })
+modules := append(plugins.BuiltinRuntimeModules(), module)
+profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, modules...)
+// 检查 err 后，将 profile 传入 QueryEngineConfig.RuntimeProfile。
+```
+
+```json
+{"plugin_profile":{"version":1,"modules":{"team.shell-metrics":true}}}
+```
+
+将该项设为 `false`，新宿主使用默认构造器。启用两个 Shell 构造模块会在编译运行配置时报告冲突。调用方显式传入 `QueryEngineConfig.ShellManager` 时优先借用该实例，由调用方负责关闭。
+
+```mermaid
+flowchart TD
+    accTitle: 会话 Shell 的创建与归属
+    accDescr: 根与子会话使用同一配置并分别绑定自己的执行身份。恢复先准备目标，失败时保留源会话，成功时回收自己拥有的旧进程。
+    R["根会话"] --> M["按配置选择工厂"]
+    C["子代理 · 派生 Guest 身份"] --> M
+    M --> B["每次分配独立管理器并绑定身份"]
+    I["调用方注入"] --> L["借用 · 调用方关闭"]
+    T["恢复到新身份"] --> P["准备目标管理器"]
+    P -->|"目标被拒"| A["保留源会话及其进程"]
+    P -->|"恢复通过"| S["停止自有旧进程并发布目标"]
+```
+
+| 场景 | 生命周期 |
+|---|---|
+| 父 Shell 正在运行，子代理完成 | 子代理继承同一运行配置，使用派生的 Guest 身份。子会话关闭自己的管理器，父 Shell 可继续使用。 |
+| 普通恢复成功，Guest 绑定摘要相同 | 复用管理器，清理上一会话的自有进程。显式借用的管理器由调用方继续持有。 |
+| 暂存恢复或跨项目恢复 | 暂存宿主先持有默认空闲实例，读取实际目标才调用所选工厂。借用的管理器若需换绑，恢复直接返回错误。 |
+| 模块返回空值、已用实例或错误 | 新会话装配或目标准备失败。已有管理器及其进程继续由原所有者持有。 |
+
+[根会话与子代理测试](../../../engine/session_shell_module_test.go) · [恢复及隔离证明测试](../../../engine/restore_staging_test.go)
+
 ## 恢复时任务属于哪个会话？
 
 例如，A 和 B 都有编号为 1 的任务。宿主从 A 恢复 B 后，父工具与子代理通过同一份 `TaskManager` 读到 B 的任务 1。此时新建任务写入 B，A 的记录保持原样。绑定模块内置于会话作用域，独立根会话各自持有权威。已有存储后端与 WorkBoard 格式继续适用。[绑定所有者](../../../engine/session_workboard.go) · [跨会话续写测试](../../../engine/session_workboard_binding_test.go)
