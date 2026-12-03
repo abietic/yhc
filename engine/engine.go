@@ -423,7 +423,12 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	if runtimeState == nil {
 		runtimeState = NewRuntimeStateStore()
 	}
-	memoryStore := sessionMemoryStore(config.TranscriptDir, config.SessionID, config.EnableLongSessionServices)
+	memoryStore := sessionMemoryStore(
+		config.RuntimeProfile,
+		config.TranscriptDir,
+		config.SessionID,
+		config.EnableLongSessionServices,
+	)
 	fileStateCache := config.FileStateCache
 	if fileStateCache == nil {
 		fileStateCache = NewFileStateCache()

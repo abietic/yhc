@@ -12,18 +12,19 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-func sessionMemoryStore(dir, id string, shared bool) *compact.MemoryStore {
+func sessionMemoryStore(profile *plugins.RuntimeProfile, dir, id string, shared bool) *compact.MemoryStore {
+	retention := memoryRetentionFor(profile)
 	if shared {
-		return compact.NewMemoryStore(filepath.Join(dir, "memory"), 500)
+		return compact.NewMemoryStore(filepath.Join(dir, "memory"), retention.SharedLimit)
 	}
-	return compact.NewMemoryStore(filepath.Join(dir, id), 100)
+	return compact.NewMemoryStore(filepath.Join(dir, id), retention.SessionLimit)
 }
 
 func (e *QueryEngine) resetResumedMemoryStore() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	cfg := &e.config
-	e.memoryStore = sessionMemoryStore(cfg.TranscriptDir, cfg.SessionID, cfg.EnableLongSessionServices && cfg.AgentID == "" && cfg.ChatModel != nil)
+	e.memoryStore = sessionMemoryStore(cfg.RuntimeProfile, cfg.TranscriptDir, cfg.SessionID, cfg.EnableLongSessionServices && cfg.AgentID == "" && cfg.ChatModel != nil)
 }
 
 func (e *QueryEngine) sessionActivityInputs() plugins.ActivityInputs {
