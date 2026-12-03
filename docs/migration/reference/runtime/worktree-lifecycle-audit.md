@@ -55,7 +55,7 @@ Current source anchors:
 - [`WorktreeManager.CreateForAgent`](../../../../tools/worktree_manager.go#L191)
 - [`WorktreeManager.CleanupForAgent`](../../../../tools/worktree_manager.go#L250)
 - [`prepareAgentWorktree`](../../../../tools/agent_runner.go#L456)
-- [`finalizeAgentWorktreeLocked`](../../../../tools/agent_runner.go#L1218)
+- [`finalizeAgentWorktreeLocked`](../../../../tools/agent_runner.go)
 - [`AgentTool`](../../../../tools/agent.go#L79)
 - [`resolveResumedExecutionContext`](../../../../engine/session_restore.go#L78)
 

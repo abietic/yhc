@@ -60,8 +60,8 @@ func (e *QueryEngine) rebindWorktreeLifecycle(projectRoot string, replacement *S
 	e.mu.Lock()
 	e.worktreeLifecycle = service
 	subagentExecutor := e.subagentExecutor
-	runner := e.agentRunner
-	executorInstalled := e.subagentExecutorInstalled
+	scope := e.runnerScope
+	ownedScope := e.ownsRunnerScope
 	sessionID := e.config.SessionID
 	e.mu.Unlock()
 	if replacement != nil {
@@ -71,16 +71,16 @@ func (e *QueryEngine) rebindWorktreeLifecycle(projectRoot string, replacement *S
 	if subagentExecutor == nil {
 		return
 	}
-	if executorInstalled && runner != nil {
-		runner.SetExecutor(nil)
+	if ownedScope && scope != nil {
+		scope.Rebind(nil)
 	}
 	subagentExecutor.bindAgentWorktreeRuntime(
 		service,
 		projectRoot,
 		sessionID,
 	)
-	if executorInstalled && runner != nil {
-		runner.SetExecutor(subagentExecutor)
+	if ownedScope && scope != nil {
+		scope.Rebind(subagentExecutor)
 	}
 }
 
