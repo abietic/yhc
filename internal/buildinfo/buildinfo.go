@@ -36,6 +36,7 @@ type Info struct {
 	Commit        string       `json:"commit"`
 	BuildTime     string       `json:"build_time"`
 	Modified      bool         `json:"modified"`
+	CGOEnabled    *bool        `json:"cgo_enabled,omitempty"`
 	GoVersion     string       `json:"go_version"`
 	OS            string       `json:"os"`
 	Arch          string       `json:"arch"`
@@ -89,6 +90,8 @@ func current(build *debug.BuildInfo, ok bool) Info {
 			if !modifiedSet {
 				info.Modified = strings.EqualFold(strings.TrimSpace(setting.Value), "true")
 			}
+		case "CGO_ENABLED":
+			info.CGOEnabled = cgoEnabled(setting.Value)
 		}
 	}
 	for _, path := range keyDependencies {
@@ -96,7 +99,7 @@ func current(build *debug.BuildInfo, ok bool) Info {
 			if dependency.Path == path {
 				info.Dependencies = append(info.Dependencies, Dependency{
 					Path:    dependency.Path,
-					Version: dependency.Version,
+					Version: dependencyVersion(dependency),
 				})
 				break
 			}
@@ -105,12 +108,35 @@ func current(build *debug.BuildInfo, ok bool) Info {
 	return info
 }
 
+func dependencyVersion(dependency *debug.Module) string {
+	if dependency.Replace == nil {
+		return dependency.Version
+	}
+	if dependency.Replace.Version != "" {
+		return dependency.Replace.Version
+	}
+	return "(local replacement)"
+}
+
 func normalizedSourceValue(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "unknown"
 	}
 	return value
+}
+
+func cgoEnabled(value string) *bool {
+	switch value {
+	case "0":
+		enabled := false
+		return &enabled
+	case "1":
+		enabled := true
+		return &enabled
+	default:
+		return nil
+	}
 }
 
 func explicitModified(value string) (bool, bool) {
@@ -156,6 +182,13 @@ func DetailedText(info Info) string {
 	fmt.Fprintf(&output, "  Built:      %s\n", info.BuildTime)
 	fmt.Fprintf(&output, "  Go:         %s\n", info.GoVersion)
 	fmt.Fprintf(&output, "  Platform:   %s/%s\n", info.OS, info.Arch)
+	if info.CGOEnabled != nil {
+		if *info.CGOEnabled {
+			output.WriteString("  CGO:        enabled\n")
+		} else {
+			output.WriteString("  CGO:        disabled\n")
+		}
+	}
 
 	if len(info.Dependencies) > 0 {
 		output.WriteString("\n  Key dependencies:\n")
