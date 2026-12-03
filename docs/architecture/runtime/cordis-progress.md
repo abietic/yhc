@@ -197,6 +197,7 @@ sequenceDiagram
 | Skills 跨项目恢复 | A 与 B 有不同的技能。验证暂存回放、普通恢复、空目录和禁用 workspace 工具组。[会话测试](../../../engine/skill_wiring_test.go) |
 | 提示建议与后台服务 | 独立实例、失败回滚、暂存恢复和关闭检查点。[活动测试](../../../engine/session_activity_providers_test.go) |
 | 子代理执行器创建与继承 | 两个根会话各自启动真实子代理；子代理退出后父任务仍可写，工厂失败时共享资源保持未绑定。[工厂测试](../../../engine/session_subagent_factory_test.go) |
+| 大工具结果落盘 | 启动和恢复统一按记录目录与会话 ID 创建句柄，每回合取得自己的实例。真实子代理的大结果写入子目录，暂存放弃保持目录未创建。[路径示例与架构图](../state/large-tool-results.md#会话绑定与恢复) |
 | WorkBoard 启动与恢复绑定 | 暂存后标记损坏，首次提交失败；修复后插件拒绝一次，再重试，根与子代理继续使用同一任务权威。普通恢复续写只进入目标会话。[恢复测试](../../../engine/session_workboard_binding_test.go) |
 
 固定内核仍负责图执行、权限裁决顺序、AgentRunner 准入与取消、Goal 预算以及恢复提交时机。建议优先按实际出现的第二种实现或跨入口重复绑定选择下一处拆分。存储协议 v1 已提供[作者自测](installed-session-storage.md#作者怎样检查自己的后端)和[100 与 10000 条消息的基准](installed-session-storage.md#大历史的追加列表与分页成本)。后续性能工作可先量出启动进程与同步投影分别耗时多少。[存储协议](installed-session-storage.md#插件作者实现什么) · [演进计划](../../migration/PLAN.md)

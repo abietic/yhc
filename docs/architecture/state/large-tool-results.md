@@ -101,3 +101,26 @@ Preview (first 2KB):
 
 The path is durable text in the transcript; the `<id>` lookup entry is not
 reconstructed across process resume.
+
+## 会话绑定与恢复
+
+`A/host` 恢复到 `B/target` 后，下一次工具调用把完整结果写入 `B/target/tool_results/`。历史消息里的文件路径仍指向 A。子代理使用自己的记录目录和会话 ID。
+
+```mermaid
+flowchart LR
+    New[启动或创建子会话] --> Bind[按记录目录和会话 ID 绑定]
+    Resume[恢复目标身份] --> Bind
+    Bind --> Turn[回合取得本次句柄]
+    Turn --> Generic[大结果生成预览]
+    Turn --> Bash[Bash 截短显示前保留全文]
+    Generic --> Dir[当前会话的 tool_results]
+    Bash --> Dir
+```
+
+| 场景 | 可看到的结果 |
+|---|---|
+| 暂存恢复 B 后放弃 | 读取和放弃均不创建 B 的结果目录。 |
+| 提交后运行工具 | 第一次保留输出才创建目录。 |
+| 父会话启动 child-1 | 子代理工具回执指向 `children/child-1/tool_results/<id>.txt`，模型拿到预览与完整文件路径。 |
+
+[会话绑定](../../../engine/session_result_storage.go) · [跨项目、暂存及真实子代理测试](../../../engine/session_result_storage_test.go)

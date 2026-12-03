@@ -592,7 +592,7 @@ func TestP171ProjectGraphUsesStructuredPlanApproval(t *testing.T) {
 				CanUseTool:    eng.wrappedCanUseTool,
 				ToolExecutor:  eng.toolExecutor,
 				HookExecutor:  eng.config.HookExecutor,
-				ResultStorage: eng.resultStorage,
+				ResultStorage: eng.resultStorageBinding.storage,
 				TransitionPermissionMode: func(
 					current *ToolUseContext,
 					mode permission.Mode,

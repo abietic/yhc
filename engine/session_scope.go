@@ -98,6 +98,9 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 	}
 	modules := []plugins.ScopeModule{
 		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}, sessionEffect{closeBackground, ownedSchedule.Close}),
+		module("result-storage", []string{"session"}, func() {
+			e.resultStorageBinding.bind(e.config.TranscriptDir, e.config.SessionID)
+		}),
 		module("agent-definitions", []string{"session"}, func() {
 			if !mode.restoreStaging {
 				e.agentCatalog = loadSessionAgentCatalog(e.config.RuntimeProfile, e.config.CWD)
@@ -170,7 +173,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 			e.installSubagent(child, work)
 			return nil
 		}},
-		{Name: "query-kernel", Requires: []string{"input", "transcript"}, Start: func(s *plugins.ModuleScope) error {
+		{Name: "query-kernel", Requires: []string{"input", "transcript", "result-storage"}, Start: func(s *plugins.ModuleScope) error {
 			loaded, err := bootstrapTranscript.Get(s)
 			if err != nil {
 				return err

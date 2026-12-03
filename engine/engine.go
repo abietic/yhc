@@ -34,7 +34,6 @@ import (
 	"github.com/abietic/yhc/engine/services"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
-	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/engine/worktree"
 	"github.com/abietic/yhc/internal/identity"
@@ -101,7 +100,7 @@ type QueryEngine struct {
 	permissionEngineID           string
 	permissionRootSessionID      string
 	permissionReviewAudit        *reviewAuditDispatcher
-	resultStorage                *storage.ResultStorage
+	resultStorageBinding         sessionResultStorageBinding
 	deprecationWarning           string
 	reasoningEffort              string
 	modelBinding                 *session.PersistedModelBinding
@@ -468,7 +467,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		permissionEngineID:          generateUUID(),
 		permissionRootSessionID:     config.RootSessionID,
 		planState:                   initialPlanState(config),
-		resultStorage:               storage.NewResultStorage(filepath.Join(config.TranscriptDir, config.SessionID)),
 		runtimeState:                runtimeState,
 		runtimeSequences:            make(map[string]uint64),
 		sessionState:                session.NewStateMachine(),
@@ -1354,6 +1352,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		persistedMessageCount := len(baseMessages) - len(turnMessages)
 		e.mu.Lock()
 		transcriptNeedsCheckpoint := e.transcriptCheckpointRequired
+		resultStorage := e.resultStorageBinding.storage
 		var fileStateSnapshotRepairRequired atomic.Bool
 		initialTurnTranscriptStored := e.initialTurnTranscriptStored
 		if !isGraphResume && initialTurnTranscriptStored {
@@ -1558,7 +1557,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				)
 			},
 			HookExecutor:         e.config.HookExecutor,
-			ResultStorage:        e.resultStorage,
+			ResultStorage:        resultStorage,
 			MemoryStore:          e.memoryStore,
 			SkillRegistry:        e.skillRegistry,
 			AgentPauseCheckpoint: e.waitAtAgentPauseCheckpoint,
@@ -4908,10 +4907,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		}
 	}
 
-	// Update result storage to point to the resumed session directory.
-	e.resultStorage = storage.NewResultStorage(
-		filepath.Join(sourceDir, resumed.SessionID),
-	)
+	// Rebind result storage with the rest of the resumed session identity.
+	// Construction is lazy, so staging remains filesystem-passive until a tool
+	// actually retains output after commit.
+	e.resultStorageBinding.bind(sourceDir, resumed.SessionID)
 	if e.transcript != nil && e.transcript != recorder {
 		_ = e.transcript.Close()
 	}

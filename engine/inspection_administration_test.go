@@ -64,7 +64,7 @@ func TestInspectionAdministrationEngineLoadsOnlyInspectionOwners(t *testing.T) {
 		t.Fatalf("inspection engine config = %#v", eng.config)
 	}
 	t.Cleanup(eng.Close)
-	if eng.transcript != nil || eng.resultStorage != nil || eng.memoryStore != nil ||
+	if eng.transcript != nil || eng.resultStorageBinding.storage != nil || eng.memoryStore != nil ||
 		eng.runtimeState != nil || eng.inputCoordinator != nil ||
 		eng.projectGraphCheckpoint != nil || eng.agentRunner != nil ||
 		eng.taskManager != nil || eng.shellManager != nil || eng.sessionService != nil ||
