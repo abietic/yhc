@@ -136,7 +136,7 @@ func (p *RuntimeProfile) assemble(nextEnabled map[string]bool, core CoreSelectio
 		declarations := selectedScopeModules(p.modules, active, toolServer)
 		owners := []string{"engine.tools"}
 		if !toolServer {
-			owners = append(owners, "engine.session", "engine.commands", "engine.hooks", "engine.activities")
+			owners = append(owners, "engine.session", "engine.commands", "engine.hooks", "engine.activities", "engine.agent-definitions")
 		}
 		for _, name := range owners {
 			declarations = append(declarations, ScopeModule{Name: name})

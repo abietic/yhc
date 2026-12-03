@@ -61,6 +61,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | 提示建议、后台会话服务 | `core.promptSuggestions`、`core.background` 选择已链接 Go 工厂；原有模块开关决定是否启用。每个会话拥有独立实例。[示例与生命周期图](core-module-composition.md#替换一个会话活动) | `yhc.model-suggestions`、`yhc.session-memory` |
 | 可配置策略 | 记忆保留条数 | 按配置启用已链接的 Go 模块，分别设置共享和每会话上限。[示例](core-module-composition.md#配置会话记忆的保留量) | 共享 500 条，每会话 100 条，沿用原有目录和文件格式 |
 | 可替换 | 后台调度与子代理并发 | `core.scheduling` 可以收紧根会话的 Agent 并发上限，分别筛选记忆更新、提取、整理、cron 创建和唤醒计时器 | `yhc.scheduling` 保留四个 Agent 名额、原有后台触发和合并规则 |
+| 会话只读服务 | 插件查询 Agent 定义 | 已链接模块声明 `engine.agent-definitions` 依赖，每次读取获得当前会话的独立快照。[插件示例与图](tasks-and-agents.md#会话插件怎样读取-agent-目录) | 普通恢复后可沿用读取函数，暂存提交时启动插件，子代理按自己的工作目录查询 |
 | 可配置发现目录 | 项目 Agent 定义 | 已链接 Go 模块通过 `modules` 选择项目 Markdown 目录，宿主保留解析、覆盖顺序和权限执行。[装配与刷新](tasks-and-agents.md#项目切换后-reviewer-使用哪份定义) | 内置 → 用户 → 项目，离工作目录最近的同名定义优先 |
 | 可替换构造工厂 | 子代理执行器 | 编译进宿主的 Go 模块可经 `modules` 启用；宿主为每个实例绑定所属会话的工具、审批、任务和执行限制。[Go 示例与图](core-module-composition.md#给子代理装配会话级构造工厂) | 每个具备模型和工具的引擎获得原生 `SubAgentExecutor` |
 | 可替换构造工厂 | Shell 管理器 | 已链接的 Go 模块可按配置提供空闲实例。宿主绑定执行身份，调用方可显式借用管理器。[装配示例](core-module-composition.md#谁拥有会话的-shell) | 每个根和子会话分别持有原生管理器，首次执行时启动进程 |

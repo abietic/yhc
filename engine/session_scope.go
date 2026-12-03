@@ -182,7 +182,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 	// The staging owner can acquire an extension scope only after it commits
 	// the resumed session. A diagnostic or administration host never runs it.
 	modules = append(modules, module("extensions-lifetime", []string{"session"}, nil, sessionEffect{closeExtensions, func() { e.profileScope.Close() }}))
-	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "commands", "hooks", "query-kernel", "model-and-session"}, Start: func(*plugins.ModuleScope) error {
+	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "agent-definitions", "commands", "hooks", "query-kernel", "model-and-session"}, Start: func(*plugins.ModuleScope) error {
 		if mode.administration || mode.restoreStaging {
 			return nil
 		}
@@ -221,6 +221,9 @@ func (e *QueryEngine) startProfileScope(mode queryEngineConstructionOptions) err
 		}},
 		{Name: "engine.hooks", Start: func(s *plugins.ModuleScope) error {
 			return plugins.SessionHooksService.Provide(s, e.config.HookExecutor)
+		}},
+		{Name: "engine.agent-definitions", Start: func(s *plugins.ModuleScope) error {
+			return plugins.SessionAgentDefinitionsService.Provide(s, e.sessionAgentDefinitions)
 		}},
 	}
 	scope, err := plugins.OpenScope(append(modules, e.config.RuntimeProfile.SessionModules()...)...)

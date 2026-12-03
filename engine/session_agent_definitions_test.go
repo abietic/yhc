@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -85,6 +86,208 @@ func assertReviewerView(t *testing.T, e *QueryEngine, marker string) {
 		}
 	}
 	t.Fatal("Agent missing from model-visible tools")
+}
+
+type agentDefinitionServiceObserver struct {
+	mu        sync.Mutex
+	accessors []func() plugins.SessionAgentDefinitionsSnapshot
+	atStart   []plugins.SessionAgentDefinitionsSnapshot
+}
+
+func (o *agentDefinitionServiceObserver) session(scope *plugins.ModuleScope) error {
+	accessor, err := plugins.SessionAgentDefinitionsService.Get(scope)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	o.accessors = append(o.accessors, accessor)
+	o.atStart = append(o.atStart, accessor())
+	o.mu.Unlock()
+	return nil
+}
+
+func (o *agentDefinitionServiceObserver) snapshot(index int) plugins.SessionAgentDefinitionsSnapshot {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.accessors[index]()
+}
+
+func (o *agentDefinitionServiceObserver) count() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.accessors)
+}
+
+func TestSessionAgentDefinitionsServiceUsesLiveSessionCatalog(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a, b, child := t.TempDir(), t.TempDir(), t.TempDir()
+	for root, marker := range map[string]string{a: "A", b: "B", child: "child"} {
+		writeReviewerDefinition(t, filepath.Join(root, ".claude", "agents"), marker)
+	}
+	observer := &agentDefinitionServiceObserver{}
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name:            "test.agent-definition-view",
+		SessionRequires: []string{"engine.agent-definitions"},
+		Session:         observer.session,
+	}, NewSubAgentExecutorModule("test.contributed-role", func(m model.BaseChatModel, r *tools.Registry, cwd string) (*SubAgentExecutor, error) {
+		child := NewSubAgentExecutor(m, r, cwd)
+		child.AgentDefinitions["embedded"] = BuiltInAgentDef{Name: "embedded", WhenToUse: "from constructor"}
+		return child, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := tools.NewBuiltinRegistry()
+	open := func(id, cwd string) *QueryEngine {
+		t.Helper()
+		cfg := p234aEngineConfig(t, t.TempDir(), id)
+		cfg.CWD, cfg.RuntimeProfile, cfg.ToolRegistry = cwd, profile, registry
+		cfg.ChatModel = &fixedResponseModel{response: "done"}
+		eng := NewQueryEngine(cfg)
+		t.Cleanup(eng.Close)
+		return eng
+	}
+	first := open("first", a)
+	open("second", b)
+	if observer.count() != 2 {
+		t.Fatalf("session observers = %d, want two roots", observer.count())
+	}
+	for index, marker := range []string{"A", "B"} {
+		view := observer.snapshot(index)
+		if got := view.Definitions["reviewer"].WhenToUse; got != "show-"+marker || view.Diagnostic != "" {
+			t.Fatalf("root %d view = %#v", index, view)
+		}
+	}
+
+	if got := observer.snapshot(0).Definitions["embedded"].WhenToUse; got != "from constructor" {
+		t.Fatalf("published constructor contribution = %q", got)
+	}
+
+	copy := observer.snapshot(0)
+	info := copy.Definitions["reviewer"]
+	info.Tools[0] = "mutated"
+	copy.Definitions["reviewer"] = info
+	delete(copy.Definitions, "Explore")
+	if got := observer.snapshot(0).Definitions["reviewer"].Tools[0]; got != "Read" {
+		t.Fatalf("extension changed live tools to %q", got)
+	}
+	if _, ok := observer.snapshot(0).Definitions["Explore"]; !ok {
+		t.Fatal("extension removed a live definition")
+	}
+
+	writeReviewerDefinition(t, filepath.Join(a, ".claude", "agents"), "updated")
+	if err := first.ReloadAgentDefinitions(); err != nil {
+		t.Fatal(err)
+	}
+	if got := observer.snapshot(0).Definitions["reviewer"].WhenToUse; got != "show-updated" {
+		t.Fatalf("reload view = %q", got)
+	}
+	mustWriteRuntimePluginFile(t, filepath.Join(a, ".claude", "agents", "broken.md"), "---\nname: broken\n---\nbroken")
+	if err := first.ReloadAgentDefinitions(); err == nil {
+		t.Fatal("broken reload succeeded")
+	}
+	if got := observer.snapshot(0).Definitions["reviewer"].WhenToUse; got != "show-updated" {
+		t.Fatalf("failed reload changed view to %q", got)
+	}
+	if _, err := first.currentSubagentExecutor().ExecuteAgent(t.Context(), tools.AgentExecOptions{
+		CWD: child, Task: "inspect", SubagentType: "reviewer", TranscriptDir: t.TempDir(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if observer.count() != 3 {
+		t.Fatalf("session observers after child = %d", observer.count())
+	}
+	if got := observer.atStart[2].Definitions["reviewer"].WhenToUse; got != "show-child" {
+		t.Fatalf("child view = %q", got)
+	}
+	if got := observer.snapshot(1).Definitions["reviewer"].WhenToUse; got != "show-B" {
+		t.Fatalf("shared registry leaked first root into second: %q", got)
+	}
+	writeP234aRestoreSource(t, first.config.TranscriptDir, "target", b)
+	if _, err := first.ResumeSession(t.Context(), "target"); err != nil {
+		t.Fatal(err)
+	}
+	if got := observer.snapshot(0).Definitions["reviewer"].WhenToUse; got != "show-B" || observer.count() != 3 {
+		t.Fatalf("original accessor after resume = %q, observers = %d", got, observer.count())
+	}
+	if got := observer.atStart[0].Definitions["reviewer"].WhenToUse; got != "show-A" {
+		t.Fatalf("retained startup snapshot changed: %q", got)
+	}
+}
+
+func TestSessionAgentDefinitionsServicePublishesStagedTargetOnlyAfterCommit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a, b, transcripts := t.TempDir(), t.TempDir(), t.TempDir()
+	writeReviewerDefinition(t, filepath.Join(a, ".claude", "agents"), "A")
+	writeReviewerDefinition(t, filepath.Join(b, ".claude", "agents"), "B")
+	writeP234aRestoreSource(t, transcripts, "target", b)
+	observer := &agentDefinitionServiceObserver{}
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name:            "test.staged-agent-definition-view",
+		SessionRequires: []string{"engine.agent-definitions"},
+		Session:         observer.session,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := p234aEngineConfig(t, transcripts, "host")
+	cfg.CWD, cfg.RuntimeProfile, cfg.ToolRegistry, cfg.ChatModel = a, profile, tools.NewBuiltinRegistry(), &fixedResponseModel{response: "done"}
+	eng, err := openQueryEngineWithOptions(cfg, queryEngineConstructionOptions{restoreStaging: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Close)
+	if observer.count() != 0 {
+		t.Fatal("staging published a session module before selection")
+	}
+	if _, err := eng.ResumeSession(t.Context(), "target"); err != nil {
+		t.Fatal(err)
+	}
+	if observer.count() != 0 {
+		t.Fatal("staging published the target before commit")
+	}
+	if err := eng.CommitRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if observer.count() != 1 {
+		t.Fatalf("committed staging views = %d", observer.count())
+	}
+	if got := observer.atStart[0].Definitions["reviewer"].WhenToUse; got != "show-B" {
+		t.Fatalf("committed target view = %q", got)
+	}
+}
+
+func TestSessionAgentDefinitionsServiceDoesNotPublishAbortedStagedTarget(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a, b, transcripts := t.TempDir(), t.TempDir(), t.TempDir()
+	writeReviewerDefinition(t, filepath.Join(a, ".claude", "agents"), "A")
+	writeReviewerDefinition(t, filepath.Join(b, ".claude", "agents"), "B")
+	writeP234aRestoreSource(t, transcripts, "target", b)
+	observer := &agentDefinitionServiceObserver{}
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name:            "test.aborted-agent-definition-view",
+		SessionRequires: []string{"engine.agent-definitions"},
+		Session:         observer.session,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := p234aEngineConfig(t, transcripts, "host")
+	cfg.CWD, cfg.RuntimeProfile, cfg.ToolRegistry, cfg.ChatModel = a, profile, tools.NewBuiltinRegistry(), &fixedResponseModel{response: "done"}
+	eng, err := openQueryEngineWithOptions(cfg, queryEngineConstructionOptions{restoreStaging: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Close)
+	if _, err := eng.ResumeSession(t.Context(), "target"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.AbortRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if observer.count() != 0 {
+		t.Fatal("aborted target published an extension scope")
+	}
 }
 
 func TestAgentCatalogSelectedDirectoriesAndManualReload(t *testing.T) {
