@@ -11,9 +11,13 @@
 
 三个对话入口各自需要哪些权限、人工接管后何时可以继续操作，见[Desktop 后台网页与原生窗口操作](../architecture/desktop-computer-use.md)。
 
-安装微软 Playwright Extension，在目标 Chrome Profile 登录并打开目标页。在 YHC Desktop 的当前项目对话点 **Use Chrome**，通过系统选择器选这个 Profile 的目录（例如 `Default` 或 `Profile 2`）。扩展的 **Allow** 会把整个浏览器的访问能力授予客户端，包括其他标签、登录会话和 Cookie，也可能允许下次免提示重连。确认可以授予这项权限后，再勾选任务标签并点 **Allow**。需要把权限限制在本机测试内容时，可以使用只含测试数据的独立 Profile。连接后，当前对话在后台操作获准的标签，你可以继续在另一页工作。若扩展返回可识别的网址，面板显示首次选中页的站点和路径，省略查询参数与片段。扩展中的标签组决定后续可操作的页面，浏览器级数据仍取决于所用 Profile。
+在目标 Chrome Profile 安装微软 Playwright Extension，登录并打开任务页。在 YHC Desktop 当前对话点 **Use Chrome**，选择这个 Profile 的目录，例如 `Default` 或 `Profile 2`。勾选任务标签后，扩展的 **Allow** 会授予客户端浏览器级访问能力，覆盖该 Profile 的其他标签、登录会话和 Cookie，也可能允许下次免提示重连。只想暴露测试数据时，选用独立测试 Profile。
 
-在 macOS 的 **Use Chrome** 连接中，授权完成后会弹出置顶小窗，显示 Agent 当前操作的已授权网页。你可以在另一个 Chrome 标签或其他应用继续打字。小窗内的指针和高亮帮助你看清点击位置。点 **×** 隐藏，在原对话点 **Show preview** 可重开。点 **Take over** 会收起浮窗并停止接受新的 Chrome 工具调用。面板确认由你控制后，再在原标签上操作。点 **Return control** 后，Agent 必须重新读取页面才可继续操作，浮窗恢复为只读观看。点 **Disconnect** 结束当前连接。微软扩展的 **Manage clients** 页面提供令牌轮换，扩展提示轮换后需重启 Chrome 才能撤销免提示重连能力。切换对话会收起旧浮窗。预览帧保存在内存中，无需屏幕录制权限。授权标签被移出扩展标签组后，小窗会跟随剩余的受控标签。没有可预览网页时，原画面会清空。
+**看 Agent 在操作哪一页。** 在 macOS 上，假设你同时共享了列表页和详情页，Agent 切到详情页后，置顶浮窗显示详情页画面，可见的工作台面板也会更新到同一页。两处地址都只显示站点和路径。你可以在其他应用继续打字。浮窗可显示操作指针，帧保存在内存中，无需屏幕录制权限。若当前没有可预览网页，两处都会清除旧目标。点 **×** 或切换对话会收起浮窗，回到原对话点 **Show preview** 可重新打开。其他平台的面板在扩展返回可识别地址时显示首次选中页。
+
+**临时接手。** 在 macOS 点 **Take over**，等面板确认由你控制后，在原 Chrome 标签里操作。点 **Return control** 后，Agent 会先重新读取页面。若面板提示恢复原标签，回到接管时的那一张再归还。如果已经关闭了原标签，点 **Disconnect**，再用 **Use Chrome** 重新选择。重新打开相同网址会产生新的标签身份。
+
+**结束连接。** 点 **Disconnect** 会断开当前对话，日常 Chrome 和登录态保留。若要撤销以后免提示重连的能力，在扩展的 **Manage clients** 页面轮换令牌，并按扩展提示重启 Chrome。
 
 验收本机项目时，在同一面板输入开发服务端口并点 **Open preview**。macOS Desktop 在后台运行独立 Chromium，用置顶浮窗显示当前页面和最近一次代理操作的位置。看进度时可以继续在其他应用打字。点 **Take over** 后浮窗放大，可以在同一页面点击、滚动和输入。点 **Return control** 后代理需要重新观察。关闭浮窗会隐藏画面，在原对话点 **Show preview** 可重新打开，页面里的草稿仍在。如果隐藏时由你接管，代理会继续等待交还控制。切换对话会关闭原对话的浮窗。
 
@@ -52,7 +56,11 @@ Linux Desktop 使用独立可见窗口接管。每条对话独立连接一个浏
 
 这个配置保留扩展内的选页确认。**选中标签限制可操作的页面，Profile 决定浏览器级数据的范围。** 微软说明客户端可能读取包括 cookies 在内的浏览器级数据。使用专门的工作 Profile，只连接可信的 MCP server。页面正文及截图会成为工具结果，使用时应考虑当前模型的数据接收范围。[扩展权限清单](https://github.com/microsoft/playwright/blob/main/packages/extension/manifest.json) · [YHC MCP 客户端](../architecture/capabilities/mcp.md)
 
-## 已验证的行为
+## 验证对话连接或项目配置
+
+从对话按钮连接时，可以用打包版复验两张授权标签之间的切换、前台输入和断开清理。[打包版验收与结果判读](../../desktop/browser-use/acceptance/README.md#验收打包的-macos-desktop)
+
+下面的记录针对 **Set up in a project** 创建的 `.mcp.json` 入口。
 
 在打包的 macOS ARM64 版 YHC Desktop 中，通过设置界面为临时项目创建配置，再次选择同一项目时原文件逐字节保留。真实 Desktop 会话将 `existing-tabs` 列为已连接，工具清单包含 `browser_tabs` 和 `browser_snapshot`。验收脚本为原生目录选择器提供了临时项目路径。
 
