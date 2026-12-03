@@ -2,11 +2,9 @@ package engine
 
 import (
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/abietic/yhc/engine/commands"
-	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/internal/identity"
@@ -91,7 +89,6 @@ func OpenInspectionAdministrationEngine(config InspectionAdministrationConfig) (
 		},
 		toolRegistry:       toolRegistry,
 		sessionMCPBinding:  sessionMCPBinding{mcpManager: mcpManager, ownsMCPManager: ownsMCPManager},
-		pluginDirs:         resolvePromptCommandDirs(config.PluginDirs, config.CWD),
 		sessionStartedAt:   clock().UTC(),
 		sessionStatus:      "inspection",
 		asyncHookEvents:    make(chan QueryEvent, 64),
@@ -101,24 +98,11 @@ func OpenInspectionAdministrationEngine(config InspectionAdministrationConfig) (
 	module := eng.lifetime.module
 	scope, err := plugins.OpenScope(
 		module("inspection", nil, nil, sessionEffect{closeIngress, eng.quiesceSession}, sessionEffect{closeHooks, eng.stopSessionHooks}, sessionEffect{closeMCP, eng.stopMCPManager}),
-		module("commands", []string{"inspection"}, func() { eng.ensureCommandRegistry(); _, _ = eng.ReloadPromptCommands() }),
+		module("commands", []string{"inspection"}, func() { eng.initializeSessionCommands(queryEngineConstructionOptions{}) }),
 	)
 	if err != nil {
 		return nil, err
 	}
 	eng.lifetime.scope = scope
 	return eng, nil
-}
-
-func resolvePromptCommandDirs(configured []string, cwd string) []string {
-	dirs := append([]string(nil), configured...)
-	if len(dirs) != 0 {
-		return dirs
-	}
-	dirs = plugins.DefaultPluginDirs(enginecfg.UserConfigDir(), cwd)
-	projectPluginDir := filepath.Join(cwd, ".claude", "plugins")
-	if !slices.Contains(dirs, projectPluginDir) {
-		dirs = append(dirs, projectPluginDir)
-	}
-	return dirs
 }

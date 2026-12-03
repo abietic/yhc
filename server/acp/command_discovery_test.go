@@ -995,3 +995,33 @@ func (m *p233CancellationModel) Stream(
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
+
+func TestLoadSessionBindsTargetPluginCatalogAndKeepsACPProjection(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a, b := t.TempDir(), t.TempDir()
+	p233WritePluginFixture(t, filepath.Join(a, ".claude", "plugins", "review"), false, false)
+	p233WritePluginFixture(t, filepath.Join(b, ".claude", "plugins", "review"), true, false)
+	source, _ := newP233ProtocolAgent(t, b, false)
+	source.mockModel = &mockChatModel{responses: []*schema.Message{{Role: schema.Assistant, Content: "saved reply"}}}
+	created, err := source.NewSession(t.Context(), acpsdk.NewSessionRequest{Cwd: b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Prompt(t.Context(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("save this turn")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.CloseSession(t.Context(), acpsdk.CloseSessionRequest{SessionId: created.SessionId}); err != nil {
+		t.Fatal(err)
+	}
+	target, wire := newP233ProtocolAgent(t, a, false)
+	if _, err := target.LoadSession(t.Context(), acpsdk.LoadSessionRequest{Cwd: b, SessionId: created.SessionId}); err != nil {
+		t.Fatal(err)
+	}
+	if target.sessions[created.SessionId].Engine.GetCommandRegistry().Get("p233-plugin:second") == nil {
+		t.Fatal("replay did not bind the target project's catalog")
+	}
+	updates := p233AvailableCommandUpdates(t, wire.Bytes())
+	if len(updates) != 1 || bytes.Contains(wire.Bytes(), []byte("p233-plugin:second")) {
+		t.Fatal("ACP must project only commands available at its entrypoint")
+	}
+}

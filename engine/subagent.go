@@ -34,13 +34,15 @@ import (
 // with isolated conversation state. The parent tool call blocks until the sub-agent
 // query loop completes (synchronous within the caller's goroutine).
 type SubAgentExecutor struct {
-	RuntimeProfile         *plugins.RuntimeProfile
-	ChatModel              model.BaseChatModel
-	ToolRegistry           *tools.Registry
-	CWD                    string
-	MemoryProjectRoot      string
-	EnablePersistentMemory bool
-	PermissionMode         permission.Mode
+	RuntimeProfile          *plugins.RuntimeProfile
+	pluginDirs              []string
+	disableBundledWorkflows bool
+	ChatModel               model.BaseChatModel
+	ToolRegistry            *tools.Registry
+	CWD                     string
+	MemoryProjectRoot       string
+	EnablePersistentMemory  bool
+	PermissionMode          permission.Mode
 	// SubagentModel is an optional smaller/cheaper model for read-only sub-agents.
 	// If nil, uses the same ChatModel as the parent.
 	SubagentModel         model.BaseChatModel
@@ -1042,6 +1044,8 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 	engineCfg := QueryEngineConfig{
 		RuntimeProfile:              e.RuntimeProfile,
+		PluginDirs:                  e.pluginDirs,
+		DisableBundledWorkflows:     e.disableBundledWorkflows,
 		SessionID:                   opts.SessionID,
 		ThreadID:                    opts.ThreadID,
 		ParentSessionID:             opts.ParentSessionID,

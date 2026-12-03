@@ -2,7 +2,7 @@
 
 **Status:** current
 **Wiring:** CLI hosts assemble compiled modules and explicitly installed packages from user configuration.
-**Last verified:** 2026-12-01
+**Last verified:** 2026-12-03
 
 > **Ownership:** This file owns plugin discovery, manifest capabilities, local
 > plugin management, and the actual production wiring boundary. Skill behavior,
@@ -199,23 +199,43 @@ unless every error is resolved.
 Configured root order defines deterministic override precedence for duplicate
 plugin names and records the override as a diagnostic.
 
-Default roots come from the user config directory and the project
-`.claude/plugins` directory. `QueryEngine` also ensures the project plugin root
-is present even when it does not yet exist, then attempts plugin command reload
-during construction.
+## Which project supplies prompt commands after restore?
+
+Suppose A and B both define `/review:greet`. Restoring B makes that command return B’s prompt. A child in C resolves C’s directories. An embedding host can instead pin `PluginDirs`; descendants inherit those roots and the host’s `DisableBundledWorkflows` setting. The default searches the user and project `.claude/plugins` directories, including packages added after startup.
 
 ```mermaid
-flowchart LR
-    accTitle: Plugin command generation wiring
-    accDescr: The host loads the selected Go modules and installed packages. Commands from packages, discovery roots and the bundled pack share a validated generation.
-    Settings["user plugin profile"] --> Modules["compiled module factories"]
-    Settings --> Installed["explicitly installed packages"]
-    Installed --> Runtime["skills, shell hooks, MCP servers"]
-    Installed --> Loader["command candidate"]
-    Roots["user/project plugin roots"] --> Loader
-    Bundle["bundled workflows"] --> Loader
-    Loader --> Registry["engine command registry"]
+sequenceDiagram
+    accTitle: Project prompt commands during restore
+    accDescr: The source registry stays live during preparation. The session publishes the target generation with the target directory before replay. Reload uses the active roots.
+    participant S as Session
+    participant L as Package loader
+    participant R as Command registry
+    S->>L: Prepare B's roots, selected packages and bundled pack
+    S->>R: Publish the target catalog at the identity change
+    S->>R: Read B for replay and subsequent reloads
 ```
+
+| Situation | Result |
+|---|---|
+| An earlier restore check rejects B | A keeps its current commands. |
+| B’s sources are invalid at the switch | Restore reports a warning. Built-in commands remain available. Repair B and run `/reload-plugins` to publish its commands. |
+| A manual reload fails in the current project | Its last valid generation remains available. |
+| A staging host is created for replay | Its temporary project contributes no dynamic commands. The target registry is ready before replay. ACP retains its own command filter. |
+
+A linked Go host can select a different automatic discovery directory. Explicit `PluginDirs` still take precedence. The standard loader owns package selection, file validation, trust and collision checks.
+
+```go
+module := plugins.NewPromptCommandDirsModule("team.commands", func(_ string, cwd string) []string {
+    return []string{filepath.Join(cwd, ".team", "plugins")}
+})
+profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, append(plugins.BuiltinRuntimeModules(), module)...)
+```
+
+```json
+{"plugin_profile":{"version":1,"modules":{"team.commands":true}}}
+```
+
+[Session binding](../../../engine/session_prompt_commands.go) · [Root, child and restore examples](../../../engine/session_prompt_commands_test.go) · [ACP replay projection](../../../server/acp/command_discovery_test.go)
 
 ## Runtime contributions
 
@@ -246,7 +266,7 @@ while the unqualified embedded pack carries `bundled` trust. Compiled core
 commands have precedence. The registry's final collision check prevents
 shadowing core or another dynamic name/alias. Missing manifests/content,
 invalid commands or paths, authority or identity failures, malformed bundled
-data, and collisions leave the previous complete generation and its
+data, and collisions during a manual reload leave the previous complete generation and its
 revision/digest/source metadata live. An invalid higher-precedence source
 never downgrades to a lower-precedence duplicate.
 
@@ -273,8 +293,8 @@ session to replace its own generation.
 | hook contribution loader | [`Loader.RegisterShellHooks`](../../../engine/plugins/loader.go) |
 | MCP contribution loader | [`Loader.RegisterMCPServers`](../../../engine/plugins/loader.go) |
 | prompt-command materialization | [`Loader.loadPluginFromAuthority`](../../../engine/plugins/loader.go), [`buildPluginCommand`](../../../engine/plugins/loader.go) |
-| engine command reload | [`QueryEngine.ReloadPromptCommands`](../../../engine/input_processor.go) |
-| candidate-only validation | [`QueryEngine.ValidatePromptCommands`](../../../engine/input_processor.go), [`Registry.ValidatePromptCommandGeneration`](../../../engine/commands/registry.go) |
+| engine command reload | [`QueryEngine.ReloadPromptCommands`](../../../engine/session_prompt_commands.go) |
+| candidate-only validation | [`QueryEngine.ValidatePromptCommands`](../../../engine/session_prompt_commands.go), [`Registry.ValidatePromptCommandGeneration`](../../../engine/commands/registry.go) |
 | inspection CLI host | [`NewInspectionAdministrationEngine`](../../../engine/inspection_administration.go), [`newPluginsCommand`](../../../cmd/yhc/cmd/diagnostics_extensions.go) |
 | engine startup wiring | [`NewQueryEngine`](../../../engine/engine.go) |
 | atomic command generation | [`Registry.ReplacePromptCommandGeneration`](../../../engine/commands/registry.go) |

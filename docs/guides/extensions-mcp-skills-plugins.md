@@ -237,6 +237,6 @@ replace the link with a contained relative link, then run
 |---|---|
 | MCP config/client | [`config.go`](../../engine/mcp/config.go), [`mcp_tool.go`](../../tools/mcp_tool.go) |
 | Skills | [`skills.go`](../../engine/skills/skills.go), [`skill.go`](../../tools/skill.go) |
-| Plugin command bootstrap | [`loader.go`](../../engine/plugins/loader.go), [`input_processor.go`](../../engine/input_processor.go) |
+| Plugin command bootstrap | [`loader.go`](../../engine/plugins/loader.go), [`session_prompt_commands.go`](../../engine/session_prompt_commands.go) |
 | Standalone MCP | [`server.go`](../../server/mcp/server.go) |
 | Architecture | [Capabilities](../architecture/capabilities/README.md) |

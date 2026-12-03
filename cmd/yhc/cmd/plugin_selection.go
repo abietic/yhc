@@ -201,7 +201,7 @@ func validatePluginSelection(base *plugins.RuntimeProfile, selection plugins.Sel
 		return err
 	}
 	loader := plugins.NewLoaderWithOptions(plugins.LoaderOptions{
-		Dirs: plugins.DefaultPluginDirs(config.UserConfigDir(), cwd), Selection: selection,
+		Dirs: profile.PromptCommandDirs(config.UserConfigDir(), cwd, nil), Selection: selection,
 	})
 	candidate, err := loader.BuildCommandGeneration()
 	if err != nil {
