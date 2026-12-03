@@ -334,7 +334,7 @@ func (e *Executor) RegisterShellHooks(config *ShellHookConfig) {
 		return
 	}
 	e.shellHookMu.Lock()
-	e.shellHookConfig = cloneShellHookConfig(config)
+	e.shellHookConfig = config.Clone()
 	e.shellHookMu.Unlock()
 }
 
@@ -346,10 +346,11 @@ func (e *Executor) ShellHookSnapshot() *ShellHookConfig {
 	}
 	e.shellHookMu.RLock()
 	defer e.shellHookMu.RUnlock()
-	return cloneShellHookConfig(e.shellHookConfig)
+	return e.shellHookConfig.Clone()
 }
 
-func cloneShellHookConfig(config *ShellHookConfig) *ShellHookConfig {
+// Clone detaches a project configuration from its loader or executor.
+func (config *ShellHookConfig) Clone() *ShellHookConfig {
 	if config == nil {
 		return nil
 	}

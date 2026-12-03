@@ -77,3 +77,29 @@ does not re-read configuration files as an alternate runtime truth.
 
 Do not encode planned hook behavior as current. Use [`migration/PLAN.md`](../../migration/PLAN.md)
 and [`migration/REMAINING.md`](../../migration/REMAINING.md) for unfinished depth work.
+
+## Which project supplies shell hooks after restore?
+
+Suppose project A configures a pre-tool hook for `Read`, and B has no hook file. Starting in A enables its hook. Resuming B clears A's shell hooks. If B's file contains invalid JSON, resume reports the loader error and A stays active.
+
+```mermaid
+sequenceDiagram
+    participant S as Session
+    participant L as Profile loader
+    participant E as Session hook executor
+    S->>L: Prepare target project B
+    L-->>S: Detached configuration for B
+    alt Ordinary resume or staged commit
+        S->>E: Replace project hooks, including an empty set
+    else Staged abort
+        S->>S: Discard prepared configuration
+    end
+```
+
+| Example | What the executor sees |
+|---|---|
+| Fresh root with an injected executor and an empty project | The injected hooks stay active. |
+| Staged resume into B, followed by an edit to B's hook file | Commit installs the version read during preparation. Abort leaves the executor's previous configuration in place. |
+| A child starts with its own working directory | The child uses the parent's selected loader and a fresh executor. The parent's hooks stay active when the child exits. |
+
+The default loader reads `.claude/hooks.json`. The profile also determines which installed hook contributions are included. [Session binding](../../../engine/session_project_hooks.go) · [Restore and child tests](../../../engine/session_project_hooks_test.go)
