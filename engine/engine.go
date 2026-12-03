@@ -17,7 +17,6 @@ import (
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/compact"
-	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/containment"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
@@ -107,7 +106,7 @@ type QueryEngine struct {
 	modelBinding                 *session.PersistedModelBinding
 	modelDispatchBlock           *ModelDispatchBlock
 	modelCheckpointWriter        func(*session.PersistedModelBinding, string, string) error
-	settingsWatcher              *enginecfg.SettingsWatcher
+	sessionSettingsBinding       sessionSettingsBinding
 	runtimeState                 *RuntimeStateStore
 	agentTranscriptSelector      *agentTranscriptSelector
 	runtimeMu                    sync.Mutex

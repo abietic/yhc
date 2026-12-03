@@ -70,7 +70,7 @@ func TestInspectionAdministrationEngineLoadsOnlyInspectionOwners(t *testing.T) {
 		eng.taskManager != nil || eng.shellManager != nil || eng.sessionService != nil ||
 		eng.worktreeLifecycle != nil || eng.permissionRegistry != nil ||
 		eng.permissionCoordinator != nil || eng.config.HookExecutor != nil ||
-		eng.settingsWatcher != nil || eng.skillRegistry != nil ||
+		eng.sessionSettingsBinding.settingsWatcher != nil || eng.skillRegistry != nil ||
 		hasSessionBackground(eng) || eng.subagentExecutor != nil ||
 		eng.queryKernelSelection.kind != "" {
 		t.Fatal("inspection engine initialized conversation services")

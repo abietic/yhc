@@ -566,6 +566,35 @@ flowchart TD
 
 [根会话与子代理测试](../../../engine/session_shell_module_test.go) · [恢复及隔离证明测试](../../../engine/restore_staging_test.go)
 
+## 谁观察项目权限设置？
+
+会话持有一个设置观察绑定。它以当前项目目录和代际创建原生轮询器，默认仍每五秒检查一次。规则解析与裁决仍由引擎完成，观察器只报告发生变化的设置。
+
+```mermaid
+sequenceDiagram
+    accTitle: 设置观察器在恢复时切换项目
+    accDescr: 恢复先发布目标项目的观察绑定，再停止并等待源项目的在途回调。迟到的源项目结果因代际不匹配而被丢弃。
+    participant A as "项目 A 观察器"
+    participant E as "会话设置绑定"
+    participant B as "项目 B 观察器"
+    A->>E: "读取 A 设置"
+    E->>B: "发布 B 目录与新代际"
+    E->>A: "停止并等待回调"
+    A-->>E: "旧规则"
+    E-->>A: "代际过期，丢弃"
+    B->>E: "读取 B 设置"
+    E->>E: "发布 B 权限规则"
+```
+
+| 场景 | 结果 |
+|---|---|
+| 新建普通会话 | 会话绑定开始观察 `PermissionProjectRoot`。 |
+| 从 A 恢复 B | 先发布 B 的绑定，再排空 A 的轮询与回调。A 的迟到结果无法覆盖 B。 |
+| 暂存恢复 | 构造、回放和 Abort 都不启动观察器。Commit 后才绑定目标项目。 |
+| 关闭会话 | 观察器停止并等待已开始的回调结束，之后不再发布规则。 |
+
+[绑定所有者](../../../engine/session_settings.go) · [回归测试](../../../engine/session_settings_binding_test.go) · [轮询器测试](../../../engine/config/settings_watcher_test.go)
+
 ## 恢复时任务属于哪个会话？
 
 例如，A 和 B 都有编号为 1 的任务。宿主从 A 恢复 B 后，父工具与子代理通过同一份 `TaskManager` 读到 B 的任务 1。此时新建任务写入 B，A 的记录保持原样。绑定模块内置于会话作用域，独立根会话各自持有权威。已有存储后端与 WorkBoard 格式继续适用。[绑定所有者](../../../engine/session_workboard.go) · [跨会话续写测试](../../../engine/session_workboard_binding_test.go)
