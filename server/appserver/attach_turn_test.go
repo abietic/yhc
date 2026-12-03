@@ -1069,6 +1069,27 @@ func TestAttachTurnRestoresProjectGraphInteractionWithoutSubmittingPrompt(t *tes
 	case <-time.After(time.Second):
 		t.Fatal("recovered runtime item was not submitted")
 	}
+	owned, _ := server.getSession(id)
+	replay, _, unsubscribe, _, err := owned.events.subscribe(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsubscribe()
+	var answered []string
+	for _, event := range replay {
+		if event.Type == "interaction_answered" && event.TurnID == attached.Interaction.TurnID {
+			var data struct {
+				RequestID string `json:"request_id"`
+			}
+			if err := json.Unmarshal(event.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			answered = append(answered, data.RequestID)
+		}
+	}
+	if len(answered) != 1 || answered[0] != request.ToolUseID {
+		t.Fatalf("recorded answers at graph resume = %v, want [%s]", answered, request.ToolUseID)
+	}
 	if created.submitMessageCalls.Load() != 0 {
 		t.Fatal("resolving recovered interaction submitted the retained prompt")
 	}

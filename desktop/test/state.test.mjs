@@ -526,6 +526,28 @@ test('typed interactions retain request order, drafts, and failed resolutions', 
   assert.deepEqual(state.sessions.s1.interactions.map((item) => item.request_id), ['two']);
 });
 
+test('a recorded answer exposes the next permission before the batch executes', () => {
+  let state = initialState();
+  function deliver(id, type, data) {
+    state = reducer(state, { type: 'EVENT', event: event(id, type, data) });
+  }
+  deliver(1, 'turn.accepted', { turn_id: 'turn-1' });
+  deliver(2, 'interaction_requested', { request_id: 'browser', kind: 'permission' });
+  state = reducer(state, { type: 'INTERACTION_SUBMITTING', id: 's1', requestID: 'browser' });
+  deliver(3, 'interaction_answered', { request_id: 'browser' });
+  deliver(4, 'interaction_requested', { request_id: 'window', kind: 'permission' });
+  assert.equal(activeInteraction(state.sessions.s1).request_id, 'window');
+  assert.equal(interactionDraft(state.sessions.s1, 'window').submitting, false);
+
+  state = reducer(state, { type: 'INTERACTION_SUBMITTING', id: 's1', requestID: 'window' });
+  deliver(5, 'interaction_resolved', { request_id: 'browser' });
+  assert.equal(state.sessions.s1.resolvingRequestID, 'window');
+  assert.equal(state.sessions.s1.status, 'waiting');
+  deliver(6, 'interaction_answered', { request_id: 'window' });
+  assert.deepEqual(state.sessions.s1.interactions, []);
+  assert.equal(state.sessions.s1.attention, false);
+});
+
 test('late interaction requests cannot recreate forms after resolution', () => {
   let state = reducer(initialState(), { type: 'EVENT', event: event(1,
     'interaction_requested', { interaction: { request_id: 'plan-1', kind: 'plan_approval' } }) });
