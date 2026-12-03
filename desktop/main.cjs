@@ -794,7 +794,10 @@ async function desktopCapability(event, route, action, sessionID, value) {
       const canHandoff = (binding.state === 'ready' || binding.state === 'pausing' || binding.state === 'paused') &&
         typeof binding.id === 'string' && binding.id.length > 0 && typeof binding.session === 'string' &&
         binding.session === value.session && Number.isSafeInteger(binding.epoch) && binding.epoch === value.epoch;
-      if (!canHandoff) throw new Error('Refresh the selected target before changing control.');
+      if (!canHandoff) {
+        const target = binding.kind === 'chrome' ? 'Chrome tab' : 'window';
+        throw new Error(`Refresh the selected ${target} before changing control.`);
+      }
       if (action === 'pause' && floatingPreview.bound(binding.id)) floatingPreview.close();
       try {
         reply = await backendRequest(endpoint, 'PATCH', {id:value.session, epoch:value.epoch, action});
