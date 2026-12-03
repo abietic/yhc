@@ -481,3 +481,47 @@ profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, modules...)
 ```
 
 该配置选择宿主已经链接的目录选择器。角色 Markdown 可以独立更新。两个会话即使共用同一工具注册表，也各自生成模型请求里的角色说明。嵌入调用方可通过 `QueryEngine.AgentDefinition` 或 `RuntimeInspectionSnapshot` 查询指定会话；裸工具注册表只保留最近一次根会话写入的兼容说明。[目录与重载](../../../engine/session_agent_definitions.go) · [跨项目、配置和准入回归](../../../engine/session_agent_definitions_test.go) · [向导回归](../../../internal/tui/agent_wizard_catalog_test.go)
+
+## 会话插件怎样读取 Agent 目录
+
+链接模块在启动时声明 `engine.agent-definitions`，获得一个实时读取函数。每次调用返回新的 map 和切片，模块对返回值的修改不会影响命令、模型说明或子代理。恢复和重载完成后，同一个读取函数自动指向新一代目录，不会重新扫描项目。
+
+```go
+module := plugins.RuntimeModule{
+	Name: "team.agent-view",
+	SessionRequires: []string{"engine.agent-definitions"},
+	Session: func(scope *plugins.ModuleScope) error {
+		current, err := plugins.SessionAgentDefinitionsService.Get(scope)
+		if err != nil {
+			return err
+		}
+		view := current()
+		if reviewer, found := view.Definitions["reviewer"]; found {
+			slog.Info("reviewer available", "purpose", reviewer.WhenToUse, "tools", reviewer.Tools)
+		}
+		return nil
+	},
+}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 插件读取会话 Agent 定义
+    accDescr: 引擎在启动时发布只读实时访问器。项目恢复、重载和子代理各自绑定自己的目录。
+    Project[项目 Agent 目录] --> Catalog[会话 catalog]
+    Catalog --> Accessor[engine.agent-definitions 服务]
+    Accessor --> Plugin[链接模块的只读快照]
+    Catalog --> Model[模型 Agent 说明]
+    Catalog --> Child[子代理准入]
+```
+
+| 场景 | 返回内容 |
+|---|---|
+| 根会话从 A 恢复 B | 插件已取得的函数读到 B；先前保存的快照仍是 A。 |
+| 两个根会话共用工具注册表 | 两个读取函数各自返回所属项目的角色定义。 |
+| `/reload-plugins agents` 成功 | 下一次读取返回新定义。 |
+| 重载失败 | 下一次读取仍返回最近一次验证通过的定义。 |
+| 暂存恢复 | 提交后为目标项目发布模块作用域。中止恢复不会发布目标作用域。 |
+| 子代理 | 子代理创建自己的读取函数，按子代理 CWD 读取。 |
+
+每条记录包含名称、用途、允许和禁用的工具、轮数上限、只读标记和来源路径。启动回调可以立即读取项目目录。已链接子代理构造器对角色的增删，在引擎发布执行器后对后续读取可见。[作用域装配](../../../engine/session_scope.go) · [隔离与恢复回归](../../../engine/session_agent_definitions_test.go)

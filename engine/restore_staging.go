@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 )
@@ -37,7 +36,7 @@ type restoreStagingActivation struct {
 	threadID                 string
 	metadata                 session.SessionMetadata
 	restoreContext           resumedExecutionContext
-	restoredShellHooks       *hooks.ShellHookConfig
+	projectHooks             preparedProjectHooks
 	restoredGraphInterrupt   *projectGraphHITLRequest
 	restoredPlanState        PlanState
 	restoredPermissionMode   permission.Mode
@@ -403,10 +402,10 @@ func (e *QueryEngine) activateResumedRuntime(
 	if activation.restoredGraphInterrupt != nil {
 		e.reprojectProjectGraphInterrupt(*activation.restoredGraphInterrupt)
 	}
+	activation.projectHooks.activate()
 	e.reloadResumedExecutionContext(
 		ctx,
 		activation.restoreContext.cwd,
-		activation.restoredShellHooks,
 		&activation.mcp,
 	)
 	e.rebindWorktreeLifecycle(activation.restoreContext.cwd, activation.executor)

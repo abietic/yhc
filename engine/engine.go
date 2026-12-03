@@ -4630,19 +4630,15 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	targetAgents := loadSessionAgentCatalog(e.config.RuntimeProfile, restoreContext.cwd)
 	var targetCommands *preparedPromptCommands
 	var targetMCP restoredSessionMCP
-	var restoredShellHooks *hooks.ShellHookConfig
+	var targetHooks preparedProjectHooks
 	if !e.administrationOnly {
 		targetCommands = e.prepareProjectCommands(restoreContext.cwd)
 		if err := e.prepareProjectMCP(restoreContext.cwd, stagedRestore, &targetMCP); err != nil {
 			return nil, err
 		}
-		var hookErr error
-		restoredShellHooks, hookErr = e.config.RuntimeProfile.Factories().LoadShellHooks(restoreContext.cwd)
-		if hookErr != nil {
-			return nil, fmt.Errorf(
-				"restore project shell hooks: %w",
-				hookErr,
-			)
+		targetHooks, err = e.prepareProjectHooks(restoreContext.cwd)
+		if err != nil {
+			return nil, fmt.Errorf("restore project shell hooks: %w", err)
 		}
 	}
 	// A linked constructor can capture project-local state. Admit a fresh
@@ -4934,7 +4930,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		threadID:                 restoredThreadID,
 		metadata:                 cloneRestoreSessionMetadata(resumed.Metadata),
 		restoreContext:           restoreContext,
-		restoredShellHooks:       restoredShellHooks,
+		projectHooks:             targetHooks,
 		mcp:                      targetMCP,
 		restoredGraphInterrupt:   restoredGraphInterrupt,
 		restoredPlanState:        restoredPlanState,

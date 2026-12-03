@@ -15,6 +15,15 @@ type SessionIdentity struct {
 	CWD       string
 }
 
+// SessionAgentDefinitionsSnapshot is the current, read-only view of the
+// Agent definitions that the owning session has admitted. Definitions are
+// copied for each snapshot, so an extension cannot mutate the catalog used by
+// commands, model projection, or child execution.
+type SessionAgentDefinitionsSnapshot struct {
+	Definitions map[string]commands.AgentInfo
+	Diagnostic  string
+}
+
 // Session service keys have named engine owners. Session modules declare the
 // corresponding owner through SessionRequires before retrieving a key.
 //
@@ -26,4 +35,8 @@ var (
 	SessionToolsService    = NewScopeService[*tools.Registry]("engine.tools")
 	SessionCommandsService = NewScopeService[*commands.Registry]("engine.commands")
 	SessionHooksService    = NewScopeService[*hooks.Executor]("engine.hooks")
+	// SessionAgentDefinitionsService is a live accessor because restore and
+	// reload can replace the session catalog. It intentionally exposes only the
+	// immutable inspection projection, never registration or executor state.
+	SessionAgentDefinitionsService = NewScopeService[func() SessionAgentDefinitionsSnapshot]("engine.agent-definitions")
 )

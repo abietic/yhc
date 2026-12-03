@@ -112,14 +112,13 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 	commandRegistry := e.ensureCommandRegistry()
 	e.mu.Unlock()
 
+	agents := catalog.inspection()
 	snapshot := commands.RuntimeInspectionSnapshot{
 		Tasks:            e.RuntimeTaskSnapshot(),
 		TaskExplorer:     taskExplorerInspectionSnapshot(e.TaskExplorerSnapshot()),
-		AgentDefinitions: catalog.inspection(),
+		AgentDefinitions: agents.Definitions,
+		AgentDiagnostic:  agents.Diagnostic,
 		PromptCommands:   commandRegistry.PromptCommandGeneration(),
-	}
-	if catalog != nil && catalog.diagnostic != nil {
-		snapshot.AgentDiagnostic = catalog.diagnostic.Error()
 	}
 	if skillRegistry != nil {
 		snapshot.Skills = skillRegistry.Snapshot()

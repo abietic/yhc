@@ -54,19 +54,6 @@ func (e *QueryEngine) initializeSessionPermissions(construction queryEngineConst
 	e.wrappedCanUseTool = e.wrapCanUseTool(config.CanUseTool)
 }
 
-func (e *QueryEngine) loadInitialShellHooks(construction queryEngineConstructionOptions) {
-	config := &e.config
-	// Load and register shell hooks from .claude/hooks.json (or .eino-agent/hooks.json).
-	if config.HookExecutor != nil &&
-		!construction.administration &&
-		!construction.restoreStaging {
-		shellCfg, _ := config.RuntimeProfile.Factories().LoadShellHooks(config.CWD)
-		if shellCfg != nil && (len(shellCfg.PreToolHooks) > 0 || len(shellCfg.PostToolHooks) > 0 || len(shellCfg.UserPromptHooks) > 0) {
-			config.HookExecutor.RegisterShellHooks(shellCfg)
-		}
-	}
-}
-
 func (e *QueryEngine) registerSessionCatalog(construction queryEngineConstructionOptions) {
 	config := &e.config
 	if config.SessionCatalogPath != "" && !construction.restoreStaging {

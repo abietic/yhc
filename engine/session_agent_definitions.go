@@ -182,18 +182,31 @@ func findAgentDefinition(defs map[string]BuiltInAgentDef, name string) (BuiltInA
 	return BuiltInAgentDef{}, false
 }
 
-func (c *sessionAgentCatalog) inspection() map[string]commands.AgentInfo {
-	out := make(map[string]commands.AgentInfo)
+func (c *sessionAgentCatalog) inspection() plugins.SessionAgentDefinitionsSnapshot {
+	view := plugins.SessionAgentDefinitionsSnapshot{Definitions: make(map[string]commands.AgentInfo)}
 	if c == nil {
-		return out
+		return view
+	}
+	if c.diagnostic != nil {
+		view.Diagnostic = c.diagnostic.Error()
 	}
 	for key, def := range c.definitions {
-		out[key] = commands.AgentInfo{
+		view.Definitions[key] = commands.AgentInfo{
 			Name: def.Name, WhenToUse: def.WhenToUse,
 			Tools: slices.Clone(def.Tools), DisallowedTools: slices.Clone(def.DisallowedTools),
 			MaxTurns: def.MaxTurns, ReadOnly: def.ReadOnly,
 			Source: def.Source, FilePath: def.FilePath,
 		}
 	}
-	return out
+	return view
+}
+
+// sessionAgentDefinitions returns an immutable plugin projection of the live
+// catalog. The catalog generation itself is replaced atomically under e.mu;
+// inspection creates fresh maps and slices for every extension read.
+func (e *QueryEngine) sessionAgentDefinitions() plugins.SessionAgentDefinitionsSnapshot {
+	e.mu.Lock()
+	c := e.agentCatalog
+	e.mu.Unlock()
+	return c.inspection()
 }

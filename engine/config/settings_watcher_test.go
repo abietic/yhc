@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -54,30 +56,44 @@ func TestSettingsWatcherStopDrainsCallbackAndCanRestart(t *testing.T) {
 }
 
 func TestSettingsWatcherCallbackCanStopItself(t *testing.T) {
-	project := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(project, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	home, project := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	path := filepath.Join(project, ".claude", "settings.json")
-	if err := os.WriteFile(path, []byte("{\"permissions\":{\"allow\":[\"Read\"]}}"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stopped := make(chan struct{})
-	var watcher *SettingsWatcher
-	watcher = NewSettingsWatcher(project, time.Millisecond, func(*Settings) {
-		watcher.Stop()
-		close(stopped)
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		stopped := make(chan struct{})
+		var watcher *SettingsWatcher
+		watcher = NewSettingsWatcher(project, time.Second, func(*Settings) {
+			if calls.Add(1) == 1 {
+				// Change the hash and let another tick become ready while
+				// the original generation is still inside its callback.
+				if err := os.Chtimes(path, time.Unix(20, 0), time.Unix(20, 0)); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(2 * time.Second)
+				watcher.Stop()
+				close(stopped)
+			}
+		})
+		watcher.Start()
+		if err := os.Chtimes(path, time.Unix(10, 0), time.Unix(10, 0)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-stopped:
+		case <-time.After(8 * time.Second):
+			t.Fatal("callback could not stop its watcher")
+		}
+		watcher.StopAndWait()
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("stopped generation ran %d callbacks", got)
+		}
 	})
-	watcher.Start()
-	time.Sleep(2 * time.Millisecond)
-	if err := os.WriteFile(path, []byte("{\"permissions\":{\"allow\":[\"Edit\"]}}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-stopped:
-	case <-time.After(time.Second):
-		t.Fatal("callback could not stop its watcher")
-	}
-	watcher.Start()
-	watcher.StopAndWait()
 }
