@@ -231,7 +231,11 @@ async function createLoopbackProxy(origin) {
     response.once('close', () => upstream.destroy());
     request.pipe(upstream);
   });
-  server.on('connect', (_request, socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'));
+  server.on('connect', (_request, socket) => {
+    // Node hands off this socket. The peer can disconnect while the denial is being written.
+    socket.on('error', () => socket.destroy());
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
   server.on('upgrade', (_request, socket) => socket.destroy());
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -854,4 +858,4 @@ class BrowserUseSession {
   }
 }
 
-module.exports = { BrowserUseSession, control, exactLoopbackOrigin, safePath, startChromiumOwner };
+module.exports = { BrowserUseSession, control, createLoopbackProxy, exactLoopbackOrigin, safePath, startChromiumOwner };
