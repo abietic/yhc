@@ -168,17 +168,25 @@ build/desktop/darwin-amd64/yhc-textedit build/desktop/darwin-arm64/yhc-textedit:
 	@mkdir -p $(dir $@)
 	xcrun --sdk macosx swiftc -parse-as-library -O -target $(SWIFT_ARCH)-apple-macosx14.0 $< -o $@
 
-desktop-stage-darwin-amd64: build/desktop/darwin-amd64/yhc build/desktop/darwin-amd64/yhc-textedit
+build/desktop/darwin-amd64/yhc-computer: SWIFT_ARCH := x86_64
+build/desktop/darwin-arm64/yhc-computer: SWIFT_ARCH := arm64
+build/desktop/darwin-amd64/yhc-computer build/desktop/darwin-arm64/yhc-computer: desktop/native-use/ComputerWindow.swift
+	@mkdir -p $(dir $@)
+	xcrun --sdk macosx swiftc -parse-as-library -O -target $(SWIFT_ARCH)-apple-macosx14.0 $< -o $@
+
+desktop-stage-darwin-amd64: build/desktop/darwin-amd64/yhc build/desktop/darwin-amd64/yhc-textedit build/desktop/darwin-amd64/yhc-computer
 	@mkdir -p $(DESKTOP_STAGE_DIR)
 	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
 	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc
 	install -m 0755 build/desktop/darwin-amd64/yhc-textedit $(DESKTOP_STAGE_DIR)/yhc-textedit
+	install -m 0755 build/desktop/darwin-amd64/yhc-computer $(DESKTOP_STAGE_DIR)/yhc-computer
 
-desktop-stage-darwin-arm64: build/desktop/darwin-arm64/yhc build/desktop/darwin-arm64/yhc-textedit
+desktop-stage-darwin-arm64: build/desktop/darwin-arm64/yhc build/desktop/darwin-arm64/yhc-textedit build/desktop/darwin-arm64/yhc-computer
 	@mkdir -p $(DESKTOP_STAGE_DIR)
 	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
 	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc
 	install -m 0755 build/desktop/darwin-arm64/yhc-textedit $(DESKTOP_STAGE_DIR)/yhc-textedit
+	install -m 0755 build/desktop/darwin-arm64/yhc-computer $(DESKTOP_STAGE_DIR)/yhc-computer
 
 desktop-stage-linux-amd64: build/desktop/linux-amd64/yhc
 	@mkdir -p $(DESKTOP_STAGE_DIR)

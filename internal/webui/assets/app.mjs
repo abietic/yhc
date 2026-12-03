@@ -98,6 +98,7 @@ let sharedSettings = null;
 let settingsProjectionRequest = 0;
 let interactionSignature = '';
 let chatBrowserView = null;
+let chatComputerView = null;
 let workbenchPanelRefresh;
 const primaryModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
@@ -260,7 +261,7 @@ function dispatch(action, scrollMode = 'preserve') {
   }
   if (persistenceEnabled) persist();
   render();
-  if (before.activeID !== state.activeID) void chatBrowserView?.refresh();
+  if (before.activeID !== state.activeID) { void chatBrowserView?.refresh(); void chatComputerView?.refresh(); }
   if (before.activeID !== state.activeID || scrollMode === 'bottom') {
     timeline.scrollTop = activeSession(state) ? timeline.scrollHeight : 0;
     return;
@@ -443,6 +444,7 @@ function render() {
   renderQueuedPrompts(current);
   goalView.updateContext();
   chatBrowserView?.show();
+  chatComputerView?.show();
 
   const loadEarlier = $('load-earlier');
   loadEarlier.hidden = !current?.transcriptHasMore;
@@ -2735,7 +2737,7 @@ async function bootstrapApp() {
     const view = createBrowserTakeoverView({ bridge: window.yhcDesktop, document, window });
     window.addEventListener('pagehide', view.destroy, { once: true });
   }
-  if (surface === 'desktop' && typeof window.yhcDesktop?.chatBrowser === 'function') {
+  if (surface === 'desktop' && (typeof window.yhcDesktop?.browserUse === 'function' || typeof window.yhcDesktop?.chatBrowser === 'function')) {
     const { createChatBrowserView } = await import('./chat_browser.mjs');
     chatBrowserView = createChatBrowserView({
       bridge: window.yhcDesktop,
@@ -2745,6 +2747,17 @@ async function bootstrapApp() {
       isCurrent: () => Boolean(activeSession(state)?.live) && !agentConversationView.isOpen(),
     });
     window.addEventListener('pagehide', () => chatBrowserView?.destroy(), { once: true });
+  }
+  if (surface === 'desktop' && window.yhcDesktop?.computerSupported === true && typeof window.yhcDesktop?.chatComputer === 'function') {
+    const { createChatComputerView } = await import('./chat_computer.mjs');
+    chatComputerView = createChatComputerView({
+      bridge: window.yhcDesktop,
+      document,
+      window,
+      sessionID: () => activeSession(state)?.live ? state.activeID : '',
+      isCurrent: () => Boolean(activeSession(state)?.live) && !agentConversationView.isOpen(),
+    });
+    window.addEventListener('pagehide', () => chatComputerView?.destroy(), { once: true });
   }
   if (surface === 'desktop' && typeof window.yhcDesktop?.speech === 'function') {
     void mountNativeSpeech();

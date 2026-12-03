@@ -91,7 +91,8 @@ type EngineOptions struct {
 type EngineFactory func(context.Context, EngineOptions) (SessionEngine, error)
 
 type session struct {
-	chatBrowser     *sessionBrowser // guarded by turnAdmissionMu
+	computerUse     *capabilityMount // guarded by turnAdmissionMu
+	browserUse      *capabilityMount // guarded by turnAdmissionMu
 	mu              sync.Mutex
 	turnAdmissionMu sync.Mutex
 	cancelRequestMu sync.Mutex
@@ -444,8 +445,21 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 		return StartTurnResponse{}, errSessionBusy
 	}
 	parent := s.rootCtx
-	if binding := s.chatBrowser; binding != nil && binding.gate != nil {
-		parent = binding.gate.BindContext(parent)
+	for _, binding := range []*capabilityMount{s.browserUse, s.computerUse} {
+		if binding == nil {
+			continue
+		}
+		// Discovery publishes a client before the Chrome consent handshake
+		// finishes. Start the turn with a settled tool inventory.
+		select {
+		case <-binding.done:
+		default:
+			s.mu.Unlock()
+			return StartTurnResponse{}, errSessionBusy
+		}
+		if binding.gate != nil {
+			parent = binding.gate.BindContext(parent)
+		}
 	}
 	turnCtx, cancel := context.WithCancel(parent)
 	s.cancelPromptSuggestionLocked()
@@ -854,8 +868,10 @@ func (s *session) closeResources() {
 	_ = s.engine.RequestStop(engine.RuntimeStopImmediate, "app-server session closed")
 	s.wg.Wait()
 	s.engine.Close()
-	if s.chatBrowser != nil {
-		_ = os.RemoveAll(s.chatBrowser.Directory)
+	for _, binding := range []*capabilityMount{s.browserUse, s.computerUse} {
+		if binding != nil {
+			_ = os.RemoveAll(binding.Directory)
+		}
 	}
 	s.publishSynthetic("session.closed", "", map[string]any{})
 	s.events.close()

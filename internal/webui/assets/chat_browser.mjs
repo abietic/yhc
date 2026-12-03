@@ -24,14 +24,14 @@ function targetLabel(target) {
 export function chatBrowserStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state)) return { state: 'unavailable' };
   const base = { state: value.state };
-  if ((value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') && value.floating === true) base.floating = true;
-  if (value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit') base.kind = value.kind;
-  if (value.kind === 'textedit' && ['accessibility-required', 'screen-recording-required'].includes(value.issue)) base.issue = value.issue;
+  if ((value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit' || value.kind === 'computer') && value.floating === true) base.floating = true;
+  if (value.kind === 'preview' || value.kind === 'chrome' || value.kind === 'textedit' || value.kind === 'computer') base.kind = value.kind;
+  if ((value.kind === 'textedit' || value.kind === 'computer') && ['accessibility-required', 'screen-recording-required'].includes(value.issue)) base.issue = value.issue;
   if (value.kind === 'chrome' && value.state === 'paused' && value.issue === 'chrome-target-changed') base.issue = value.issue;
   if (browserID(value.id)) base.id = value.id;
   if (value.kind === 'chrome') Object.assign(base, chromeTarget(value));
-  else if (value.kind !== 'chrome' && value.kind !== 'textedit' && typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
-  if (value.kind !== 'chrome' && value.kind !== 'textedit' && typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
+  else if (value.kind !== 'chrome' && value.kind !== 'textedit' && value.kind !== 'computer' && typeof value.origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) base.origin = value.origin;
+  if (value.kind !== 'chrome' && value.kind !== 'textedit' && value.kind !== 'computer' && typeof value.page === 'string' && /^\/[^?#]*$/.test(value.page)) base.page = value.page;
   if (value.kind === 'chrome' && value.state === 'paused') {
     const resumeTarget = chromeTarget(value, 'resumeOrigin', 'resumePage');
     if (resumeTarget) {
@@ -77,7 +77,11 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   let timer = null;
   let destroyed = false;
 
-  function supported() { return typeof bridge?.chatBrowser === 'function'; }
+  // browserUse is the session-scoped bridge. Keep chatBrowser only as the
+  // compatibility path for older desktop hosts.
+  function browserUse() { return typeof bridge?.browserUse === 'function' ? bridge.browserUse.bind(bridge) : bridge?.chatBrowser?.bind(bridge); }
+  function supported() { return typeof browserUse() === 'function'; }
+  function legacyTextEdit() { return typeof bridge?.browserUse !== 'function' && bridge?.textEditSupported === true; }
   function selected() { return isCurrent() ? sessionID() : ''; }
   function live() { return LIVE.has(current.state); }
   function connected() { return live() || current.state === 'ready' || current.state === 'connecting'; }
@@ -118,7 +122,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
         : label ? ` · Initially selected ${label}` : '';
       detail.textContent = `Chrome connected${location}.${handoffBinding(current) ? ' Agent has control. Take over to use the approved tab directly.' : ' Manage the allowed tabs in the Playwright Extension.'}`;
     }
-    else if (current.state === 'none') detail.textContent = bridge?.textEditSupported === true
+    else if (current.state === 'none') detail.textContent = legacyTextEdit()
       ? 'Open one isolated local preview, use your signed-in Chrome tab, or select an open plain TextEdit document.'
       : 'Open one isolated local preview, or use your signed-in Chrome tab.';
     else if (current.state === 'unsupported') detail.textContent = 'Browser control is unavailable on this platform.';
@@ -151,7 +155,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     }
     status.textContent = message; status.hidden = !message;
     const blocked = busy || Boolean(current.id) || connected();
-    preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = bridge?.textEditSupported !== true; textedit.disabled = blocked || bridge?.textEditSupported !== true; port.disabled = blocked;
+    preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = !legacyTextEdit(); textedit.disabled = blocked || !legacyTextEdit(); port.disabled = blocked;
     refreshButton.disabled = busy;
     const chromeHandoff = current.kind === 'chrome' && ['ready', 'pausing', 'paused'].includes(current.state) && handoffBinding(current);
     const canWatch = current.kind === 'chrome' ? current.state === 'ready' : live() || current.state === 'ready';
@@ -167,7 +171,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     if (action !== 'status') message = '';
     show();
     try {
-      const next = chatBrowserStatus(await bridge.chatBrowser(action, selectedOwner, value));
+      const next = chatBrowserStatus(await browserUse()(action, selectedOwner, value));
       if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
       if (action === 'status' && current.issue === 'chrome-target-changed' &&
           next.id === current.id && next.epoch === current.epoch && next.state === 'paused') {
@@ -181,7 +185,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
         message = 'Chrome control response was interrupted. Confirming ownership…';
         show();
         try {
-          const confirmed = chatBrowserStatus(await bridge.chatBrowser('status', selectedOwner));
+          const confirmed = chatBrowserStatus(await browserUse()('status', selectedOwner));
           if (requestGeneration !== generation || selectedOwner !== selected() || selectedOwner !== owner) return current;
           current = confirmed;
           ownershipPending = false;

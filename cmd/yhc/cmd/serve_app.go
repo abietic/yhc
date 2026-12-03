@@ -112,6 +112,8 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 			Chromium:        os.Getenv("YHC_DESKTOP_BROWSER_CHROMIUM"),
 			TextEdit:        os.Getenv("YHC_DESKTOP_TEXTEDIT_HELPER"),
 			TextEditDriver:  os.Getenv("YHC_DESKTOP_TEXTEDIT_DRIVER"),
+			Computer:        os.Getenv("YHC_DESKTOP_COMPUTER_HELPER"),
+			ComputerDriver:  os.Getenv("YHC_DESKTOP_COMPUTER_DRIVER"),
 			ChromePreview:   os.Getenv("YHC_DESKTOP_CHROME_PREVIEW"),
 			FloatingPreview: os.Getenv("YHC_DESKTOP_BROWSER_FLOATING") == "1",
 		},

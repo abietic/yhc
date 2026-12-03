@@ -12,6 +12,8 @@ const {
 const browserRuntime = app.isPackaged ? path.join(process.resourcesPath, 'chat-browser') : __dirname;
 const textEditHelper = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, 'resources'), 'bin', 'yhc-textedit');
 const textEditAvailable = process.platform === 'darwin' && Number(require('node:os').release().split('.')[0]) >= 23 && fs.existsSync(textEditHelper);
+const computerHelper = path.join(path.dirname(textEditHelper), 'yhc-computer');
+const computerAvailable = process.platform === 'darwin' && Number(require('node:os').release().split('.')[0]) >= 23 && fs.existsSync(computerHelper);
 const { browserControl, previewFrame, previewInput, releasePreviewInput } = require(path.join(browserRuntime, 'browser_control.cjs'));
 const { createFloatingPreview } = require('./floating_preview.cjs');
 const { validateProfile, launcherForNode, findChromeLauncher, chromeTabEntryText, createChromeTabConfig } = require('./chrome_tab_setup.cjs');
@@ -160,6 +162,8 @@ async function startBackend() {
   launchEnvironment.YHC_DESKTOP_CHROME_PREVIEW = process.platform === 'darwin' ? path.join(browserRuntime, 'browser-use', 'chrome-preview.cjs') : '';
   launchEnvironment.YHC_DESKTOP_TEXTEDIT_HELPER = textEditAvailable ? textEditHelper : '';
   launchEnvironment.YHC_DESKTOP_TEXTEDIT_DRIVER = textEditAvailable ? path.join(browserRuntime, 'native-use', 'textedit-server.cjs') : '';
+  launchEnvironment.YHC_DESKTOP_COMPUTER_HELPER = computerAvailable ? computerHelper : '';
+  launchEnvironment.YHC_DESKTOP_COMPUTER_DRIVER = computerAvailable ? path.join(browserRuntime, 'native-use', 'computer-server.cjs') : '';
   const chromium = [
     process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     ...(process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] :
@@ -327,7 +331,7 @@ function createWindow() {
     backgroundColor: '#11131a',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: textEditAvailable ? ['--yhc-textedit'] : [],
+      additionalArguments: [...(textEditAvailable ? ['--yhc-textedit'] : []), ...(computerAvailable ? ['--yhc-computer'] : [])],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -687,15 +691,44 @@ ipcMain.handle('app:select-preview-chat', (event, chat) => {
   assertTrustedFrame(event);
   floatingPreview.select(chat === '' ? '' : requireSessionID(chat));
 });
-ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
+ipcMain.handle('app:chat-browser', (event, action, sessionID, value) => desktopCapability(event, 'chat-browser', action, sessionID, value));
+ipcMain.handle('app:browser-use', (event, action, sessionID, value) => desktopCapability(event, 'capabilities/browser-use', action, sessionID, value));
+ipcMain.handle('app:computer-use', (event, action, sessionID, value) => desktopCapability(event, 'capabilities/computer-use', action, sessionID, value));
+
+async function desktopCapability(event, route, action, sessionID, value) {
   assertTrustedFrame(event);
-  const endpoint = '/v1/sessions/' + encodeURIComponent(requireSessionID(sessionID)) + '/chat-browser';
+  const endpoint = '/v1/sessions/' + encodeURIComponent(requireSessionID(sessionID)) + '/' + route;
   const owner = floatingPreview.ownerFor(sessionID);
+  const attach = ['computer', 'textedit', 'preview', 'chrome'].includes(action);
+  if (route !== 'chat-browser' && !owner) throw new Error('Select this conversation first.');
+  if (attach && (route === 'capabilities/computer-use' ? !['computer','textedit'].includes(action) :
+      route === 'capabilities/browser-use' ? !['preview','chrome'].includes(action) : action === 'computer')) {
+    throw new Error('Unsupported target for this capability.');
+  }
   let reply;
   let handoffIssue;
   if (action === 'preview') {
     if (!Number.isInteger(value) || value < 1 || value > 65535 || value === 80) throw new Error('Invalid project port.');
     reply = await backendRequest(endpoint, 'POST', {kind: 'preview', port: value});
+  } else if (action === 'computer') {
+    if (!computerAvailable || value !== undefined) throw new Error('Choose a window on macOS 14 or later.');
+    const checkOwner = () => {
+      assertTrustedFrame(event);
+      if (!owner || owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
+    };
+    const run = async (args, timeout) => (await promisify(execFile)(computerHelper, args, {timeout, maxBuffer:1024})).stdout.trim();
+    const permission = await run(['--request-access'], 60_000);
+    checkOwner();
+    if (permission === 'accessibility-required' || permission === 'screen-recording-required') {
+      return {kind:'computer', state:'unavailable', issue:permission};
+    }
+    if (permission !== 'ready') throw new Error('Window access is unavailable.');
+    const target = await run(['--pick'], 120_000);
+    checkOwner();
+    if (target) {
+      if (!/^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}:[1-9][0-9]{0,18}$/.test(target)) throw new Error('Invalid window selection.');
+      reply = await backendRequest(endpoint, 'POST', {kind:'computer', window:target});
+    }
   } else if (action === 'textedit') {
     if (!textEditAvailable || !owner || value !== undefined) throw new Error('Select a conversation on macOS 14 or later.');
     const choice = await dialog.showOpenDialog(mainWindow, {
@@ -757,12 +790,12 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
     const binding = await backendRequest(endpoint);
     assertTrustedFrame(event);
     if (owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
-    if (binding.kind === 'chrome') {
-      const chromeHandoff = (binding.state === 'ready' || binding.state === 'pausing' || binding.state === 'paused') &&
+    if (binding.kind === 'chrome' || binding.kind === 'computer') {
+      const canHandoff = (binding.state === 'ready' || binding.state === 'pausing' || binding.state === 'paused') &&
         typeof binding.id === 'string' && binding.id.length > 0 && typeof binding.session === 'string' &&
         binding.session === value.session && Number.isSafeInteger(binding.epoch) && binding.epoch === value.epoch;
-      if (!chromeHandoff) throw new Error('Refresh the selected Chrome tab before changing control.');
-      if (action === 'pause') floatingPreview.close();
+      if (!canHandoff) throw new Error('Refresh the selected target before changing control.');
+      if (action === 'pause' && floatingPreview.bound(binding.id)) floatingPreview.close();
       try {
         reply = await backendRequest(endpoint, 'PATCH', {id:value.session, epoch:value.epoch, action});
       } catch (error) {
@@ -781,33 +814,34 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
   assertTrustedFrame(event);
   const {id, kind, state, floating} = reply;
   const selected = owner && owner === floatingPreview.ownerFor(sessionID);
-  const chromeReady = kind === 'chrome' && state === 'ready' && floating === true;
-  const chromeHandoff = kind === 'chrome' && (state === 'ready' || state === 'pausing' || state === 'paused') &&
+  const gated = kind === 'chrome' || kind === 'computer';
+  const previewReady = gated && state === 'ready' && floating === true;
+  const canHandoff = gated && (state === 'ready' || state === 'pausing' || state === 'paused') &&
     typeof reply.session === 'string' && reply.session.length > 0 && Number.isSafeInteger(reply.epoch) && reply.epoch >= 0;
-  if (action === 'watch' && (!selected || !floating || !id || value !== id || (state !== 'active' && !chromeReady))) {
+  if (action === 'watch' && (!selected || !floating || !id || value !== id || (state !== 'active' && !previewReady))) {
     throw new Error('Refresh the selected preview.');
   }
   const viewable = kind === 'preview' || kind === 'textedit';
-  if (selected && ['preview', 'textedit', 'chrome'].includes(action) && floating) owner.awaiting = id;
+  if (selected && attach && floating) owner.awaiting = id;
   const changeControl = action === 'pause' || action === 'resume';
-  if (changeControl && (!selected || (kind === 'chrome' ? !chromeHandoff : !viewable || state !== 'active'))) throw new Error('Refresh the current preview.');
-  if (selected && kind === 'chrome' && id && (state === 'pausing' || state === 'paused') && floatingPreview.bound(id)) floatingPreview.close();
-  if (chromeReady || (kind === 'chrome' && floating && chromeHandoff)) {
+  if (changeControl && (!selected || (gated ? !canHandoff : !viewable || state !== 'active'))) throw new Error('Refresh the current preview.');
+  if (selected && gated && id && (state === 'pausing' || state === 'paused') && floatingPreview.bound(id)) floatingPreview.close();
+  if (previewReady || (gated && floating && canHandoff)) {
     let status;
     try {
-      status = await browserControl(reply.directory, 'status', undefined, 'chrome');
-      if (selected && chromeReady && (action === 'watch' || action === 'resume' || owner.awaiting === id)) {
+      status = await browserControl(reply.directory, 'status', undefined, kind);
+      if (selected && previewReady && (action === 'watch' || owner.awaiting === id || (action === 'resume' && !floatingPreview.watching()))) {
         await floatingPreview.open(owner, reply, status);
       }
     } catch {
-      if (action === 'watch') throw new Error('Chrome preview unavailable. Refresh and try again.');
+      if (action === 'watch') throw new Error('Window preview unavailable. Refresh and try again.');
     }
     assertTrustedFrame(event);
     if (!owner || owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
-    return {id, kind, state, floating, ...(chromeHandoff ? {session:reply.session, epoch:reply.epoch} : {}), origin:status?.origin, page:status?.page,
+    return {id, kind, state, floating, ...(canHandoff ? {session:reply.session, epoch:reply.epoch} : {}), origin:status?.origin, page:status?.page,
       resumeOrigin:reply.resumeOrigin, resumePage:reply.resumePage, issue:handoffIssue};
   }
-  if (selected && kind === 'chrome' && id && state === 'unavailable' && floatingPreview.bound(id)) floatingPreview.close();
+  if (selected && gated && id && state === 'unavailable' && floatingPreview.bound(id)) floatingPreview.close();
   if (viewable && state === 'active') {
     let status;
     try { status = await browserControl(reply.directory, changeControl ? action : 'status', value, kind); }
@@ -815,13 +849,13 @@ ipcMain.handle('app:chat-browser', async (event, action, sessionID, value) => {
       if (changeControl || action === 'watch') throw error;
       return {id, kind, state:'unavailable'};
     }
-    if (selected && floating && (changeControl || action === 'watch' || owner.awaiting === id || floatingPreview.bound(id))) {
+    if (selected && floating && (action === 'watch' || owner.awaiting === id || floatingPreview.bound(id) || (changeControl && !floatingPreview.watching()))) {
       await floatingPreview.open(owner, reply, status, action === 'pause' || (action === 'watch' && status.state === 'paused'));
     }
     return {id, kind, floating, ...status};
   }
-  return {id, kind, state, floating, origin:reply.origin, page:reply.page, ...(chromeHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
-});
+  return {id, kind, state, floating, origin:reply.origin, page:reply.page, ...(canHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
+}
 
 // Operator selection belongs to the Desktop host, independently of the active chat.
 let browserControlDir = process.env.YHC_BROWSER_CONTROL_DIR || null;
