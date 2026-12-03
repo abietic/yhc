@@ -2,37 +2,12 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"time"
 
-	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 )
-
-func (e *QueryEngine) initializeShell() {
-	config := &e.config
-	shellManager := config.ShellManager
-	e.ownsShellManager = shellManager == nil
-	guestBinding := config.ExecutionBindings.Guest()
-	if shellManager == nil {
-		var err error
-		shellManager, err = tools.NewShellManagerWithGuestBinding(guestBinding)
-		if err != nil {
-			panic(fmt.Sprintf("engine: initialize Guest shell binding: %v", err))
-		}
-	} else if err := shellManager.BindGuestBinding(guestBinding); err != nil {
-		panic(fmt.Sprintf("engine: bind Guest shell identity: %v", err))
-	}
-	e.shellManager = shellManager
-	if guestBinding.Availability() == containment.BindingAvailable && containment.IsContainedAdapter(guestBinding.AdapterFamily()) {
-		proof := shellManager.GuestExecutionProof()
-		if proof.BindingDigest != guestBinding.Digest() || proof.PolicyDigest != guestBinding.PolicyDigest() {
-			panic("engine: Guest execution proof does not match binding")
-		}
-	}
-}
 
 func (e *QueryEngine) initializeModelAndSession(construction queryEngineConstructionOptions) {
 	if e.config.ModelBinding != nil {
@@ -178,11 +153,5 @@ func (e *QueryEngine) stopAgentRunner() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = e.agentRunner.Shutdown(shutdownCtx)
 		cancel()
-	}
-}
-
-func (e *QueryEngine) stopShellManager() {
-	if e.ownsShellManager && e.shellManager != nil {
-		_ = e.shellManager.KillAll()
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	enginecfg "github.com/abietic/yhc/engine/config"
-	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
@@ -26,50 +25,6 @@ type resumedExecutionContext struct {
 	worktreeBranch string
 	additionalDirs []string
 	warnings       []string
-}
-
-type preparedResumedGuestExecution struct {
-	bindings     *containment.Bindings
-	shellManager *tools.ShellManager
-	replace      bool
-}
-
-func (e *QueryEngine) prepareResumedGuestExecution(
-	ctx context.Context,
-	cwd string,
-	restoreIdentity string,
-) (*preparedResumedGuestExecution, error) {
-	if e == nil || e.administrationOnly {
-		return nil, nil
-	}
-	e.mu.Lock()
-	current := e.executionBindings
-	ownsShellManager := e.ownsShellManager
-	e.mu.Unlock()
-	bindings, err := DeriveRestoredExecutionBindings(ctx, current, cwd, restoreIdentity)
-	if err != nil {
-		return nil, fmt.Errorf("restore Guest execution binding: %w", err)
-	}
-	prepared := &preparedResumedGuestExecution{bindings: bindings}
-	if bindings.Guest().Digest() == current.Guest().Digest() {
-		return prepared, nil
-	}
-	if !ownsShellManager {
-		return nil, fmt.Errorf("restore Guest execution binding: externally owned shell manager cannot change root")
-	}
-	manager, err := tools.NewShellManagerWithGuestBinding(bindings.Guest())
-	if err != nil {
-		return nil, fmt.Errorf("restore Guest shell binding: %w", err)
-	}
-	if guest := bindings.Guest(); guest.Availability() == containment.BindingAvailable && containment.IsContainedAdapter(guest.AdapterFamily()) {
-		proof := manager.GuestExecutionProof()
-		if proof.BindingDigest != guest.Digest() || proof.PolicyDigest != guest.PolicyDigest() {
-			return nil, fmt.Errorf("restore Guest execution proof does not match binding")
-		}
-	}
-	prepared.shellManager = manager
-	prepared.replace = true
-	return prepared, nil
 }
 
 func (e *QueryEngine) resolveResumedExecutionContext(opts session.ResumeOptions, resumed *session.ResumedSession) resumedExecutionContext {

@@ -56,6 +56,7 @@ func defaultEmptyCWDTranscriptDir() string {
 type QueryEngine struct {
 	sessionMCPBinding
 	sessionWorkBinding
+	sessionShellBinding
 
 	config                       QueryEngineConfig
 	mu                           sync.Mutex
@@ -130,11 +131,9 @@ type QueryEngine struct {
 	activities                   plugins.SessionActivities
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
-	shellManager                 *tools.ShellManager
 	executionPolicy              *containment.Snapshot
 	executionBindings            *containment.Bindings
 	ownsAgentRunner              bool
-	ownsShellManager             bool
 	webFetchModel                model.BaseChatModel
 	subagentExecutor             *SubAgentExecutor
 	subagentExecutorInstalled    bool
@@ -4628,6 +4627,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if err != nil {
 		return nil, err
 	}
+	if preparedGuestExecution != nil {
+		defer preparedGuestExecution.shell.stopOwnedShells()
+	}
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
 	var targetMCP restoredSessionMCP
 	var restoredShellHooks *hooks.ShellHookConfig
@@ -4798,18 +4800,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			}
 		}()
 	}
-	if e.ownsShellManager && e.shellManager != nil {
-		_ = e.shellManager.KillAll()
-	}
+	e.stopOwnedShells()
 	e.goalMu.Lock()
 	e.mu.Lock()
-	if preparedGuestExecution != nil && preparedGuestExecution.replace {
-		e.shellManager = preparedGuestExecution.shellManager
-		e.executionBindings = preparedGuestExecution.bindings
-		e.executionPolicy = preparedGuestExecution.bindings.Guest().Policy()
-		e.config.ExecutionBindings = preparedGuestExecution.bindings
-		e.config.ExecutionPolicy = e.executionPolicy
-	}
+	preparedGuestExecution.publish(e)
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.transcriptCheckpointRequired = false
 	e.totalUsage = &schema.TokenUsage{
