@@ -2,7 +2,7 @@
 
 **Status:** current
 **Compatibility:** includes the legacy `engine/tasks` surface where it still affects behavior
-**Last verified:** 2026-11-06
+**Last verified:** 2026-12-03
 
 > **Ownership:** This file owns the task-record and local Agent runtime truth
 > split. TUI projection and reducer ownership belong in
@@ -413,7 +413,7 @@ new product gaps, if accepted, belong in
 | completion transport and parent settlement | [`QueryEngine.collectAgentNotifications`](../../../engine/input_sources.go), [`RuntimeInputCoordinator.ResolveDelivered`](../../../engine/input_coordinator.go), [`runtimeItemMetadata`](../../../engine/input_coordinator.go) |
 | bounded Agent detail and exact current execution detail | [`QueryEngine.AgentDetailSnapshot`](../../../engine/agent_detail.go), [`QueryEngine.AgentExecutionDetail`](../../../engine/agent_detail.go) |
 | bounded durable Agent transcript selection | [`QueryEngine.AgentTranscriptPage`](../../../engine/agent_transcript.go), [`transcript.LoadMessagePage`](../../../engine/transcript/message_page.go) |
-| engine construction and executor binding | [`NewQueryEngine`](../../../engine/engine.go), [`newForegroundChildQueryEngine`](../../../engine/engine.go), [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go) |
+| engine construction and executor binding | [`NewQueryEngine`](../../../engine/engine.go), [`constructSubagent` and `installSubagent`](../../../engine/session_subagents.go), [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go) |
 | child kernel admission | [`SubAgentExecutor.RecordAgentExecutionAdmission`](../../../engine/subagent.go), [`queryKernelStageBackgroundChild`](../../../engine/query_kernel_selection.go) |
 | foreground/background entrypoint marker | [`tools.RunAgent`](../../../tools/agent_runner.go), [`tools.RunAgentBackground`](../../../tools/agent_runner.go), [`AgentExecOptions.IsForegroundExecution`](../../../tools/agent_runner.go), [`AgentExecOptions.IsBackgroundExecution`](../../../tools/agent_runner.go) |
 | foreground wait detach | [`tools.AgentRunner.DetachAgent`](../../../tools/agent_runner.go), [`QueryEngine.DetachAgent`](../../../engine/agent_control.go), [`SubAgentExecutor.RecordAgentLifecycle`](../../../engine/subagent.go) |

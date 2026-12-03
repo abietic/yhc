@@ -647,6 +647,19 @@ func (r *AgentRunner) SetExecutor(executor AgentExecutor) {
 	r.executorGeneration++
 }
 
+// InstallExecutorIfAbsent lets the first borrower of an unconfigured runner
+// supply its default without replacing a parent or another session's executor.
+func (r *AgentRunner) InstallExecutorIfAbsent(executor AgentExecutor) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.executor != nil || executor == nil {
+		return false
+	}
+	r.executor = executor
+	r.executorGeneration++
+	return true
+}
+
 // SetLifecycleAdmission installs the root Session deletion gate. The callback
 // must not call WorkBoard or AgentRunner.
 func (r *AgentRunner) SetLifecycleAdmission(admitted func() bool) {

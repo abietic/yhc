@@ -1,7 +1,7 @@
 # Cordis 运行时重构进度
 
 **Status:** current
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-03
 
 > **Ownership:** 读者据此判断一项能力能否由配置选择实现。源码的 `RuntimeProfile`、`RuntimeFactories`、`QueryEngine` 或会话作用域的职责变化时更新本页。
 
@@ -13,7 +13,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 |---|---|---|
 | 配置与工厂 | `RuntimeProfile` 按名称选择 12 个核心角色；宿主通过 `RuntimeFactories` 创建工具、命令、Hooks、Skills 和模型等依赖。 | 配置项的语义和允许的接口由宿主定义。[角色选择](../../../engine/plugins/core_modules.go) · [工厂与模块](../../../engine/plugins/runtime_profile.go) |
 | 会话生命周期 | 模块声明依赖，作用域检查依赖并排序启动。启动失败会回滚，已注册的资源随作用域释放。 | `startSessionRuntime` 仍逐项声明内核服务及其顺序。正常退出时，引擎先停止产生新事件的服务，再做最后一次检查点。[会话装配](../../../engine/session_scope.go) · [生命周期测试](../../../engine/session_scope_test.go) |
-| 功能实现 | 工具可由模块贡献；存储可独立安装。同一个会话能从 CLI 写入、从工作台恢复、再由配对的 Web 客户端续写。[跨入口验收](installed-session-storage.md#哪些入口已经用真实后端验证) | 提示建议和后台工作器按会话创建并由作用域释放。引擎提供准入与恢复身份，WorkBoard 和子代理执行器仍由引擎装配。[活动模块](../../../engine/plugins/session_activities.go) · [装配入口](../../../engine/session_scope.go) |
+| 功能实现 | 工具可由模块贡献；存储可独立安装。同一个会话能从 CLI 写入、从工作台恢复、再由配对的 Web 客户端续写。[跨入口验收](installed-session-storage.md#哪些入口已经用真实后端验证) | 提示建议和后台工作器按会话创建并由作用域释放。引擎提供准入与恢复身份，子代理构造工厂按宿主配置启用，WorkBoard 仍由引擎绑定。[活动模块](../../../engine/plugins/session_activities.go) · [装配入口](../../../engine/session_scope.go) |
 | 固定内核 | 策略可调整工具可见性、否决某次调用、限制恢复或调度。 | 宿主负责审批与执行顺序、会话身份和检查点、取消及终态。这些约束对所有模块生效。[执行契约](query-engine.md) |
 
 因此，12 个可选角色可以衡量配置覆盖；判断某个功能是否解耦，还要看谁创建它、谁持有它，以及关闭或恢复会话时谁释放它。
@@ -45,6 +45,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可启停 | 工作流 | 按配置启停工作流贡献 | 保留原有开关 |
 | 可替换 | 提示建议、后台会话服务 | `core.promptSuggestions`、`core.background` 选择已链接 Go 工厂；原有模块开关决定是否启用。每个会话拥有独立实例。[示例与生命周期图](core-module-composition.md#替换一个会话活动) | `yhc.model-suggestions`、`yhc.session-memory` |
 | 可替换 | 后台调度与子代理并发 | `core.scheduling` 可以收紧根会话的 Agent 并发上限，分别筛选记忆更新、提取、整理、cron 创建和唤醒计时器 | `yhc.scheduling` 保留四个 Agent 名额、原有后台触发和合并规则 |
+| 可替换构造工厂 | 子代理执行器 | 编译进宿主的 Go 模块可经 `modules` 启用；宿主为每个实例绑定所属会话的工具、审批、任务和执行限制。[Go 示例与图](core-module-composition.md#给子代理装配会话级构造工厂) | 每个具备模型和工具的引擎获得原生 `SubAgentExecutor` |
 | 固定内核 | 图节点、工具执行、审批 | 遍历模块取得宿主编译器；原生工具校验、审批与执行顺序仍由引擎负责 | ProjectGraph 和原有权限规则 |
 | 固定内核 | 会话恢复、检查点 | 存储可替换；引擎核对会话身份、图版本和历史阶段，提交恢复 | 原有重放与失败语义 |
 | 可配置策略 | 输入队列、Agent 准入 | 同优先级输入可按用户优先排列，可以为 Agent 续跑预留并发名额 | 同优先级 FIFO，预留 0 |
@@ -173,7 +174,6 @@ sequenceDiagram
 
 | 顺序 | 仍耦合的位置 | 下一项验收 |
 |---|---|---|
-| 1 · 子代理执行器装配 | 会话启动直接创建执行器，并绑定父工具、权限和任务所有者。[装配代码](../../../engine/session_bootstrap.go) | 提取构造边界，用两个根会话验证继承与隔离、子代理关闭及父会话继续使用工具。 |
-| 2 · WorkBoard 任务绑定 | 启动与恢复分别绑定任务权威和已准备的逻辑工作状态。[启动](../../../engine/session_scope.go) · [恢复](../../../engine/restore_staging.go) | 分离绑定生命周期，验证恢复失败及重试时的任务归属和防重复发布。 |
+| 1 · WorkBoard 任务绑定 | 启动与恢复分别绑定任务权威和已准备的逻辑工作状态。[启动](../../../engine/session_scope.go) · [恢复](../../../engine/restore_staging.go) | 分离绑定生命周期，验证恢复失败及重试时的任务归属和防重复发布。 |
 
 存储还有两项可单独推进的工作：为独立作者提供 v1 契约自测，以及测量大历史量下追加、列表和分页的成本。两者服务于存储生态，优先级独立于上述会话服务拆分。[存储协议与失败分支](installed-session-storage.md#插件作者实现什么)

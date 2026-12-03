@@ -4920,28 +4920,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		deprecationModel = e.modelBinding.APIModel
 	}
 	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
-	if e.subagentExecutor != nil {
-		e.subagentExecutor.workBoardShadow = nil
-		e.subagentExecutor.TaskManager = e.taskManager
-		e.subagentExecutor.logicalWorkAdapter = e.logicalWorkAdapter
-		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
-		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
-		e.subagentExecutor.RootSessionID = resumed.SessionID
-		e.subagentExecutor.PermissionMode = e.config.PermissionMode
-		e.subagentExecutor.ParentModelName = e.config.Model
-		e.subagentExecutor.ExecutionBindings = e.executionBindings
-		e.subagentExecutor.ExecutionPolicy = e.executionPolicy
-		e.subagentExecutor.ParentFileState = e.fileStateCache
-		e.subagentExecutor.goalBindingSnapshot = e.currentGoalExecutionIdentity
-		e.subagentExecutor.goalUsageReporterFactory = e.bindGoalUsageReporterForChild
-		e.subagentExecutor.RunUsage = e.config.RunUsage
-		e.subagentExecutor.RunDeadline = e.config.RunDeadline
-		if strings.TrimSpace(e.config.AgentID) == "" {
-			e.subagentExecutor.beginGoalChildWait = e.goalService.beginForegroundChildWait
-		} else {
-			e.subagentExecutor.beginGoalChildWait = nil
-		}
-	}
+	e.inheritSubagentIdentity(e.subagentExecutor)
 
 	if loaded != nil {
 		// Reconstruct content replacement state from replacement records.

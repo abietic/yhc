@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/abietic/yhc/engine/auth"
@@ -90,6 +91,7 @@ type SubAgentExecutor struct {
 	RunDeadline       time.Time
 	WorktreeService   *worktree.Service
 
+	sessionBound             atomic.Bool
 	agentDefinitionsMu       sync.RWMutex
 	workBoardShadow          *workboard.Shadow
 	logicalWorkAdapter       *workboard.LogicalWorkAdapter

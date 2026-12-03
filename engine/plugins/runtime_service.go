@@ -44,9 +44,16 @@ func (s *RuntimeService[T]) Get(f RuntimeFactories) (T, error) {
 	if s == nil {
 		return zero, fmt.Errorf("runtime service key is nil")
 	}
-	value, ok := f.services[s].(runtimeServiceValue[T])
+	value, ok := s.Lookup(f)
 	if !ok {
 		return zero, fmt.Errorf("runtime service %q is unavailable", s.name)
 	}
-	return value.value, nil
+	return value, nil
+}
+
+// Lookup resolves an optional service without installing a default in the
+// shared profile. The consumer owns the default when the key is absent.
+func (s *RuntimeService[T]) Lookup(f RuntimeFactories) (T, bool) {
+	value, ok := f.services[s].(runtimeServiceValue[T])
+	return value.value, ok
 }

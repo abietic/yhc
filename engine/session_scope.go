@@ -91,7 +91,8 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 	}
 	modules := []plugins.ScopeModule{
 		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}, sessionEffect{closeBackground, ownedSchedule.Close}),
-		module("workboard", []string{"extensions"}, func() {
+		{Name: "subagent-constructor", Requires: []string{"extensions"}, Start: e.constructSubagent},
+		module("workboard", []string{"subagent-constructor"}, func() {
 			// Publish shared runner admission and task authority only after plugin startup succeeds.
 			e.agentRunner.SetLifecycleAdmission(e.sessionDeletionGate.open)
 			e.initializeLogicalWork(mode)
@@ -132,7 +133,14 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 		module("commands", []string{"session", "skills"}, func() { e.initializeSessionCommands(mode) }),
 		module("deprecation", []string{"model-and-session"}, e.initializeModelDeprecation),
 		module("settings", []string{"permissions"}, func() { e.startInitialSettingsWatcher(mode) }, sessionEffect{closeWatcher, e.stopSettingsWatcher}),
-		module("subagents", []string{"workboard", "shell", "mcp", "model-and-session", "skills", "permissions"}, func() { e.initializeSubagentExecutor(mode) }),
+		{Name: "subagents", Requires: []string{"subagent-constructor", "workboard", "shell", "mcp", "model-and-session", "skills", "permissions"}, Start: func(s *plugins.ModuleScope) error {
+			child, err := pendingSubagent.Get(s)
+			if err != nil {
+				return err
+			}
+			e.installSubagent(child, mode)
+			return nil
+		}},
 		{Name: "query-kernel", Requires: []string{"input", "transcript"}, Start: func(s *plugins.ModuleScope) error {
 			loaded, err := bootstrapTranscript.Get(s)
 			if err != nil {

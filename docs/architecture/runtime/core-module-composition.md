@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-03
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
@@ -436,3 +436,38 @@ yhc plugins validate --output-format json
 | `NewPersistenceModule` | 按传入的会话 ID 和目录创建独立记录器。需要外部确认时，可用 `NewRecorderWithOptions` 提供幂等的 `AfterSync`。确认失败后数据可能已经落盘，同一 fork 重试会再次确认。 |
 
 接口和可运行示例见[模块契约](../../../engine/plugins/core_modules.go)、[装配测试](../../../engine/plugins/core_modules_test.go)和[持久化测试](../../../engine/persistence_provider_test.go)。
+
+## 给子代理装配会话级构造工厂
+
+例如，嵌入 YHC 的 Go 宿主要统计执行器创建次数，可以链接一个模块。计数包含具有模型和工具注册表的根引擎与子引擎，也包含暂存引擎，所以一次创建不代表一次 Agent 任务。
+
+```go
+var builds atomic.Uint64
+module := engine.NewSubAgentExecutorModule("team.count-agent-builds",
+    func(m model.BaseChatModel, r *tools.Registry, cwd string) (*engine.SubAgentExecutor, error) {
+        child := engine.NewSubAgentExecutor(m, r, cwd)
+        builds.Add(1)
+        return child, nil
+    })
+profile, err := plugins.NewRuntimeProfile(module)
+// 检查 err 后，把 profile 传给 engine.QueryEngineConfig.RuntimeProfile。
+```
+
+在已链接该模块的宿主中，下面的配置选择这份工厂。将值改为 `false`，下次创建宿主时即使用默认构造器。启用两个构造工厂会使配置编译失败。工厂只分配新的空闲执行器；返回错误、空值或之前会话用过的实例，都会终止本次会话装配。文件、连接和协程的启停仍应交给对应的作用域所有者。[构造与继承](../../../engine/session_subagents.go)
+
+```json
+{"plugin_profile":{"version":1,"modules":{"team.count-agent-builds":true}}}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 子代理执行器的创建、依赖继承与调度
+    accDescr: 配置选择工厂创建独立实例，父会话绑定自己的权限、工具和任务资源。子代理调用经原有 AgentRunner 进入子会话。
+    F["启用的 Go 工厂或默认构造器"] --> X["本次会话的新执行器"]
+    P["父会话的审批、工具、MCP 和任务绑定"] --> X
+    X --> R["AgentRunner 准入与调度"]
+    R --> C["子会话和独立消息历史"]
+    C -->|"按同一 profile 创建"| F
+```
+
+子会话退出后，父会话可以继续调用同一套工具、MCP 和任务服务。切换会话时，执行器重新绑定恢复后的项目、审批模式和任务身份。每次实际调用仍走现有的工具权限、模型路由与取消流程。[子引擎入口](../../../engine/subagent.go)
