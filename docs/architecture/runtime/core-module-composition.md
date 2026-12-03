@@ -372,6 +372,45 @@ flowchart TD
 
 例如一段较长的历史中有一次工具调用。`yhc.budget-only` 会保留该工具的调用和结果，单条过长输出仍受预算约束。`yhc.partial-compact` 在达到自动摘要阈值、已有摘要模型且能找到分割点时先总结前半段；原有完整摘要与确定性后备路径仍可用。[模型实际输入测试](../../../engine/query_history_pressure_test.go) · [策略接口](../../../engine/compact/policy.go)
 
+## 配置会话记忆的保留量
+
+保留策略只决定现有 `memory.json` 中保留多少条记录。首次构造沿用 `EnableLongSessionServices` 决定共享目录，包括嵌入宿主显式传入子身份或未传模型的情况。恢复只在开关开启、存在模型且为根会话时使用共享目录。真实子代理入口没有开启该标志，使用每会话目录且不启动后台活动。[策略模块](../../../engine/session_memory.go) · [绑定入口](../../../engine/session_activities.go)
+
+```go
+module := engine.NewMemoryRetentionModule("team.short-memory", 80, 20)
+modules := append(plugins.BuiltinRuntimeModules(), module)
+profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, modules...)
+// 检查 err 后，将 profile 传入 QueryEngineConfig.RuntimeProfile。
+```
+
+```json
+{"plugin_profile":{"version":1,"modules":{"team.short-memory":true}}}
+```
+
+未启用模块时，共享长会话保留 500 条，普通会话保留 100 条。两个上限都必须为正数。策略不会改变文件格式、文件锁或恢复顺序。
+
+```mermaid
+flowchart LR
+    accTitle: 会话记忆保留量的装配
+    accDescr: 初始构造按原有开关决定共享目录。恢复额外要求根身份和模型。已链接策略只提供条目上限。
+    P["按配置选择保留策略"] --> E["QueryEngine"]
+    E --> C{"首次构造？"}
+    C -->|"是，开启长会话服务"| S["共享长会话目录"]
+    C -->|"是，未开启"| I["每会话目录"]
+    C -->|"否"| R{"开关开启、根身份且有模型？"}
+    R -->|"是"| S
+    R -->|"否"| I
+    S --> M["现有 MemoryStore 与文件锁"]
+    I --> M
+```
+
+| 会话 | 目录选择 | 未配置时的条数 |
+|---|---|---|
+| 初始构造且显式启用长会话服务 | `TranscriptDir/memory` | 500 |
+| 初始构造且未启用 | `TranscriptDir/SessionID` | 100 |
+| 恢复，开关开启、有模型且为根会话 | 选定目录下的 `memory` | 500 |
+| 恢复的其余情况与真实子代理 | `TranscriptDir/SessionID` | 100 |
+
 ## 安装团队的审查策略包
 
 一个团队可以在本地目录中发布如下 `plugin.json`。安装后，`result.core_options` 会列出包提供的角色。只有选中的实现参与下一次会话。
