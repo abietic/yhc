@@ -294,6 +294,9 @@ func (e *QueryEngine) restoreSessionAgents(
 			))
 			continue
 		}
+		if !orphaned {
+			e.runnerScope.BindRestored(agentID)
+		}
 		restored = append(restored, session.RestoredAgent{
 			AgentID: agentID, ThreadID: snapshot.ThreadID, Mode: mode, Status: snapshot.Status,
 		})

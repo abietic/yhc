@@ -216,12 +216,14 @@ func NewPersistenceModule(name string, provide PersistenceProvider) RuntimeModul
 // NewSessionStorageModule binds reads, writes and fork publication to one backend.
 func NewSessionStorageModule(name string, store session.Storage) RuntimeModule {
 	if store != nil {
-		store = boundStorage{store}
+		store = &boundStorage{Storage: store}
 	}
 	return RuntimeModule{Name: name, core: &coreModule{role: "persistence", coreProviders: coreProviders{storage: store}}}
 }
 
-type boundStorage struct{ session.Storage }
+type boundStorage struct {
+	session.Storage
+}
 
 func (s boundStorage) OpenRecorder(id, dir string) (*transcript.Recorder, error) {
 	recorder, err := s.Storage.OpenRecorder(id, dir)
@@ -285,6 +287,11 @@ func validDesktopRenderer(renderer string) bool {
 	return renderer == DesktopRendererWorkbench || renderer == DesktopRendererSessions
 }
 
+var (
+	builtinJSONLStorageModule = NewPersistenceModule(defaultCore.Persistence, transcript.NewRecorder)
+	builtinSyncStorageModule  = NewPersistenceModule("yhc.jsonl-sync", transcript.NewSyncRecorder)
+)
+
 func builtinCoreModules() []RuntimeModule {
 	native := NewPermissionModule(defaultCore.Permission, nil)
 	native.core.nativePermission = true
@@ -307,7 +314,7 @@ func builtinCoreModules() []RuntimeModule {
 		NewModelRecoveryModule("yhc.fail-fast", func(recovery.Action) bool { return false }),
 		NewTraversalModule(defaultCore.Query, func(compile CompileTraversal) (Traversal, error) { return compile(0) }),
 		native,
-		NewPersistenceModule(defaultCore.Persistence, transcript.NewRecorder),
+		builtinJSONLStorageModule,
 		NewTraversalModule("yhc.bounded-graph", func(compile CompileTraversal) (Traversal, error) { return compile(256) }),
 		NewPermissionModule("yhc.read-only", func(_ context.Context, a PermissionAction) error {
 			if !a.ReadOnly {
@@ -315,7 +322,7 @@ func builtinCoreModules() []RuntimeModule {
 			}
 			return nil
 		}),
-		NewPersistenceModule("yhc.jsonl-sync", transcript.NewSyncRecorder),
+		builtinSyncStorageModule,
 		NewContextModule(defaultCore.Context, compact.StandardContext{}),
 		NewCompactionModule(defaultCore.Compaction, compact.StandardCompaction{}),
 		NewContextModule("yhc.budget-only", compact.BudgetOnlyContext{}),

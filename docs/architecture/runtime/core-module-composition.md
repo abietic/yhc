@@ -437,6 +437,54 @@ yhc plugins validate --output-format json
 
 接口和可运行示例见[模块契约](../../../engine/plugins/core_modules.go)、[装配测试](../../../engine/plugins/core_modules_test.go)和[持久化测试](../../../engine/persistence_provider_test.go)。
 
+## 两个会话能共用一个 AgentRunner 吗？
+
+可以。嵌入宿主创建一个 runner，两次打开根会话时传入同一个存储配置。两个根各自管理自己的任务，runner 的记录器则一直使用首次绑定的后端。两个独立配置选用同一种内置 JSONL 时也兼容。自定义后端可以复用同一个 profile，或从同一份已绑定的模块构造两个 profile，仅模块名相同不足以确认是同一个后端。独立 runner 可预先设置记录器和准入回调，宿主绑定后这两个 setter 保留已选归属。
+
+```go
+runner := tools.NewAgentRunner(2)
+defer func() { _ = runner.Shutdown(ctx) }()
+firstConfig.AgentRunner, secondConfig.AgentRunner = runner, runner
+firstConfig.RuntimeProfile, secondConfig.RuntimeProfile = profile, profile
+first, err := engine.OpenQueryEngine(firstConfig)
+if err != nil {
+    return err
+}
+defer first.Close()
+second, err := engine.OpenQueryEngine(secondConfig)
+if err != nil {
+    return err
+}
+defer second.Close()
+// 函数返回时，先关闭两个会话，再关闭共享 runner。
+```
+
+```mermaid
+flowchart LR
+    accTitle: 共享 runner 的记录、执行与删除归属
+    accDescr: 两个根分别持有任务和删除门。共享 runner 统一管理容量和记录器。会话内的 Agent 按根选择执行器和删除门，后续控制按 Agent 身份回到所属根。
+    A["根 A"] --> WA["A 的 WorkBoard 与删除门"]
+    B["根 B"] --> WB["B 的 WorkBoard 与删除门"]
+    A --> R["共享 AgentRunner"]
+    B --> R
+    R --> S["首次绑定的会话存储"]
+    R -->|A 的 Agent ID| WA
+    R -->|B 的 Agent ID| WB
+    WA --> XA["A 的执行器"]
+    WB --> XB["B 的执行器"]
+```
+
+| 操作 | 可观察结果 |
+|---|---|
+| 无模型的 A 先打开，有模型和工具的 B 后打开 | A 可绑定记录器。B 准备好执行器后，runner 使用 B 的执行器和删除准入。 |
+| B 尝试为同一个 runner 切换存储 | B 的创建返回错误，A 的记录继续使用原来的后端。 |
+| 删除一个根会话，或关闭某个借用者 | 另一个根仍可写自己的任务、启动和续跑自己的 Agent。共享并发名额继续由 runner 计算。 |
+| 调用方已有执行器 | 借用者保留已有执行器。宿主自行创建的 runner 随所属会话关闭。 |
+
+直接调用裸 runner 且未提供会话上下文时，使用选出的默认执行器。通过会话工具启动的 Agent 在首轮记录所属根；按 ID 或名称续写、控制和从淘汰缓存恢复时使用该根的执行器及删除准入。关闭某个借用者会释放它的执行器引用，外部提供的 runner 仍由调用方关闭。
+
+[会话绑定](../../../engine/session_agent_runner.go) · [按 Agent 选择作用域](../../../tools/agent_runner_scope.go) · [真实双根回归](../../../engine/session_agent_runner_routing_test.go)
+
 ## 给子代理装配会话级构造工厂
 
 例如，嵌入 YHC 的 Go 宿主要统计执行器创建次数，可以链接一个模块。计数覆盖有模型和工具注册表的根引擎、子引擎，以及恢复目标时的新构造。暂存恢复到提交时才调用工厂。

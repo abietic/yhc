@@ -57,6 +57,7 @@ type QueryEngine struct {
 	sessionMCPBinding
 	sessionWorkBinding
 	sessionShellBinding
+	sessionAgentRunnerBinding
 
 	config                       QueryEngineConfig
 	mu                           sync.Mutex
@@ -129,10 +130,8 @@ type QueryEngine struct {
 	worktreeRecoveryWarnings     []string
 	activities                   plugins.SessionActivities
 	memoryStore                  *compact.MemoryStore
-	agentRunner                  *tools.AgentRunner
 	executionPolicy              *containment.Snapshot
 	executionBindings            *containment.Bindings
-	ownsAgentRunner              bool
 	webFetchModel                model.BaseChatModel
 	subagentExecutor             *SubAgentExecutor
 	subagentExecutorInstalled    bool
@@ -166,7 +165,6 @@ type QueryEngine struct {
 	promptRouteGeneration        uint64
 	promptRouteClosed            bool
 	activePromptMedia            map[*turnMediaStore]struct{}
-	sessionDeletionGate          *sessionDeletionGate
 }
 
 type sessionDeletionGate struct {
@@ -246,6 +244,7 @@ type QueryEngineConfig struct {
 	WorkBoardShadow           bool // trusted, off-by-default P31.1a rollout switch
 	logicalWorkAdapter        *workboard.LogicalWorkAdapter
 	sessionDeletionGate       *sessionDeletionGate
+	runnerScope               *tools.AgentExecutionScope
 	ShellManager              *tools.ShellManager
 	MCPManager                *tools.MCPToolManager
 	OwnsMCPManager            bool
@@ -441,18 +440,8 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	}
 	config.ApprovalTracker = approvalTracker
 	config.PermissionRegistry = permissionRegistry
-	agentRunner := config.AgentRunner
-	ownsAgentRunner := agentRunner == nil
-	if agentRunner == nil {
-		policy := config.RuntimeProfile.SchedulingProvider()
-		agentRunner = tools.NewAgentRunnerWithAdmission(policy.AgentLimit(), policy.NewAgentLimit())
-	}
-	agentRunner.SetTranscriptOpener(config.RuntimeProfile.StorageProvider().OpenRecorder)
-	deletionGate := config.sessionDeletionGate
-	if deletionGate == nil {
-		deletionGate = &sessionDeletionGate{}
-		config.sessionDeletionGate = deletionGate
-	}
+	agentRunnerBinding := newSessionAgentRunnerBinding(config.AgentRunner, config.RuntimeProfile.StorageProvider(), config.sessionDeletionGate, config.runnerScope, config.RuntimeProfile.SchedulingProvider())
+	config.sessionDeletionGate = agentRunnerBinding.sessionDeletionGate
 	taskManager := config.TaskManager
 	if taskManager == nil {
 		taskManager = tools.NewTaskManager()
@@ -480,11 +469,10 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		sessionState:                session.NewStateMachine(),
 		activityTracker:             session.NewActivityTracker(),
 		memoryStore:                 memoryStore,
-		agentRunner:                 agentRunner,
-		sessionWorkBinding:          newSessionWorkBinding(taskManager, agentRunner, deletionGate, clock),
+		sessionAgentRunnerBinding:   agentRunnerBinding,
+		sessionWorkBinding:          newSessionWorkBinding(taskManager, agentRunnerBinding.agentRunner, agentRunnerBinding.sessionDeletionGate, clock),
 		executionPolicy:             config.ExecutionPolicy,
 		executionBindings:           config.ExecutionBindings,
-		ownsAgentRunner:             ownsAgentRunner,
 		sessionStartedAt:            clock().UTC(),
 		sessionGitBranch:            detectSessionGitBranch(config.CWD),
 		sessionStatus:               "idle",
@@ -501,7 +489,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		permissionReviewSeen:      make(map[string]struct{}),
 		promptRouteGeneration:     1,
 		activePromptMedia:         make(map[*turnMediaStore]struct{}),
-		sessionDeletionGate:       deletionGate,
 		administrationOnly:        construction.administration,
 		restoreStaging:            newRestoreStagingLifecycle(construction.restoreStaging),
 		supportedInvocationPolicy: supportedInvocationPolicy,
@@ -2208,7 +2195,7 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	ctx = tools.WithWorkBoardShadowObserver(ctx, e.workBoardShadow)
 	ctx = tools.WithShellManager(ctx, e.shellManager)
 	if child := e.currentSubagentExecutor(); child != nil {
-		ctx = tools.WithAgentExecutor(ctx, child)
+		ctx = e.runnerScope.WithExecutor(ctx, child)
 	}
 	if manager := e.GetMCPManager(); manager != nil {
 		ctx = tools.WithMCPManager(ctx, manager)

@@ -55,6 +55,9 @@ func (e *QueryEngine) constructSubagent(cwd string) (*SubAgentExecutor, error) {
 
 func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWorkBinding) {
 	if subExec == nil {
+		if e.ownsRunnerScope {
+			e.runnerScope.Publish(nil, false)
+		}
 		return
 	}
 	config := &e.config
@@ -78,6 +81,7 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	subExec.AgentRunner = e.agentRunner
 	subExec.scheduleScope = config.scheduleScope
 	subExec.sessionDeletionGate = e.sessionDeletionGate
+	subExec.runnerScope = e.runnerScope
 	subExec.bindProjectResources(e.skillRegistry, e.mcpManager)
 	subExec.WebFetchModel = e.webFetchModel
 	subExec.inheritWork(work)
@@ -106,12 +110,7 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	e.mu.Lock()
 	owned := e.ownsAgentRunner || e.subagentExecutorInstalled
 	e.mu.Unlock()
-	installed := owned
-	if owned {
-		e.agentRunner.SetExecutor(subExec)
-	} else {
-		installed = e.agentRunner.InstallExecutorIfAbsent(subExec)
-	}
+	installed := e.ownsRunnerScope && e.runnerScope.Publish(subExec, owned)
 	e.mu.Lock()
 	e.subagentExecutor, e.subagentExecutorInstalled = subExec, installed
 	e.mu.Unlock()
