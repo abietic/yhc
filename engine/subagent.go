@@ -99,6 +99,7 @@ type SubAgentExecutor struct {
 	workBoardShadow          *workboard.Shadow
 	logicalWorkAdapter       *workboard.LogicalWorkAdapter
 	sessionDeletionGate      *sessionDeletionGate
+	runnerScope              *tools.AgentExecutionScope
 	worktreeBindingMu        sync.RWMutex
 	worktreeGeneration       uint64
 	goalBindingMu            sync.Mutex
@@ -1096,6 +1097,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		workBoardShadow:             e.workBoardShadow,
 		logicalWorkAdapter:          e.logicalWorkAdapter,
 		sessionDeletionGate:         e.sessionDeletionGate,
+		runnerScope:                 e.runnerScope,
 		MCPManager:                  mcpManager,
 		SkillRegistry:               skillRegistry,
 		WebFetchModel:               e.WebFetchModel,

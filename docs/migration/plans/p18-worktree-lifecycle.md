@@ -515,7 +515,7 @@ git diff --check
 | reserved-name registration and admission | [`UnavailableBuiltinToolReason`](../../../tools/registry.go#L77), [`executeToolCall`](../../../engine/tool_execution.go#L32) |
 | durable lifecycle create/cleanup | [`worktree.Service.Create`](../../../engine/worktree/service.go#L99), [`worktree.Service.Remove`](../../../engine/worktree/service.go#L304) |
 | Agent isolation binding | [`prepareAgentWorktree`](../../../tools/agent_runner.go#L456) |
-| Agent terminal cleanup | [`finalizeAgentWorktreeLocked`](../../../tools/agent_runner.go#L1218) |
+| Agent terminal cleanup | [`finalizeAgentWorktreeLocked`](../../../tools/agent_runner.go) |
 | Agent tool input and handoff | [`AgentTool`](../../../tools/agent.go#L79), [`formatAgentWorktreeDetails`](../../../tools/agent.go) |
 | engine-scoped tool CWD and shell | [`WithExecutionCWD`](../../../tools/runtime_cwd.go#L16), [`QueryEngine.toolExecutor`](../../../engine/engine.go#L1462), [`ShellManager.ExecuteAt`](../../../tools/bash_shell.go#L283) |
 | child worktree skill and permission binding | [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go#L524), [`SkillRegistry.ForProjectDirectory`](../../../engine/skills/skills.go#L193) |

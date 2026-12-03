@@ -149,9 +149,5 @@ func (e *QueryEngine) stopSettingsWatcher() {
 }
 
 func (e *QueryEngine) stopAgentRunner() {
-	if e.ownsAgentRunner && e.agentRunner != nil {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = e.agentRunner.Shutdown(shutdownCtx)
-		cancel()
-	}
+	e.sessionAgentRunnerBinding.shutdown()
 }

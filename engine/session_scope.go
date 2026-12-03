@@ -109,8 +109,9 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 			return pendingSubagent.Provide(s, child)
 		}},
 		{Name: "workboard", Requires: []string{"subagent-constructor"}, Start: func(s *plugins.ModuleScope) error {
-			// Publish shared runner admission and task authority only after plugin startup succeeds.
-			e.agentRunner.SetLifecycleAdmission(e.sessionDeletionGate.open)
+			if err := e.sessionAgentRunnerBinding.bindStorage(); err != nil {
+				return err
+			}
 			e.sessionWorkBinding.start(&e.config, mode)
 			return sessionWorkService.Provide(s, &e.sessionWorkBinding)
 		}},
