@@ -1551,7 +1551,6 @@ func (a *Agent) createEngineWithSessionMCP(
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
 	}
 	if a.config.RuntimeProfile.UsesProcessDefaults() {
-		_ = tools.InitSkills(cwd)
 		tools.WebFetchSideModel = chatModel
 	}
 	var mcpManager *tools.MCPToolManager
@@ -2908,7 +2907,6 @@ func (a *Agent) createEngineForSessionWithConstructor(
 		return nil, fmt.Errorf("resolve execution bindings: %w", err)
 	}
 	if a.config.RuntimeProfile.UsesProcessDefaults() {
-		_ = tools.InitSkills(cwd)
 		tools.WebFetchSideModel = chatModel
 	}
 

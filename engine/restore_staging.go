@@ -9,7 +9,6 @@ import (
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/tools"
 )
 
 // ErrRestoreStagingTransition reports a lifecycle operation that would weaken
@@ -47,7 +46,7 @@ type restoreStagingActivation struct {
 	staged                   bool
 	cancelPlanApprovals      bool
 	persistGoalCheckpoint    bool
-	preparedMCP              *tools.MCPToolManager
+	mcp                      restoredSessionMCP
 	workBinding              *preparedSessionWork
 	executor                 *SubAgentExecutor
 }
@@ -230,6 +229,11 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			ErrRestoreStagingTransition,
 		)
 	}
+	if activation.mcp.prepared == nil && activation.mcp.config == nil && !e.administrationOnly {
+		if err := e.prepareProjectMCP(activation.restoreContext.cwd, false, &activation.mcp); err != nil {
+			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)
+		}
+	}
 	if lifecycle.state == restoreStagingStateStaged {
 		// Commit spans the transcript checkpoint and runtime-input recovery
 		// ledger. They are separate monotonic durable owners, so a failed
@@ -403,7 +407,7 @@ func (e *QueryEngine) activateResumedRuntime(
 		ctx,
 		activation.restoreContext.cwd,
 		activation.restoredShellHooks,
-		activation.preparedMCP,
+		&activation.mcp,
 	)
 	e.rebindWorktreeLifecycle(activation.restoreContext.cwd, activation.executor)
 	worktreeWarnings := e.restoreWorktreeRecoveryMetadata(ctx)

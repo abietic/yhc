@@ -91,6 +91,7 @@ type SubAgentExecutor struct {
 	RunDeadline       time.Time
 	WorktreeService   *worktree.Service
 
+	projectResourcesMu       sync.RWMutex
 	sessionBound             atomic.Bool
 	agentDefinitionsMu       sync.RWMutex
 	workBoardShadow          *workboard.Shadow
@@ -934,7 +935,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if opts.CWD != "" {
 		cwd = opts.CWD
 	}
-	skillRegistry := e.SkillRegistry
+	skillRegistry, mcpManager := e.projectResources()
 	if skillRegistry == nil {
 		skillRegistry = tools.SkillRegistryFromCtx(ctx)
 	}
@@ -967,11 +968,15 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// shared registry before every model round, so a live MCP refresh appears
 	// to the child only when it remains inside this frozen scope.
 	allowed := e.childToolFilter(opts.AllowedTools, opts.SubagentType)
+	var childSkillTool *tools.ToolImpl
+	var skillInfo *schema.ToolInfo
+	if build := e.RuntimeProfile.Factories().SkillTool; build != nil && skillRegistry != nil {
+		impl := build(skillRegistry)
+		childSkillTool = &impl
+		skillInfo = impl.Info
+	}
 	toolScope := func(available []*schema.ToolInfo) []*schema.ToolInfo {
-		return withAgentSkillToolDescription(
-			visibleToolInfos(available, allowed),
-			skillRegistry,
-		)
+		return withAgentSkillToolDescription(visibleToolInfos(available, allowed), skillInfo)
 	}
 	scopedTools := toolScope(e.ToolRegistry.List())
 	childRules, _ := permission.LoadPermissionRules(cwd)
@@ -1028,7 +1033,6 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	if taskManager == nil {
 		taskManager = tools.TaskManagerFromCtx(ctx)
 	}
-	mcpManager := e.MCPManager
 	if mcpManager == nil {
 		mcpManager = tools.MCPManagerFromCtx(ctx)
 	}
@@ -1069,6 +1073,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		ToolRegistry:                e.ToolRegistry,
 		Tools:                       scopedTools,
 		toolScope:                   toolScope,
+		childSkillTool:              childSkillTool,
 		ToolSelection:               e.ToolSelection,
 		SimpleTools:                 e.SimpleTools,
 		HookExecutor:                hookExec,
@@ -1097,7 +1102,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// construction additionally fails closed on an unpinned transcript.
 	// Background construction follows the durable selection written by
 	// AgentRunner admission, including historical Legacy/foreground pins.
-	eng, err := openQueryEngineWithOptions(engineCfg, queryEngineConstructionOptions{foregroundChild: opts.IsForegroundExecution()})
+	eng, err := openQueryEngineWithOptions(engineCfg, queryEngineConstructionOptions{foregroundChild: opts.IsForegroundExecution(), borrowSkillTool: true})
 	if err != nil {
 		return nil, fmt.Errorf("start sub-agent: %w", err)
 	}
@@ -1263,17 +1268,31 @@ func (e *SubAgentExecutor) childExecutionBindings(
 	return ambientBindingsForPolicy(childPolicy)
 }
 
+// A child invocation snapshots both inherited handles before applying worktree
+// overrides. A resume can then publish a new pair for subsequent invocations.
+func (e *SubAgentExecutor) projectResources() (*skills.SkillRegistry, *tools.MCPToolManager) {
+	e.projectResourcesMu.RLock()
+	defer e.projectResourcesMu.RUnlock()
+	return e.SkillRegistry, e.MCPManager
+}
+
+func (e *SubAgentExecutor) bindProjectResources(registry *skills.SkillRegistry, manager *tools.MCPToolManager) {
+	e.projectResourcesMu.Lock()
+	defer e.projectResourcesMu.Unlock()
+	e.SkillRegistry, e.MCPManager = registry, manager
+}
+
 func withAgentSkillToolDescription(
 	scopedTools []*schema.ToolInfo,
-	registry *skills.SkillRegistry,
+	skillInfo *schema.ToolInfo,
 ) []*schema.ToolInfo {
-	if registry == nil {
+	if skillInfo == nil {
 		return scopedTools
 	}
 	result := append([]*schema.ToolInfo(nil), scopedTools...)
 	for index, info := range result {
 		if info != nil && info.Name == "Skill" {
-			result[index] = tools.SkillToolForRegistry(registry).Info
+			result[index] = skillInfo
 		}
 	}
 	return result

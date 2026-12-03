@@ -64,8 +64,8 @@ func (e *QueryEngine) processUserInput(input string) ProcessedInput {
 func (e *QueryEngine) ensureCommandRegistry() *commands.Registry {
 	if e.commandRegistry == nil {
 		e.commandRegistry = e.config.RuntimeProfile.Factories().NewCommands()
+		e.commandRegistry.SetSkillRegistry(e.skillRegistry)
 	}
-	e.commandRegistry.SetSkillRegistry(e.skillRegistry)
 	return e.commandRegistry
 }
 
@@ -214,6 +214,8 @@ func (e *QueryEngine) ReloadPluginCommands() (commands.PluginReloadResult, error
 
 // GetSkillRegistry returns the skills loaded for this engine.
 func (e *QueryEngine) GetSkillRegistry() *skills.SkillRegistry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	return e.skillRegistry
 }
 

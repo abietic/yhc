@@ -1,7 +1,7 @@
 # Model Context Protocol
 
 **Status:** current
-**Last verified:** 2026-08-08
+**Last verified:** 2026-12-03
 
 > **Ownership:** Engine-scoped MCP client manager; independent `server/mcp` composition root
 
@@ -17,6 +17,33 @@ There are two distinct MCP roles:
    executable registry tools over stdio.
 
 These paths share tool implementations but not policy ownership.
+
+## 恢复会话时谁持有连接？
+
+| 场景 | 连接和关闭规则 |
+|---|---|
+| 普通启动 | 引擎拥有自己创建的 manager；单个项目服务离线时，其余已连接的工具仍可用 |
+| 从 A 恢复 B | 先读取 B 的项目和包配置；配置错误会返回给调用方，A 的身份和连接仍可用。通过后先移除 A 的注册，再允许 B 发布同名工具 |
+| ACP 暂存，有客户端描述符 | 为项目及客户端准备一代连接，准备失败会清理。回放前可见，提交重试沿用同一 manager；放弃暂存会清理其进程和工具 |
+| 子代理或嵌入方传入 manager | 子代理借用父会话的 manager。嵌入方负责其传入的连接，显式设置 `OwnsMCPManager: true` 才将关闭职责交给引擎 |
+
+```mermaid
+sequenceDiagram
+    accTitle: ACP 暂存提交复用准备好的连接
+    accDescr: 会话在回放前连接工具服务。并发准备被拒绝，提交重试使用原有 manager，子代理退出不会断开父连接。
+    participant A as ACP
+    participant E as 暂存会话
+    participant M as 项目与客户端 MCP
+    A->>E: 准备目标项目与客户端描述符
+    E->>M: 连接并发布工具
+    A->>E: 回放与提交
+    E-->>A: 实时插件暂时拒绝提交
+    A->>E: 重试提交
+    E-->>A: 使用已准备的连接
+    E->>M: 会话关闭时释放本会话的注册
+```
+
+例如 A 和 B 都配置了 `fixture`，两者都提供 `mcp__fixture__capture`。恢复 B 后，子代理调用 B 的工具。再对 A 的旧 manager 执行一次关闭，只会按旧注册的所有者清理。[会话连接绑定](../../../engine/mcp_session_setup.go) · [真实 MCP 进程回归](../../../engine/mcp_image_result_test.go)
 
 ## Client path
 

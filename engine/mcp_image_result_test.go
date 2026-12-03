@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,8 +15,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/permission"
+	"github.com/abietic/yhc/engine/plugins"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -24,10 +29,8 @@ import (
 
 const mcpImageResultHelperEnv = "YHC_MCP_IMAGE_RESULT_HELPER"
 
-func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+func writeFixtureMCPConfig(t *testing.T, root string) {
+	t.Helper()
 	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{
 		"command": os.Args[0], "args": []string{"-test.run=^TestMCPImageResultHelperProcess$", "--"},
 		"cwd": root, "env": map[string]string{mcpImageResultHelperEnv: "1"},
@@ -38,6 +41,13 @@ func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), config, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writeFixtureMCPConfig(t, root)
 	registry := tools.NewBuiltinRegistry()
 	model := &mcpImageResultScriptModel{tool: "capture", wantToolText: "[MCP image at result block 1]\nfixture-text"}
 	eng := NewQueryEngine(QueryEngineConfig{
@@ -50,7 +60,11 @@ func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
 	if !previous.Enabled || previous.Implementation.RegistrationOwner == "" {
 		t.Fatal("first connection did not publish its tool")
 	}
-	eng.reloadResumedExecutionContext(t.Context(), root, nil, nil)
+	reloadedConfig, err := eng.config.RuntimeProfile.LoadMCPConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.reloadResumedExecutionContext(t.Context(), root, nil, &restoredSessionMCP{config: reloadedConfig})
 	current := registry.Resolve(name)
 	if eng.GetMCPManager() == old || !current.Enabled || current.Implementation.RegistrationOwner == previous.Implementation.RegistrationOwner {
 		t.Fatal("restore failed to publish a new generation")
@@ -67,6 +81,117 @@ func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
 	if after := registry.Resolve(name); !after.Enabled || after.Implementation.RegistrationOwner != current.Implementation.RegistrationOwner ||
 		!registry.Resolve("Read").Enabled {
 		t.Fatal("retiring the old connection removed another owner's tools")
+	}
+}
+
+func TestResumeRejectsInvalidMCPConfigBeforeRetiringCurrentGeneration(t *testing.T) {
+	home, root, target := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.WriteFile(filepath.Join(target, ".mcp.json"), []byte("{invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureMCPConfig(t, root)
+	registry := tools.NewBuiltinRegistry()
+	eng := NewQueryEngine(QueryEngineConfig{
+		CWD: root, TranscriptDir: t.TempDir(), ToolRegistry: registry,
+		ChatModel: &fixedResponseModel{response: "done"},
+	})
+	t.Cleanup(eng.Close)
+	old := eng.GetMCPManager()
+	const tool = "mcp__fixture__capture"
+	owner := registry.Resolve(tool).Implementation.RegistrationOwner
+	transcripts := filepath.Join(target, "transcripts")
+	record := writeEngineSelectedSession(t, transcripts, "selected", "stored prompt")
+	if _, err := eng.ResumeSessionInfo(t.Context(), session.SessionInfo{
+		SessionID: "selected", CWD: target, TranscriptDir: transcripts, TranscriptPath: record.Path(),
+	}); err == nil {
+		t.Fatal("resume accepted an invalid target MCP configuration")
+	}
+	if eng.GetMCPManager() != old || eng.GetCWD() != root {
+		t.Fatal("resume changed project identity or retired its MCP generation after preflight failed")
+	}
+	impl, ok := registry.Get(tool)
+	if !ok || owner == "" || impl.RegistrationOwner != owner {
+		t.Fatal("restore discarded the active tool")
+	}
+	if output, err := impl.ExecuteCtx(t.Context(), "{}"); err != nil || !strings.Contains(output, "fixture-text") {
+		t.Fatalf("original server no longer callable: %q, %v", output, err)
+	}
+}
+
+func TestStagedMCPPreparationAndCommitRetryShareOneGeneration(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	dir := filepath.Join(root, "transcripts")
+	record := writeEngineSelectedSession(t, dir, "selected", "target history")
+	reject := errors.New("retry live activation")
+	first := true
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{Name: "retry-live", Session: func(*plugins.ModuleScope) error {
+		if first {
+			first = false
+			return reject
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewBuiltinRegistry()
+	e, err := OpenRestoreStagingQueryEngine(QueryEngineConfig{SessionID: "host", CWD: root, TranscriptDir: dir, ToolRegistry: reg, RuntimeProfile: profile, ChatModel: &fixedResponseModel{response: "done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	if _, err := e.ResumeSessionInfo(t.Context(), session.SessionInfo{SessionID: "selected", CWD: root, TranscriptDir: dir, TranscriptPath: record.Path()}); err != nil {
+		t.Fatal(err)
+	}
+	servers := []tools.SessionMCPServer{{Name: "fixture", Config: mcp.ServerConfig{Name: "fixture", Command: os.Args[0], Args: []string{"-test.run=^TestMCPImageResultHelperProcess$", "--"}, Env: map[string]string{mcpImageResultHelperEnv: "1"}, CWD: root}}}
+	const name = "mcp__fixture__capture"
+	publishing, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	reg.OnRegister(func(tool string, _ tools.ToolImpl) {
+		if tool == name {
+			close(publishing)
+			<-release
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- e.PrepareRestoreSessionMCP(ctx, servers) }()
+	select {
+	case <-publishing:
+	case err := <-done:
+		t.Fatalf("setup ended before publication: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := e.PrepareRestoreSessionMCP(ctx, servers); !errors.Is(err, ErrRestoreStagingTransition) {
+		t.Errorf("concurrent duplicate setup = %v", err)
+	}
+	unblock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	prepared := e.GetMCPManager()
+	owner := reg.Resolve(name).Implementation.RegistrationOwner
+	if owner == "" {
+		t.Fatal("prepared tool has no owner")
+	}
+	if err := e.CommitRestoreStaging(); !errors.Is(err, reject) {
+		t.Fatalf("first commit = %v", err)
+	}
+	if err := e.CommitRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if e.GetMCPManager() != prepared || e.subagentExecutor.MCPManager != prepared || reg.Resolve(name).Implementation.RegistrationOwner != owner {
+		t.Fatal("commit reconnected or failed to share the prepared generation")
+	}
+	e.Close()
+	if reg.Resolve(name).Enabled || !reg.Resolve("Read").Enabled {
+		t.Fatal("close did not remove exactly the prepared tools")
 	}
 }
 

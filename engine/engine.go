@@ -54,6 +54,7 @@ func defaultEmptyCWDTranscriptDir() string {
 // One QueryEngine per conversation. Each SubmitMessage() starts a new turn.
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
+	sessionMCPBinding
 	sessionWorkBinding
 
 	config                       QueryEngineConfig
@@ -130,12 +131,10 @@ type QueryEngine struct {
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
 	shellManager                 *tools.ShellManager
-	mcpManager                   *tools.MCPToolManager
 	executionPolicy              *containment.Snapshot
 	executionBindings            *containment.Bindings
 	ownsAgentRunner              bool
 	ownsShellManager             bool
-	ownsMCPManager               bool
 	webFetchModel                model.BaseChatModel
 	subagentExecutor             *SubAgentExecutor
 	subagentExecutorInstalled    bool
@@ -201,6 +200,7 @@ type QueryEngineConfig struct {
 	// It is evaluated against the current shared registry at model boundaries.
 	// The callback is private because its contract depends on engine admission.
 	toolScope          func([]*schema.ToolInfo) []*schema.ToolInfo
+	childSkillTool     *tools.ToolImpl
 	ToolRegistry       *tools.Registry
 	ToolSelection      *tools.ToolSelection
 	SimpleTools        bool
@@ -297,6 +297,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 }
 
 type queryEngineConstructionOptions struct {
+	borrowSkillTool bool // child shares the parent dispatch registry
 	foregroundChild bool
 	administration  bool
 	restoreStaging  bool
@@ -469,7 +470,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		denialTracking:              permission.NewDenialTrackingState(),
 		contentReplacementState:     NewContentReplacementState(),
 		fileStateCache:              fileStateCache,
-		skillRegistry:               config.SkillRegistry,
 		approvalTracker:             approvalTracker,
 		permissionRegistry:          permissionRegistry,
 		permissionEngineID:          generateUUID(),
@@ -2211,12 +2211,13 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	if child := e.currentSubagentExecutor(); child != nil {
 		ctx = tools.WithAgentExecutor(ctx, child)
 	}
-	if e.mcpManager != nil {
-		ctx = tools.WithMCPManager(ctx, e.mcpManager)
+	if manager := e.GetMCPManager(); manager != nil {
+		ctx = tools.WithMCPManager(ctx, manager)
 	}
-	if e.skillRegistry != nil {
-		ctx = tools.WithSkillRegistry(ctx, e.skillRegistry)
+	if registry := e.GetSkillRegistry(); registry != nil {
+		ctx = tools.WithSkillRegistry(ctx, registry)
 	}
+	ctx = tools.WithSessionSkillTool(ctx, e.toolRegistry, e.config.childSkillTool)
 	if !e.config.RuntimeProfile.UsesProcessDefaults() {
 		ctx = tools.WithHostWebFetchModel(ctx, e.webFetchModel)
 	} else if e.webFetchModel != nil {
@@ -2627,7 +2628,7 @@ func (e *QueryEngine) GetMCPManager() *tools.MCPToolManager {
 	if e == nil {
 		return nil
 	}
-	return e.mcpManager
+	return e.currentSessionMCP().mcpManager
 }
 
 // GetDeprecationWarning returns a non-empty string if the configured model is deprecated.
@@ -4628,10 +4629,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		return nil, err
 	}
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
+	var targetMCP restoredSessionMCP
 	var restoredShellHooks *hooks.ShellHookConfig
 	if !e.administrationOnly {
-		if err := e.config.RuntimeProfile.ValidateInstalledMCP(restoreContext.cwd); err != nil {
-			return nil, fmt.Errorf("restore installed MCP servers: %w", err)
+		if err := e.prepareProjectMCP(restoreContext.cwd, stagedRestore, &targetMCP); err != nil {
+			return nil, err
 		}
 		var hookErr error
 		restoredShellHooks, hookErr = e.config.RuntimeProfile.Factories().LoadShellHooks(restoreContext.cwd)
@@ -4932,6 +4934,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		metadata:                 cloneRestoreSessionMetadata(resumed.Metadata),
 		restoreContext:           restoreContext,
 		restoredShellHooks:       restoredShellHooks,
+		mcp:                      targetMCP,
 		restoredGraphInterrupt:   restoredGraphInterrupt,
 		restoredPlanState:        restoredPlanState,
 		restoredPermissionMode:   restoredPermissionMode,
@@ -4942,6 +4945,13 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		persistGoalCheckpoint:    stagedRestore && goalCheckpointRequired,
 		workBinding:              preparedLogicalWork,
 		executor:                 targetExecutor,
+	}
+	if !e.administrationOnly {
+		registry, loadErr := e.loadProjectSkills(restoreContext.cwd)
+		if loadErr != nil {
+			resumed.Warnings = append(resumed.Warnings, "could not load all project skills: "+loadErr.Error())
+		}
+		e.bindSessionSkills(registry, false)
 	}
 	if stagedRestore {
 		e.mu.Lock()
