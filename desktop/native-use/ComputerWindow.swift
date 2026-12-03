@@ -205,7 +205,7 @@ private final class ComputerWindow {
     private var latest: Observation?
     private var revisionCounter: UInt64 = 0
 
-    init(token: Token) { self.token = token }
+    init(_ token: Token) { self.token = token }
 
     static func pick() -> String? {
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { return nil }
@@ -396,7 +396,10 @@ private final class ComputerWindow {
 
 private final class Server {
     let window: ComputerWindow
-    init(token: String) throws { guard let token = Token(token) else { throw WindowError.invalid }; window = ComputerWindow(token: token) }
+    init(windowSelection: String) throws {
+        guard let selection = Token(windowSelection) else { throw WindowError.invalid }
+        window = ComputerWindow(selection)
+    }
 
     func run() async {
         while let line = readLine(strippingNewline: true) {
@@ -439,13 +442,13 @@ private struct Main {
             return
         }
         if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--pick" {
-            if let token = ComputerWindow.pick() { print(token) }
+            if let selection = ComputerWindow.pick() { print(selection) }
             return
         }
         guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--window" else {
             FileHandle.standardError.write(Data("usage: computer-window --pick | --request-access | --window pid:cgWindowID:launchMicros\n".utf8)); exit(2)
         }
-        do { try await Server(token: CommandLine.arguments[2]).run() }
+        do { try await Server(windowSelection: CommandLine.arguments[2]).run() }
         catch { FileHandle.standardError.write(Data("computer-window: \(error)\n".utf8)); exit(2) }
     }
 }

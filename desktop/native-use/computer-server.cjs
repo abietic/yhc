@@ -127,15 +127,15 @@ class ComputerSession {
       const observed = this.validateObservation(await this.callHelper('observe', {}, { signal }));
       if (!observed || cancelled(signal) || this.closed)
         throw Object.assign(new Error('stale'), { code: 'stale' });
-      this.observation = { token: crypto.randomUUID(), ...observed };
-      return { revision: this.observation.token, elements: observed.elements };
+      this.observation = { modelRevision: crypto.randomUUID(), ...observed };
+      return { revision: this.observation.modelRevision, elements: observed.elements };
     }, signal);
   }
   async act(action, request, signal) {
     return this.enqueueModel(async () => {
       const observed = this.observation;
       const verb = action === 'scroll' ? 'scroll:' + request.direction : action === 'press_key' ? 'press_key:' + request.key : action;
-      if (!observed || observed.token !== request.revision || !ref(request.ref) || !observed.allowed.get(request.ref)?.has(verb))
+      if (!observed || observed.modelRevision !== request.revision || !ref(request.ref) || !observed.allowed.get(request.ref)?.has(verb))
         throw Object.assign(new Error('stale'), { code: 'stale' });
       if (action === 'type_text' && !safeText(request.text))
         throw Object.assign(new Error('stale'), { code: 'stale' });
