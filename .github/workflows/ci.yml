@@ -444,8 +444,8 @@ jobs:
       - name: Run Desktop checks
         run: make desktop-check
 
-      - name: Exercise the TextEdit MCP protocol
-        run: node --test desktop/native-use/test/textedit-server.test.cjs
+      - name: Exercise the native-window MCP protocols
+        run: node --test desktop/native-use/test/textedit-server.test.cjs desktop/native-use/test/computer-server.test.cjs desktop/native-use/test/computer-window-contract.test.mjs
 
       - name: Audit shipped Node dependency graph
         working-directory: desktop
@@ -530,7 +530,11 @@ jobs:
         if: runner.os == 'macOS'
         env:
           YHC_TEXTEDIT_HELPER: desktop/resources/bin/yhc-textedit
-        run: node --test desktop/native-use/test/textedit-server.test.cjs
+        run: node --test desktop/native-use/test/textedit-server.test.cjs desktop/native-use/test/computer-server.test.cjs desktop/native-use/test/computer-window-contract.test.mjs
+
+      - name: Verify session-scoped desktop mounts on macOS
+        if: runner.os == 'macOS'
+        run: go test ./server/appserver -run 'Test(SessionCapabilit|PendingCapability)'
 
   required:
     name: Required gates

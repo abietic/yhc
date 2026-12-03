@@ -10,6 +10,9 @@ function subscribe(channel, listener) {
 }
 
 contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
+  computerSupported: process.argv.includes('--yhc-computer'),
+  browserUse: (action, sessionID, value) => ipcRenderer.invoke('app:browser-use', action, sessionID, value),
+  chatComputer: (action, sessionID, value) => ipcRenderer.invoke('app:computer-use', action, sessionID, value),
   textEditSupported: process.argv.includes('--yhc-textedit'),
   getInfo: () => ipcRenderer.invoke('app:get-info'),
   getProviderStatus: () => ipcRenderer.invoke('app:provider-status'),

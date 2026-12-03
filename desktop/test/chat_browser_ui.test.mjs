@@ -214,3 +214,17 @@ test('TextEdit stays opt-in, never sends a path, and pauses the agent from its o
   createChatBrowserView({bridge:{chatBrowser:async()=>({state:'none'})}, document:unsupported.document, window:unsupported.window, sessionID:()=> 'A', isCurrent:()=>true});
   assert.equal(unsupported.nodes.get('chat-browser-textedit').hidden, true);
 });
+
+test('browser use prefers the session-scoped bridge and leaves TextEdit to the computer panel', async () => {
+  const { nodes, document, window } = fixture(); const calls = [];
+  const bridge = {
+    textEditSupported: true,
+    chatBrowser: async () => { throw new Error('legacy bridge must not be used'); },
+    browserUse: async (action, sessionID, value) => { calls.push({ action, sessionID, value }); return { state: 'ready', kind: 'chrome', id: 'chrome' }; },
+  };
+  const view = createChatBrowserView({ bridge, document, window, sessionID: () => 'A', isCurrent: () => true });
+  assert.equal(nodes.get('chat-browser-textedit').hidden, true);
+  nodes.get('chat-browser-chrome').click(); await settled();
+  assert.deepEqual(calls, [{ action: 'chrome', sessionID: 'A', value: undefined }]);
+  view.destroy();
+});

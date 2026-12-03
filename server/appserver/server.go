@@ -444,7 +444,8 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /v1/sessions/{session_id}/snapshot", s.handleSnapshot)
 	api.HandleFunc("GET /v1/sessions/{session_id}/tasks", s.handleTaskExplorer)
 	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
-		api.HandleFunc(method+" /v1/sessions/{session_id}/chat-browser", s.handleChatBrowser)
+		api.HandleFunc(method+" /v1/sessions/{session_id}/chat-browser", s.handleDesktopCapability)
+		api.HandleFunc(method+" /v1/sessions/{session_id}/capabilities/{capability}", s.handleDesktopCapability)
 	}
 	api.HandleFunc("GET /v1/sessions/{session_id}/mcp-inventory", s.handleMCPInventory)
 	api.HandleFunc("GET /v1/sessions/{session_id}/goal", s.handleGetGoal)

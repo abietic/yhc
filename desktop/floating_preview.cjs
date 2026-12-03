@@ -5,6 +5,8 @@ const { pathToFileURL } = require('node:url');
 
 // The window belongs to a particular selection of a chat. Switching away and
 // back issues a new owner, so a late handshake or frame cannot reopen it.
+const passive = kind => kind === 'chrome' || kind === 'computer';
+
 function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, ipcMain, browserControl, previewFrame, previewInput, releasePreviewInput }) {
   const file = path.join(assets, 'index.html');
   const fileURL = pathToFileURL(file).href;
@@ -15,7 +17,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const old = current;
     current = undefined;
     if (!old) return;
-    const released = old.paused && old.kind !== 'textedit' && old.kind !== 'chrome' ? releasePreviewInput(old.directory, old.binding).catch(() => {}) : undefined;
+    const released = old.paused && old.kind !== 'textedit' && !passive(old.kind) ? releasePreviewInput(old.directory, old.binding).catch(() => {}) : undefined;
     if (!old.window.isDestroyed()) old.window.destroy();
     return released;
   }
@@ -58,7 +60,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     }
     record.binding = { session: status.session, epoch: status.epoch };
     const paused = status.state === 'paused';
-    if (record.kind === 'textedit' || record.kind === 'chrome') {
+    if (record.kind === 'textedit' || passive(record.kind)) {
       record.paused = paused;
       return;
     }
@@ -76,7 +78,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
 
   async function open(expected, reply, status, focus = false) {
     if (owner !== expected || !owner.chat) return;
-    if (reply.kind === 'chrome' && status.state !== 'active') {
+    if (passive(reply.kind) && status.state !== 'active') {
       // Chrome takeover happens in its real tab. Do not keep a stale image
       // open while the operator owns the tab or the gate is draining.
       if (current && current.id === reply.id) close();
@@ -91,7 +93,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
     const area = screen().getDisplayMatching(getMainWindow().getBounds()).workArea;
     const initial = bounds({ x:area.x, y:area.y, width:area.width - 16, height:area.height - 16 }, false);
     const window = new BrowserWindow({
-      ...initial, title:reply.kind === 'textedit' ? 'YHC · TextEdit' : reply.kind === 'chrome' ? 'YHC · Signed-in Chrome' : 'YHC · Project preview', type:'panel', frame:false, show:false,
+      ...initial, title:reply.kind === 'computer' ? 'YHC · Shared window' : reply.kind === 'textedit' ? 'YHC · TextEdit' : reply.kind === 'chrome' ? 'YHC · Signed-in Chrome' : 'YHC · Project preview', type:'panel', frame:false, show:false,
       alwaysOnTop:true, focusable:false, acceptFirstMouse:true, resizable:false, fullscreenable:false, skipTaskbar:true,
       backgroundColor:'#1a1d21', webPreferences: {
         preload:path.join(assets, 'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false,
@@ -109,7 +111,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
       check(r);
       // A pause/return may have completed while the renderer loaded.
       if (r.binding.epoch === status.epoch) present(r, status, focus);
-      if (r.kind === 'textedit' || r.kind === 'chrome' || !(focus && r.paused)) window.showInactive();
+      if (r.kind === 'textedit' || passive(r.kind) || !(focus && r.paused)) window.showInactive();
     } catch (error) {
       if (current === r) close();
       throw error;
@@ -138,7 +140,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
   });
   ipcMain.handle('preview:control', async (event, action, binding) => {
     const r = sender(event);
-    if (r.kind === 'chrome') throw new Error('Signed-in Chrome preview is view-only.');
+    if (passive(r.kind)) throw new Error('Signed-in Chrome preview is view-only.');
     if (!['pause', 'resume'].includes(action) || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Refresh the preview before changing control.');
     }
@@ -148,7 +150,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
   });
   ipcMain.handle('preview:input', async (event, binding, input) => {
     const r = sender(event);
-    if (r.kind === 'textedit' || r.kind === 'chrome' || !r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
+    if (r.kind === 'textedit' || passive(r.kind) || !r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Take over the current preview first.');
     }
     await previewInput(r.directory, binding, input);
@@ -158,6 +160,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
 
   return { select, open,
     ownerFor: chat => owner.chat === chat ? owner : null,
+    watching: () => Boolean(current),
     bound: id => Boolean(current && id === current.id),
     close };
 }

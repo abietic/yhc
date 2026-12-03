@@ -1,21 +1,45 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-03
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
 在编辑器里打字时，你可以让 Agent 在已登录的 Chrome 标签页上点一个按钮。Playwright 把动作发给受控标签，macOS 上的 YHC 浮窗另外读取该标签的画面。日常工作能继续的原因是网页操作有自己的目标，显示浮窗时也不会激活它。首次扩展授权和你主动接管页面时仍需与界面交互。
 
-## 三个入口分别操作什么
+## 一个对话可以同时挂载哪些工具
 
 | 对话入口 | Agent 操作的目标 | 人在哪里看、在哪里操作 |
 | --- | --- | --- |
 | **Use Chrome** | 微软 Playwright 扩展连接所选 Chrome Profile，沿用现有登录态。Agent 在扩展管理的标签组里操作。 | macOS 浮窗观看当前受控网页。接管后在真实 Chrome 标签页操作。 |
 | **Open preview** | YHC 启动独立 Chromium，在新上下文中访问指定的本机 HTTP 来源。Agent 可观察控件、输入、点击，并在观察到的画布内拖动。 | macOS 以无头模式运行 Chromium，接管后可直接在放大的浮窗中输入。Linux 使用独立的可见浏览器窗口。 |
 | **Use TextEdit** | macOS 14 及以上，绑定已在系统 TextEdit 独立窗口打开的 UTF-8 `.txt` 文件，上限 64 KiB。Agent 可读取和追加文本。 | 浮窗展示所选窗口。暂停后在 TextEdit 中编辑，需要写入磁盘时由用户保存。 |
+| **Use computer** | macOS 14 及以上，在系统窗口选择器中授权一个应用窗口。Agent 读取辅助功能控件并对具体控件执行操作。 | 浮窗展示授权窗口。暂停后可在原应用里操作。 |
 
-Desktop 主进程负责选取 Profile 或文档。App Server 只接受带 Desktop bearer 凭据的连接请求，每个对话一次绑定一个目标。新连接须等当前模型回合结束，**Disconnect** 在回合中也可使用。项目 `.mcp.json` 里的 `existing-tabs` 是另一个入口，本页的对话按钮和浮窗属于 Desktop 创建的连接。[主进程 IPC](../../desktop/main.cjs) · [`Server.handleChatBrowser` 与驱动配置](../../server/appserver/chat_browser.go) · [项目 MCP 配置](../guides/chrome-extension-sessions.md#连接工作-profile)
+### 会话挂载契约
+
+例如，一个任务需要读本机网页，再把结果写进另一个应用。用户在同一对话中点 **Open preview** 和 **Use computer**。下一回合同时获得两个 MCP 命名空间，各自的 `observe` 返回各自的引用。关掉网页连接后，原生窗口仍可用。在另一条对话开始同样的任务，需要在那里单独挂载。[会话工具回归](../../server/appserver/desktop_capabilities_test.go)
+
+| 能力 | 可选目标，每类同时一个 | 模型可见的名称前缀 |
+| --- | --- | --- |
+| `browser-use` | 隔离本机预览或扩展连接的 Chrome | `mcp__yhc-chat-browser__` |
+| `computer-use` | 通用 macOS 窗口或 TextEdit 文档适配器 | `mcp__yhc-computer-use__` |
+
+Desktop 通过 `/v1/sessions/{session_id}/capabilities/{capability}` 管理挂载。只有宿主持有的 bearer 能调用该路由。选择器在宿主运行，模型获得的工具集只包含目标上的操作。会话 cookie 即使附带有效 CSRF 凭据也不能授权。[宿主 IPC](../../desktop/main.cjs) · [挂载处理与启动配置](../../server/appserver/chat_browser.go)
+
+| 操作 | 调用与可观察结果 |
+| --- | --- |
+| 挂载 | 空闲回合时 POST 所选目标，返回 202 和新的挂载 ID。连接期间 GET 返回 `connecting`。完成握手后才开始新回合。 |
+| 查看 | GET 返回该对话这一类能力的状态。初始与卸载完成时均为 `none`。切换对话会收起浮窗，保留两边已有的连接。 |
+| 接管或归还 | Chrome 和通用窗口以 PATCH 提交 `action`、当前 ID 和 epoch。先停止接收新动作，再等在途调用结束。归还后须用新回合重新观察。隔离网页和 TextEdit 的接管沿用各自的私有 socket。 |
+| 卸载 | DELETE 提交当前 ID，可在连接中或回合中执行。服务端取消握手、撤下该命名空间并回收其私有目录。重新挂载产生新 ID。结束对话会释放两个连接。 |
+
+两个挂载均属于运行中的对话。宿主一次显示一个置顶浮窗，可在另一块面板点 **Show preview** 切换观看目标。旧版 `/chat-browser` 仍可用，旧客户端挂载 TextEdit 时沿用原工具名称。项目级 `.mcp.json` 中的 `existing-tabs` 有自己的配置生命周期。[浮窗所有权](../../desktop/floating_preview.cjs) · [Chrome 项目配置](../guides/chrome-extension-sessions.md#连接工作-profile)
+
+### 原生窗口能做什么
+
+`observe` 返回可读文字、控件引用、该控件支持的动作和本次观察版本。用 `press` 触发按键，`type_text` 替换可编辑文本控件的值，`scroll` 按控件声明的方向滚动，`press_key` 调用控件提供的 Enter 确认或 Escape 取消动作。`screenshot` 返回所选窗口的 JPEG 图像。这版支持可唯一识别且仍显示在屏幕上的窗口，辅助功能树最多 128 个节点。部分自绘控件只有图像可看。每次修改前校验进程实例、窗口和控件；一次观察只能提交一次修改。辅助功能树或窗口身份无法确认时，调用会返回错误。[原生工具集](../../desktop/native-use/computer-server.cjs) · [窗口绑定和动作执行](../../desktop/native-use/ComputerWindow.swift)
+
 
 ## 为什么浮窗不会抢键盘
 
@@ -23,7 +47,7 @@ Desktop 主进程负责选取 Profile 或文档。App Server 只接受带 Deskto
 
 在 macOS 上，如果 Agent 从共享标签 A 切到共享标签 B，浮窗随新画面显示 B 的来源和路径，可见的工作台面板每秒刷新一次。目标被撤销或无法唯一确定时，两处在各自下次刷新时清除旧目标。查询参数和片段不进入地址标签。其他平台的工作台显示首次选中的页面。[面板状态投影](../../internal/webui/assets/chat_browser.mjs) · [Chrome 当前页与取帧](../../desktop/browser-use/chrome-preview.cjs)
 
-**TextEdit** 才需要 macOS 辅助功能与屏幕录制权限。Swift helper 用辅助功能定位绑定窗口的编辑控件，按上一次读取的文本版本追加，再从编辑器读回结果。ScreenCaptureKit 按窗口 ID 和进程匹配同一个窗口，采集画面时关闭音频。窗口被替换或文件身份改变后，需要重新共享。[窗口绑定、追加与取帧 `TextEditWindow`](../../desktop/native-use/TextEditWindow.swift) · [暂停与版本检查 `TextEditSession`](../../desktop/native-use/textedit-server.cjs)
+**通用窗口和 TextEdit** 均需要 macOS 辅助功能与屏幕录制权限。TextEdit 专用 helper 用辅助功能定位编辑控件，按上一次读取的文本版本追加，再从编辑器读回结果。ScreenCaptureKit 按窗口 ID 和进程匹配同一个窗口，采集画面时关闭音频。窗口被替换或文件身份改变后，需要重新共享。[窗口绑定、追加与取帧 `TextEditWindow`](../../desktop/native-use/TextEditWindow.swift) · [暂停与版本检查 `TextEditSession`](../../desktop/native-use/textedit-server.cjs)
 
 macOS 上，观看中的浮窗以 `focusable: false` 创建，通过 `showInactive()` 展示。只有隔离预览在用户明确接管后才把键盘交给浮窗。关闭浮窗只隐藏画面，切换对话会收起旧浮窗；这两种操作都保留原有连接。[浮窗焦点与 IPC `createFloatingPreview`](../../desktop/floating_preview.cjs) · [隔离页面与输入 `BrowserUseSession`](../../desktop/browser-use/lib.cjs)
 
@@ -68,7 +92,7 @@ sequenceDiagram
 在仓库根目录安装好 Desktop 开发依赖后，可分别检查后端接管顺序、浮窗焦点策略和隔离驱动断连。这些测试使用受控替身。实际按键和系统焦点由打包版验收中的原生前台编辑器核对。
 
 ```sh
-go test -race ./engine/mcp ./server/appserver -run 'TestToolCallGate|TestChatBrowserChromeHandoff'
+go test -race ./engine/mcp ./server/appserver -run 'TestToolCallGate|TestTurnRetainsBoth|TestSessionCapabilit|TestChatBrowserChromeHandoff'
 node --test desktop/test/chrome_preview.test.mjs desktop/test/floating_preview.test.mjs desktop/test/chromium_owner.test.mjs
 ```
 

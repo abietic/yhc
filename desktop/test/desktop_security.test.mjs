@@ -141,7 +141,10 @@ test('platform package resources match each staged desktop backend name', async 
   assert.equal(build.afterPack, 'scripts/verify_packaged_artifact.cjs');
   assert.deepEqual(build.mac.extraResources, [
     { from: 'native-use/textedit-server.cjs', to: 'chat-browser/native-use/textedit-server.cjs' },
+    { from: 'native-use/computer-server.cjs', to: 'chat-browser/native-use/computer-server.cjs' },
+    { from: 'native-use/sidecar.cjs', to: 'chat-browser/native-use/sidecar.cjs' },
     { from: 'resources/bin/yhc-textedit', to: 'bin/yhc-textedit' },
+    { from: 'resources/bin/yhc-computer', to: 'bin/yhc-computer' },
     { from: 'resources/bin/yhc', to: 'bin/yhc' },
   ]);
   assert.deepEqual(build.linux.extraResources, [

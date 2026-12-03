@@ -6,6 +6,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Server, StdioServerTransport, CallToolRequestSchema, ListToolsRequestSchema } = require('playwright-core/lib/utilsBundle');
+const { attachHelper, callHelper, cancelled, privateSocket } = require('./sidecar.cjs');
 
 const MAX_TEXT_BYTES = 4096;
 const MAX_CONTROL_BYTES = 512;
@@ -42,17 +43,6 @@ function digest(value) {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
-function cancelled(signal) {
-  return signal?.aborted === true;
-}
-
-async function privateSocket(controlDir) {
-  if (!path.isAbsolute(controlDir)) throw new Error('control directory unavailable');
-  const info = await fsp.lstat(controlDir);
-  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) throw new Error('control directory unavailable');
-  return path.join(controlDir, 'browser-use.sock');
-}
-
 class TextEditSession {
   constructor(helper, document, controlDir, options = {}) {
     this.helper = helper;
@@ -83,29 +73,7 @@ class TextEditSession {
       this.socketPath = await privateSocket(this.controlDir);
       try { await fsp.lstat(this.socketPath); throw new Error('control socket already exists'); }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
-      this.child = this.spawn(this.helper, ['--document', this.document], { stdio: ['pipe', 'pipe', 'ignore'] });
-      this.child.once('error', () => this.stop());
-      this.child.once('exit', () => this.stop());
-      this.child.stdin.once('error', () => this.stop());
-      this.child.stdout.setEncoding('utf8');
-      let buffered = '';
-      this.child.stdout.on('data', chunk => {
-        buffered += chunk;
-        if (Buffer.byteLength(buffered) > MAX_CHILD_LINE_BYTES) return this.stop();
-        for (;;) {
-          const newline = buffered.indexOf('\n');
-          if (newline < 0) return;
-          const line = buffered.slice(0, newline);
-          buffered = buffered.slice(newline + 1);
-          let reply;
-          try { reply = JSON.parse(line); } catch { this.stop(); return; }
-          const pending = this.pending.get(reply?.id);
-          if (!pending || typeof reply.ok !== 'boolean') { this.stop(); return; }
-          this.pending.delete(reply.id);
-          clearTimeout(pending.timer);
-          reply.ok ? pending.resolve(reply.value) : pending.reject(Object.assign(new Error('helper rejected request'), { code:'stale' }));
-        }
-      });
+      attachHelper(this, ['--document', this.document], { maxLineBytes:MAX_CHILD_LINE_BYTES });
       await this.callHelper('bind');
       this.control = net.createServer({ allowHalfOpen:true }, socket => this.handleControl(socket));
       await new Promise((resolve, reject) => { this.control.once('error', reject); this.control.listen(this.socketPath, resolve); });
@@ -125,35 +93,7 @@ class TextEditSession {
     return binding(bindingValue) && bindingValue.session === this.session && bindingValue.epoch === this.epoch;
   }
 
-  callHelper(action, extra = {}, options = {}) {
-    const invoke = () => new Promise((resolve, reject) => {
-      if (this.closed || !this.child || this.child.exitCode !== null) return reject(new Error('helper unavailable'));
-      if (cancelled(options.signal)) return reject(Object.assign(new Error('cancelled'), { code:'cancelled' }));
-      const id = ++this.childID;
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error('helper timed out'));
-        void this.stop();
-      }, REQUEST_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer });
-      const line = JSON.stringify({ id, action, ...extra });
-      if (Buffer.byteLength(line) > MAX_HELPER_REQUEST_BYTES) {
-        clearTimeout(timer); this.pending.delete(id); reject(new Error('request too large')); return;
-      }
-      options.dispatched?.();
-      try {
-        this.child.stdin.write(line + '\n', error => {
-          if (!error) return;
-          clearTimeout(timer); this.pending.delete(id); reject(error); void this.stop();
-        });
-      } catch (error) {
-        clearTimeout(timer); this.pending.delete(id); reject(error); void this.stop();
-      }
-    });
-    const result = this.childTail.then(invoke);
-    this.childTail = result.catch(() => {});
-    return result;
-  }
+  callHelper(action, extra = {}, options = {}) { return callHelper(this, action, extra, options, { maxRequestBytes:MAX_HELPER_REQUEST_BYTES, timeoutMs:REQUEST_TIMEOUT_MS }); }
 
   enqueueModel(operation, signal) {
     if (this.closed || this.state !== 'active') return Promise.reject(Object.assign(new Error('paused'), { code:'paused' }));

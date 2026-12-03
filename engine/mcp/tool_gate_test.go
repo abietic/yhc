@@ -96,3 +96,27 @@ func TestToolCallGateRejectsEarlierBoundContextAfterReturn(t *testing.T) {
 		t.Fatal("old turn context was admitted after a newer observation")
 	}
 }
+
+func TestTurnRetainsBothMountedGateEpochs(t *testing.T) {
+	browser, computer := NewToolCallGate("snapshot"), NewToolCallGate("observe")
+	turn := computer.BindContext(browser.BindContext(t.Context()))
+	if err := browser.Transition("pause", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := browser.Transition("resume", 1); err != nil {
+		t.Fatal(err)
+	}
+	observation, err := browser.begin(browser.BindContext(t.Context()), "snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation.finish(false, true)
+	if _, err := browser.begin(turn, "click"); err == nil {
+		t.Fatal("mounting computer hid the browser turn epoch")
+	}
+	action, err := computer.begin(turn, "press")
+	if err != nil {
+		t.Fatal("browser takeover affected computer", err)
+	}
+	action.finish(false, false)
+}
