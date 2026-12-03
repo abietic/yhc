@@ -19,12 +19,13 @@ var simpleBuiltInTools = map[string]struct{}{
 // Nil means no additional scope; a non-nil empty slice exposes no matching
 // tools in that scope.
 type ToolPoolOptions struct {
-	AllowedNames    []string
-	BuiltInNames    []string
-	Simple          bool
-	BlanketDeniedFn func(string) bool
-	Visible         func(string) bool // Optional narrowing policy, evaluated after native filters.
-	SkipPrompts     bool              // Admission checks need only the original schemas.
+	AllowedNames     []string
+	BuiltInNames     []string
+	Simple           bool
+	BlanketDeniedFn  func(string) bool
+	Visible          func(string) bool // Optional narrowing policy, evaluated after native filters.
+	AgentDescription string            // Session-local description for the native Agent tool.
+	SkipPrompts      bool              // Admission checks need only the original schemas.
 }
 
 // IsMCPToolName reports whether name follows the first-class MCP naming
@@ -82,8 +83,14 @@ func AssembleToolPool(r *Registry, opts ToolPoolOptions) []*schema.ToolInfo {
 				continue
 			}
 		}
+		info := impl.Info
+		if name == "Agent" && opts.AgentDescription != "" && info.Desc != opts.AgentDescription && !r.hasOwnedNameLocked(name, impl.Aliases) {
+			copy := *info
+			copy.Desc = opts.AgentDescription
+			info = &copy
+		}
 		candidates = append(candidates, candidate{
-			name: name, info: impl.Info, prompt: impl.Prompt, isMCP: IsMCPToolName(name),
+			name: name, info: info, prompt: impl.Prompt, isMCP: IsMCPToolName(name),
 		})
 	}
 	r.mu.RUnlock()

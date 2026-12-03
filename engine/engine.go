@@ -90,6 +90,7 @@ type QueryEngine struct {
 	sideQuestions                sideQuestionController
 	workspaceRevisions           workspaceRevisionController
 	promptCommands               sessionPromptCommands
+	agentCatalog                 *sessionAgentCatalog
 	skillRegistry                *skills.SkillRegistry
 	approvalTracker              *permission.ApprovalTracker
 	permissionRules              *permission.RulesEngine
@@ -2776,6 +2777,11 @@ func (e *QueryEngine) projectTools(options tools.ToolPoolOptions) []*schema.Tool
 	if e.toolRegistry == nil {
 		return visibleToolInfos(projected, options.Visible)
 	}
+	e.mu.Lock()
+	if e.agentCatalog != nil && e.subagentExecutor != nil {
+		options.AgentDescription = e.agentCatalog.description
+	}
+	e.mu.Unlock()
 	options.Simple = e.config.SimpleTools
 	return assembleModelVisibleTools(e.toolRegistry, projected, e.config.ToolSelection, e.permissionRulesSnapshot(), options)
 }
@@ -4622,6 +4628,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		defer preparedGuestExecution.shell.stopOwnedShells()
 	}
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
+	targetAgents := loadSessionAgentCatalog(e.config.RuntimeProfile, restoreContext.cwd)
 	var targetCommands *preparedPromptCommands
 	var targetMCP restoredSessionMCP
 	var restoredShellHooks *hooks.ShellHookConfig
@@ -4849,6 +4856,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		resumed.Warnings = append(resumed.Warnings, "could not load project prompt commands: "+err.Error())
 	}
 	e.config.CWD = restoreContext.cwd
+	effectiveExecutor := targetExecutor
+	if effectiveExecutor == nil {
+		effectiveExecutor = e.subagentExecutor
+	}
+	e.bindAgentCatalogLocked(targetAgents.forExecutor(effectiveExecutor), e.subagentExecutor)
 	e.config.MemoryProjectRoot = restoreContext.cwd
 	e.config.PermissionProjectRoot = restoreContext.cwd
 	e.config.RootSessionID = resumed.SessionID

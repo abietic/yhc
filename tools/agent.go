@@ -50,20 +50,28 @@ func SetAgentTypeDescriptionsForRegistry(
 	if registry == nil {
 		return
 	}
-	impl, ok := registry.Get("Agent")
-	if !ok || impl.Info == nil {
+	desc := AgentTypeDescription(agentTypes)
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	impl, ok := registry.tools["Agent"]
+	if !ok || impl.Info == nil || impl.Info.Name != "Agent" || registry.disabled["Agent"] || impl.Info.Desc == desc ||
+		registry.hasOwnedNameLocked("Agent", impl.Aliases) {
 		return
 	}
-
-	desc := buildAgentDescription(agentTypes)
 	info := *impl.Info
 	info.Desc = desc
 	impl.Info = &info
-	registry.Update("Agent", impl)
+	registry.tools["Agent"] = impl
+	for _, alias := range impl.Aliases {
+		if alias != "" {
+			registry.tools[alias] = impl
+		}
+	}
+	registry.generation++
 }
 
-// buildAgentDescription generates the Agent tool description with agent type catalog.
-func buildAgentDescription(agentTypes []AgentTypeInfo) string {
+// AgentTypeDescription renders a session catalog for the native Agent tool.
+func AgentTypeDescription(agentTypes []AgentTypeInfo) string {
 	var sb strings.Builder
 	sb.WriteString("Launch a new agent to handle complex, multi-step tasks autonomously. ")
 	sb.WriteString("The Agent tool launches specialized agents (subprocesses) that autonomously handle complex tasks. ")

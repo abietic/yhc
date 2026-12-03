@@ -9,6 +9,46 @@
 > [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md); Agent transcript
 > durability belongs in [`transcripts.md`](../state/transcripts.md).
 
+## 项目切换后 reviewer 使用哪份定义？
+
+A、B 两个仓库都可以有 `.claude/agents/reviewer.md`。从 A 恢复到 B 后，`/agents reviewer` 和模型看到 B 的 `description`，下一次启动的子代理使用 B 的正文和工具约束。默认先加载内置、再加载用户目录 `~/.claude/agents`，最后按从外到内的顺序加载项目目录。
+
+```mermaid
+flowchart LR
+    accTitle: 项目 Agent 定义的装配和使用
+    accDescr: 宿主或已链接模块选择目录。会话发布验证后的角色定义，供命令、编辑器、模型和执行器读取。每次执行在准入时固定自己的定义。
+    Source["当前项目目录或模块指定目录"] --> Catalog["当前会话的 Agent 定义"]
+    Catalog --> View["/agents 与 TUI 编辑器"]
+    Catalog --> Schema["模型可见的 Agent 工具说明"]
+    Catalog --> Role["准入时固定角色"]
+    Role --> Run["子代理提示词、工具范围、权限模式和回合上限"]
+```
+
+| 操作 | 可观察结果 |
+|---|---|
+| 修改项目文件后执行 `/reload-plugins agents` | 新定义同时用于展示和后续启动。文件解析失败会报告路径，并保留此前生效的整份目录。直接编辑后可以先用 `/agents reviewer` 查看当前生效版本。 |
+| TUI 创建或编辑 Agent | 向导回显当前生效定义，仍写入用户目录，保存成功后刷新。项目中的同名定义仍优先。 |
+| 切到含损坏定义的项目 | 采用目标项目可解析的定义，`/agents` 列出诊断。旧项目的角色随切换退出。 |
+| 暂存恢复 | 加载目标时即可查看目标定义；执行器和记忆快照初始化等到提交。 |
+| 在已准入的子代理执行时重载 | 该次执行继续使用准入时的角色。后续启动从新目录选择。 |
+
+例如，嵌入宿主可以把项目定义放在 `team/agents`，继续使用现有 Markdown 格式。
+
+```go
+module := engine.NewAgentDefinitionDirsModule("team.agents", func(cwd string) []string {
+    return []string{filepath.Join(cwd, "team", "agents")}
+})
+modules := append(plugins.BuiltinRuntimeModules(), module)
+profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, modules...)
+// 检查 err 后，把 profile 传给 QueryEngineConfig.RuntimeProfile。
+```
+
+```json
+{"plugin_profile":{"version":1,"modules":{"team.agents":true}}}
+```
+
+该配置选择宿主已经链接的目录选择器。角色 Markdown 可以独立更新。两个会话即使共用同一工具注册表，也各自生成模型请求里的角色说明。嵌入调用方可通过 `QueryEngine.AgentDefinition` 或 `RuntimeInspectionSnapshot` 查询指定会话；裸工具注册表只保留最近一次根会话写入的兼容说明。[目录与重载](../../../engine/session_agent_definitions.go) · [跨项目、配置和准入回归](../../../engine/session_agent_definitions_test.go) · [向导回归](../../../internal/tui/agent_wizard_catalog_test.go)
+
 ## Authoritative Runtime Owners
 
 | Concern | Current owner | Notes |

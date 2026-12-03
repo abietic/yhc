@@ -1,14 +1,21 @@
 package commands
 
+import "strings"
+
+const ActionReloadAgents CommandAction = "reload_agents"
+
 // registerAdditionalCommands keeps non-workflow compatibility and extension
 // controls in the compiled core. Prompt recipes are loaded from the bundled
 // workflow pack by the engine-owned prompt-command generation.
 func registerAdditionalCommands(r *Registry) {
 	r.mustRegister(&Command{
 		Name:        "reload-plugins",
-		Description: "Reload bundled and configured prompt commands for the current session",
-		Usage:       "/reload-plugins",
-		legacyExecute: func(_ *CommandContext, _ string) (*CommandResult, error) {
+		Description: "Reload prompt commands, or use agents to refresh project agent definitions",
+		Usage:       "/reload-plugins [agents]",
+		legacyExecute: func(_ *CommandContext, args string) (*CommandResult, error) {
+			if strings.EqualFold(strings.TrimSpace(args), "agents") {
+				return &CommandResult{Action: ActionReloadAgents}, nil
+			}
 			return &CommandResult{Action: ActionReload}, nil
 		},
 	})

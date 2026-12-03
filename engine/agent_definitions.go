@@ -68,13 +68,17 @@ type customAgentFrontmatter struct {
 // built-ins, user definitions, then project definitions. Later definitions with
 // the same name replace earlier ones.
 func LoadAgentDefinitions(cwd string) (map[string]BuiltInAgentDef, []error) {
+	return loadAgentDefinitionDirs(projectAgentDirs(cwd))
+}
+
+func loadAgentDefinitionDirs(projectDirs []string) (map[string]BuiltInAgentDef, []error) {
 	defs := GetBuiltInAgentDefs()
 	var errs []error
 
 	if home, err := os.UserHomeDir(); err == nil {
 		errs = append(errs, loadAgentDefinitionsDir(filepath.Join(home, ".claude", "agents"), agentSourceUser, defs)...)
 	}
-	for _, dir := range projectAgentDirs(cwd) {
+	for _, dir := range projectDirs {
 		errs = append(errs, loadAgentDefinitionsDir(dir, agentSourceProject, defs)...)
 	}
 	return defs, errs

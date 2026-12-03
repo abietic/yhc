@@ -42,14 +42,15 @@ func (e *QueryEngine) constructSubagent(cwd string) (*SubAgentExecutor, error) {
 			return nil, fmt.Errorf("construct subagent executor: %w", err)
 		}
 	} else {
-		child = NewSubAgentExecutor(cfg.ChatModel, cfg.ToolRegistry, cwd)
+		child = newSubAgentExecutor(cfg.ChatModel, cfg.ToolRegistry, cwd)
 	}
 	if child == nil || !child.sessionBound.CompareAndSwap(false, true) {
 		return nil, fmt.Errorf("subagent constructor must return a fresh executor")
 	}
-	if child.goalBindings == nil || child.admittedModelCalls == nil {
+	if child.goalBindings == nil || child.admittedChildren == nil {
 		return nil, fmt.Errorf("subagent constructor returned an uninitialized executor")
 	}
+	child.captureAgentDefinitionOverrides()
 	return child, nil
 }
 
@@ -91,23 +92,14 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 		config.CWD,
 		config.SessionID,
 	)
-	_ = subExec.InitializeAgentMemorySnapshots()
 	if config.SubagentModel != nil {
 		subExec.SubagentModel = config.SubagentModel
 		subExec.SubagentModelSelector = config.SubagentModelSelector
 	}
 
-	// Wire dynamic agent type descriptions into the Agent tool's prompt.
-	agentTypes := make([]tools.AgentTypeInfo, 0, len(subExec.AgentDefinitions))
-	for _, def := range subExec.AgentDefinitions {
-		agentTypes = append(agentTypes, tools.AgentTypeInfo{
-			Name:      def.Name,
-			WhenToUse: def.WhenToUse,
-			Tools:     def.Tools,
-		})
-	}
-	tools.SetAgentTypeDescriptionsForRegistry(e.toolRegistry, agentTypes)
 	e.mu.Lock()
+	e.bindAgentCatalogLocked(e.agentCatalog.forExecutor(subExec), subExec)
+	_ = subExec.InitializeAgentMemorySnapshots()
 	owned := e.ownsAgentRunner || e.subagentExecutorInstalled
 	e.mu.Unlock()
 	installed := e.ownsRunnerScope && e.runnerScope.Publish(subExec, owned)
