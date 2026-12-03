@@ -34,34 +34,6 @@ func (e *QueryEngine) initializeShell() {
 	}
 }
 
-func (e *QueryEngine) initializeMCP(construction queryEngineConstructionOptions) {
-	config := &e.config
-	mcpManager := config.MCPManager
-	e.ownsMCPManager = mcpManager == nil || config.OwnsMCPManager
-	stdioMCPBinding := config.ExecutionBindings.StdioMCP()
-	if mcpManager == nil {
-		if construction.administration || construction.restoreStaging {
-			mcpManager = tools.NewMCPToolManager()
-		} else {
-			mcpManager, _ = tools.InitMCPManagerWithConfigLoader(context.Background(), config.CWD, config.ToolRegistry, stdioMCPBinding, config.RuntimeProfile.LoadMCPConfig)
-		}
-	}
-	if mcpManager == nil {
-		mcpManager = tools.NewMCPToolManager()
-	}
-	e.mcpManager = mcpManager
-	if digest := mcpManager.ExecutionBindingDigest(); digest == "" {
-		if policyDigest := mcpManager.ExecutionPolicyDigest(); policyDigest != "" && policyDigest != stdioMCPBinding.PolicyDigest() {
-			panic("engine: stdio MCP binding replacement rejected")
-		}
-		if err := mcpManager.BindExecutionBinding(stdioMCPBinding); err != nil {
-			panic(fmt.Sprintf("engine: bind stdio MCP identity: %v", err))
-		}
-	} else if digest != stdioMCPBinding.Digest() {
-		panic("engine: stdio MCP binding replacement rejected")
-	}
-}
-
 func (e *QueryEngine) initializeModelAndSession(construction queryEngineConstructionOptions) {
 	if e.config.ModelBinding != nil {
 		e.initializeAdmittedModelBinding(e.config.ModelBinding)
@@ -82,14 +54,11 @@ func (e *QueryEngine) initializeModelAndSession(construction queryEngineConstruc
 
 func (e *QueryEngine) initializeSessionSkills(construction queryEngineConstructionOptions) {
 	config := &e.config
-	if e.skillRegistry == nil && !construction.administration {
-		e.skillRegistry, _ = config.RuntimeProfile.Factories().LoadSkills(config.CWD)
+	registry := config.SkillRegistry
+	if registry == nil && !construction.administration && !construction.restoreStaging {
+		registry, _ = e.loadProjectSkills(config.CWD)
 	}
-	if e.skillRegistry != nil && e.toolRegistry != nil {
-		if buildSkillTool := config.RuntimeProfile.Factories().SkillTool; buildSkillTool != nil {
-			e.toolRegistry.Register(buildSkillTool(e.skillRegistry))
-		}
-	}
+	e.bindSessionSkills(registry, construction.borrowSkillTool)
 	e.webFetchModel = config.WebFetchModel
 	if e.webFetchModel == nil && config.RuntimeProfile.UsesProcessDefaults() {
 		e.webFetchModel = tools.WebFetchSideModel
@@ -215,11 +184,5 @@ func (e *QueryEngine) stopAgentRunner() {
 func (e *QueryEngine) stopShellManager() {
 	if e.ownsShellManager && e.shellManager != nil {
 		_ = e.shellManager.KillAll()
-	}
-}
-
-func (e *QueryEngine) stopMCPManager() {
-	if e.ownsMCPManager && e.mcpManager != nil {
-		_ = e.mcpManager.DisconnectAll()
 	}
 }

@@ -76,8 +76,7 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	subExec.AgentRunner = e.agentRunner
 	subExec.scheduleScope = config.scheduleScope
 	subExec.sessionDeletionGate = e.sessionDeletionGate
-	subExec.MCPManager = e.mcpManager
-	subExec.SkillRegistry = e.skillRegistry
+	subExec.bindProjectResources(e.skillRegistry, e.mcpManager)
 	subExec.WebFetchModel = e.webFetchModel
 	subExec.inheritWork(work)
 	e.inheritSubagentIdentity(subExec)
