@@ -54,6 +54,8 @@ func defaultEmptyCWDTranscriptDir() string {
 // One QueryEngine per conversation. Each SubmitMessage() starts a new turn.
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
+	sessionWorkBinding
+
 	config                       QueryEngineConfig
 	mu                           sync.Mutex
 	planMu                       sync.Mutex
@@ -127,10 +129,6 @@ type QueryEngine struct {
 	activities                   plugins.SessionActivities
 	memoryStore                  *compact.MemoryStore
 	agentRunner                  *tools.AgentRunner
-	taskManager                  *tools.TaskManager
-	workBoardShadow              *workboard.Shadow
-	logicalWorkAdapter           *workboard.LogicalWorkAdapter
-	logicalWorkErr               error
 	shellManager                 *tools.ShellManager
 	mcpManager                   *tools.MCPToolManager
 	executionPolicy              *containment.Snapshot
@@ -484,7 +482,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		activityTracker:             session.NewActivityTracker(),
 		memoryStore:                 memoryStore,
 		agentRunner:                 agentRunner,
-		taskManager:                 taskManager,
+		sessionWorkBinding:          newSessionWorkBinding(taskManager, agentRunner, deletionGate, clock),
 		executionPolicy:             config.ExecutionPolicy,
 		executionBindings:           config.ExecutionBindings,
 		ownsAgentRunner:             ownsAgentRunner,
@@ -598,18 +596,20 @@ func (e *QueryEngine) SubmitPromptInput(
 // PendingAgentMemorySnapshots returns custom-agent seed updates awaiting an
 // explicit keep or replace decision.
 func (e *QueryEngine) PendingAgentMemorySnapshots() map[string]AgentSnapshotUpdate {
-	if e == nil || e.subagentExecutor == nil {
+	child := e.currentSubagentExecutor()
+	if child == nil {
 		return map[string]AgentSnapshotUpdate{}
 	}
-	return e.subagentExecutor.PendingAgentMemorySnapshots()
+	return child.PendingAgentMemorySnapshots()
 }
 
 // ResolveAgentMemorySnapshot applies an explicit pending snapshot decision.
 func (e *QueryEngine) ResolveAgentMemorySnapshot(agentType string, resolution AgentSnapshotResolution) error {
-	if e == nil || e.subagentExecutor == nil {
+	child := e.currentSubagentExecutor()
+	if child == nil {
 		return fmt.Errorf("agent memory snapshots are unavailable")
 	}
-	return e.subagentExecutor.ResolveAgentMemorySnapshot(agentType, resolution)
+	return child.ResolveAgentMemorySnapshot(agentType, resolution)
 }
 
 // UserImage is an immutable image snapshot submitted with a user prompt.
@@ -2208,8 +2208,8 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 	ctx = tools.WithLogicalWorkAuthority(ctx, e.logicalWorkAdapter)
 	ctx = tools.WithWorkBoardShadowObserver(ctx, e.workBoardShadow)
 	ctx = tools.WithShellManager(ctx, e.shellManager)
-	if e.subagentExecutor != nil {
-		ctx = tools.WithAgentExecutor(ctx, e.subagentExecutor)
+	if child := e.currentSubagentExecutor(); child != nil {
+		ctx = tools.WithAgentExecutor(ctx, child)
 	}
 	if e.mcpManager != nil {
 		ctx = tools.WithMCPManager(ctx, e.mcpManager)
@@ -4519,37 +4519,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if sourceDir == "" {
 		sourceDir = e.config.TranscriptDir
 	}
-	logicalWorkSeed := tools.TaskManagerSnapshot{NextID: 1}
-	if forkSeed, exists := e.sessionService.logicalWorkSeed(
-		resumed.SessionID,
-	); exists {
-		logicalWorkSeed = forkSeed
-	} else if e.logicalWorkAdapter != nil &&
-		e.config.SessionID == resumed.SessionID {
-		logicalWorkSeed = e.logicalWorkAdapter.LegacyTaskSnapshot()
-	}
-	preparedLogicalWork, err := workboard.NewLogicalWorkAdapter(
-		workboard.AdapterConfig{
-			SessionID: resumed.SessionID,
-			Dir:       sourceDir,
-			LeaderScope: tools.TodoScope{
-				SessionID: resumed.SessionID,
-				AgentID:   resumed.Metadata.AgentID,
-			},
-			Clock: e.config.Clock,
-		},
-		logicalWorkSeed,
-	)
+	preparedLogicalWork, err := e.sessionWorkBinding.prepare(resumed.SessionID, resumed.Metadata.AgentID, sourceDir, e.config.SessionID, e.sessionService.logicalWorkSeed)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"resume WorkBoard authority preflight: %w",
-			err,
-		)
+		return nil, fmt.Errorf("resume WorkBoard authority preflight: %w", err)
 	}
-	preparedLogicalWork.BindSettlementSnapshot(
-		workboardSettlementSnapshot(e.agentRunner),
-	)
-	preparedLogicalWork.BindMutationAdmission(e.sessionDeletionGate.open)
 	recorder, recorderErr := e.newTranscriptRecorder(resumed.SessionID, sourceDir)
 	if recorderErr != nil {
 		return nil, fmt.Errorf("create resumed session transcript recorder: %w", recorderErr)
@@ -4667,6 +4640,15 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				"restore project shell hooks: %w",
 				hookErr,
 			)
+		}
+	}
+	// A linked constructor can capture project-local state. Admit a fresh
+	// target instance before changing any task or session identity.
+	var targetExecutor *SubAgentExecutor
+	if _, configured := subagentConstructor.Lookup(e.config.RuntimeProfile.Factories()); configured && !stagedRestore && !e.administrationOnly {
+		targetExecutor, err = e.constructSubagent(restoreContext.cwd)
+		if err != nil {
+			return nil, err
 		}
 	}
 	samePermissionRuntime := e.permissionCoordinator != nil &&
@@ -4799,27 +4781,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		modelAdmission.warnings...,
 	)
 
+	activeWork := e.logicalWorkAdapter
 	var releaseLogicalWorkActivation func()
 	if !stagedRestore && !e.administrationOnly {
-		switch {
-		case e.logicalWorkAdapter != nil:
-			releaseLogicalWorkActivation, err = e.logicalWorkAdapter.BeginActivation(preparedLogicalWork)
-			if err != nil {
-				return nil, fmt.Errorf(
-					"activate WorkBoard authority: %w",
-					err,
-				)
-			}
-		default:
-			err = e.taskManager.BindAuthority(func(
-				tools.TaskManagerSnapshot,
-			) (tools.TaskAuthority, error) {
-				return preparedLogicalWork, nil
-			})
-			if err != nil {
-				return nil, err
-			}
-			e.logicalWorkAdapter = preparedLogicalWork
+		activeWork, releaseLogicalWorkActivation, err = preparedLogicalWork.begin(&e.sessionWorkBinding)
+		if err != nil {
+			return nil, fmt.Errorf("activate WorkBoard authority: %w", err)
 		}
 	}
 	if releaseLogicalWorkActivation != nil {
@@ -4860,7 +4827,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	// observer here would write later mutations to the source Session sidecar.
 	e.workBoardShadow = nil
 	e.config.WorkBoardShadow = false
+	e.logicalWorkAdapter = activeWork
 	e.logicalWorkErr = nil
+	e.subagentExecutor.inheritWork(&e.sessionWorkBinding)
 	e.config.SessionID = resumed.SessionID
 	e.config.ThreadID = restoredThreadID
 	e.config.AgentID = resumed.Metadata.AgentID
@@ -4920,28 +4889,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		deprecationModel = e.modelBinding.APIModel
 	}
 	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
-	if e.subagentExecutor != nil {
-		e.subagentExecutor.workBoardShadow = nil
-		e.subagentExecutor.TaskManager = e.taskManager
-		e.subagentExecutor.logicalWorkAdapter = e.logicalWorkAdapter
-		e.subagentExecutor.MemoryProjectRoot = restoreContext.cwd
-		e.subagentExecutor.PermissionProjectRoot = restoreContext.cwd
-		e.subagentExecutor.RootSessionID = resumed.SessionID
-		e.subagentExecutor.PermissionMode = e.config.PermissionMode
-		e.subagentExecutor.ParentModelName = e.config.Model
-		e.subagentExecutor.ExecutionBindings = e.executionBindings
-		e.subagentExecutor.ExecutionPolicy = e.executionPolicy
-		e.subagentExecutor.ParentFileState = e.fileStateCache
-		e.subagentExecutor.goalBindingSnapshot = e.currentGoalExecutionIdentity
-		e.subagentExecutor.goalUsageReporterFactory = e.bindGoalUsageReporterForChild
-		e.subagentExecutor.RunUsage = e.config.RunUsage
-		e.subagentExecutor.RunDeadline = e.config.RunDeadline
-		if strings.TrimSpace(e.config.AgentID) == "" {
-			e.subagentExecutor.beginGoalChildWait = e.goalService.beginForegroundChildWait
-		} else {
-			e.subagentExecutor.beginGoalChildWait = nil
-		}
-	}
+	e.inheritSubagentIdentity(e.subagentExecutor)
 
 	if loaded != nil {
 		// Reconstruct content replacement state from replacement records.
@@ -4992,7 +4940,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		staged:                   stagedRestore,
 		cancelPlanApprovals:      stagedRestore && !preserveLivePlanApproval,
 		persistGoalCheckpoint:    stagedRestore && goalCheckpointRequired,
-		logicalWorkAdapter:       preparedLogicalWork,
+		workBinding:              preparedLogicalWork,
+		executor:                 targetExecutor,
 	}
 	if stagedRestore {
 		e.mu.Lock()

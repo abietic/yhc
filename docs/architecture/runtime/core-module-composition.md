@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-03
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
@@ -436,3 +436,77 @@ yhc plugins validate --output-format json
 | `NewPersistenceModule` | 按传入的会话 ID 和目录创建独立记录器。需要外部确认时，可用 `NewRecorderWithOptions` 提供幂等的 `AfterSync`。确认失败后数据可能已经落盘，同一 fork 重试会再次确认。 |
 
 接口和可运行示例见[模块契约](../../../engine/plugins/core_modules.go)、[装配测试](../../../engine/plugins/core_modules_test.go)和[持久化测试](../../../engine/persistence_provider_test.go)。
+
+## 给子代理装配会话级构造工厂
+
+例如，嵌入 YHC 的 Go 宿主要统计执行器创建次数，可以链接一个模块。计数覆盖有模型和工具注册表的根引擎、子引擎，以及恢复目标时的新构造。暂存恢复到提交时才调用工厂。
+
+```go
+var builds atomic.Uint64
+module := engine.NewSubAgentExecutorModule("team.count-agent-builds",
+    func(m model.BaseChatModel, r *tools.Registry, cwd string) (*engine.SubAgentExecutor, error) {
+        child := engine.NewSubAgentExecutor(m, r, cwd)
+        builds.Add(1)
+        return child, nil
+    })
+selection, err := plugins.ReadSelection(settingsPath)
+if err != nil { return err }
+modules := append(plugins.BuiltinRuntimeModules(), module)
+profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, modules...)
+// 检查 err 后，把 profile 传给 engine.QueryEngineConfig.RuntimeProfile。
+```
+
+在已链接该模块的宿主中，下面的配置选择这份工厂。将值改为 `false`，下次创建宿主时即使用默认构造器。启用两个构造工厂会使配置编译失败。工厂只分配新的空闲执行器；返回错误、空值或之前会话用过的实例，都会终止本次会话装配。文件、连接和协程的启停仍应交给对应的作用域所有者。[构造与继承](../../../engine/session_subagents.go)
+
+```json
+{"plugin_profile":{"version":1,"modules":{"team.count-agent-builds":true}}}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 子代理执行器的创建、依赖继承与调度
+    accDescr: 配置选择工厂创建独立实例，父会话绑定自己的权限、工具和任务资源。子代理调用经原有 AgentRunner 进入子会话。
+    F["启用的 Go 工厂或默认构造器"] --> X["本次会话的新执行器"]
+    P["父会话的审批、工具、MCP 和任务绑定"] --> X
+    R["AgentRunner 准入与调度"] -->|"调用"| X
+    X --> C["子会话和独立消息历史"]
+    C -->|"按同一 profile 创建"| F
+```
+
+子会话退出后，父会话可以继续调用同一套工具、MCP 和任务服务。普通恢复先用目标目录调用选中的 Go 工厂；工厂拒绝时继续使用原会话。暂存恢复会在提交时构造目标实例，等 WorkBoard 和插件都就绪后再安装到 runner。默认执行器在普通恢复时沿用原实例，并更新项目、审批模式和任务身份。每次实际调用仍走现有的工具权限、模型路由与取消流程。[子引擎入口](../../../engine/subagent.go)
+
+## 恢复时任务属于哪个会话？
+
+例如，A 和 B 都有编号为 1 的任务。宿主从 A 恢复 B 后，父工具与子代理通过同一份 `TaskManager` 读到 B 的任务 1。此时新建任务写入 B，A 的记录保持原样。绑定模块内置于会话作用域，独立根会话各自持有权威。已有存储后端与 WorkBoard 格式继续适用。[绑定所有者](../../../engine/session_workboard.go) · [跨会话续写测试](../../../engine/session_workboard_binding_test.go)
+
+```mermaid
+sequenceDiagram
+    accTitle: 从准备 WorkBoard 到发布任务绑定
+    accDescr: 两种恢复入口都先准备目标再重检。普通恢复在切换身份后放行任务，暂存恢复在提交之后才发布绑定。后续插件拒绝时保留已发布的绑定以供重试。
+    participant E as 恢复入口
+    participant B as 会话任务绑定
+    participant W as WorkBoard
+    E->>B: 准备目标会话
+    B->>W: 读取目标记录与标记
+    alt 普通恢复
+        E->>B: 激活目标
+        B->>W: 重检并锁住活动任务适配器
+        E->>E: 切换身份及子代理继承
+        E->>B: 释放任务操作
+    else 暂存恢复
+        E->>B: CommitRestoreStaging
+        B->>W: 重检并发布任务权威
+        E->>E: 启动插件
+        opt 插件拒绝后重试
+            E->>E: 复用已发布的权威，再次启动插件
+        end
+    end
+```
+
+| 发生什么 | 调用方看到什么 |
+|---|---|
+| 暂存完成，尚未提交 | 新宿主可以检查会话，任务权威尚未发布。 |
+| 准备后、首次提交前，目标的持久标记被破坏 | 提交返回错误，父工具和子代理都没有获得失效的目标绑定。修复标记后可重试。 |
+| 绑定成功，后续插件首次启动失败 | 提交返回插件错误；重试只继续尚未完成的工作，任务权威和子代理引用保持一致。 |
+
+[首次绑定和重检](../../../engine/internal/workboard/adapter.go) · [暂存提交顺序](../../../engine/restore_staging.go)

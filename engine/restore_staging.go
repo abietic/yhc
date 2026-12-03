@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/abietic/yhc/engine/hooks"
-	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
@@ -49,7 +48,8 @@ type restoreStagingActivation struct {
 	cancelPlanApprovals      bool
 	persistGoalCheckpoint    bool
 	preparedMCP              *tools.MCPToolManager
-	logicalWorkAdapter       *workboard.LogicalWorkAdapter
+	workBinding              *preparedSessionWork
+	executor                 *SubAgentExecutor
 }
 
 func newRestoreStagingLifecycle(enabled bool) *restoreStagingLifecycle {
@@ -236,6 +236,15 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		// attempt is retry-only rather than falsely abortable as write-free.
 		lifecycle.state = restoreStagingStateCommitting
 	}
+	// Construction is passive until commit. Keep the idle target on retries;
+	// runner publication waits for both the board and live plugins.
+	if activation.executor == nil {
+		child, err := e.constructSubagent(activation.restoreContext.cwd)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)
+		}
+		activation.executor = child
+	}
 	if err := activation.restoredInputCoordinator.commitDeferredRecovery(); err != nil {
 		return fmt.Errorf(
 			"%w: commit runtime input recovery: %w",
@@ -268,17 +277,13 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			continuationWarnings...,
 		)
 	}
-	if err := e.commitPreparedLogicalWork(activation.logicalWorkAdapter); err != nil {
+	if err := e.commitStagedWork(activation.workBinding); err != nil {
 		return fmt.Errorf(
 			"%w: commit WorkBoard activation: %w",
 			ErrRestoreStagingTransition,
 			err,
 		)
 	}
-	// A later plugin can reject activation. On retry this authority is
-	// already live; applying it to itself would acquire the same lock twice.
-	activation.logicalWorkAdapter = nil
-
 	e.resetResumedMemoryStore()
 	if err := e.startProfileScope(queryEngineConstructionOptions{restoreStaging: true}); err != nil {
 		return fmt.Errorf("%w: activate session plugins: %w", ErrRestoreStagingTransition, err)
@@ -290,48 +295,6 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	e.pendingRestoreActivation = nil
 	e.mu.Unlock()
 	lifecycle.state = restoreStagingStateCommitted
-	return nil
-}
-
-func (e *QueryEngine) commitPreparedLogicalWork(
-	prepared *workboard.LogicalWorkAdapter,
-) error {
-	if prepared == nil || e.administrationOnly {
-		return nil
-	}
-	e.mu.Lock()
-	current := e.logicalWorkAdapter
-	e.mu.Unlock()
-	switch current {
-	case nil:
-		if err := e.taskManager.BindAuthority(func(
-			tools.TaskManagerSnapshot,
-		) (tools.TaskAuthority, error) {
-			return prepared, nil
-		}); err != nil {
-			return err
-		}
-		e.mu.Lock()
-		e.logicalWorkAdapter = prepared
-		e.logicalWorkErr = nil
-		e.mu.Unlock()
-	default:
-		release, err := current.BeginActivation(prepared)
-		if err != nil {
-			return err
-		}
-		release()
-		e.mu.Lock()
-		e.logicalWorkErr = nil
-		e.mu.Unlock()
-	}
-	if e.subagentExecutor != nil {
-		e.subagentExecutor.TaskManager = e.taskManager
-		e.subagentExecutor.logicalWorkAdapter = current
-		if current == nil {
-			e.subagentExecutor.logicalWorkAdapter = prepared
-		}
-	}
 	return nil
 }
 
@@ -442,10 +405,7 @@ func (e *QueryEngine) activateResumedRuntime(
 		activation.restoredShellHooks,
 		activation.preparedMCP,
 	)
-	if activation.staged && e.subagentExecutor != nil {
-		_ = e.subagentExecutor.InitializeAgentMemorySnapshots()
-	}
-	e.rebindWorktreeLifecycle(activation.restoreContext.cwd)
+	e.rebindWorktreeLifecycle(activation.restoreContext.cwd, activation.executor)
 	worktreeWarnings := e.restoreWorktreeRecoveryMetadata(ctx)
 	e.mu.Lock()
 	e.worktreeRecoveryWarnings = append(

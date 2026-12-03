@@ -728,6 +728,35 @@ func (a *LogicalWorkAdapter) Snapshot() LifecycleSnapshot {
 	return a.lifecycleSnapshotLocked()
 }
 
+// BindPrepared publishes a staged first authority from the latest durable
+// record. A failed revalidation leaves the manager unbound for a later retry.
+func (a *LogicalWorkAdapter) BindPrepared(manager *tools.TaskManager) error {
+	return manager.BindAuthority(func(tools.TaskManagerSnapshot) (tools.TaskAuthority, error) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err := a.revalidatePreparedLocked(); err != nil {
+			return nil, err
+		}
+		return a, nil
+	})
+}
+
+func (a *LogicalWorkAdapter) revalidatePreparedLocked() error {
+	state, err := a.store.Inspect()
+	if err != nil {
+		return err
+	}
+	if state.Mode == AuthorityModeWorkBoard {
+		if err := a.projection.Bootstrap(state.Record); err != nil {
+			return err
+		}
+		a.mode, a.record, a.backup = state.Mode, state.Record, state.Backup
+	} else if a.mode == AuthorityModeWorkBoard {
+		return fmt.Errorf("workboard authority: prepared marker disappeared before activation")
+	}
+	return nil
+}
+
 // BeginActivation revalidates a prepared target and swaps this root-lineage
 // adapter while excluding every Task/Todo method. The caller must hold the
 // returned guard until the QueryEngine identity switch is complete.
@@ -741,27 +770,10 @@ func (a *LogicalWorkAdapter) BeginActivation(
 	}
 	a.mu.Lock()
 	prepared.mu.Lock()
-	state, err := prepared.store.Inspect()
-	if err != nil {
+	if err := prepared.revalidatePreparedLocked(); err != nil {
 		prepared.mu.Unlock()
 		a.mu.Unlock()
 		return nil, err
-	}
-	if state.Mode == AuthorityModeWorkBoard {
-		prepared.mode = state.Mode
-		prepared.record = state.Record
-		prepared.backup = state.Backup
-		if err := prepared.projection.Bootstrap(state.Record); err != nil {
-			prepared.mu.Unlock()
-			a.mu.Unlock()
-			return nil, err
-		}
-	} else if prepared.mode == AuthorityModeWorkBoard {
-		prepared.mu.Unlock()
-		a.mu.Unlock()
-		return nil, fmt.Errorf(
-			"workboard authority: prepared marker disappeared before activation",
-		)
 	}
 	a.config = prepared.config
 	a.store = prepared.store

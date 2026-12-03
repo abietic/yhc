@@ -1,13 +1,10 @@
 package engine
 
 import (
-	"strings"
-
 	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/transcript"
-	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -109,79 +106,6 @@ func (e *QueryEngine) startInitialSettingsWatcher(construction queryEngineConstr
 			e.reloadPermissionRules()
 		})
 		e.settingsWatcher.Start()
-	}
-}
-
-func (e *QueryEngine) initializeSubagentExecutor(construction queryEngineConstructionOptions) {
-	config := e.config
-	// Register the sub-agent executor so the Agent tool can spawn nested query engines.
-	if config.ChatModel != nil && config.ToolRegistry != nil {
-		subExec := NewSubAgentExecutor(config.ChatModel, config.ToolRegistry, config.CWD)
-		subExec.RuntimeProfile = config.RuntimeProfile
-		subExec.MemoryProjectRoot = config.MemoryProjectRoot
-		subExec.EnablePersistentMemory = config.EnablePersistentMemory
-		subExec.PermissionMode = config.PermissionMode
-		subExec.ParentCanUseTool = config.CanUseTool
-		subExec.ParentPermissionPrompt = config.PermissionPrompt
-		subExec.ParentRepeatedToolCallPrompt = config.RepeatedToolCallPrompt
-		subExec.ParentApprovals = e.approvalTracker
-		subExec.PermissionRegistry = e.permissionRegistry
-		subExec.PermissionProjectRoot = config.PermissionProjectRoot
-		subExec.RootSessionID = config.RootSessionID
-		subExec.ParentModelName = e.config.Model
-		subExec.parentModelCallSnapshot = e.modelCallIdentitySnapshot
-		subExec.ModelResolver = config.ModelResolver
-		subExec.PromptCapabilityResolver = config.PromptCapabilityResolver
-		subExec.RuntimeState = e.runtimeState
-		subExec.ToolSelection = config.ToolSelection
-		subExec.SimpleTools = config.SimpleTools
-		subExec.AgentRunner = e.agentRunner
-		subExec.scheduleScope = config.scheduleScope
-		subExec.TaskManager = e.taskManager
-		subExec.workBoardShadow = e.workBoardShadow
-		subExec.logicalWorkAdapter = e.logicalWorkAdapter
-		subExec.sessionDeletionGate = e.sessionDeletionGate
-		subExec.MCPManager = e.mcpManager
-		subExec.ExecutionPolicy = e.executionPolicy
-		subExec.ExecutionBindings = e.executionBindings
-		subExec.SkillRegistry = e.skillRegistry
-		subExec.WebFetchModel = e.webFetchModel
-		subExec.goalBindingSnapshot = e.currentGoalExecutionIdentity
-		subExec.goalUsageReporterFactory = e.bindGoalUsageReporterForChild
-		subExec.RunUsage = config.RunUsage
-		subExec.RunDeadline = config.RunDeadline
-		if strings.TrimSpace(config.AgentID) == "" {
-			subExec.beginGoalChildWait = e.goalService.beginForegroundChildWait
-		}
-		subExec.bindAgentWorktreeRuntime(
-			e.worktreeLifecycle,
-			config.CWD,
-			config.SessionID,
-		)
-		subExec.ParentFileState = e.fileStateCache
-		if !construction.restoreStaging {
-			_ = subExec.InitializeAgentMemorySnapshots()
-		}
-		if config.SubagentModel != nil {
-			subExec.SubagentModel = config.SubagentModel
-			subExec.SubagentModelSelector = config.SubagentModelSelector
-		}
-		if e.ownsAgentRunner || !e.agentRunner.HasExecutor() {
-			e.agentRunner.SetExecutor(subExec)
-			e.subagentExecutorInstalled = true
-		}
-		e.subagentExecutor = subExec
-
-		// Wire dynamic agent type descriptions into the Agent tool's prompt.
-		agentTypes := make([]tools.AgentTypeInfo, 0, len(subExec.AgentDefinitions))
-		for _, def := range subExec.AgentDefinitions {
-			agentTypes = append(agentTypes, tools.AgentTypeInfo{
-				Name:      def.Name,
-				WhenToUse: def.WhenToUse,
-				Tools:     def.Tools,
-			})
-		}
-		tools.SetAgentTypeDescriptionsForRegistry(e.toolRegistry, agentTypes)
 	}
 }
 
