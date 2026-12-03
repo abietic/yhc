@@ -1,7 +1,7 @@
 # Cordis 运行时重构进度
 
 **Status:** current
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-04
 
 > **Ownership:** 读者据此判断一项能力能否由配置选择实现。源码的 `RuntimeProfile`、`RuntimeFactories`、`QueryEngine` 或会话作用域的职责变化时更新本页。
 
@@ -28,6 +28,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 已完成 · 项目设置监听 | 会话绑定观察当前权限目录。恢复先发布目标绑定、排空旧回调，再应用目标规则；关闭后拒绝重新订阅。 | 默认每五秒轮询。暂存恢复仅在提交后订阅。[场景与时序图](core-module-composition.md#谁观察项目权限设置) |
 | 已完成 · 记忆保留策略 | 已链接模块可以分别选择共享记忆和每会话记忆的条数。原生存储负责现有目录、文件锁和淘汰顺序。 | 验证默认 500／100 条、配置切换、普通与暂存恢复、显式嵌入参数和子代理。[示例与装配图](core-module-composition.md#配置会话记忆的保留量) |
 | 已完成 · 项目 Agent 定义 | 启动、跨项目恢复和手动刷新共用会话目录；执行器、模型工具说明和编辑器取用同一版定义。 | A、B 项目同名角色、共享工具表、迟到的重载与已准入的执行均有回归。[示例与图](tasks-and-agents.md#项目切换后-reviewer-使用哪份定义) |
+| 已完成 · 项目 Shell Hooks | 根与子代理用同一加载规则，各持自己的执行器。恢复先读取目标配置，提交时整体替换。 | 目标为空会清除旧项目 Hooks；损坏目标或放弃暂存会保留旧配置。[示例与时序图](../capabilities/hooks.md#which-project-supplies-shell-hooks-after-restore) |
 
 项目 Agent 定义已接入会话作用域。可配置的发现目录、编译进宿主的工厂、独立安装的后端分别列在下表。图执行、审批顺序、取消和恢复提交时机继续由宿主负责。
 
@@ -60,6 +61,7 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | 提示建议、后台会话服务 | `core.promptSuggestions`、`core.background` 选择已链接 Go 工厂；原有模块开关决定是否启用。每个会话拥有独立实例。[示例与生命周期图](core-module-composition.md#替换一个会话活动) | `yhc.model-suggestions`、`yhc.session-memory` |
 | 可配置策略 | 记忆保留条数 | 按配置启用已链接的 Go 模块，分别设置共享和每会话上限。[示例](core-module-composition.md#配置会话记忆的保留量) | 共享 500 条，每会话 100 条，沿用原有目录和文件格式 |
 | 可替换 | 后台调度与子代理并发 | `core.scheduling` 可以收紧根会话的 Agent 并发上限，分别筛选记忆更新、提取、整理、cron 创建和唤醒计时器 | `yhc.scheduling` 保留四个 Agent 名额、原有后台触发和合并规则 |
+| 会话只读服务 | 插件查询 Agent 定义 | 已链接模块声明 `engine.agent-definitions` 依赖，每次读取获得当前会话的独立快照。[插件示例与图](tasks-and-agents.md#会话插件怎样读取-agent-目录) | 普通恢复后可沿用读取函数，暂存提交时启动插件，子代理按自己的工作目录查询 |
 | 可配置发现目录 | 项目 Agent 定义 | 已链接 Go 模块通过 `modules` 选择项目 Markdown 目录，宿主保留解析、覆盖顺序和权限执行。[装配与刷新](tasks-and-agents.md#项目切换后-reviewer-使用哪份定义) | 内置 → 用户 → 项目，离工作目录最近的同名定义优先 |
 | 可替换构造工厂 | 子代理执行器 | 编译进宿主的 Go 模块可经 `modules` 启用；宿主为每个实例绑定所属会话的工具、审批、任务和执行限制。[Go 示例与图](core-module-composition.md#给子代理装配会话级构造工厂) | 每个具备模型和工具的引擎获得原生 `SubAgentExecutor` |
 | 可替换构造工厂 | Shell 管理器 | 已链接的 Go 模块可按配置提供空闲实例。宿主绑定执行身份，调用方可显式借用管理器。[装配示例](core-module-composition.md#谁拥有会话的-shell) | 每个根和子会话分别持有原生管理器，首次执行时启动进程 |

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 
@@ -99,17 +98,10 @@ func isPersistedPermissionMode(value string) bool {
 func (e *QueryEngine) reloadResumedExecutionContext(
 	ctx context.Context,
 	cwd string,
-	shellHooks *hooks.ShellHookConfig,
 	targetMCP *restoredSessionMCP,
 ) {
 	if e == nil {
 		return
-	}
-	if e.config.HookExecutor != nil {
-		// RegisterShellHooks replaces the complete project shell-hook
-		// generation. An empty config deliberately clears the host project's
-		// hooks when the resumed project has none.
-		e.config.HookExecutor.RegisterShellHooks(shellHooks)
 	}
 	generation := e.installSessionSettingsWatcher(cwd)
 	e.reloadPermissionRulesForSettings(cwd, generation)

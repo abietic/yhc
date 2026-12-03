@@ -64,7 +64,7 @@ func TestRestoreReconnectsSameToolNameWithNewOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng.reloadResumedExecutionContext(t.Context(), root, nil, &restoredSessionMCP{config: reloadedConfig})
+	eng.reloadResumedExecutionContext(t.Context(), root, &restoredSessionMCP{config: reloadedConfig})
 	current := registry.Resolve(name)
 	if eng.GetMCPManager() == old || !current.Enabled || current.Implementation.RegistrationOwner == previous.Implementation.RegistrationOwner {
 		t.Fatal("restore failed to publish a new generation")
