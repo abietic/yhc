@@ -61,6 +61,8 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	subExec.ChatModel = config.ChatModel
 	subExec.ToolRegistry = config.ToolRegistry
 	subExec.RuntimeProfile = config.RuntimeProfile
+	subExec.pluginDirs = append([]string(nil), config.PluginDirs...)
+	subExec.disableBundledWorkflows = config.DisableBundledWorkflows
 	subExec.EnablePersistentMemory = config.EnablePersistentMemory
 	subExec.ParentCanUseTool = config.CanUseTool
 	subExec.ParentPermissionPrompt = config.PermissionPrompt

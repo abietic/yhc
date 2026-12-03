@@ -81,9 +81,10 @@ func (e *QueryEngine) initializeSessionCommands(construction queryEngineConstruc
 	if construction.administration {
 		return
 	}
-	e.ensureCommandRegistry()
-	e.pluginDirs = resolvePromptCommandDirs(e.config.PluginDirs, e.config.CWD)
-	_, _ = e.ReloadPromptCommands()
+	registry := e.ensureCommandRegistry()
+	if !construction.restoreStaging {
+		_ = e.promptCommands.bind(registry, e.prepareProjectCommands(e.config.CWD))
+	}
 }
 
 func (e *QueryEngine) initializeModelDeprecation() {

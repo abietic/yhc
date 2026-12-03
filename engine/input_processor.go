@@ -2,13 +2,11 @@ package engine
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/abietic/yhc/engine/budget"
 	"github.com/abietic/yhc/engine/commands"
-	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/tools"
 )
@@ -78,138 +76,6 @@ func (e *QueryEngine) GetCommandRegistry() *commands.Registry {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.ensureCommandRegistry()
-}
-
-func (e *QueryEngine) promptCommandCandidate() (
-	commands.PromptCommandGenerationCandidate,
-	*commands.Registry,
-	error,
-) {
-	if e == nil {
-		return commands.PromptCommandGenerationCandidate{}, nil, fmt.Errorf("query engine is nil")
-	}
-
-	e.mu.Lock()
-	dirs := append([]string(nil), e.pluginDirs...)
-	disableBundled := e.config.DisableBundledWorkflows
-	registry := e.ensureCommandRegistry()
-	e.mu.Unlock()
-
-	selection, err := e.config.RuntimeProfile.CommandSelection()
-	if err != nil {
-		return commands.PromptCommandGenerationCandidate{Diagnostics: []commands.PluginDiagnostic{{Severity: "error", Code: "plugin_selection", Message: err.Error()}}}, registry, err
-	}
-	loader := plugins.NewLoaderWithOptions(plugins.LoaderOptions{
-		Selection:               selection,
-		Dirs:                    dirs,
-		DisableBundledWorkflows: disableBundled,
-	})
-	candidate, err := loader.BuildCommandGeneration()
-	return candidate, registry, err
-}
-
-func promptCommandSourceCounts(sources []commands.PromptCommandSourceSnapshot) (
-	enabledPlugins int,
-	bundledPacks int,
-) {
-	for _, source := range sources {
-		switch source.Kind {
-		case commands.CommandSourceBundled:
-			bundledPacks++
-		case commands.CommandSourcePlugin:
-			enabledPlugins++
-		}
-	}
-	return enabledPlugins, bundledPacks
-}
-
-// ValidatePromptCommands builds and collision-checks the complete bundled and
-// configured-plugin candidate without changing the live registry generation.
-func (e *QueryEngine) ValidatePromptCommands() (
-	commands.PromptCommandValidationResult,
-	error,
-) {
-	candidate, registry, err := e.promptCommandCandidate()
-	result := commands.PromptCommandValidationResult{
-		Commands:    len(candidate.Commands),
-		Digest:      candidate.Digest,
-		Sources:     append([]commands.PromptCommandSourceSnapshot(nil), candidate.Sources...),
-		Diagnostics: append([]commands.PromptCommandDiagnostic(nil), candidate.Diagnostics...),
-	}
-	result.EnabledPlugins, result.BundledPacks = promptCommandSourceCounts(candidate.Sources)
-	if err != nil {
-		if registry != nil {
-			result.LiveGeneration = registry.PromptCommandGeneration()
-		}
-		return result, err
-	}
-	liveGeneration, err := registry.ValidatePromptCommandGeneration(candidate)
-	result.LiveGeneration = liveGeneration
-	if err != nil {
-		result.Diagnostics = append(result.Diagnostics, commands.PromptCommandDiagnostic{
-			Severity: "error",
-			Code:     "registry_collision",
-			Message:  err.Error(),
-		})
-		return result, err
-	}
-	return result, nil
-}
-
-// ReloadPromptCommands rebuilds bundled and configured-plugin prompt commands
-// and atomically swaps them into the engine-owned registry. A failed reload
-// leaves the previous complete snapshot live.
-func (e *QueryEngine) ReloadPromptCommands() (commands.PromptCommandReloadResult, error) {
-	if e == nil {
-		return commands.PromptCommandReloadResult{}, fmt.Errorf("query engine is nil")
-	}
-	e.pluginReloadMu.Lock()
-	defer e.pluginReloadMu.Unlock()
-	candidate, registry, err := e.promptCommandCandidate()
-	if err != nil {
-		result := commands.PromptCommandReloadResult{
-			Diagnostics: append(
-				[]commands.PromptCommandDiagnostic(nil),
-				candidate.Diagnostics...,
-			),
-		}
-		if registry != nil {
-			result.Generation = registry.PromptCommandGeneration()
-		}
-		return result, err
-	}
-	generation, err := registry.ReplacePromptCommandGeneration(candidate)
-	if err != nil {
-		diagnostics := append(
-			[]commands.PromptCommandDiagnostic(nil),
-			candidate.Diagnostics...,
-		)
-		diagnostics = append(diagnostics, commands.PromptCommandDiagnostic{
-			Severity: "error",
-			Code:     "registry_collision",
-			Message:  err.Error(),
-		})
-		return commands.PromptCommandReloadResult{
-			Generation:  registry.PromptCommandGeneration(),
-			Diagnostics: diagnostics,
-		}, err
-	}
-	result := commands.PromptCommandReloadResult{
-		Commands:   generation.Commands,
-		Generation: generation,
-		Diagnostics: append(
-			[]commands.PromptCommandDiagnostic(nil),
-			generation.Diagnostics...,
-		),
-	}
-	result.EnabledPlugins, result.BundledPacks = promptCommandSourceCounts(generation.Sources)
-	return result, nil
-}
-
-// ReloadPluginCommands preserves the previous embedding API while delegating
-// to the single prompt-command generation owner.
-func (e *QueryEngine) ReloadPluginCommands() (commands.PluginReloadResult, error) {
-	return e.ReloadPromptCommands()
 }
 
 // GetSkillRegistry returns the skills loaded for this engine.

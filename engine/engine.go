@@ -89,8 +89,7 @@ type QueryEngine struct {
 	commandRegistry              *commands.Registry
 	sideQuestions                sideQuestionController
 	workspaceRevisions           workspaceRevisionController
-	pluginReloadMu               sync.Mutex
-	pluginDirs                   []string
+	promptCommands               sessionPromptCommands
 	skillRegistry                *skills.SkillRegistry
 	approvalTracker              *permission.ApprovalTracker
 	permissionRules              *permission.RulesEngine
@@ -337,6 +336,7 @@ func OpenQueryEngine(config QueryEngineConfig) (*QueryEngine, error) {
 }
 
 func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngineConstructionOptions) (*QueryEngine, error) {
+	config.PluginDirs = append([]string(nil), config.PluginDirs...)
 	config.EnableLongSessionServices = config.EnableLongSessionServices && config.RuntimeProfile.ModuleEnabled(plugins.BackgroundModule)
 	config.EnablePromptSuggestions = config.EnablePromptSuggestions && config.RuntimeProfile.ModuleEnabled(plugins.PromptSuggestionsModule)
 	supportedInvocationPolicy := config.CommandEntrypoint != "" ||
@@ -4631,9 +4631,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		defer preparedGuestExecution.shell.stopOwnedShells()
 	}
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
+	var targetCommands *preparedPromptCommands
 	var targetMCP restoredSessionMCP
 	var restoredShellHooks *hooks.ShellHookConfig
 	if !e.administrationOnly {
+		targetCommands = e.prepareProjectCommands(restoreContext.cwd)
 		if err := e.prepareProjectMCP(restoreContext.cwd, stagedRestore, &targetMCP); err != nil {
 			return nil, err
 		}
@@ -4852,6 +4854,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.modelDispatchBlock = cloneModelDispatchBlock(modelAdmission.block)
 	e.reasoningEffort = modelAdmission.reasoning
 	e.config.PermissionMode = restoredPermissionMode
+	if err := e.promptCommands.bind(e.commandRegistry, targetCommands); err != nil {
+		resumed.Warnings = append(resumed.Warnings, "could not load project prompt commands: "+err.Error())
+	}
 	e.config.CWD = restoreContext.cwd
 	e.config.MemoryProjectRoot = restoreContext.cwd
 	e.config.PermissionProjectRoot = restoreContext.cwd
