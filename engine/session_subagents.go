@@ -29,31 +29,31 @@ func NewSubAgentExecutorModule(name string, factory SubAgentExecutorFactory) plu
 
 var pendingSubagent = plugins.NewScopeService[*SubAgentExecutor]("unbound subagent executor")
 
-func (e *QueryEngine) constructSubagent(s *plugins.ModuleScope) error {
+func (e *QueryEngine) constructSubagent(cwd string) (*SubAgentExecutor, error) {
 	cfg := &e.config
 	if cfg.ChatModel == nil || cfg.ToolRegistry == nil {
-		return pendingSubagent.Provide(s, nil)
+		return nil, nil
 	}
 	var child *SubAgentExecutor
 	if factory, ok := subagentConstructor.Lookup(cfg.RuntimeProfile.Factories()); ok {
 		var err error
-		child, err = factory(cfg.ChatModel, cfg.ToolRegistry, cfg.CWD)
+		child, err = factory(cfg.ChatModel, cfg.ToolRegistry, cwd)
 		if err != nil {
-			return fmt.Errorf("construct subagent executor: %w", err)
+			return nil, fmt.Errorf("construct subagent executor: %w", err)
 		}
 	} else {
-		child = NewSubAgentExecutor(cfg.ChatModel, cfg.ToolRegistry, cfg.CWD)
+		child = NewSubAgentExecutor(cfg.ChatModel, cfg.ToolRegistry, cwd)
 	}
 	if child == nil || !child.sessionBound.CompareAndSwap(false, true) {
-		return fmt.Errorf("subagent constructor must return a fresh executor")
+		return nil, fmt.Errorf("subagent constructor must return a fresh executor")
 	}
 	if child.goalBindings == nil || child.admittedModelCalls == nil {
-		return fmt.Errorf("subagent constructor returned an uninitialized executor")
+		return nil, fmt.Errorf("subagent constructor returned an uninitialized executor")
 	}
-	return pendingSubagent.Provide(s, child)
+	return child, nil
 }
 
-func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, construction queryEngineConstructionOptions) {
+func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWorkBinding) {
 	if subExec == nil {
 		return
 	}
@@ -79,26 +79,18 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, construction qu
 	subExec.MCPManager = e.mcpManager
 	subExec.SkillRegistry = e.skillRegistry
 	subExec.WebFetchModel = e.webFetchModel
+	subExec.inheritWork(work)
 	e.inheritSubagentIdentity(subExec)
 	subExec.bindAgentWorktreeRuntime(
 		e.worktreeLifecycle,
 		config.CWD,
 		config.SessionID,
 	)
-	if !construction.restoreStaging {
-		_ = subExec.InitializeAgentMemorySnapshots()
-	}
+	_ = subExec.InitializeAgentMemorySnapshots()
 	if config.SubagentModel != nil {
 		subExec.SubagentModel = config.SubagentModel
 		subExec.SubagentModelSelector = config.SubagentModelSelector
 	}
-	if e.ownsAgentRunner {
-		e.agentRunner.SetExecutor(subExec)
-		e.subagentExecutorInstalled = true
-	} else {
-		e.subagentExecutorInstalled = e.agentRunner.InstallExecutorIfAbsent(subExec)
-	}
-	e.subagentExecutor = subExec
 
 	// Wire dynamic agent type descriptions into the Agent tool's prompt.
 	agentTypes := make([]tools.AgentTypeInfo, 0, len(subExec.AgentDefinitions))
@@ -110,6 +102,18 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, construction qu
 		})
 	}
 	tools.SetAgentTypeDescriptionsForRegistry(e.toolRegistry, agentTypes)
+	e.mu.Lock()
+	owned := e.ownsAgentRunner || e.subagentExecutorInstalled
+	e.mu.Unlock()
+	installed := owned
+	if owned {
+		e.agentRunner.SetExecutor(subExec)
+	} else {
+		installed = e.agentRunner.InstallExecutorIfAbsent(subExec)
+	}
+	e.mu.Lock()
+	e.subagentExecutor, e.subagentExecutorInstalled = subExec, installed
+	e.mu.Unlock()
 }
 
 // Called before publication on startup and at the admitted identity switch on
@@ -118,9 +122,6 @@ func (e *QueryEngine) inheritSubagentIdentity(child *SubAgentExecutor) {
 	if child == nil {
 		return
 	}
-	child.workBoardShadow = e.workBoardShadow
-	child.TaskManager = e.taskManager
-	child.logicalWorkAdapter = e.logicalWorkAdapter
 	child.MemoryProjectRoot = e.config.MemoryProjectRoot
 	child.PermissionProjectRoot = e.config.PermissionProjectRoot
 	child.RootSessionID = e.config.RootSessionID
@@ -138,4 +139,22 @@ func (e *QueryEngine) inheritSubagentIdentity(child *SubAgentExecutor) {
 	} else {
 		child.beginGoalChildWait = nil
 	}
+}
+
+func (e *SubAgentExecutor) inheritWork(work *sessionWorkBinding) {
+	if e == nil {
+		return
+	}
+	e.TaskManager = work.taskManager
+	e.workBoardShadow = work.workBoardShadow
+	e.logicalWorkAdapter = work.logicalWorkAdapter
+}
+
+func (e *QueryEngine) currentSubagentExecutor() *SubAgentExecutor {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.subagentExecutor
 }

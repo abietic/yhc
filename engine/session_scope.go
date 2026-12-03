@@ -91,12 +91,22 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 	}
 	modules := []plugins.ScopeModule{
 		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}, sessionEffect{closeBackground, ownedSchedule.Close}),
-		{Name: "subagent-constructor", Requires: []string{"extensions"}, Start: e.constructSubagent},
-		module("workboard", []string{"subagent-constructor"}, func() {
+		{Name: "subagent-constructor", Requires: []string{"extensions"}, Start: func(s *plugins.ModuleScope) error {
+			if mode.restoreStaging || mode.administration {
+				return pendingSubagent.Provide(s, nil)
+			}
+			child, err := e.constructSubagent(e.config.CWD)
+			if err != nil {
+				return err
+			}
+			return pendingSubagent.Provide(s, child)
+		}},
+		{Name: "workboard", Requires: []string{"subagent-constructor"}, Start: func(s *plugins.ModuleScope) error {
 			// Publish shared runner admission and task authority only after plugin startup succeeds.
 			e.agentRunner.SetLifecycleAdmission(e.sessionDeletionGate.open)
-			e.initializeLogicalWork(mode)
-		}),
+			e.sessionWorkBinding.start(&e.config, mode)
+			return sessionWorkService.Provide(s, &e.sessionWorkBinding)
+		}},
 		module("shell", []string{"session"}, e.initializeShell, sessionEffect{closeShell, e.stopShellManager}),
 		module("mcp", []string{"session"}, func() { e.initializeMCP(mode) }, sessionEffect{closeMCP, e.stopMCPManager}),
 		module("hook-binding", []string{"session"}, func() {
@@ -138,7 +148,11 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 			if err != nil {
 				return err
 			}
-			e.installSubagent(child, mode)
+			work, err := sessionWorkService.Get(s)
+			if err != nil {
+				return err
+			}
+			e.installSubagent(child, work)
 			return nil
 		}},
 		{Name: "query-kernel", Requires: []string{"input", "transcript"}, Start: func(s *plugins.ModuleScope) error {

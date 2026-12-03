@@ -3,94 +3,13 @@ package engine
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/abietic/yhc/engine/containment"
-	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 )
-
-func (e *QueryEngine) initializeLogicalWork(construction queryEngineConstructionOptions) {
-	config := &e.config
-	agentRunner, taskManager, deletionGate := e.agentRunner, e.taskManager, e.sessionDeletionGate
-	var logicalWorkAdapter *workboard.LogicalWorkAdapter
-	var logicalWorkErr error
-	logicalWorkScope := tools.TodoScope{
-		SessionID: config.SessionID,
-		AgentID:   config.AgentID,
-	}
-	boundTaskAuthority, taskAuthorityBound := taskManager.BoundAuthority()
-	switch {
-	case config.logicalWorkAdapter != nil:
-		logicalWorkAdapter = config.logicalWorkAdapter
-		if !taskManager.AuthorityBound() {
-			logicalWorkErr = fmt.Errorf(
-				"workboard authority: shared TaskManager is not bound",
-			)
-		} else {
-			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
-				logicalWorkScope,
-				nil,
-			)
-		}
-	case construction.administration || construction.restoreStaging:
-		store, storeErr := workboard.NewStore(workboard.StoreConfig{
-			Dir:       config.TranscriptDir,
-			SessionID: config.SessionID,
-		})
-		if storeErr == nil {
-			_, storeErr = store.Inspect()
-		}
-		logicalWorkErr = storeErr
-	case taskAuthorityBound:
-		var ok bool
-		logicalWorkAdapter, ok = boundTaskAuthority.(*workboard.LogicalWorkAdapter)
-		if !ok {
-			logicalWorkErr = fmt.Errorf(
-				"workboard authority: shared TaskManager has an incompatible authority",
-			)
-		} else {
-			logicalWorkErr = logicalWorkAdapter.RegisterTodoScope(
-				logicalWorkScope,
-				nil,
-			)
-		}
-	default:
-		logicalWorkAdapter, logicalWorkErr = workboard.BindLogicalWorkAdapter(
-			workboard.AdapterConfig{
-				SessionID:          config.SessionID,
-				Dir:                config.TranscriptDir,
-				LeaderScope:        logicalWorkScope,
-				Clock:              config.Clock,
-				SettlementSnapshot: workboardSettlementSnapshot(agentRunner),
-				MutationAdmission:  deletionGate.open,
-			},
-			taskManager,
-		)
-	}
-	if logicalWorkAdapter != nil {
-		logicalWorkAdapter.BindSettlementSnapshot(
-			workboardSettlementSnapshot(agentRunner),
-		)
-		logicalWorkAdapter.BindMutationAdmission(deletionGate.open)
-	}
-	workBoardShadow := config.workBoardShadow
-	if workBoardShadow == nil &&
-		config.WorkBoardShadow &&
-		strings.TrimSpace(config.AgentID) == "" &&
-		!construction.administration &&
-		!construction.restoreStaging {
-		workBoardShadow = workboard.NewShadow(workboard.Config{
-			SessionID: config.SessionID,
-			Dir:       config.TranscriptDir,
-		})
-	}
-
-	e.logicalWorkAdapter, e.logicalWorkErr, e.workBoardShadow = logicalWorkAdapter, logicalWorkErr, workBoardShadow
-}
 
 func (e *QueryEngine) initializeShell() {
 	config := &e.config

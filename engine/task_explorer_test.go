@@ -326,7 +326,7 @@ func TestTaskExplorerConcurrentMutationReplayAndDefensiveReads(t *testing.T) {
 	engine := &QueryEngine{
 		config:             QueryEngineConfig{ThreadID: "root-thread"},
 		runtimeState:       store,
-		logicalWorkAdapter: adapter,
+		sessionWorkBinding: sessionWorkBinding{logicalWorkAdapter: adapter},
 	}
 
 	var writers sync.WaitGroup

@@ -52,7 +52,7 @@ func (e *QueryEngine) newWorktreeLifecycleService(
 	})
 }
 
-func (e *QueryEngine) rebindWorktreeLifecycle(projectRoot string) {
+func (e *QueryEngine) rebindWorktreeLifecycle(projectRoot string, replacement *SubAgentExecutor) {
 	if e == nil {
 		return
 	}
@@ -64,6 +64,10 @@ func (e *QueryEngine) rebindWorktreeLifecycle(projectRoot string) {
 	executorInstalled := e.subagentExecutorInstalled
 	sessionID := e.config.SessionID
 	e.mu.Unlock()
+	if replacement != nil {
+		e.installSubagent(replacement, &e.sessionWorkBinding)
+		return
+	}
 	if subagentExecutor == nil {
 		return
 	}

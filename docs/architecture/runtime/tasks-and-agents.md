@@ -129,6 +129,7 @@ flowchart LR
     accDescr: Task and Todo compatibility inputs converge on the authoritative WorkBoard, while AgentRunner and QueryEngine coordinate child execution and worktrees.
     TaskTools["Task* tools"] --> TM["tools.TaskManager compatibility facade"]
     TodoTool["TodoWrite"] --> Adapter["workboard.LogicalWorkAdapter"]
+    Binding["Session task binding at startup or restore"] --> TM
     TM --> Adapter
     Adapter --> Board["Session WorkBoard v2/v3"]
     Board --> Projection["process-local WorkBoard projection"]

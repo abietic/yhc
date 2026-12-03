@@ -194,10 +194,11 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 		e.mcpManager = reloadedMCP
 	}
 	if e.subagentExecutor != nil {
+		e.subagentExecutor.agentDefinitionsMu.Lock()
 		e.subagentExecutor.AgentDefinitions = definitions
+		e.subagentExecutor.agentDefinitionsMu.Unlock()
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
 		e.subagentExecutor.SkillRegistry = e.skillRegistry
-		e.subagentExecutor.TaskManager = e.taskManager
 		e.subagentExecutor.MCPManager = e.mcpManager
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}
