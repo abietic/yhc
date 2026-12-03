@@ -1,7 +1,7 @@
 # 安装 SQLite 会话后端
 
 **Status:** current
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-03
 
 > **Ownership:** 想更换会话存储的用户可以在这里完成安装、切换、验证和卸载。协议消息、存储目录或选择生效时间变化时更新本页。
 
@@ -92,6 +92,46 @@ sequenceDiagram
 | 尝试卸载正在配置中使用的后端 | 配置校验拒绝操作。先选择 `yhc.jsonl`，再卸载。 |
 
 示例每次访问校验该项目的转录文件，同目录写入串行；项目历史较大时应评估一次读取或写入的成本。协议 v1 约定本机文件投影和单文件 Python 入口。[协议失败测试](../../../engine/plugins/storage_process_test.go) · [数据库恢复测试](../../../examples/plugins/sqlite-session/backend_test.py)
+
+## 作者怎样检查自己的后端？
+
+在 YHC 源码根目录运行第一条命令可验证随仓库提供的 SQLite 包。第二条使用独立作者的包，目录内需有 `plugin.json` 和它声明的 Python 入口。测试会执行选中的程序，请只指定受信包。
+
+```sh
+go test ./engine/plugins -run '^TestSessionStorageConformance$' -count=1
+YHC_STORAGE_TEST_PACKAGE=/absolute/path/to/my-storage \
+  go test ./engine/plugins -run '^TestSessionStorageConformance$' -count=1
+```
+
+```mermaid
+flowchart LR
+    accTitle: 存储协议自测的三个观察点
+    accDescr: 宿主从包清单选择后端并握手。在临时卷写入后删除投影，验证后端能恢复数据，再检查失败写入和只读修改都不能改变已提交的记录。
+    P["配置选包并握手 v1"] --> W["提交一条消息"]
+    W --> H["删除 JSONL 投影，再次读出原消息"]
+    H --> A["写回调失败，执行 abort"]
+    A --> R["只读事务尝试修改投影"]
+    R --> C["下一次读取只见原有提交"]
+```
+
+测试使用临时卷，分别检查未提交文件消失、原消息仍能从后端还原。应用重启、工作台分页与跨入口续写另有端到端用例。[作者自测](../../../engine/plugins/storage_conformance_test.go)
+
+## 大历史的追加、列表与分页成本
+
+```sh
+go test ./engine/plugins -run '^$' -bench '^BenchmarkSessionStorageHistory$' -benchtime=3x -count=1
+```
+
+每项操作使用独立临时卷，预置两个等长会话。追加向一个已有会话写一条消息，列表返回这两个会话，分页读取一个会话的 25 条消息。下表单位为毫秒/次，来自 Apple M5 Pro、darwin/arm64、Go 1.27.0 上的一次运行，每项测量三次取均值。造数、打开追加记录器和最终内容校验均在计时外。
+
+| 后端 | 每会话消息数 | 追加一条 | 列会话 | 读一页 |
+|---|---:|---:|---:|---:|
+| 默认 JSONL | 100 | 0.037 | 21.3 | 0.100 |
+| SQLite 示例 | 100 | 90.9 | 107.0 | 95.8 |
+| 默认 JSONL | 10,000 | 0.038 | 27.0 | 0.121 |
+| SQLite 示例 | 10,000 | 120.6 | 166.0 | 126.6 |
+
+这组数据衡量完整宿主路径，包含进程与卷同步。v1 每个事务启动一个 Python 进程，SQLite 示例在读写前核对投影，提交写事务时检查文件变化。若需要具体优化，下一项实验应分别计时进程启动、投影检查与数据库提交；当前样本只给出端到端均值。[基准代码](../../../engine/plugins/storage_benchmark_test.go) · [事务宿主](../../../engine/plugins/storage_process.go) · [示例实现](../../../examples/plugins/sqlite-session/backend.py)
 
 ## 哪些入口已经用真实后端验证
 
