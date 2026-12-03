@@ -180,4 +180,4 @@ sequenceDiagram
 | 子代理执行器创建与继承 | 两个根会话各自启动真实子代理；子代理退出后父任务仍可写，工厂失败时共享资源保持未绑定。[工厂测试](../../../engine/session_subagent_factory_test.go) |
 | WorkBoard 启动与恢复绑定 | 暂存后标记损坏，首次提交失败；修复后插件拒绝一次，再重试，根与子代理继续使用同一任务权威。普通恢复续写只进入目标会话。[恢复测试](../../../engine/session_workboard_binding_test.go) |
 
-固定内核仍负责图执行、权限裁决顺序、AgentRunner 准入与取消、Goal 预算以及恢复提交时机。建议优先按实际出现的第二种实现或跨入口重复绑定选择下一处拆分。存储生态可独立推进两项工作：先为独立作者提供 v1 契约自测，再测量大历史量的追加、列表与分页成本。[存储协议](installed-session-storage.md#插件作者实现什么) · [演进计划](../../migration/PLAN.md)
+固定内核仍负责图执行、权限裁决顺序、AgentRunner 准入与取消、Goal 预算以及恢复提交时机。建议优先按实际出现的第二种实现或跨入口重复绑定选择下一处拆分。存储协议 v1 已提供[作者自测](installed-session-storage.md#作者怎样检查自己的后端)和[100 与 10000 条消息的基准](installed-session-storage.md#大历史的追加列表与分页成本)。后续性能工作可先量出启动进程与同步投影分别耗时多少。[存储协议](installed-session-storage.md#插件作者实现什么) · [演进计划](../../migration/PLAN.md)
