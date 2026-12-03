@@ -501,7 +501,7 @@ func TestP234aRestoreStagingDefersRuntimeActivationUntilCommit(t *testing.T) {
 	eng := NewRestoreStagingQueryEngine(config)
 	initialMCP := eng.mcpManager
 
-	if eng.settingsWatcher != nil || hasSessionBackground(eng) {
+	if eng.sessionSettingsBinding.settingsWatcher != nil || hasSessionBackground(eng) {
 		t.Fatal("staging constructor activated runtime services")
 	}
 	if snapshot := executor.ShellHookSnapshot(); snapshot != nil {
@@ -510,7 +510,7 @@ func TestP234aRestoreStagingDefersRuntimeActivationUntilCommit(t *testing.T) {
 	if _, err := eng.ResumeSession(t.Context(), sessionID); err != nil {
 		t.Fatalf("staged resume: %v", err)
 	}
-	if eng.settingsWatcher != nil || hasSessionBackground(eng) {
+	if eng.sessionSettingsBinding.settingsWatcher != nil || hasSessionBackground(eng) {
 		t.Fatal("staged resume activated runtime services before commit")
 	}
 	if eng.mcpManager != initialMCP {
@@ -524,7 +524,7 @@ func TestP234aRestoreStagingDefersRuntimeActivationUntilCommit(t *testing.T) {
 		t.Fatalf("commit staging: %v", err)
 	}
 	defer eng.Close()
-	if eng.settingsWatcher == nil || !hasSessionBackground(eng) {
+	if eng.sessionSettingsBinding.settingsWatcher == nil || !hasSessionBackground(eng) {
 		t.Fatal("commit did not activate deferred runtime services")
 	}
 	if eng.mcpManager == initialMCP {

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	enginecfg "github.com/abietic/yhc/engine/config"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
@@ -112,11 +111,11 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 		// hooks when the resumed project has none.
 		e.config.HookExecutor.RegisterShellHooks(shellHooks)
 	}
-	e.reloadPermissionRules()
+	generation := e.installSessionSettingsWatcher(cwd)
+	e.reloadPermissionRulesForSettings(cwd, generation)
 	definitions, _ := LoadAgentDefinitions(cwd)
 	e.activateProjectMCP(ctx, cwd, targetMCP)
 	e.mu.Lock()
-	oldWatcher := e.settingsWatcher
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.agentDefinitionsMu.Lock()
 		e.subagentExecutor.AgentDefinitions = definitions
@@ -124,19 +123,11 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}
-	watcher := enginecfg.NewSettingsWatcher(cwd, 0, func(*enginecfg.Settings) {
-		e.reloadPermissionRules()
-	})
-	e.settingsWatcher = watcher
 	catalogPath := e.config.SessionCatalogPath
 	transcriptDir := e.config.RuntimeProfile.SessionCatalogRoot(e.config.TranscriptDir)
 	clock := e.config.Clock
 	e.mu.Unlock()
 
-	if oldWatcher != nil {
-		oldWatcher.Stop()
-	}
-	watcher.Start()
 	e.approvalTracker.RevokeAll()
 	if approvalsPath, err := permission.ApprovalStorePath(cwd); err == nil {
 		_ = e.approvalTracker.LoadFrom(approvalsPath)

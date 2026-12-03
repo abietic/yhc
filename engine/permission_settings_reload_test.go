@@ -17,7 +17,7 @@ func TestPermissionRuleSettingsApplyDoesNotLoseDenyToStaleReload(t *testing.T) {
 	root := t.TempDir()
 	e := NewQueryEngine(QueryEngineConfig{CWD: root, PermissionProjectRoot: root, TranscriptDir: t.TempDir()})
 	t.Cleanup(e.Close)
-	e.settingsWatcher.Stop()
+	e.sessionSettingsBinding.settingsWatcher.Stop()
 	registry := tools.NewRegistry()
 	registerPoolTestTool(registry, "Write")
 	e.toolRegistry = registry
@@ -117,7 +117,7 @@ func TestPermissionRuleSettingsApplyHoldsReloadLockDuringLoad(t *testing.T) {
 	root := t.TempDir()
 	e := NewQueryEngine(QueryEngineConfig{CWD: root, PermissionProjectRoot: root, TranscriptDir: t.TempDir()})
 	t.Cleanup(e.Close)
-	e.settingsWatcher.Stop()
+	e.sessionSettingsBinding.settingsWatcher.Stop()
 	snapshot, err := e.PermissionRuleSettings("local")
 	if err != nil {
 		t.Fatal(err)
