@@ -38,9 +38,10 @@ Cordis 的采用方式是让宿主声明依赖、按配置选择受信实现，�
 | 可替换 | `permission` | `core.permission` 在原有裁决之前增加可信 veto | `yhc.permission` |
 | 可安装替换 | `persistence` | 同一宿主可选择已安装的 SQLite 进程插件，写入、查看、导出、回放、恢复和 fork 共用后端。[安装示例与架构图](installed-session-storage.md) | `yhc.jsonl`，原有会话目录 |
 | 可替换 | `context`、`compaction` | `core.context`、`core.compaction` 选择准备与摘要策略 | `yhc.context`、`yhc.compaction` |
-| 可配置内容 | 命令、Skills、Hooks | 安装包可增加命令、技能与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
+| 会话级绑定 | Skills | 配置所选加载器按目标目录绑定命令、模型工具和子代理。暂存恢复在回放前绑定，工作树子代理保有自己的视图。[场景与图](../capabilities/skills.md#跨项目恢复时技能属于谁) | 默认项目技能目录、优先级和命令 |
+| 可配置内容 | 命令、Hooks | 安装包可增加命令与 hook。宿主工厂创建注册表与执行器 | 默认命令、项目技能与原有 hook 时序 |
 | 可按组启停 | 内置工具 | `yhc.tools.<group>` 控制 11 组工具在新宿主中的注册。主会话和子代理使用同一目录，独立 MCP 服务继续筛选其允许导出的工具。 | 全部组开启 |
-| 可装配内容 | 工具注册、MCP | 内置工具、链接进宿主的 Go 模块工具与已安装包的 `mcpServers` 汇入一个 registry | 内置工具表和已有 MCP 连接流程 |
+| 可装配内容，会话持有连接 | 工具注册、MCP | 内置工具、Go 工具与包的 `mcpServers` 汇入一个 registry。恢复准入、暂存准备、子代理借用和关闭统一处理连接归属。[示例与时序](../capabilities/mcp.md#恢复会话时谁持有连接) | 内置工具和项目 MCP；调用方注入的连接默认由调用方关闭 |
 | 可替换 | 模型重试、回退与恢复 | `core.modelRecovery` 筛选同路重试、换路、输入或输出恢复。模型及备用路由来自 portfolio | `yhc.model-recovery` 允许已有候选，引擎负责预算、取消与提交 |
 | 可启停 | 工作流 | 按配置启停工作流贡献 | 保留原有开关 |
 | 可替换 | 提示建议、后台会话服务 | `core.promptSuggestions`、`core.background` 选择已链接 Go 工厂；原有模块开关决定是否启用。每个会话拥有独立实例。[示例与生命周期图](core-module-composition.md#替换一个会话活动) | `yhc.model-suggestions`、`yhc.session-memory` |
@@ -173,6 +174,8 @@ sequenceDiagram
 
 | 已完成 | 验收场景 |
 |---|---|
+| MCP 会话连接 | 同名工具切换所有者；并发准备只连接一次；提交失败后重试复用准备代际；子代理退出时父工具可用。[真实进程测试](../../../engine/mcp_image_result_test.go) |
+| Skills 跨项目恢复 | A 与 B 有不同的技能。验证暂存回放、普通恢复、空目录和禁用 workspace 工具组。[会话测试](../../../engine/skill_wiring_test.go) |
 | 提示建议与后台服务 | 独立实例、失败回滚、暂存恢复和关闭检查点。[活动测试](../../../engine/session_activity_providers_test.go) |
 | 子代理执行器创建与继承 | 两个根会话各自启动真实子代理；子代理退出后父任务仍可写，工厂失败时共享资源保持未绑定。[工厂测试](../../../engine/session_subagent_factory_test.go) |
 | WorkBoard 启动与恢复绑定 | 暂存后标记损坏，首次提交失败；修复后插件拒绝一次，再重试，根与子代理继续使用同一任务权威。普通恢复续写只进入目标会话。[恢复测试](../../../engine/session_workboard_binding_test.go) |

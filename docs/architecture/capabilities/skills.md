@@ -1,7 +1,7 @@
 # Skills
 
 **Status:** current
-**Last verified:** 2026-10-24
+**Last verified:** 2026-12-03
 
 > **Ownership:** This file owns skill parsing, registry precedence, engine
 > binding, invocation, and query-time prefetch. Plugin discovery and whether
@@ -32,6 +32,29 @@ CWD is elsewhere. This is prompt context: it does not read support files,
 execute scripts, change CWD, or grant tool permissions. Programmatically
 registered skills without a file path keep their existing plain tool/prefetch
 body; `Skill.Render` and `SkillRegistry.Invoke` also remain body-only APIs.
+
+## 跨项目恢复时，技能属于谁？
+
+假设 A 有 `/skill:alpha`，B 只有 `/skill:beta`。从 A 恢复 B 后，原先打开的命令注册表也能发现 beta。模型调用 `Skill({"skill":"beta"})` 和新子代理查到的是同一份 B 注册表。暂存恢复在返回回放数据前绑定 B，提交或重试无需重读技能文件。
+
+```mermaid
+flowchart LR
+    accTitle: 目标项目的技能如何进入会话
+    accDescr: 启动或恢复读取目标目录，命令、Skill 工具和子代理使用本次读取的注册表。隔离工作树只替换自己的项目技能。
+    P["配置选中的 LoadSkills(B)"] --> R["B 的技能注册表"]
+    R --> C["命令 /skill:beta"]
+    R --> T["共享工具目录中的 Skill"]
+    R --> S["普通子代理"]
+    S -->|WorktreeSkills| W["工作树子代理的技能视图"]
+```
+
+| 配置或异常 | 用户可见结果 |
+|---|---|
+| `yhc plugins disable yhc.tools.workspace` | 新宿主保留技能命令，模型和子代理的工具目录不含 Skill |
+| B 的加载器返回部分技能和错误 | 恢复结果附带警告，可用条目进入 B 的注册表 |
+| B 的加载器返回空指针和错误 | B 的技能目录为空，A 的命令和工具描述随切换撤出 |
+
+[会话绑定](../../../engine/session_skills.go) · [跨项目回归测试](../../../engine/skill_wiring_test.go)
 
 ## Symbol Flow
 

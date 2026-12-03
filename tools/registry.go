@@ -254,6 +254,7 @@ func (r *Registry) Register(impl ToolImpl) {
 	if _, exists := r.tools[name]; !exists {
 		r.order = append(r.order, name)
 	}
+	impl = bindSkillDispatch(r, impl)
 	r.tools[name] = impl
 	// Register aliases pointing to the same tool.
 	for _, alias := range impl.Aliases {
@@ -726,6 +727,7 @@ func (r *Registry) replaceOwnedToolsDeferred(
 
 	registered := make([]registryHookEvent, 0, len(additions))
 	for _, impl := range additions {
+		impl = bindSkillDispatch(r, impl)
 		name := impl.Info.Name
 		r.order = append(r.order, name)
 		r.tools[name] = impl

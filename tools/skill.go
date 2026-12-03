@@ -53,6 +53,44 @@ func SkillTool() ToolImpl {
 	return tool
 }
 
+// WithSessionSkillTool binds the implementation selected for a child session.
+// It applies only to the Skill row of the same registry after normal admission.
+func WithSessionSkillTool(ctx context.Context, registry *Registry, impl *ToolImpl) context.Context {
+	if impl == nil && ctx.Value(sessionSkillToolKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionSkillToolKey{}, sessionSkillTool{registry, impl})
+}
+
+type (
+	sessionSkillToolKey struct{}
+	sessionSkillTool    struct {
+		registry *Registry
+		impl     *ToolImpl
+	}
+)
+
+func bindSkillDispatch(registry *Registry, impl ToolImpl) ToolImpl {
+	if impl.Info.Name != "Skill" || (impl.RegistrationOwner != "" && impl.RegistrationOwner != builtinToolOwner) {
+		return impl
+	}
+	shared := impl
+	shared.ExecuteCtx = func(ctx context.Context, input string) (string, error) {
+		target := &impl
+		if child, ok := ctx.Value(sessionSkillToolKey{}).(sessionSkillTool); ok && child.registry == registry && child.impl != nil && child.impl.Info != nil && child.impl.Info.Name == "Skill" {
+			target = child.impl
+		}
+		if target.ExecuteCtx != nil {
+			return target.ExecuteCtx(ctx, input)
+		}
+		if target.Execute != nil {
+			return target.Execute(input)
+		}
+		return "tool has no execute function: Skill", nil
+	}
+	return shared
+}
+
 // SkillToolForRegistry builds the model-visible skill description for one
 // engine. A child execution context can supply its own scoped registry.
 func SkillToolForRegistry(registry *skills.SkillRegistry) ToolImpl {

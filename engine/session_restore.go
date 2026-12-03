@@ -146,7 +146,7 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	ctx context.Context,
 	cwd string,
 	shellHooks *hooks.ShellHookConfig,
-	preparedMCP *tools.MCPToolManager,
+	targetMCP *restoredSessionMCP,
 ) {
 	if e == nil {
 		return
@@ -158,48 +158,15 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 		e.config.HookExecutor.RegisterShellHooks(shellHooks)
 	}
 	e.reloadPermissionRules()
-	registry, _ := e.config.RuntimeProfile.Factories().LoadSkills(cwd)
 	definitions, _ := LoadAgentDefinitions(cwd)
-	e.mu.Lock()
-	oldMCP, ownsMCP := e.mcpManager, e.ownsMCPManager
-	e.mu.Unlock()
-	var reloadedMCP *tools.MCPToolManager
-	if preparedMCP != nil {
-		reloadedMCP = preparedMCP
-	} else if ownsMCP && e.toolRegistry != nil {
-		// Restore has been admitted. Retire the old connection rows before
-		// republishing the same project or package server names in this registry.
-		if oldMCP != nil {
-			_ = oldMCP.DisconnectAll()
-		}
-		reloadedMCP, _ = tools.InitMCPManagerWithConfigLoader(ctx, cwd, e.toolRegistry, e.executionBindings.StdioMCP(), e.config.RuntimeProfile.LoadMCPConfig)
-	}
-
-	var skillTool tools.ToolImpl
-	if registry != nil && e.toolRegistry != nil {
-		if buildSkillTool := e.config.RuntimeProfile.Factories().SkillTool; buildSkillTool != nil {
-			skillTool = buildSkillTool(registry)
-		}
-	}
+	e.activateProjectMCP(ctx, cwd, targetMCP)
 	e.mu.Lock()
 	oldWatcher := e.settingsWatcher
-	if registry != nil {
-		e.skillRegistry = registry
-		e.ensureCommandRegistry()
-		if e.toolRegistry != nil && skillTool.Info != nil {
-			e.toolRegistry.Register(skillTool)
-		}
-	}
-	if reloadedMCP != nil {
-		e.mcpManager = reloadedMCP
-	}
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.agentDefinitionsMu.Lock()
 		e.subagentExecutor.AgentDefinitions = definitions
 		e.subagentExecutor.agentDefinitionsMu.Unlock()
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
-		e.subagentExecutor.SkillRegistry = e.skillRegistry
-		e.subagentExecutor.MCPManager = e.mcpManager
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}
 	watcher := enginecfg.NewSettingsWatcher(cwd, 0, func(*enginecfg.Settings) {
@@ -213,9 +180,6 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 
 	if oldWatcher != nil {
 		oldWatcher.Stop()
-	}
-	if preparedMCP != nil && ownsMCP && oldMCP != nil && oldMCP != preparedMCP {
-		_ = oldMCP.DisconnectAll()
 	}
 	watcher.Start()
 	e.approvalTracker.RevokeAll()
