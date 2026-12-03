@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-04
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -35,6 +35,12 @@ Desktop 通过 `/v1/sessions/{session_id}/capabilities/{capability}` 管理挂�
 | 卸载 | DELETE 提交当前 ID，可在连接中或回合中执行。服务端取消握手、撤下该命名空间并回收其私有目录。重新挂载产生新 ID。结束对话会释放两个连接。 |
 
 两个挂载均属于运行中的对话。宿主一次显示一个置顶浮窗，可在另一块面板点 **Show preview** 切换观看目标。旧版 `/chat-browser` 仍可用，旧客户端挂载 TextEdit 时沿用原工具名称。项目级 `.mcp.json` 中的 `existing-tabs` 有自己的配置生命周期。[浮窗所有权](../../desktop/floating_preview.cjs) · [Chrome 项目配置](../guides/chrome-extension-sessions.md#连接工作-profile)
+
+### 同批工具调用如何逐项授权
+
+模型可以在同一批中请求读取网页和窗口。如果两次调用都需要确认，工作台按请求逐张展示授权卡。点第一张的 **Allow once（仅允许一次）** 后，图执行器接受这个决定，第二张即可操作。第二张出现时，第一项工具可能还没有开始执行。挂载决定这个对话可以操作哪些目标，单次批准只适用于卡片上的那次调用。
+
+App Server 在图执行器接受决定时发出 `interaction_answered`。面板用 `request_id` 移走对应卡片。稍后第一项的 `interaction_resolved` 到达时，第二张卡仍可操作。工具实际读到什么、写入是否成功，要看工具结果和目标状态。[服务端 `resolveProjectGraphPermission`](../../server/appserver/session.go) · [面板状态 `applyEvent`](../../internal/webui/assets/state.mjs) · [同批授权顺序回归](../../desktop/test/state.test.mjs)
 
 ### 原生窗口能做什么
 
@@ -82,6 +88,8 @@ sequenceDiagram
 - **重新观察。** 归还后，只有本次版本内成功的 `browser_snapshot` 才能解锁其他工具。浮窗已经显示新画面，或一次快照返回了业务错误，都不足以解锁。这个检查只约束该连接的 MCP 调用。[准入检查 `ToolCallGate`](../../engine/mcp/tool_gate.go) · [对话接管测试](../../server/appserver/chat_browser_handoff_test.go)
 
 ## 断开、撤权和异常退出
+
+**Open preview 挂载。** 独立 Chromium 通过本机代理访问获准的 HTTP 来源。代理拒绝 `CONNECT` 隧道并回复 HTTP 403。写回期间若客户端先断开，代理只关闭这一条连接，同一预览仍能读取获准页面。旧版在这里遇到 `ECONNRESET` 时可能退出，导致 Desktop 在模型回合开始前就显示 `unavailable`。该状态也可能由其他握手错误引起。维护者可以先单独运行代理回归，再检查打包版的挂载和工具轨迹。[代理 `createLoopbackProxy`](../../desktop/browser-use/lib.cjs) · [握手状态 `browserStatus`](../../server/appserver/chat_browser.go) · [挂载与跨窗口任务验收](../../desktop/browser-use/acceptance/README.md#验收本机网页到授权窗口)
 
 **Use Chrome 的连接和授权有不同的寿命。** 工作台 **Disconnect** 取消待完成的握手或断开当前对话的 MCP 客户端，保留日常 Chrome 及登录态。微软扩展的 **Allow** 授予客户端浏览器级访问能力，覆盖标签、登录会话和 Cookie，并可能允许之后免提示重连。选择任务标签决定本次操作范围。需要撤销后续重连能力时，按扩展的客户端管理流程处理。[扩展授权与撤销步骤](../guides/chrome-extension-sessions.md#在当前-desktop-对话连接)
 
