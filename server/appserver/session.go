@@ -670,6 +670,10 @@ func (s *session) resolveProjectGraphPermission(
 	if !s.engine.ResolvePermissionInteraction(request.ToolUseID, result) {
 		return fmt.Errorf("project graph permission request %q is no longer active", request.ToolUseID)
 	}
+	// The graph can ask about another tool in this batch before it executes
+	// either tool and emits permission_resolved. Retire this input card now
+	// that the graph has accepted its answer.
+	s.publishSynthetic("interaction_answered", clientTurnID, map[string]string{"request_id": request.ToolUseID})
 	return nil
 }
 

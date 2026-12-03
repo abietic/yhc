@@ -1092,7 +1092,9 @@ function applyEvent(state, event) {
       next.notice = 'A decision is required.';
       break;
     }
+    case 'interaction_answered':
     case 'interaction_resolved':
+      if (!hasPendingInteraction(current, data.request_id)) break;
       next.interactions = current.interactions.filter(
         (item) => item.request_id !== data.request_id,
       );
@@ -1100,8 +1102,9 @@ function applyEvent(state, event) {
         current.interactionForms, next.interactions,
       );
       next.attention = next.interactions.length > 0;
-      next.resolvingRequestID = '';
-      if (next.active_turn_id) next.status = 'running';
+      if (next.resolvingRequestID === data.request_id) next.resolvingRequestID = '';
+      if (next.attention) next.status = 'waiting';
+      else if (next.active_turn_id) next.status = 'running';
       if (!next.attention && next.live) next.activation = 'live';
       next.notice = next.attention ? 'Another decision is required.' : 'Decision received.';
       break;
