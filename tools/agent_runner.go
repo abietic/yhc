@@ -1403,7 +1403,8 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		running.WorktreeBranch = worktreeResult.Branch
 	}
 
-	if err := r.prepareAgentLaunch(launchCtx, executor, running); err != nil {
+	preparedCtx, err := r.prepareAgentLaunch(launchCtx, agentCtx, executor, running)
+	if err != nil {
 		cleanupErr := cleanupPreparedAgentWorktree(
 			lifecycle,
 			worktreeRecord,
@@ -1459,7 +1460,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 
 	execOpts := cloneAgentExecOptions(opts)
 	execOpts.Generation = running.runGeneration
-	return running, executor, agentCtx, cancel, execOpts, nil
+	return running, executor, preparedCtx, cancel, execOpts, nil
 }
 
 // DetachAgent releases one exact foreground parent wait while preserving the
@@ -1795,9 +1796,16 @@ func persistLinkedPredispatchAgentFailure(
 	return persistPredispatchAgentFailure(running, launchErr)
 }
 
-func (r *AgentRunner) prepareAgentLaunch(ctx context.Context, executor AgentExecutor, running *RunningAgent) error {
+// A recorder may transfer its process-local admission to the execution context
+// before the runner releases the reservation. Discarding an unpublished launch
+// then drops that generation's binding without an executor callback under lock.
+type agentExecutionContextBinder interface {
+	BindAdmittedAgentContext(context.Context, AgentExecOptions) context.Context
+}
+
+func (r *AgentRunner) prepareAgentLaunch(ctx, executionCtx context.Context, executor AgentExecutor, running *RunningAgent) (context.Context, error) {
 	if running == nil {
-		return fmt.Errorf("agent_runner: cannot prepare nil agent launch")
+		return nil, fmt.Errorf("agent_runner: cannot prepare nil agent launch")
 	}
 	phase := "launched"
 	if running.runGeneration > 1 {
@@ -1811,7 +1819,7 @@ func (r *AgentRunner) prepareAgentLaunch(ctx context.Context, executor AgentExec
 			ctx,
 			cloneAgentExecOptions(running.Options),
 		); err != nil {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"agent_runner: record execution link admission: %w",
 				err,
 			)
@@ -1819,7 +1827,7 @@ func (r *AgentRunner) prepareAgentLaunch(ctx context.Context, executor AgentExec
 	}
 	if recordsLaunch {
 		if err := recorder.RecordAgentLaunch(ctx, launch); err != nil {
-			return fmt.Errorf("agent_runner: record launch metadata: %w", err)
+			return nil, fmt.Errorf("agent_runner: record launch metadata: %w", err)
 		}
 	}
 	if admission, ok := executor.(AgentExecutionAdmissionRecorder); ok {
@@ -1837,11 +1845,14 @@ func (r *AgentRunner) prepareAgentLaunch(ctx context.Context, executor AgentExec
 				failed.Status = "failed"
 				_ = recorder.RecordAgentLaunch(ctx, failed)
 			}
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"agent_runner: record execution admission: %w",
 				err,
 			)
 		}
+	}
+	if binder, ok := executor.(agentExecutionContextBinder); ok {
+		executionCtx = binder.BindAdmittedAgentContext(executionCtx, cloneAgentExecOptions(running.Options))
 	}
 	if err := running.persistDurableState(); err != nil {
 		if recordsLaunch {
@@ -1849,9 +1860,9 @@ func (r *AgentRunner) prepareAgentLaunch(ctx context.Context, executor AgentExec
 			failed.Status = "failed"
 			_ = recorder.RecordAgentLaunch(ctx, failed)
 		}
-		return fmt.Errorf("agent_runner: persist launch metadata: %w", err)
+		return nil, fmt.Errorf("agent_runner: persist launch metadata: %w", err)
 	}
-	return nil
+	return executionCtx, nil
 }
 
 func (r *AgentRunner) agentLaunchSnapshotLocked(running *RunningAgent, phase, errorText string) AgentLaunchSnapshot {
@@ -2833,7 +2844,8 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 	agent.mu.Unlock()
 	r.mu.Unlock()
 
-	if err := r.prepareAgentLaunch(agentCtx, executor, &proposed); err != nil {
+	preparedCtx, err := r.prepareAgentLaunch(agentCtx, agentCtx, executor, &proposed)
+	if err != nil {
 		persistErr := persistLinkedPredispatchAgentFailure(&proposed, err)
 		cancel()
 		r.mu.Lock()
@@ -2891,7 +2903,7 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 	r.mu.Unlock()
 
 	go func() {
-		result, execErr := executor.ExecuteAgent(agentCtx, resumeOpts)
+		result, execErr := executor.ExecuteAgent(preparedCtx, resumeOpts)
 		_, _ = finishAgentExecution(agentCtx, agent, generation, cancel, result, execErr)
 	}()
 	return resumeOpts.AgentID, "resumed", nil
@@ -3116,7 +3128,8 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 	r.executionWG.Add(1)
 	r.mu.Unlock()
 
-	if err := r.prepareAgentLaunch(agentCtx, executor, running); err != nil {
+	preparedCtx, err := r.prepareAgentLaunch(agentCtx, agentCtx, executor, running)
+	if err != nil {
 		persistErr := persistLinkedPredispatchAgentFailure(running, err)
 		cancel()
 		r.mu.Lock()
@@ -3173,7 +3186,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 	r.mu.Unlock()
 
 	go func() {
-		result, execErr := executor.ExecuteAgent(agentCtx, resumeOpts)
+		result, execErr := executor.ExecuteAgent(preparedCtx, resumeOpts)
 		_, _ = finishAgentExecution(agentCtx, running, generation, cancel, result, execErr)
 	}()
 	return agentID, "resumed", nil

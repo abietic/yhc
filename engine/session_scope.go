@@ -98,7 +98,12 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 	}
 	modules := []plugins.ScopeModule{
 		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}, sessionEffect{closeBackground, ownedSchedule.Close}),
-		{Name: "subagent-constructor", Requires: []string{"extensions"}, Start: func(s *plugins.ModuleScope) error {
+		module("agent-definitions", []string{"session"}, func() {
+			if !mode.restoreStaging {
+				e.agentCatalog = loadSessionAgentCatalog(e.config.RuntimeProfile, e.config.CWD)
+			}
+		}),
+		{Name: "subagent-constructor", Requires: []string{"extensions", "agent-definitions"}, Start: func(s *plugins.ModuleScope) error {
 			if mode.restoreStaging || mode.administration {
 				return pendingSubagent.Provide(s, nil)
 			}

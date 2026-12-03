@@ -113,13 +113,9 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	}
 	generation := e.installSessionSettingsWatcher(cwd)
 	e.reloadPermissionRulesForSettings(cwd, generation)
-	definitions, _ := LoadAgentDefinitions(cwd)
 	e.activateProjectMCP(ctx, cwd, targetMCP)
 	e.mu.Lock()
 	if e.subagentExecutor != nil {
-		e.subagentExecutor.agentDefinitionsMu.Lock()
-		e.subagentExecutor.AgentDefinitions = definitions
-		e.subagentExecutor.agentDefinitionsMu.Unlock()
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
 		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}

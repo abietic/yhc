@@ -196,54 +196,48 @@ func (e *SubAgentExecutor) reAdmitPersistedChildModelCall(
 	return roleModelCall{Model: e.ChatModel, Identity: identity}, nil
 }
 
-func (e *SubAgentExecutor) storeAdmittedChildModelCall(
-	opts tools.AgentExecOptions,
-	call roleModelCall,
-) {
-	if e == nil || call.Identity == nil {
-		return
-	}
-	identity := *call.Identity
-	identity.binding = call.Identity.binding.Clone()
-	call.Identity = &identity
-	e.admittedModelCallsMu.Lock()
-	if e.admittedModelCalls == nil {
-		e.admittedModelCalls = make(map[string]roleModelCall)
-	}
-	key := childModelCallKey(opts.AgentID, opts.Generation)
-	e.admittedModelCalls[key] = call
-	e.admittedModelCallsMu.Unlock()
+// A successful admission pins the definition and model for exactly one runner
+// generation. Reloads can then affect later launches without changing this one.
+type admittedChildExecution struct {
+	role BuiltInAgentDef
+	call roleModelCall
 }
 
-func (e *SubAgentExecutor) admittedChildModelCall(
-	opts tools.AgentExecOptions,
-) (roleModelCall, bool) {
-	if e == nil {
-		return roleModelCall{}, false
+func (e *SubAgentExecutor) storeAdmittedChild(opts tools.AgentExecOptions, role BuiltInAgentDef, call roleModelCall) {
+	if call.Identity != nil {
+		identity := *call.Identity
+		identity.binding = call.Identity.binding.Clone()
+		call.Identity = &identity
 	}
-	key := childModelCallKey(opts.AgentID, opts.Generation)
-	e.admittedModelCallsMu.Lock()
-	call, ok := e.admittedModelCalls[key]
-	e.admittedModelCallsMu.Unlock()
-	if !ok || call.Identity == nil {
-		return roleModelCall{}, false
+	e.admittedChildrenMu.Lock()
+	defer e.admittedChildrenMu.Unlock()
+	if e.admittedChildren == nil {
+		e.admittedChildren = make(map[string]admittedChildExecution)
 	}
-	identity := *call.Identity
-	identity.binding = call.Identity.binding.Clone()
-	call.Identity = &identity
-	return call, true
+	e.admittedChildren[childModelCallKey(opts.AgentID, opts.Generation)] = admittedChildExecution{role: role, call: call}
 }
 
-func (e *SubAgentExecutor) releaseAdmittedChildModelCall(
-	opts tools.AgentExecOptions,
-) {
-	if e == nil {
-		return
+func (e *SubAgentExecutor) takeAdmittedChild(agentID string, generation int64) (admittedChildExecution, bool) {
+	key := childModelCallKey(agentID, generation)
+	e.admittedChildrenMu.Lock()
+	defer e.admittedChildrenMu.Unlock()
+	admitted, ok := e.admittedChildren[key]
+	delete(e.admittedChildren, key)
+	return admitted, ok
+}
+
+type admittedChildContextKey struct {
+	executor   *SubAgentExecutor
+	agentID    string
+	generation int64
+}
+
+// BindAdmittedAgentContext transfers the reservation to this particular
+// execution attempt. The runner can now drop it on any pre-dispatch failure.
+func (e *SubAgentExecutor) BindAdmittedAgentContext(ctx context.Context, opts tools.AgentExecOptions) context.Context {
+	admitted, ok := e.takeAdmittedChild(opts.AgentID, opts.Generation)
+	if !ok {
+		return ctx
 	}
-	e.admittedModelCallsMu.Lock()
-	delete(
-		e.admittedModelCalls,
-		childModelCallKey(opts.AgentID, opts.Generation),
-	)
-	e.admittedModelCallsMu.Unlock()
+	return context.WithValue(ctx, admittedChildContextKey{e, opts.AgentID, opts.Generation}, admitted)
 }

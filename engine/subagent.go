@@ -73,7 +73,9 @@ type SubAgentExecutor struct {
 	// ParentAbort is the parent's context; if cancelled, the sub-agent aborts.
 	ParentAbort context.Context
 	// AgentDefinitions is the merged built-in, user, and project agent catalog.
-	AgentDefinitions map[string]BuiltInAgentDef
+	AgentDefinitions        map[string]BuiltInAgentDef
+	initialAgentDefinitions map[string]BuiltInAgentDef
+	definitionOverrides     map[string]*BuiltInAgentDef
 	// RuntimeState is shared with the parent engine so child events reduce into
 	// the same canonical multi-thread snapshot.
 	RuntimeState *RuntimeStateStore
@@ -111,25 +113,30 @@ type SubAgentExecutor struct {
 		*goalExecutionIdentity,
 		goalUsageSubject,
 	) *goalUsageReporter
-	admittedModelCallsMu sync.Mutex
-	admittedModelCalls   map[string]roleModelCall
+	admittedChildrenMu sync.Mutex
+	admittedChildren   map[string]admittedChildExecution
 }
 
 // NewSubAgentExecutor creates a SubAgentExecutor with the given dependencies.
 func NewSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry, cwd string) *SubAgentExecutor {
-	defs, _ := LoadAgentDefinitions(cwd)
+	executor := newSubAgentExecutor(chatModel, registry, cwd)
+	executor.initialAgentDefinitions, _ = LoadAgentDefinitions(cwd)
+	executor.AgentDefinitions = cloneAgentDefinitions(executor.initialAgentDefinitions)
+	return executor
+}
+
+func newSubAgentExecutor(chatModel model.BaseChatModel, registry *tools.Registry, cwd string) *SubAgentExecutor {
 	policy := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointEmbedded)
 	bindings, _ := ambientBindingsForPolicy(policy)
 	return &SubAgentExecutor{
-		ChatModel:          chatModel,
-		ToolRegistry:       registry,
-		CWD:                cwd,
-		ExecutionPolicy:    policy,
-		ExecutionBindings:  bindings,
-		MemoryProjectRoot:  cwd,
-		AgentDefinitions:   defs,
-		goalBindings:       make(map[string]goalExecutionIdentity),
-		admittedModelCalls: make(map[string]roleModelCall),
+		ChatModel:         chatModel,
+		ToolRegistry:      registry,
+		CWD:               cwd,
+		ExecutionPolicy:   policy,
+		ExecutionBindings: bindings,
+		MemoryProjectRoot: cwd,
+		goalBindings:      make(map[string]goalExecutionIdentity),
+		admittedChildren:  make(map[string]admittedChildExecution),
 	}
 }
 
@@ -243,7 +250,13 @@ func (e *SubAgentExecutor) RecordAgentLifecycle(
 func (e *SubAgentExecutor) recordAgentLifecycle(
 	launch tools.AgentLaunchSnapshot,
 ) error {
-	if e == nil || e.RuntimeState == nil {
+	if e == nil {
+		return nil
+	}
+	if launch.Phase == "launch_failed" {
+		e.takeAdmittedChild(launch.AgentID, launch.Generation)
+	}
+	if e.RuntimeState == nil {
 		return nil
 	}
 	timestamp := time.Now().UTC()
@@ -406,6 +419,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	if recorderErr != nil {
 		return fmt.Errorf("subagent: create %s execution admission recorder: %w", executionKind, recorderErr)
 	}
+	role := e.roleDefinition(opts.SubagentType)
 	roleRoutingEnabled := e.modelRoleAdmissionEnabled()
 	if _, err := recorder.Stat(); err == nil {
 		loaded, loadErr := recorder.LoadFull()
@@ -549,7 +563,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 				err,
 			)
 		}
-		e.storeAdmittedChildModelCall(opts, admittedCall)
+		e.storeAdmittedChild(opts, role, admittedCall)
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf(
@@ -625,6 +639,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		admittedModelRole = admittedCall.Identity.Role
 		admittedBinding = admittedCall.Identity.binding.Clone()
 	}
+	permissionMode := role.permissionMode(opts, e.PermissionMode)
 	metadata := &session.SessionMetadataFull{
 		SessionID:                  opts.SessionID,
 		ParentSessionID:            opts.ParentSessionID,
@@ -642,13 +657,13 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		GoalBinding:                persistedGoalBinding(goalBinding),
 		ModelBinding:               admittedBinding,
 		Status:                     "running",
-		PermissionMode:             string(e.resolvePermissionMode(opts)),
+		PermissionMode:             string(permissionMode),
 		QueryKernelVersion:         queryKernelVersionProjectGraph,
 		QueryKernelStage:           string(stage),
 		QueryKernelIncompatibility: "",
 		PlanState: persistedPlanState(initialPlanState(QueryEngineConfig{
 			SessionID:      opts.SessionID,
-			PermissionMode: e.resolvePermissionMode(opts),
+			PermissionMode: permissionMode,
 		})),
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -691,7 +706,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 		)
 	}
 	created = false
-	e.storeAdmittedChildModelCall(opts, admittedCall)
+	e.storeAdmittedChild(opts, role, admittedCall)
 	return nil
 }
 
@@ -884,7 +899,16 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		}
 		opts.Generation = 1
 	}
-	admittedCall, hasAdmittedCall := e.admittedChildModelCall(opts)
+	admission, admitted := ctx.Value(admittedChildContextKey{e, opts.AgentID, opts.Generation}).(admittedChildExecution)
+	if !admitted {
+		admission, admitted = e.takeAdmittedChild(opts.AgentID, opts.Generation)
+	}
+	role := admission.role
+	if !admitted {
+		role = e.roleDefinition(opts.SubagentType)
+	}
+	admittedCall := admission.call
+	hasAdmittedCall := admittedCall.Identity != nil
 	_, executionKind, runnerAdmitted := childExecutionAdmission(opts)
 	if runnerAdmitted &&
 		!hasAdmittedCall &&
@@ -893,9 +917,6 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 			"subagent: %s execution has no admitted model role",
 			executionKind,
 		)
-	}
-	if hasAdmittedCall {
-		defer e.releaseAdmittedChildModelCall(opts)
 	}
 	goalBinding := e.frozenGoalBinding(opts.AgentID, opts.Generation)
 	defer e.releaseGoalBinding(opts.AgentID, opts.Generation)
@@ -963,14 +984,14 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		return nil, fmt.Errorf("sub-agent max turns must be zero (unlimited) or positive")
 	}
 	if maxTurns == 0 {
-		maxTurns = e.defaultMaxTurns(opts.SubagentType)
+		maxTurns = role.MaxTurns
 	}
-	permMode := e.resolvePermissionMode(opts)
+	permMode := role.permissionMode(opts, e.PermissionMode)
 
 	// Freeze the caller and role scope. The list itself is projected from the
 	// shared registry before every model round, so a live MCP refresh appears
 	// to the child only when it remains inside this frozen scope.
-	allowed := e.childToolFilter(opts.AllowedTools, opts.SubagentType)
+	allowed := role.toolFilter(opts.AllowedTools)
 	var childSkillTool *tools.ToolImpl
 	var skillInfo *schema.ToolInfo
 	if build := e.RuntimeProfile.Factories().SkillTool; build != nil && skillRegistry != nil {
@@ -993,7 +1014,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	)
 
 	// Build system prompt for the sub-agent.
-	systemPrompt := e.buildSystemPrompt(opts.SubagentType, opts.SystemPromptSuffix, cwd, promptTools)
+	systemPrompt := e.buildSystemPrompt(role, opts.SystemPromptSuffix, cwd, promptTools)
 
 	// Create isolated hooks for the sub-agent.
 	hookExec := e.RuntimeProfile.Factories().NewHooks()
@@ -1018,7 +1039,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		modelName = admittedCall.Identity.Selector
 		modelRole = admittedCall.Identity.Role
 		modelBinding = admittedCall.Identity.binding.Clone()
-	} else if e.isReadOnlyAgentType(opts.SubagentType) &&
+	} else if role.ReadOnly &&
 		e.SubagentModel != nil {
 		chatModel = e.SubagentModel
 		modelName = firstNonEmptyString(
@@ -1304,13 +1325,13 @@ func withAgentSkillToolDescription(
 	return result
 }
 
-func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) permission.Mode {
+func (def BuiltInAgentDef) permissionMode(opts tools.AgentExecOptions, parent permission.Mode) permission.Mode {
 	if opts.Mode != "" {
 		if parsed, ok := parsePermissionMode(opts.Mode); ok {
 			return parsed
 		}
 	}
-	if def, ok := e.lookupAgentDefinition(opts.SubagentType); ok && def.PermissionMode != "" {
+	if def.PermissionMode != "" {
 		if parsed, valid := parsePermissionMode(def.PermissionMode); valid {
 			return parsed
 		}
@@ -1320,8 +1341,8 @@ func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) pe
 			return parsed
 		}
 	}
-	if e.PermissionMode != "" {
-		return e.PermissionMode
+	if parent != "" {
+		return parent
 	}
 	return permission.ModeDefault
 }
@@ -1331,14 +1352,13 @@ func (e *SubAgentExecutor) resolvePermissionMode(opts tools.AgentExecOptions) pe
 // Read-only agent types get their role's restricted tool surface; DisallowedTools
 // are always removed. A caller-provided allowlist can only narrow that surface.
 func (e *SubAgentExecutor) buildScopedTools(allowedTools []string, agentType string) []*schema.ToolInfo {
-	return visibleToolInfos(e.ToolRegistry.List(), e.childToolFilter(allowedTools, agentType))
+	return visibleToolInfos(e.ToolRegistry.List(), e.roleDefinition(agentType).toolFilter(allowedTools))
 }
 
 // Capture names once. Refreshes may change the registry inventory, while the
 // admitted child role and caller scope stay fixed for this execution.
-func (e *SubAgentExecutor) childToolFilter(allowedTools []string, agentType string) func(string) bool {
-	def, hasDef := e.lookupAgentDefinition(agentType)
-	readOnly := def.ReadOnly || (!hasDef && (strings.EqualFold(agentType, "explore") || strings.EqualFold(agentType, "plan")))
+func (def BuiltInAgentDef) toolFilter(allowedTools []string) func(string) bool {
+	readOnly := def.ReadOnly
 	roleTools := def.Tools
 	if readOnly && len(roleTools) == 0 {
 		roleTools = []string{"Read", "Glob", "Grep", "WebFetch", "WebSearch"}
@@ -1366,8 +1386,8 @@ func (e *SubAgentExecutor) childToolFilter(allowedTools []string, agentType stri
 // Respects OmitClaudeMd from the built-in definition — when true, skips
 // ComposeBaseSystemPrompt (which injects CLAUDE.md content) and uses raw role text.
 // Mirrors the reference's agent-type-specific system prompts.
-func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tools []*schema.ToolInfo) string {
-	roleDesc := e.agentTypeDescription(agentType)
+func (e *SubAgentExecutor) buildSystemPrompt(def BuiltInAgentDef, suffix, cwd string, tools []*schema.ToolInfo) string {
+	roleDesc := def.roleDescription()
 
 	// Build available tools summary.
 	var toolNames []string
@@ -1384,11 +1404,9 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 	}
 
 	// Check if this agent type should skip CLAUDE.md injection.
-	def, hasDef := e.lookupAgentDefinition(agentType)
-	omitClaudeMd := hasDef && def.OmitClaudeMd
 
 	var base string
-	if omitClaudeMd {
+	if def.OmitClaudeMd {
 		// Skip CLAUDE.md — use the raw agent prompt directly.
 		base = sb.String()
 	} else {
@@ -1398,7 +1416,7 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 	if suffix != "" {
 		base += "\n\n" + suffix
 	}
-	if hasDef && def.Memory != "" && e.EnablePersistentMemory {
+	if def.Memory != "" && e.EnablePersistentMemory {
 		if memoryPrompt, err := memdir.BuildAgentMemoryPrompt(def.Name, def.Memory, e.MemoryProjectRoot); err == nil && strings.TrimSpace(memoryPrompt) != "" {
 			base += "\n\n" + memoryPrompt
 		}
@@ -1406,13 +1424,13 @@ func (e *SubAgentExecutor) buildSystemPrompt(agentType, suffix, cwd string, tool
 	return base
 }
 
-// agentTypeDescription returns the role description for a given agent type.
+// roleDescription returns the role description for a given agent type.
 // Mirrors the reference's agent type definitions.
-func (e *SubAgentExecutor) agentTypeDescription(agentType string) string {
-	if def, ok := e.lookupAgentDefinition(agentType); ok && def.SystemPrompt != "" {
+func (def BuiltInAgentDef) roleDescription() string {
+	if def.SystemPrompt != "" {
 		return def.SystemPrompt
 	}
-	switch strings.ToLower(agentType) {
+	switch strings.ToLower(def.Name) {
 	case "explore":
 		return "You are a codebase exploration specialist. Your role is to quickly find files, search code, and answer questions about the codebase. You have read-only access. Do NOT modify any files."
 	case "plan":
@@ -1424,48 +1442,23 @@ func (e *SubAgentExecutor) agentTypeDescription(agentType string) string {
 	}
 }
 
-// isReadOnlyAgentType returns whether the agent type is read-only (no file mutations).
-func (e *SubAgentExecutor) isReadOnlyAgentType(agentType string) bool {
-	if def, ok := e.lookupAgentDefinition(agentType); ok {
-		return def.ReadOnly
-	}
-	switch strings.ToLower(agentType) {
-	case "explore", "plan":
-		return true
-	default:
-		return false
-	}
-}
-
-// defaultMaxTurns returns the default max turns for a given agent type.
-// Consults BuiltInAgentDefs first, then falls back to hardcoded defaults.
-func (e *SubAgentExecutor) defaultMaxTurns(agentType string) int {
-	if def, ok := e.lookupAgentDefinition(agentType); ok {
-		return def.MaxTurns
-	}
-	return 0
-}
-
-func (e *SubAgentExecutor) lookupAgentDefinition(agentType string) (BuiltInAgentDef, bool) {
+// roleDefinition resolves all type-dependent settings once, including the
+// historical read-only fallback for an embedded executor with a partial map.
+func (e *SubAgentExecutor) roleDefinition(name string) BuiltInAgentDef {
 	e.agentDefinitionsMu.RLock()
 	defer e.agentDefinitionsMu.RUnlock()
-	return e.lookupAgentDefinitionLocked(agentType)
-}
-
-func (e *SubAgentExecutor) lookupAgentDefinitionLocked(agentType string) (BuiltInAgentDef, bool) {
 	defs := e.AgentDefinitions
 	if len(defs) == 0 {
 		defs = BuiltInAgentDefs
 	}
-	if def, ok := defs[agentType]; ok {
-		return def, true
+	def, ok := findAgentDefinition(defs, name)
+	if !ok {
+		def.ReadOnly = strings.EqualFold(name, "explore") || strings.EqualFold(name, "plan")
 	}
-	for name, def := range defs {
-		if strings.EqualFold(name, agentType) {
-			return def, true
-		}
+	if def.Name == "" {
+		def.Name = name
 	}
-	return BuiltInAgentDef{}, false
+	return def
 }
 
 // InitializeAgentMemorySnapshots seeds empty user-scope memories and records

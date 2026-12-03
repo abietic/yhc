@@ -5285,15 +5285,19 @@ func (a *App) openAgentWizard() {
 
 // openAgentWizardEdit opens the agent wizard pre-filled with an existing definition.
 func (a *App) openAgentWizardEdit(name string) {
-	defs, _ := engine.LoadAgentDefinitions(a.cwd())
-	def, ok := defs[name]
-	if !ok {
-		// Case-insensitive lookup
-		for k, v := range defs {
-			if strings.EqualFold(k, name) {
-				def = v
-				ok = true
-				break
+	var def engine.BuiltInAgentDef
+	var ok bool
+	if a.engine != nil {
+		def, ok = a.engine.AgentDefinition(name)
+	} else {
+		defs, _ := engine.LoadAgentDefinitions(a.cwd())
+		def, ok = defs[name]
+		if !ok {
+			for key, candidate := range defs {
+				if strings.EqualFold(key, name) {
+					def, ok = candidate, true
+					break
+				}
 			}
 		}
 	}
@@ -5312,6 +5316,12 @@ func (a *App) saveAgentFromWizard(result *AgentWizardResult) {
 	if err != nil {
 		a.showNotification("Error: "+err.Error(), NotifyError)
 		return
+	}
+	if a.engine != nil {
+		if err := a.engine.ReloadAgentDefinitions(); err != nil {
+			a.showNotification(fmt.Sprintf("Saved %s. Reload failed: %v", filepath.Base(filePath), err), NotifyWarning)
+			return
+		}
 	}
 	mode := "Created"
 	if a.agentWizard.mode == WizardModeEdit {

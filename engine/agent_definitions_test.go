@@ -61,10 +61,10 @@ You are a verification specialist. Report evidence for every conclusion.
 	}
 
 	exec := &SubAgentExecutor{AgentDefinitions: defs}
-	if got := exec.defaultMaxTurns("VERIFIER"); got != 18 {
+	if got := exec.roleDefinition("VERIFIER").MaxTurns; got != 18 {
 		t.Fatalf("defaultMaxTurns = %d, want 18", got)
 	}
-	if got := exec.agentTypeDescription("verifier"); got != def.SystemPrompt {
+	if got := exec.roleDefinition("verifier").roleDescription(); got != def.SystemPrompt {
 		t.Fatalf("agentTypeDescription = %q, want custom prompt", got)
 	}
 }
@@ -120,7 +120,7 @@ Review the requested change.
 		ToolRegistry:           tools.NewRegistry(),
 		AgentDefinitions:       defs,
 	}
-	prompt := exec.buildSystemPrompt(def.Name, "", root, nil)
+	prompt := exec.buildSystemPrompt(exec.roleDefinition(def.Name), "", root, nil)
 	for _, want := range []string{"Review the requested change.", "Persistent Agent Memory", "remember this review rule"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("agent prompt missing %q: %q", want, prompt)
@@ -334,7 +334,7 @@ func TestSubAgentPermissionModePrecedence(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := exec.resolvePermissionMode(tt.opts); got != tt.want {
+			if got := exec.roleDefinition(tt.opts.SubagentType).permissionMode(tt.opts, exec.PermissionMode); got != tt.want {
 				t.Fatalf("resolvePermissionMode() = %q, want %q", got, tt.want)
 			}
 		})
@@ -342,7 +342,7 @@ func TestSubAgentPermissionModePrecedence(t *testing.T) {
 
 	t.Run("startup bypass fallback remains inherited", func(t *testing.T) {
 		exec.PermissionMode = permission.ModeBypassPermissions
-		if got := exec.resolvePermissionMode(tools.AgentExecOptions{}); got != permission.ModeBypassPermissions {
+		if got := exec.roleDefinition("").permissionMode(tools.AgentExecOptions{}, exec.PermissionMode); got != permission.ModeBypassPermissions {
 			t.Fatalf("resolvePermissionMode() = %q, want %q", got, permission.ModeBypassPermissions)
 		}
 	})

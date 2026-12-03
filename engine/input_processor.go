@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"regexp"
 	"strings"
 
@@ -107,35 +106,20 @@ func (e *QueryEngine) RuntimeInspectionSnapshot() commands.RuntimeInspectionSnap
 		return commands.RuntimeInspectionSnapshot{}
 	}
 	e.mu.Lock()
-	cwd := e.config.CWD
+	catalog := e.agentCatalog
 	skillRegistry := e.skillRegistry
 	hookExecutor := e.config.HookExecutor
 	commandRegistry := e.ensureCommandRegistry()
 	e.mu.Unlock()
 
-	definitions, definitionErr := LoadAgentDefinitions(cwd)
-	agentDefinitions := make(map[string]commands.AgentInfo, len(definitions))
-	for key, definition := range definitions {
-		agentDefinitions[key] = commands.AgentInfo{
-			Name:            definition.Name,
-			WhenToUse:       definition.WhenToUse,
-			Tools:           append([]string(nil), definition.Tools...),
-			DisallowedTools: append([]string(nil), definition.DisallowedTools...),
-			MaxTurns:        definition.MaxTurns,
-			ReadOnly:        definition.ReadOnly,
-			Source:          definition.Source,
-			FilePath:        definition.FilePath,
-		}
-	}
-
 	snapshot := commands.RuntimeInspectionSnapshot{
 		Tasks:            e.RuntimeTaskSnapshot(),
 		TaskExplorer:     taskExplorerInspectionSnapshot(e.TaskExplorerSnapshot()),
-		AgentDefinitions: agentDefinitions,
+		AgentDefinitions: catalog.inspection(),
 		PromptCommands:   commandRegistry.PromptCommandGeneration(),
 	}
-	if len(definitionErr) > 0 {
-		snapshot.AgentDiagnostic = errors.Join(definitionErr...).Error()
+	if catalog != nil && catalog.diagnostic != nil {
+		snapshot.AgentDiagnostic = catalog.diagnostic.Error()
 	}
 	if skillRegistry != nil {
 		snapshot.Skills = skillRegistry.Snapshot()

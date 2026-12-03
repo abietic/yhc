@@ -563,6 +563,12 @@ func (e *QueryEngine) applyCommandAction(
 		e.reloadPermissionRules()
 		result.Output += "\n" + formatEffectivePermissionMode(e.PermissionMode(), e.PlanState())
 		return nil, "", nil
+	case commands.ActionReloadAgents:
+		if err := e.ReloadAgentDefinitions(); err != nil {
+			return nil, "", err
+		}
+		result.Output = "Reloaded agent definitions for the current project."
+		return nil, "", nil
 	case commands.ActionReload:
 		reloaded, err := e.ReloadPromptCommands()
 		if err != nil {
