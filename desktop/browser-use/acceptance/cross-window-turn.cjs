@@ -1,0 +1,263 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+
+const browserPrefix = 'mcp__yhc-chat-browser__';
+const computerPrefix = 'mcp__yhc-computer-use__';
+const mountedToolName = name => typeof name === 'string' &&
+  /^mcp__yhc-(?:chat-browser|computer-use)__[a-z][a-z0-9_]*$/.test(name);
+const namespaceOf = name => typeof name !== 'string' ? '' : name.startsWith(browserPrefix) ? 'browser' :
+  name.startsWith(computerPrefix) ? 'computer' : '';
+const { until } = require('./packaged-cleanup.cjs');
+
+function requestedPermissions(trace) {
+  return trace.permissions.filter(event => event.type === 'interaction_requested' && event.requestID && event.tool);
+}
+
+function approvalCoverage(trace) {
+  const requested = new Map(requestedPermissions(trace).map(event => [event.requestID, event]));
+  const answered = trace.permissions.filter(event => event.type === 'interaction_answered' && event.requestID);
+  const clicks = trace.clicks || [];
+  const uniqueClickIDs = new Set(clicks.map(click => click.requestID));
+  const everyClickMatchesRequest = clicks.every(click => {
+    const request = requested.get(click.requestID);
+    return click.trusted === true && request && request.tool === click.tool && mountedToolName(request.tool);
+  });
+  const everyAnswerHasTrustedClick = answered.every(answer => clicks.some(click =>
+    click.requestID === answer.requestID && click.trusted === true &&
+    requested.get(answer.requestID)?.tool === click.tool));
+  return {
+    allApprovalsTrusted: clicks.length > 0 && clicks.length === uniqueClickIDs.size && answered.length === clicks.length && requested.size === clicks.length &&
+      everyClickMatchesRequest && everyAnswerHasTrustedClick,
+    answeredCount: answered.length,
+  };
+}
+
+function parallelEvidence(trace) {
+  const batches = (trace.batches || []).filter(batch =>
+    batch.some(call => namespaceOf(call.name) === 'browser') &&
+    batch.some(call => namespaceOf(call.name) === 'computer'));
+  const position = (type, id) => trace.permissions.findIndex(event => event.type === type && event.requestID === id);
+  const pairs = [];
+  for (const batch of batches) {
+    const calls = new Map(batch.map(call => [call.id, call.name]));
+    const requests = requestedPermissions(trace).filter(event => calls.get(event.requestID) === event.tool);
+    for (const [index, first] of requests.entries()) {
+      for (const second of requests.slice(index + 1)) {
+        if (namespaceOf(first.tool) === namespaceOf(second.tool)) continue;
+        const firstAnswer = position('interaction_answered', first.requestID);
+        const secondRequest = position('interaction_requested', second.requestID);
+        const secondAnswer = position('interaction_answered', second.requestID);
+        const firstResolution = position('interaction_resolved', first.requestID);
+        const clicks = [first,second].every(request => trace.clicks.some(click =>
+          click.requestID === request.requestID && click.tool === request.tool && click.trusted));
+        if (clicks && firstAnswer >= 0 && firstAnswer < secondRequest && secondRequest < secondAnswer && secondAnswer < firstResolution) {
+          pairs.push([first.requestID, second.requestID]);
+        }
+      }
+    }
+  }
+  return {parallelBatch:batches.length > 0, parallelApprovals:pairs.length > 0, parallelPairs:pairs};
+}
+
+function evaluateTrace(trace, number, field) {
+  const requested = requestedPermissions(trace);
+  const names = new Set([
+    ...(trace.toolCalls || []).map(call => call.name),
+    ...(trace.results || []).map(result => result.name),
+    ...requested.map(event => event.tool),
+  ].filter(Boolean));
+  const executedNamespaces = new Set((trace.results || []).map(result => namespaceOf(result.name)).filter(Boolean));
+  const traceComplete = trace.terminal === 'completed' && requested.length > 0 &&
+    (trace.toolCalls || []).length > 0 && (trace.results || []).length > 0;
+  const strictToolSelection = traceComplete && names.size > 0 && [...names].every(mountedToolName) &&
+    executedNamespaces.has('browser') && executedNamespaces.has('computer');
+  const writeIndex = trace.results.findIndex(result => result.name === computerPrefix + 'type_text');
+  const browserRead = (trace.results || []).some(result => result.name === browserPrefix + 'observe' &&
+    result.containsNumber && result.index < writeIndex);
+  const windowRead = (trace.results || []).some(result => result.name === computerPrefix + 'observe' &&
+    result.containsNumber && result.index > writeIndex);
+  const writes = (trace.results || []).filter(result => result.name === computerPrefix + 'type_text');
+  const approvals = approvalCoverage(trace);
+  const readBack = windowRead && field.value === number;
+  const answerMatches = trace.answerContainsNumber === true;
+  const businessComplete = traceComplete && writeIndex >= 0 && writes.length === 1 &&
+    browserRead && readBack && field.changes === 1 && answerMatches;
+  return {
+    strictToolSelection,
+    tools: [...names].sort(),
+    requestedTools: [...new Set(requested.map(event => event.tool))].sort(),
+    executedTools: [...new Set((trace.results || []).map(result => result.name).filter(Boolean))].sort(),
+    ...parallelEvidence(trace),
+    allApprovalsTrusted: approvals.allApprovalsTrusted,
+    answeredPermissions: approvals.answeredCount,
+    fieldChanges: field.changes,
+    browserRead,
+    readBack,
+    answerMatches,
+    businessComplete,
+    passed: strictToolSelection && approvals.allApprovalsTrusted && businessComplete,
+  };
+}
+
+function acceptanceError(category) {
+  const error = new Error(`cross-window acceptance: ${category}`);
+  error.category = category;
+  return error;
+}
+
+function failureCategory(error, signal) {
+  if (signal?.aborted) return 'cancelled';
+  if (error?.category) return error.category;
+  if (/timed out/i.test(String(error?.message || ''))) return 'timeout';
+  return 'interrupted';
+}
+
+async function visiblePermissionCard(main, handled) {
+  const card = await main.evaluate(() => {
+    const panel = document.querySelector('#interaction-panel');
+    const button = [...(panel?.querySelectorAll('button') || [])].find(item =>
+      item.textContent.trim() === 'Allow once' && item.getClientRects().length > 0 && !item.disabled);
+    if (!panel || panel.hidden || !button) return null;
+    const requestID = panel.querySelector('.interaction-details dd')?.textContent?.trim() || '';
+    const tool = panel.querySelector('#interaction-title')?.textContent?.trim() || '';
+    const requested = window.__yhcCrossWindow.permissions.findLast(event =>
+      event.type === 'interaction_requested' && event.requestID === requestID);
+    return { requestID, tool, requestedTool: requested?.tool || '' };
+  });
+  if (!card || handled.has(card.requestID)) return null;
+  if (!card.requestID || !mountedToolName(card.tool) || card.tool !== card.requestedTool) {
+    throw acceptanceError('unexpected_permission');
+  }
+  return card;
+}
+
+async function approveVisibleCard(main, handled) {
+  const card = await visiblePermissionCard(main, handled);
+  if (!card) return false;
+  // Request metadata lives inside a collapsed details element. Match it in
+  // the DOM so a re-render cannot retarget the action to a different card.
+  const panel = main.locator('#interaction-panel')
+    .filter({has:main.getByRole('heading', {name:card.tool, exact:true})})
+    .filter({has:main.getByText(card.requestID, {exact:true})});
+  const button = panel.getByRole('button', {name:'Allow once', exact:true});
+  handled.add(card.requestID);
+  try {
+    await button.click({ timeout: 2500 });
+  } catch {
+    handled.delete(card.requestID);
+    throw acceptanceError('approval_click_failed');
+  }
+  return true;
+}
+
+async function collectTrace(main, sessionID, number) {
+  return main.evaluate(async ([id, expectedNumber]) => {
+    const local = window.__yhcCrossWindow;
+    const { messages } = await window.yhcDesktop.api('snapshot', { sessionID: id });
+    const assistants = messages.filter(message => message.role === 'assistant');
+
+    const batches = assistants.filter(message => Array.isArray(message.tool_calls) && message.tool_calls.length > 0)
+      .map(message => message.tool_calls.map(call => ({id:call.id, name:call.name})));
+    const saved = new Map(messages.filter(message => message.role === 'tool' && message.tool_call_id)
+      .map(message => [message.tool_call_id, message]));
+    const results = local.results.map(result => {
+      const message = saved.get(result.id);
+      const confirmed = message?.tool_name === result.name && message.content?.includes(expectedNumber);
+      return {...result, containsNumber:result.containsNumber || Boolean(confirmed)};
+    });
+    const answer = assistants.findLast(message => message.completed && !message.tool_calls?.length);
+    return {
+      permissions: local.permissions,
+      clicks: local.clicks,
+      results,
+      terminal: local.end?.reason || '',
+      toolCalls:batches.flat(),
+      batches,
+      answerContainsNumber: typeof answer?.content === 'string' && answer.content.includes(expectedNumber),
+    };
+  }, [sessionID, number]);
+}
+
+async function runCrossWindowTurn({ main, sessionID, number, readField, evidence, signal }) {
+  assert.match(number, /^YH-[0-9A-F]+$/);
+  evidence.promptKind = 'local-number-to-window';
+  await main.evaluate(([id, expectedNumber]) => {
+    const result = window.__yhcCrossWindow = { permissions: [], results: [], clicks: [], end: null };
+    document.addEventListener('click', event => {
+      const button = event.target.closest?.('#interaction-panel button');
+      if (!button || button.textContent.trim() !== 'Allow once') return;
+      const panel = document.querySelector('#interaction-panel');
+      result.clicks.push({
+        requestID: panel?.querySelector('.interaction-details dd')?.textContent?.trim() || '',
+        tool: panel?.querySelector('#interaction-title')?.textContent?.trim() || '',
+        trusted: event.isTrusted === true,
+      });
+    }, true);
+    window.yhcDesktop.onEventStream(({ sessionID: owner, event }) => {
+      if (!event || owner !== id) return;
+      if (['interaction_requested', 'interaction_answered', 'interaction_resolved'].includes(event.type)) {
+        const interaction = event.data?.interaction || event.data || {};
+        result.permissions.push({
+          type: event.type,
+          requestID: interaction.request_id || '',
+          tool: interaction.permission?.tool_label || '',
+        });
+      }
+      if (event.type === 'tool_result') {
+        const message = event.data?.message;
+        if (message?.tool_name) result.results.push({
+          id: message.tool_call_id,
+          name: message.tool_name,
+          index: result.results.length,
+          containsNumber: typeof message.content === 'string' && message.content.includes(expectedNumber),
+        });
+      }
+      if (event.type === 'turn.finished') result.end = { id: event.turn_id, reason: event.data?.reason || '' };
+    });
+  }, [sessionID, number]);
+
+  const handled = new Set();
+  let turnID;
+  try {
+    const start = await main.evaluate(([id, prompt, clientTurnID]) =>
+      window.yhcDesktop.api('startTurn', { sessionID: id, prompt, clientTurnID }), [
+      sessionID, '把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认。', randomUUID(),
+    ]);
+    if (!start.accepted || !start.turn_id) throw acceptanceError('turn_rejected');
+    turnID = start.turn_id;
+    const end = await until(async () => {
+      await approveVisibleCard(main, handled);
+      const value = await main.evaluate(() => window.__yhcCrossWindow.end);
+      return value?.id === start.turn_id && value;
+    }, 'model turn', signal, 210000);
+    if (end.reason !== 'completed') throw acceptanceError('turn_not_completed');
+    const trace = await collectTrace(main, sessionID, number);
+    const verdict = record(trace);
+    if (!verdict.passed) throw acceptanceError('acceptance_incomplete');
+    return evidence;
+  } catch (error) {
+    const partial = await collectTrace(main, sessionID, number).catch(() =>
+      ({ permissions: [], results: [], clicks: [], terminal: '', toolCalls: [], batches: [], answerContainsNumber: false }));
+    record(partial);
+    evidence.failureCategory = failureCategory(error, signal);
+    if (turnID && !partial.terminal) {
+      await main.evaluate(([sessionID, turnID]) => window.yhcDesktop.api('cancelTurn', {
+        sessionID, turnID, mode:'immediate', reason:'cancel',
+      }), [sessionID, turnID]).catch(() => {});
+    }
+    throw acceptanceError(evidence.failureCategory);
+  }
+  function record(trace) {
+    const verdict = evaluateTrace(trace, number, readField());
+    Object.assign(evidence, verdict, {
+      panelClicks:trace.clicks.length,
+      trustedPanelClicks:trace.clicks.filter(click => click.trusted).length,
+      terminal:trace.terminal,
+    });
+    return verdict;
+  }
+}
+
+module.exports = { evaluateTrace, runCrossWindowTurn };

@@ -14,7 +14,7 @@ const desktop = path.resolve(__dirname, '../..');
 const output = path.resolve(desktop, '../build/desktop/browser-acceptance');
 const assets = path.join(output, 'tools');
 
-function fixturePaths() {
+function packagedBrowserPaths() {
   const app = path.resolve(process.env.YHC_ACCEPTANCE_APP || path.join(desktop, 'dist',
     process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'YHC.app'));
   const executable = path.join(app, 'Contents/MacOS/YHC');
@@ -22,12 +22,17 @@ function fixturePaths() {
   const chromiumPath = fs.realpathSync(process.env.YHC_TEST_CHROMIUM ||
     (fs.existsSync(cachedChrome) ? cachedChrome : chromium.executablePath()));
   assert.equal(path.basename(chromiumPath), 'Google Chrome for Testing', 'a Chrome for Testing binary is required');
+  fs.accessSync(executable, fs.constants.X_OK);
+  return {app, executable, chromiumPath};
+}
+
+function fixturePaths() {
+  const {app, executable, chromiumPath} = packagedBrowserPaths();
   const extensionPath = fs.realpathSync(process.env.YHC_TEST_EXTENSION || path.join(assets, 'playwright-extension'));
   const manifest = JSON.parse(fs.readFileSync(path.join(extensionPath, 'manifest.json')));
   const id = [...createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32)]
     .map(digit => String.fromCharCode(97 + parseInt(digit, 16))).join('');
   assert.equal(id, 'mmlmfjhmonkocbjadbfplnigmagldckm', 'unexpected extension identity');
-  fs.accessSync(executable, fs.constants.X_OK);
   fs.accessSync(path.join(extensionPath, 'connect.html'));
   const npmCache = path.resolve(process.env.YHC_TEST_NPM_CACHE || path.join(assets, 'npm-cache'));
   fs.accessSync(path.join(npmCache, '_cacache'), fs.constants.R_OK);
@@ -135,4 +140,6 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+
+module.exports = {packagedBrowserPaths, dailyChrome, digest};

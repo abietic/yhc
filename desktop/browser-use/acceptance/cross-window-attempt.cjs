@@ -1,0 +1,154 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { _electron } = require('playwright-core');
+const {
+  closeElectron, commandArgument, descendants, environmentFor, isPrivateControlDirectory,
+  isSameProcess, processIdentity, processTable, until,
+} = require('./packaged-cleanup.cjs');
+const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fixture.cjs');
+const { runCrossWindowTurn } = require('./cross-window-turn.cjs');
+
+function ownedResources(app) {
+  const pid = app.process().pid;
+  const owner = {pid, identity:processIdentity(pid)};
+  const processes = new Map();
+  const directories = new Map();
+  function sample() {
+    if (!isSameProcess(owner)) return [];
+    const table = processTable();
+    const rows = descendants(table, pid);
+    const parent = table.find(row => row.pid === pid);
+    if (parent) rows.push(parent);
+    for (const row of rows) {
+      if (!processes.has(row.pid)) {
+        const identity = processIdentity(row.pid);
+        if (identity) processes.set(row.pid, {pid:row.pid, identity});
+      }
+      if (!row.command.includes('browser-use/cli.cjs')) continue;
+      const dir = commandArgument(row.command, '--control-dir');
+      if (!dir || !isPrivateControlDirectory(dir) || directories.has(dir)) continue;
+      const stat = fs.lstatSync(dir, {throwIfNoEntry:false});
+      if (stat?.isDirectory() && stat.uid === process.getuid() && !(stat.mode & 0o077)) directories.set(dir, stat);
+    }
+    return rows;
+  }
+  async function finish(receipt) {
+    const remaining = () => [...processes.values()].filter(isSameProcess);
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+      if (!remaining().length) break;
+      for (const record of remaining()) {
+        try { process.kill(record.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+      await until(() => !remaining().length, 'owned processes', undefined, 2000).catch(() => {});
+    }
+    receipt.remainingProcesses = remaining().length;
+    if (receipt.remainingProcesses) throw new Error('owned process survived');
+    for (const [dir, before] of directories) {
+      const after = fs.lstatSync(dir, {throwIfNoEntry:false});
+      if (!after) continue;
+      assert.ok(after.isDirectory() && before.dev === after.dev && before.ino === after.ino, 'control directory changed owner');
+      fs.rmSync(dir, {recursive:true});
+    }
+    receipt.controlDirectories = directories.size;
+    receipt.remainingControlDirectories = [...directories.keys()].filter(dir => fs.existsSync(dir)).length;
+  }
+  sample();
+  return {sample, finish};
+}
+
+async function runAttempt({root, paths, compiled, provider, signal, receipt, save}) {
+  let app, main, session, resources, fixture;
+  const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
+  async function drop(type) {
+    const entry = await status(type);
+    if (entry.id) await main.evaluate(([type, id, binding]) => window.yhcDesktop[type]('disconnect', id, binding), [type, session, entry.id]);
+    await until(async () => (await status(type)).state === 'none', 'disconnect', undefined, 7000);
+  }
+  async function ready(type) {
+    await until(async () => {
+      const entry = await status(type);
+      if (entry.state === 'unavailable') throw new Error('mount unavailable');
+      return ['ready', 'active'].includes(entry.state);
+    }, 'mount ready', signal, 65000);
+  }
+  function phase(name) { receipt.phase = name; save(); signal.throwIfAborted(); }
+  try {
+    phase('fixture');
+    const project = path.join(root, 'project');
+    for (const dir of ['home','tmp','project','data']) fs.mkdirSync(path.join(root, dir), {mode:0o700});
+    fixture = await startReceiptFixture(root, compiled);
+    phase('desktop');
+    const env = environmentFor(root, paths.chromiumPath, fixture.port);
+    if (provider) {
+      delete env.PROV_BASE_URL;
+      delete env.PROV_MODEL;
+      Object.assign(env, provider);
+    }
+    app = await _electron.launch({executablePath:paths.executable, args:['--user-data-dir=' + path.join(root, 'data'), '--use-mock-keychain'], env, timeout:45000});
+    resources = ownedResources(app);
+    main = await app.firstWindow({timeout:25000});
+    main.setDefaultTimeout(20000);
+    await app.evaluate(({dialog}, project) => {
+      dialog.showOpenDialog = async () => ({canceled:false, filePaths:[project]});
+    }, project);
+    await main.locator('#new-session').click();
+    await main.locator('#chat-browser').waitFor();
+    session = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
+    phase('browser');
+    await main.locator('#chat-browser-port').fill(String(fixture.port));
+    await main.locator('#chat-browser-preview').click();
+    await ready('browserUse');
+    receipt.browserReady = true;
+    phase('window');
+    await main.locator('#chat-computer-computer').click();
+    const helper = path.join(paths.app, 'Contents/Resources/bin/yhc-computer');
+    phase('find-picker');
+    const picker = await until(() => resources.sample().find(row => row.command === helper + ' --pick'), 'owned picker', signal);
+    phase('select-receipt');
+    chooseReceiptWindow({pickerPath:compiled.pickerPath, pickerPID:picker.pid, title:fixture.title});
+    phase('window-ready');
+    await ready('chatComputer');
+    resources.sample();
+    receipt.bothMounted = true;
+    if (provider) {
+      phase('model');
+      receipt.turn = {};
+      save();
+      await runCrossWindowTurn({main, sessionID:session, number:fixture.number, readField:fixture.readField, evidence:receipt.turn, signal});
+    }
+    phase('disconnect');
+  } catch (error) {
+    if (Number.isInteger(error.status)) receipt.childExitCode = error.status;
+    receipt.failedPhase = receipt.phase;
+  } finally {
+    const cleanup = receipt.cleanup = {};
+    let ownershipChecked = true;
+    try { resources?.sample(); } catch { ownershipChecked = false; }
+    if (session) {
+      try {
+        await drop('browserUse');
+        if (receipt.bothMounted) cleanup.windowStillReady = (await status('chatComputer')).state === 'ready';
+        cleanup.browserDetached = true;
+      } catch { cleanup.browserDetached = false; }
+      try { await drop('chatComputer'); cleanup.windowDetached = true; }
+      catch { cleanup.windowDetached = false; }
+    }
+    try {
+      await closeElectron(app);
+      if (resources) await resources.finish(cleanup);
+    } finally {
+      try { if (fixture) await fixture.close(); }
+      finally { fs.rmSync(root, {recursive:true, force:true}); }
+    }
+    cleanup.fixtureRemoved = !fs.existsSync(root);
+    cleanup.passed = ownershipChecked && cleanup.fixtureRemoved && (!session || (cleanup.browserDetached && cleanup.windowDetached)) &&
+      (!receipt.bothMounted || cleanup.windowStillReady === true);
+    receipt.passed = !receipt.failedPhase && receipt.bothMounted === true && cleanup.passed;
+    save();
+  }
+}
+
+module.exports = { runAttempt };

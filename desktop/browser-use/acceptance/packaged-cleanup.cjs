@@ -351,4 +351,5 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
   }
 }
 
-module.exports = { runCleanup };
+module.exports = { runCleanup, until, processTable, descendants, processIdentity, isSameProcess,
+  closeElectron, environmentFor, isPrivateControlDirectory, commandArgument };
