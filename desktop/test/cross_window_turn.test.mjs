@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluateTrace } from '../browser-use/acceptance/cross-window-turn.cjs';
+import { runInNewContext } from 'node:vm';
+import turn from '../browser-use/acceptance/cross-window-turn.cjs';
+
+const { collectTrace, evaluateTrace } = turn;
 
 const browser = 'mcp__yhc-chat-browser__observe';
 const computer = 'mcp__yhc-computer-use__observe';
@@ -57,6 +60,51 @@ test('rejects unrelated requested tools and never marks strict selection true', 
   const verdict = evaluateTrace(trace, 'YH-1A', { value: 'YH-1A', changes: 1 });
   assert.equal(verdict.strictToolSelection, false);
   assert.equal(verdict.passed, false);
+});
+
+test('reports model batch order even for a requested tool without a result', () => {
+  const trace = complete();
+  trace.batches.push([
+    {id:'unexpected', name:'Bash', input:'private command'},
+    {id:'verify', name:computer},
+  ]);
+  trace.toolCalls = trace.batches.flat();
+  const verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1});
+  assert.deepEqual(verdict.toolBatches, [[browser, computer], ['Bash', computer]]);
+  assert.equal(verdict.strictToolSelection, false);
+});
+
+test('reports whether a browser observe returned the fixture number before the first WebFetch request', async t => {
+  const number = 'YH-AB12';
+  const ask = (...calls) => ({role:'assistant', tool_calls:calls.map(([id, name]) => ({id, name}))});
+  const result = (id, name, content) => ({role:'tool', tool_call_id:id, tool_name:name, content});
+  const observe = ['page', browser];
+  const fetch = ['fetch', 'WebFetch'];
+  const read = result('page', browser, number);
+  const cases = [
+    ['read, then pending fetch', [ask(observe), read, ask(fetch)], true],
+    ['first fetch precedes read', [ask(fetch), ask(observe), read, ask(['later', 'WebFetch'])], false],
+    ['both tools requested together', [ask(observe, fetch), read], false],
+    ['prior output lacks this number', [ask(observe), result('page', browser, 'YH-0000'), ask(fetch)], false],
+    ['number only in window result', [ask(['window', computer]), result('window', computer, number), ask(fetch)], false],
+    ['truncated observe', [ask(observe), result('page', browser, 'prefix\n…[truncated]'), ask(fetch)], null],
+    ['unrelated result ID', [ask(observe), result('other', browser, number), ask(fetch)], null],
+    ['unidentified call and result', [ask([undefined, browser]), result(undefined, browser, number), ask(fetch)], null],
+    ['no fetch', [ask(observe), read], null],
+    ['prior observe result missing', [ask(observe), ask(fetch)], null],
+  ];
+  for (const [label, messages, expected] of cases) {
+    await t.test(label, async () => {
+      const window = {
+        yhcDesktop:{api:async () => ({messages})},
+        __yhcCrossWindow:{permissions:[], clicks:[], results:[]},
+      };
+      const main = {evaluate:(fn, args) => runInNewContext(`(${fn})(args)`, {window, args})};
+      const trace = await collectTrace(main, 'fixture-session', number);
+      const verdict = evaluateTrace(trace, number, {value:'', changes:0});
+      assert.equal(verdict.browserObserveHadNumberBeforeWebFetch, expected);
+    });
+  }
 });
 
 test('rejects mismatched or untrusted approval cards', () => {

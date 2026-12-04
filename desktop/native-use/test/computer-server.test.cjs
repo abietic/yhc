@@ -121,6 +121,8 @@ if (process.argv[2] === '--computer-helper') {
     const pressed = await request({ jsonrpc:'2.0', id:4, method:'tools/call', params:{name:'press',arguments:{revision:value.revision,ref:'target'}} });
     assert.deepEqual(JSON.parse(pressed.result.content[0].text), { performed:true });
     const image = await request({ jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'screenshot',arguments:{}} });
-    assert.deepEqual(image.result.content, [{ type:'image', data:Buffer.from('frame').toString('base64'), mimeType:'image/jpeg' }]);
+    assert.deepEqual(image.result.content[0], { type:'image', data:Buffer.from('frame').toString('base64'), mimeType:'image/jpeg' });
+    assert.equal(image.result.content[1]?.type, 'text');
+    assert.match(image.result.content[1].text, /observe.*value/);
   });
 }

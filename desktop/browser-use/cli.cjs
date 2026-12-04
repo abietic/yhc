@@ -35,7 +35,7 @@ async function serve(argv) {
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [
         { name: 'open', description: 'Open an approved-origin path in a fresh browser.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
-        { name: 'observe', description: 'Observe actionable elements and receive versioned references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+        { name: 'observe', description: 'Read the current page. The status array contains visible output and status messages, even on pages with no controls. The elements array contains actionable controls and their versioned references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
         { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
         { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
         { name: 'drag', description: 'Drag inside an observed canvas using CSS pixels relative to that canvas.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, start_x: { type: 'number' }, start_y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' } }, required: ['session', 'version', 'ref', 'start_x', 'start_y', 'end_x', 'end_y'], additionalProperties: false } },
@@ -54,7 +54,10 @@ async function serve(argv) {
           case 'drag': return text(await session.drag(args.session, args.version, args.ref, args.start_x, args.start_y, args.end_x, args.end_y, signal));
           case 'screenshot': {
             const shot = await session.screenshot(signal);
-            return { content: [{ type: 'image', data: shot.data, mimeType: shot.mimeType }] };
+            return { content: [
+              { type: 'image', data: shot.data, mimeType: shot.mimeType },
+              { type: 'text', text: 'If the image is unavailable, call observe on this same live page. Its status array contains visible output and status messages, and elements lists the controls.' },
+            ] };
           }
           case 'close':
             await session.close();

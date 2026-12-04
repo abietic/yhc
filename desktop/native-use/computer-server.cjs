@@ -253,9 +253,9 @@ async function serve(argv) {
   const server = new Server({ name: 'yhc-computer', version: '0.1.0' }, { capabilities: { tools: {} } });
   session.mcpServer = server;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
-      { name: 'observe', description: 'Read window text and controls. Use the revision and ref from this observation for one action. Qualified actions list allowed directions and keys.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+      { name: 'observe', description: 'Read accessible text, controls and their current values in the shared window. Use the revision and a control ref for one action. Qualified actions list allowed directions and keys.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
       { name: 'press', description: 'Press an element from the most recent observation.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' } }, required: ['revision', 'ref'], additionalProperties: false } },
-      { name: 'type_text', description: 'Replace the value of an observed editable text field.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['revision', 'ref', 'text'], additionalProperties: false } },
+      { name: 'type_text', description: 'Replace the value of an observed editable field. To confirm the edit, call observe again and read its current value in the elements array.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['revision', 'ref', 'text'], additionalProperties: false } },
       { name: 'scroll', description: 'Scroll an observed scrollable element.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] } }, required: ['revision', 'ref', 'direction'], additionalProperties: false } },
       { name: 'press_key', description: 'Invoke the observed confirmation or cancellation action on this element.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, key: { type: 'string', enum: ['Enter', 'Escape'] } }, required: ['revision', 'ref', 'key'], additionalProperties: false } },
       { name: 'screenshot', description: 'Capture only the approved native window.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
@@ -269,7 +269,10 @@ async function serve(argv) {
         return response(await session.act(request.params.name, args, signal));
       if (request.params.name === 'screenshot' && Object.keys(args).length === 0) {
         const shot = await session.modelScreenshot(signal);
-        return { content: [{ type: 'image', data: shot.jpeg, mimeType: 'image/jpeg' }] };
+        return { content: [
+          { type: 'image', data: shot.jpeg, mimeType: 'image/jpeg' },
+          { type: 'text', text: 'If the image is unavailable, call observe on the shared window and read the current value of the control in the elements array.' },
+        ] };
       }
       throw new Error('invalid');
     } catch (error) {
