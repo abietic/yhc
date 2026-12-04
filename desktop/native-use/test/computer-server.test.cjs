@@ -10,7 +10,21 @@ const test = require('node:test');
 const { ComputerSession, safeText, validWindow } = require('../computer-server.cjs');
 
 const helperSource = `#!/usr/bin/env node
-let buffered = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', data => { buffered += data; for (;;) { const cut = buffered.indexOf('\\n'); if (cut < 0) return; const request = JSON.parse(buffered.slice(0, cut)); buffered = buffered.slice(cut + 1); const reply = value => process.stdout.write(JSON.stringify({id:request.id,ok:true,value}) + '\\n'); if (request.action === 'bind') reply({}); else if (request.action === 'observe') reply({revision:'native-r1',elements:[{ref:'target',role:'AXButton',actions:['press']}]}); else if (request.action === 'press') reply({performed:true}); else if (request.action === 'frame') reply({width:2,height:2,jpeg:Buffer.from('frame').toString('base64')}); else process.stdout.write(JSON.stringify({id:request.id,ok:false}) + '\\n'); } });
+const lines = require('node:readline').createInterface({input:process.stdin});
+let observations = 0;
+lines.on('line', line => {
+  const {id, action} = JSON.parse(line);
+  let value;
+  if (action === 'bind') value = {};
+  if (action === 'observe') {
+    observations++;
+    if (observations === 1 || observations === 4) value = {revision:'native-r1',elements:[{ref:'target',role:'AXButton',actions:['press']}]};
+  }
+  if (action === 'press' && observations === 1) value = {performed:true};
+  if (action === 'frame') value = {width:2,height:2,jpeg:Buffer.from('frame').toString('base64')};
+  const code = action === 'press' ? 'unknown' : observations === 2 ? 'window' : 'private-helper-detail';
+  console.log(JSON.stringify(value ? {id,ok:true,value} : {id,ok:false,code,error:'private-helper-detail'}));
+});
 `;
 
 if (process.argv[2] === '--computer-helper') {
@@ -104,6 +118,32 @@ if (process.argv[2] === '--computer-helper') {
     assert.deepEqual(await exchange(session.controlDir, { action:'pause', binding:status }), { error:'request rejected' });
   });
 
+  test('a floating preview in flight does not reject an authorized model screenshot as stale', async t => {
+    const session = await setup(t);
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const call = session.callHelper.bind(session);
+    let frames = 0;
+    session.childTail = release.promise;
+    session.callHelper = (...args) => {
+      if (args[0] === 'frame' && ++frames === 1) started.resolve();
+      return call(...args);
+    };
+    const preview = () => exchange(session.controlDir, {action:'preview',binding:session.status()});
+    const first = preview();
+    await started.promise;
+    try {
+      assert.deepEqual(await preview(), {error:'request rejected'});
+      const shot = session.modelScreenshot();
+      release.resolve();
+      assert.equal((await shot).width, 2);
+    } finally {
+      release.resolve();
+      assert.equal((await first).width, 2);
+    }
+    assert.equal(frames, 2);
+  });
+
   test('computer sidecar exposes bound-window tools and screenshot as MCP image content', async t => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-computer-stdio-'));
     const helper = path.join(dir, 'helper');
@@ -124,5 +164,15 @@ if (process.argv[2] === '--computer-helper') {
     assert.deepEqual(image.result.content[0], { type:'image', data:Buffer.from('frame').toString('base64'), mimeType:'image/jpeg' });
     assert.equal(image.result.content[1]?.type, 'text');
     assert.match(image.result.content[1].text, /observe.*value/);
+    for (const [id, expected] of [[6, 'The approved window is unavailable.'], [7, 'Computer window is unavailable.']]) {
+      const failed = await request({jsonrpc:'2.0', id, method:'tools/call', params:{name:'observe',arguments:{}}});
+      assert.equal(failed.result.isError, true);
+      assert.equal(failed.result.content[0].text, expected);
+    }
+    const refreshed = await request({jsonrpc:'2.0', id:8, method:'tools/call', params:{name:'observe',arguments:{}}});
+    const {revision} = JSON.parse(refreshed.result.content[0].text);
+    const uncertain = await request({jsonrpc:'2.0', id:9, method:'tools/call', params:{name:'press',arguments:{revision,ref:'target'}}});
+    assert.equal(uncertain.result.isError, true);
+    assert.equal(uncertain.result.content[0].text, 'Action outcome unknown. Observe before another action.');
   });
 }

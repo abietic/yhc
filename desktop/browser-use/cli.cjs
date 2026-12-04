@@ -39,7 +39,7 @@ async function serve(argv) {
         { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
         { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
         { name: 'drag', description: 'Drag inside an observed canvas using CSS pixels relative to that canvas.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, start_x: { type: 'number' }, start_y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' } }, required: ['session', 'version', 'ref', 'start_x', 'start_y', 'end_x', 'end_y'], additionalProperties: false } },
-        { name: 'screenshot', description: 'Capture the approved local page while local control is active.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+        { name: 'screenshot', description: 'Capture approved page pixels for visual details. For visible output and controls, use observe. Reading screenshot pixels requires an image-capable model.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
         { name: 'close', description: 'Close this non-recoverable browser session.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
       ],
     }));
@@ -56,7 +56,7 @@ async function serve(argv) {
             const shot = await session.screenshot(signal);
             return { content: [
               { type: 'image', data: shot.data, mimeType: shot.mimeType },
-              { type: 'text', text: 'If the image is unavailable, call observe on this same live page. Its status array contains visible output and status messages, and elements lists the controls.' },
+              { type: 'text', text: 'For text, use the shared page’s observe result: status contains visible output and elements lists controls. Reuse a current observation, or observe again after a change. Keep page access within the shared browser tools.' },
             ] };
           }
           case 'close':

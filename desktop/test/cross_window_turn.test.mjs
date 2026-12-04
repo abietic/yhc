@@ -107,6 +107,30 @@ test('reports whether a browser observe returned the fixture number before the f
   }
 });
 
+test('matches redacted diagnostic outcomes to the requested calls, including missing results', async () => {
+  const number = 'YH-AABB';
+  const shot = 'mcp__yhc-computer-use__screenshot';
+  const messages = [
+    {role:'assistant',tool_calls:[{id:'p',name:browser},{id:'s',name:shot}]},
+    {role:'tool',tool_name:shot,tool_call_id:'s',content:'[MCP image at result block 1 omitted: current model cannot receive images]'},
+    {role:'tool',tool_name:browser,tool_call_id:'p',content:JSON.stringify({status:[number]})},
+    {role:'assistant',tool_calls:[{id:'b',name:'Bash',input:'{"command":"curl private-argument"}'}]},
+    {role:'assistant',tool_calls:[{id:'w',name:write},{id:'r',name:computer}]},
+    {role:'tool',tool_name:write,tool_call_id:'w',content:'{"performed":true}'},
+    {role:'tool',tool_name:computer,tool_call_id:'r',content:JSON.stringify({elements:[{value:number,actions:['type_text']}]})},
+  ];
+  const window = {yhcDesktop:{api:async () => ({messages})}, __yhcCrossWindow:{permissions:[],clicks:[],results:[]}};
+  const trace = await collectTrace({evaluate:(fn,args) => runInNewContext(`(${fn})(args)`, {window,args})}, 'fixture', number);
+  const report = evaluateTrace(trace, number, {value:'',changes:0});
+  assert.deepEqual(JSON.parse(JSON.stringify(report.toolOutcomes)), [
+    [{outcome:'page_value_matched'}, {outcome:'image_omitted'}],
+    [{outcome:'missing', program:'curl'}],
+    [{outcome:'write_acknowledged'}, {outcome:'field_value_matched'}],
+  ]);
+  assert.ok(!JSON.stringify(report).includes('private-argument'));
+  assert.ok(!JSON.stringify(report).includes(number));
+});
+
 test('rejects mismatched or untrusted approval cards', () => {
   const trace = complete({ clicks: [
     { requestID: 'permission-browser', tool: computer, trusted: true },

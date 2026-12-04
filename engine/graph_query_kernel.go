@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
@@ -336,11 +337,17 @@ func runProjectGraphQueryModelRound(
 	if attempt != mediaRecoveryAttemptNone {
 		usageLogicalRoundID = runtime.state.MediaRecovery.UsageLogicalRoundID
 	}
+	systemPrompt := prepared.fullSystemPrompt
+	if limit := runtime.params.MaxTurns; limit != nil && *limit > 0 && runtime.state.TurnCount == *limit {
+		systemPrompt = promptctx.AppendSystemContext(systemPrompt, map[string]string{
+			"Round limit": "This is the final model round for this request. A tool call can still run, but there will be no subsequent round to read its result or reply. If the existing observations satisfy the request, report them now. Identify any outcome that remains unverified.",
+		})
+	}
 	runtime.model = runCanonicalModelRound(ctx, canonicalModelRoundInput{
 		params:                    runtime.params,
 		deps:                      runtime.deps,
 		messagesForQuery:          prepared.messagesForQuery,
-		fullSystemPrompt:          prepared.fullSystemPrompt,
+		fullSystemPrompt:          systemPrompt,
 		userContext:               runtime.params.UserContext,
 		queryTracking:             prepared.queryTracking,
 		taskBudgetRemaining:       runtime.taskBudgetRemaining,

@@ -45,7 +45,8 @@ function attachHelper(session, args, limits) {
       }
       session.pending.delete(reply.id);
       clearTimeout(pending.timer);
-      reply.ok ? pending.resolve(reply.value) : pending.reject(Object.assign(new Error('helper rejected request'), { code: 'stale' }));
+      if (reply.ok) pending.resolve(reply.value);
+      else pending.reject(Object.assign(new Error('helper rejected request'), {code:limits.rejectionCode?.(reply.code) ?? 'stale'}));
     }
   });
 }

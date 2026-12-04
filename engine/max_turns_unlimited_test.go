@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -71,6 +72,43 @@ func TestQueryZeroMaxTurnsCompletesAfterOneHundredTurns(t *testing.T) {
 	}
 	if final != "deterministic final response" {
 		t.Fatalf("final response = %q", final)
+	}
+}
+
+func TestQueryShowsFinalRoundLimitOnlyInLastBoundedModelRequest(t *testing.T) {
+	for _, limit := range []int{0, 1, 2, 3} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			probe := &roundHistoryCaptureModel{responses: []*schema.Message{
+				assistantToolCall("read", "Read", "{}"),
+				{Role: schema.Assistant, Content: "verified"},
+			}}
+			prompt := &schema.Message{Role: schema.System, Content: "unchanged"}
+			var executions int
+			terminal := Query(t.Context(), QueryParams{
+				Messages:     []*schema.Message{{Role: schema.User, Content: "inspect"}},
+				SystemPrompt: prompt, QuerySource: QuerySourceSDK, MaxTurns: &limit, ChatModel: probe,
+				ToolExecutor: func(context.Context, string, string) (string, error) { executions++; return "observation", nil },
+			}, func(QueryEvent) {})
+			inputs := probe.snapshot()
+			wantCalls, wantReason := 2, TerminalCompleted
+			if limit == 1 {
+				wantCalls, wantReason = 1, TerminalMaxTurns
+			}
+			if len(inputs) != wantCalls || executions != 1 || terminal.Reason != wantReason || prompt.Content != "unchanged" {
+				t.Fatalf("calls=%d executions=%d terminal=%v prompt=%q", len(inputs), executions, terminal.Reason, prompt.Content)
+			}
+			for i, messages := range inputs {
+				var notices int
+				for _, message := range messages {
+					if message.Role == schema.System && strings.Contains(message.Content, "final model round") {
+						notices++
+					}
+				}
+				if (limit == i+1 && notices != 1) || (limit != i+1 && notices != 0) {
+					t.Fatalf("round %d of %d: %d final-round notices", i+1, limit, notices)
+				}
+			}
+		})
 	}
 }
 

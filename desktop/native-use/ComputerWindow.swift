@@ -20,7 +20,7 @@ private let axScrollRightAction = "AXScrollRight"
 private let axConfirmAction = "AXConfirm"
 private let axCancelAction = "AXCancel"
 
-private enum WindowError: Error, CustomStringConvertible {
+private enum WindowError: String, Error, CustomStringConvertible {
     case access, screen, invalid, stale, window, sensitive, unsupported, unknown
 
     var description: String {
@@ -418,7 +418,8 @@ private final class Server {
                 }
                 reply = ["id": id, "ok": true, "value": value]
             } catch {
-                reply = ["id": id, "ok": false, "error": "computer-window: \((error as? WindowError) ?? .unknown)"]
+                let failure = (error as? WindowError) ?? .unknown
+                reply = ["id": id, "ok": false, "code": failure.rawValue, "error": "computer-window: \(failure)"]
             }
             print(json(reply)); fflush(stdout)
         }

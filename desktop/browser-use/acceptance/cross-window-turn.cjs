@@ -88,6 +88,7 @@ function evaluateTrace(trace, number, field) {
     strictToolSelection,
     tools: [...names].sort(),
     toolBatches: trace.batches.map(batch => batch.map(call => call.name)),
+    toolOutcomes: trace.toolOutcomes ?? [],
     requestedTools: [...new Set(requested.map(event => event.tool))].sort(),
     executedTools: [...new Set((trace.results || []).map(result => result.name).filter(Boolean))].sort(),
     ...parallelEvidence(trace),
@@ -155,7 +156,7 @@ async function approveVisibleCard(main, handled) {
 }
 
 async function collectTrace(main, sessionID, number) {
-  return main.evaluate(async ([id, expectedNumber, browserObserve]) => {
+  return main.evaluate(async ([id, expectedNumber, browserObserve, nativePrefix]) => {
     const local = window.__yhcCrossWindow;
     const { messages } = await window.yhcDesktop.api('snapshot', { sessionID: id });
     const assistants = messages.filter(message => message.role === 'assistant');
@@ -164,6 +165,35 @@ async function collectTrace(main, sessionID, number) {
       .map(message => message.tool_calls.map(call => ({id:call.id, name:call.name})));
     const saved = new Map(messages.filter(message => message.role === 'tool' && message.tool_call_id)
       .map(message => [message.tool_call_id, message]));
+    function json(text) {
+      try { return JSON.parse(text); } catch { return null; }
+    }
+    function outcome(name, content) {
+      if (typeof content !== 'string') return 'missing';
+      if (name === browserObserve || name === nativePrefix + 'observe' || name === nativePrefix + 'type_text') {
+        const value = json(content);
+        if (name === browserObserve && Array.isArray(value?.status))
+          return value.status.some(text => typeof text === 'string' && text.includes(expectedNumber)) ? 'page_value_matched' : 'page_value_absent';
+        if (name === nativePrefix + 'observe' && Array.isArray(value?.elements))
+          return value.elements.some(item => item?.actions?.includes('type_text') && item.value === expectedNumber) ? 'field_value_matched' : 'field_value_absent';
+        if (name === nativePrefix + 'type_text' && value?.performed === true) return 'write_acknowledged';
+      }
+      if (name.endsWith('__screenshot') && content.includes('current model cannot receive images')) return 'image_omitted';
+      if (name.startsWith(nativePrefix) && content.includes('Observe the window again before acting.')) return 'observe_again';
+      if (name.startsWith(nativePrefix) && content.includes('The approved window is unavailable.')) return 'window_unavailable';
+      return 'result_received';
+    }
+    const toolOutcomes = assistants.filter(message => message.tool_calls?.length).map(message => message.tool_calls.map(call => {
+      const result = saved.get(call.id);
+      const entry = {outcome:outcome(call.name, result?.tool_name === call.name ? result.content : undefined)};
+      if (call.name === 'Bash') {
+        // Only a recognized leading executable is retained. Never copy arguments or output.
+        const command = json(call.input)?.command;
+        const leading = typeof command === 'string' ? command.trimStart().match(/^(?:\/usr\/bin\/|\/bin\/)?(curl|osascript|screencapture|tesseract|python3?|ls|cat|pwd|find|echo)(?:\s|$)/) : null;
+        entry.program = leading?.[1] ?? 'other';
+      }
+      return entry;
+    }));
     const results = local.results.map(result => {
       const message = saved.get(result.id);
       const confirmed = message?.tool_name === result.name && message.content?.includes(expectedNumber);
@@ -200,10 +230,11 @@ async function collectTrace(main, sessionID, number) {
       terminal: local.end?.reason || '',
       toolCalls:batches.flat(),
       batches,
+      toolOutcomes,
       browserObserveHadNumberBeforeWebFetch,
       answerContainsNumber: typeof answer?.content === 'string' && answer.content.includes(expectedNumber),
     };
-  }, [sessionID, number, browserPrefix + 'observe']);
+  }, [sessionID, number, browserPrefix + 'observe', computerPrefix]);
 }
 
 async function runCrossWindowTurn({ main, sessionID, number, readField, evidence, signal }) {
