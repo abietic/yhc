@@ -1,9 +1,9 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-04
 
-> **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、检验真实模型选择共享标签的结果，以及如何通过 CLI 验收隔离网页任务。
+> **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
 ## 验收打包的 macOS Desktop
 
@@ -37,6 +37,26 @@ npm --prefix desktop run acceptance:browser
 | 本轮资源是否已清理？ | `disconnect`、`drop`、`crash` 分别检查正常断开、驱动终止、Desktop 终止后的进程和目录。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
 
 2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
+
+## 验收本机网页到授权窗口
+
+这个场景使用 macOS 打包版的 **Open preview** 和 **Use computer**。先在已安装 Desktop 开发依赖的仓库根目录运行两个回归。第一个检查代理拒绝隧道时遇到断连后仍可读取获准页面，第二个检查同批调用中第二张授权卡能否及时操作。
+
+```sh
+node --test desktop/test/browser_proxy.test.mjs
+node --test --test-name-pattern 'a recorded answer' desktop/test/state.test.mjs
+```
+
+在已解锁的 macOS 图形会话中按下列步骤验收。准备一个本机 HTTP 页，把每轮新生成的编号放进可见的 `<output>`；另开一个原生测试窗口，提供初始为空的可编辑文本控件，并独立记录该字段的修改次数。使用打包应用内的后端 `version --output-format json` 核对提交。
+
+1. **先测挂载。** 在同一空闲对话中挂载本机页和测试窗口，等两项就绪后分别断开，检查各自回到 `none`。连续测试时每次开新对话，逐次记录成功、失败和清理结果。这一步无需调用模型。
+2. **再测选工具与授权。** 在新的双挂载会话中，只给模型任务「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认」。核对工具轨迹只涉及该会话的网页和窗口工具。同批请求两项授权时，在面板依次点 **Allow once**，记录两张卡各自的请求 ID。第二项应能在第一项执行回执到达前获批，全程接口代批次数应为零。[授权事件顺序](../../../docs/architecture/desktop-computer-use.md#同批工具调用如何逐项授权)
+3. **从窗口独立判定。** 网页观察结果含本轮编号，窗口字段只修改一次，写入后的窗口观察和模型最终答复都包含同一编号。挂载成功但调用额外工具的回合，计入挂载结果，并单列为严格选工具验收失败。
+4. **收尾。** 卸载两项能力，关闭本轮打包应用和测试窗口。核对测试 Chromium、后端、helper、临时 Profile 和新增 Dock 项已清理，日常 Chrome 进程仍在。
+
+2026-12-03，在当时尚未合入主线的本地修复提交 `7fb6e44a` 上，macOS ARM64 打包版连续通过 16 次驱动挂载和 10 次完整桌面挂载。3 次真实模型会话都成功挂载，第 3 次满足全部任务判据。DeepSeek V4 Pro 在面板获得 6 次单次批准，窗口只写入一次并正确读回。前两轮分别出现额外的 Bash 调用和预期范围外的授权请求。
+
+本次使用本机测试夹具。仓库的 `acceptance:browser` 命令覆盖上节列出的 Chrome 场景，这个跨窗口任务目前按本节步骤单独复验。
 
 ## 让真实模型选择共享的 Chrome 标签
 
