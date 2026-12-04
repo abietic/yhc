@@ -1122,7 +1122,7 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		MCPManager:                  mcpManager,
 		SkillRegistry:               skillRegistry,
 		WebFetchModel:               e.WebFetchModel,
-		FileStateCache:              cloneFileStateCache(e.ParentFileState),
+		FileStateCache:              e.cloneParentFileState(),
 	}
 
 	// Create an isolated query engine for this sub-agent execution. Foreground
@@ -1559,28 +1559,4 @@ func parsePermissionMode(mode string) (permission.Mode, bool) {
 	default:
 		return permission.ModeDefault, false
 	}
-}
-
-// cloneFileStateCache deep copies a FileStateCache.
-func cloneFileStateCache(src *FileStateCache) *FileStateCache {
-	if src == nil {
-		return nil
-	}
-	src.mu.RLock()
-	defer src.mu.RUnlock()
-	dst := &FileStateCache{
-		ReadFiles:  make(map[string]bool, len(src.ReadFiles)),
-		EditFiles:  make(map[string]bool, len(src.EditFiles)),
-		WriteFiles: make(map[string]bool, len(src.WriteFiles)),
-	}
-	for k, v := range src.ReadFiles {
-		dst.ReadFiles[k] = v
-	}
-	for k, v := range src.EditFiles {
-		dst.EditFiles[k] = v
-	}
-	for k, v := range src.WriteFiles {
-		dst.WriteFiles[k] = v
-	}
-	return dst
 }

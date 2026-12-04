@@ -537,7 +537,7 @@ func TestLogicalWorkAdapterProjectionFollowsActivationAndRecovery(t *testing.T) 
 	if err != nil {
 		t.Fatalf("prepared adapter: %v", err)
 	}
-	unlock, err := adapter.BeginActivation(prepared)
+	unlock, err := adapter.BeginActivation(prepared, nil)
 	if err != nil {
 		t.Fatalf("begin activation: %v", err)
 	}

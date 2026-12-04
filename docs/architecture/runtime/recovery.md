@@ -1,7 +1,7 @@
 # Recovery
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-04
 
 > **Ownership:** canonical ProjectGraph lifecycle recovery transitions;
 > `runCanonicalModelRound` model retry/fallback execution; `engine/recovery`
@@ -198,6 +198,36 @@ the staging owner enters a retry-only state: failure cannot report a successful
 abort or publish the Session, and a retry or the next process restore converges
 the remaining write before activation. ACP registers the Session only after
 this commit and closes the engine on delivery or commit failure.
+
+## 从项目 A 恢复到 B，哪些资源会切换？
+
+假设 A 和 B 各有一个 `main.go`，B 还有一条进程退出时正在处理的带图输入。恢复 B 后，文件读取记录来自 B 的历史快照。未交付的输入回到待处理状态，已交付的输入由 B 的记录器核销。队列和图片都跟随 B 的记录路径。
+
+| 入口 | 文件读取状态 | 输入和项目 Hooks |
+|---|---|---|
+| 普通恢复 | 在切换身份时安装 B 的缓存 | 目标 Hooks 配置解析失败时，A 仍可用，B 的输入队列保留原始字节。WorkBoard 最终校验通过后，宿主提交队列恢复，再切换任务和会话身份、重建 Plan 与 Goal、安装 Hooks。队列写入失败时原任务仍可访问。 |
+| 暂存回放、放弃 | 回放可读取 B；尚未准入新回合 | 队列修复与 Hooks 配置只在内存中准备。提交前放弃会丢弃这两项。 |
+| 暂存提交、重试 | 成功后新子代理继承 B 的缓存副本 | 先提交持久恢复，插件启动成功后发布队列和 Hooks。中途失败可重试；已完成的队列修复保留原修订号。 |
+| `/clear` | 重置记录持久化成功后，根会话换用空缓存；以后创建的子代理复制新缓存 | 沿用当前会话身份。 |
+
+```mermaid
+flowchart TD
+    accTitle: B 的输入队列与项目 Hooks 在何时生效
+    accDescr: 恢复先准备目标资源。配置错误或提交前放弃会丢弃准备结果。暂存提交先写入持久恢复，再启动插件；重试成功后才发布队列和 Hooks。
+    P["从 B 的记录器准备输入，从 B 的目录读取 Hooks"] --> D{"恢复入口"}
+    P --> X["目标配置错误：保留 A 和 B 的队列文件"]
+    D -->|"普通"| I["校验任务绑定，提交输入恢复，切换身份"]
+    D -->|"暂存"| S["允许回放，等待提交"]
+    S -->|"放弃"| A["丢弃待发布资源"]
+    S -->|"提交"| C["提交输入、Goal 与任务绑定，启动会话插件"]
+    C -->|"中途失败"| R["保留已完成的写入"]
+    R -->|"重试"| C
+    C -->|"成功"| L["发布 B 的输入队列"]
+    I --> L
+    L --> H["重建运行时投影，安装 B 的 Hooks"]
+```
+
+`prepareSessionInputs` 使用传入的目标记录器决定队列与媒体归属。`bindSessionFileState` 处理启动、恢复和清空，子代理启动时复制读取记录。`preparedSessionRebind` 保管一次恢复中待发布的输入和 Hooks；持久提交顺序由宿主管理。[输入绑定](../../../engine/session_inputs.go) · [文件状态](../../../engine/session_file_state.go) · [恢复发布](../../../engine/session_rebind.go) · [失败与重试测试](../../../engine/session_rebind_test.go)
 
 ## Invariants and edge cases
 
