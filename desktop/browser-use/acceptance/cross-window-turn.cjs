@@ -95,6 +95,7 @@ function evaluateTrace(trace, number, field) {
     answeredPermissions: approvals.answeredCount,
     fieldChanges: field.changes,
     browserRead,
+    browserObserveHadNumberBeforeWebFetch: trace.browserObserveHadNumberBeforeWebFetch ?? null,
     readBack,
     answerMatches,
     businessComplete,
@@ -154,7 +155,7 @@ async function approveVisibleCard(main, handled) {
 }
 
 async function collectTrace(main, sessionID, number) {
-  return main.evaluate(async ([id, expectedNumber]) => {
+  return main.evaluate(async ([id, expectedNumber, browserObserve]) => {
     const local = window.__yhcCrossWindow;
     const { messages } = await window.yhcDesktop.api('snapshot', { sessionID: id });
     const assistants = messages.filter(message => message.role === 'assistant');
@@ -168,6 +169,29 @@ async function collectTrace(main, sessionID, number) {
       const confirmed = message?.tool_name === result.name && message.content?.includes(expectedNumber);
       return {...result, containsNumber:result.containsNumber || Boolean(confirmed)};
     });
+    // A panel request can be delayed. Use the assistant's first request in
+    // this fresh session, before considering any results from that batch.
+    const observed = new Map();
+    let browserObserveHadNumberBeforeWebFetch = null;
+    for (const message of messages) {
+      if (message.role === 'assistant') {
+        const calls = message.tool_calls || [];
+        if (calls.some(call => call.name === 'WebFetch')) {
+          const reads = [...observed.values()];
+          if (reads.includes(true)) browserObserveHadNumberBeforeWebFetch = true;
+          else if (!reads.includes(null)) browserObserveHadNumberBeforeWebFetch = false;
+          break;
+        }
+        for (const call of calls) {
+          if (call.name === browserObserve && !observed.has(call.id)) observed.set(call.id, null);
+        }
+      }
+      if (message.role === 'tool' && message.tool_name === browserObserve &&
+          message.tool_call_id && observed.has(message.tool_call_id)) {
+        if (message.content?.includes(expectedNumber)) observed.set(message.tool_call_id, true);
+        else if (typeof message.content === 'string' && !message.content.endsWith('…[truncated]')) observed.set(message.tool_call_id, false);
+      }
+    }
     const answer = assistants.findLast(message => message.completed && !message.tool_calls?.length);
     return {
       permissions: local.permissions,
@@ -176,9 +200,10 @@ async function collectTrace(main, sessionID, number) {
       terminal: local.end?.reason || '',
       toolCalls:batches.flat(),
       batches,
+      browserObserveHadNumberBeforeWebFetch,
       answerContainsNumber: typeof answer?.content === 'string' && answer.content.includes(expectedNumber),
     };
-  }, [sessionID, number]);
+  }, [sessionID, number, browserPrefix + 'observe']);
 }
 
 async function runCrossWindowTurn({ main, sessionID, number, readField, evidence, signal }) {
@@ -261,4 +286,4 @@ async function runCrossWindowTurn({ main, sessionID, number, readField, evidence
   }
 }
 
-module.exports = { evaluateTrace, runCrossWindowTurn };
+module.exports = { collectTrace, evaluateTrace, runCrossWindowTurn };
