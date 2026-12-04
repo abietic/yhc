@@ -61,6 +61,8 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 
 命令打印本次 `verification.json` 的位置。默认运行 1 次，`--attempts` 接受 1 至 10 次。每次尝试都单列记录。预检失败、清理失败或中断会提前结束；任一尝试失败时命令以非零状态退出。
 
+排查模型为何改用其他工具时，先看它是否刚请求过截图。对于只接收文字的模型，YHC 会省略图片，并保留截图结果附带的读数指引。本机预览的 `observe.status` 提供可见的输出和状态文字；原生窗口重新执行 `observe` 后，可从 `elements` 中读取字段当前的 `value`。
+
 | 报告字段 | 分母与通过条件 |
 | --- | --- |
 | `totals.mount` | 所有已开始尝试中，网页和窗口均就绪的次数。 |

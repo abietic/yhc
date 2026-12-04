@@ -431,16 +431,22 @@ test('an interrupted dispatched write requires reconciliation', async () => {
   await assert.rejects(session.click(observed.session, observed.version, observed.elements[0].ref), /stale observation/);
 });
 
-test('publishes only the fixed MCP tool surface', async () => {
+test('publishes the fixed MCP tools and text readback guidance with screenshots', async t => {
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-mcp-'));
   const client = new Client({ name: 'fixture', version: '1' });
+  t.after(() => client.close());
   const transport = new StdioClientTransport({ command: process.execPath, args: ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory], cwd: path.join(__dirname, '..'), env: { ...process.env } });
   await client.connect(transport);
   const listed = await client.listTools();
   assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'drag', 'observe', 'open', 'screenshot', 'type']);
+  await client.callTool({ name: 'open', arguments: { path: '/' } });
+  const shot = await client.callTool({ name: 'screenshot', arguments: {} });
+  assert.equal(shot.content[0].type, 'image');
+  assert.equal(shot.content[0].mimeType, 'image/png');
+  assert.equal(shot.content[1]?.type, 'text');
+  assert.match(shot.content[1].text, /observe.*status/);
   const closed = await client.callTool({ name: 'close', arguments: {} });
   assert.equal(closed.isError, undefined);
-  await client.close();
 });
 
 test('stdio EOF closes the fresh browser session without leaving a control socket', async () => {

@@ -54,7 +54,10 @@ async function serve(argv) {
           case 'drag': return text(await session.drag(args.session, args.version, args.ref, args.start_x, args.start_y, args.end_x, args.end_y, signal));
           case 'screenshot': {
             const shot = await session.screenshot(signal);
-            return { content: [{ type: 'image', data: shot.data, mimeType: shot.mimeType }] };
+            return { content: [
+              { type: 'image', data: shot.data, mimeType: shot.mimeType },
+              { type: 'text', text: 'If the image is unavailable, call observe on this same live page. Its status array contains visible output and status messages, and elements lists the controls.' },
+            ] };
           }
           case 'close':
             await session.close();

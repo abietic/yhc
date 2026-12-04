@@ -269,7 +269,10 @@ async function serve(argv) {
         return response(await session.act(request.params.name, args, signal));
       if (request.params.name === 'screenshot' && Object.keys(args).length === 0) {
         const shot = await session.modelScreenshot(signal);
-        return { content: [{ type: 'image', data: shot.jpeg, mimeType: 'image/jpeg' }] };
+        return { content: [
+          { type: 'image', data: shot.jpeg, mimeType: 'image/jpeg' },
+          { type: 'text', text: 'If the image is unavailable, call observe on the shared window and read the current value of the control in the elements array.' },
+        ] };
       }
       throw new Error('invalid');
     } catch (error) {
