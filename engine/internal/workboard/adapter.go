@@ -730,18 +730,20 @@ func (a *LogicalWorkAdapter) Snapshot() LifecycleSnapshot {
 
 // BindPrepared publishes a staged first authority from the latest durable
 // record. A failed revalidation leaves the manager unbound for a later retry.
-func (a *LogicalWorkAdapter) BindPrepared(manager *tools.TaskManager) error {
+func (a *LogicalWorkAdapter) BindPrepared(manager *tools.TaskManager, beforePublish func() error) error {
 	return manager.BindAuthority(func(tools.TaskManagerSnapshot) (tools.TaskAuthority, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if err := a.revalidatePreparedLocked(); err != nil {
+		if err := a.admitPreparedLocked(beforePublish); err != nil {
 			return nil, err
 		}
 		return a, nil
 	})
 }
 
-func (a *LogicalWorkAdapter) revalidatePreparedLocked() error {
+// beforePublish runs after the final store check and before the live authority
+// changes. It must not call back into the board or task manager.
+func (a *LogicalWorkAdapter) admitPreparedLocked(beforePublish func() error) error {
 	state, err := a.store.Inspect()
 	if err != nil {
 		return err
@@ -754,6 +756,9 @@ func (a *LogicalWorkAdapter) revalidatePreparedLocked() error {
 	} else if a.mode == AuthorityModeWorkBoard {
 		return fmt.Errorf("workboard authority: prepared marker disappeared before activation")
 	}
+	if beforePublish != nil {
+		return beforePublish()
+	}
 	return nil
 }
 
@@ -762,6 +767,7 @@ func (a *LogicalWorkAdapter) revalidatePreparedLocked() error {
 // returned guard until the QueryEngine identity switch is complete.
 func (a *LogicalWorkAdapter) BeginActivation(
 	prepared *LogicalWorkAdapter,
+	beforePublish func() error,
 ) (func(), error) {
 	if a == nil || prepared == nil {
 		return nil, fmt.Errorf(
@@ -770,7 +776,7 @@ func (a *LogicalWorkAdapter) BeginActivation(
 	}
 	a.mu.Lock()
 	prepared.mu.Lock()
-	if err := prepared.revalidatePreparedLocked(); err != nil {
+	if err := prepared.admitPreparedLocked(beforePublish); err != nil {
 		prepared.mu.Unlock()
 		a.mu.Unlock()
 		return nil, err

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"github.com/abietic/yhc/engine/internal/mediastore"
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
@@ -36,42 +35,17 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 				e.messages, loaded.Replacements,
 			)
 		}
-		if len(loaded.FileSnapshots) > 0 {
-			e.reconstructFileStateCache(loaded.FileSnapshots)
-		}
 	}
 	return loadedTranscript
 }
 
 func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, construction queryEngineConstructionOptions) {
 	config := e.config
-	inputCoordinator, inputCoordinatorErr := NewRuntimeInputCoordinator(
-		RuntimeInputCoordinatorConfig{
-			SessionID: config.SessionID,
-			ThreadID:  config.ThreadID,
-			AgentID:   config.AgentID,
-			Path: RuntimeInputPersistencePath(
-				e.transcript.Path(),
-			),
-			Clock:                    config.Clock,
-			DeliveryLookup:           e.transcript.RuntimeItemDeliveryCoverage,
-			QueueOrder:               config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
-			DeferRecoveryPersistence: construction.restoreStaging,
-			mediaStore: mediastore.New(
-				e.transcript.Path() + ".media",
-			),
-		},
-		runtimeItemIDsFromLoadedTranscript(loaded),
-	)
-	e.inputCoordinator = inputCoordinator
-	e.inputCoordinatorErr = inputCoordinatorErr
+	scope := RuntimeInputScope{SessionID: config.SessionID, ThreadID: config.ThreadID, AgentID: config.AgentID}
+	e.inputCoordinator, e.inputCoordinatorErr = e.prepareSessionInputs(scope, e.transcript, loaded, construction.restoreStaging)
 	e.projectGraphCheckpoint, e.projectGraphCheckpointErr = newProjectGraphCheckpointStore(
 		projectGraphCheckpointPath(e.transcript.Path()),
-		RuntimeInputScope{
-			SessionID: config.SessionID,
-			ThreadID:  config.ThreadID,
-			AgentID:   config.AgentID,
-		},
+		scope,
 		config.Clock,
 	)
 }

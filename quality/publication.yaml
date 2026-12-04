@@ -1293,7 +1293,7 @@ privacy:
       match_sha256: 1c4bbc5d685983c9b30bca0939ed3da59e747dfb171ccc79ece13d1a4c394ef3
       purpose: documentation-example
     - path: docs/architecture/runtime/recovery.md
-      line: 279
+      line: 309
       rule_id: high-entropy-token
       match_sha256: b620fa5300bef91c1cf45acff348860a0656f8a503e98746510b673e69e1dfbf
       purpose: documentation-example

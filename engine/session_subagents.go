@@ -85,6 +85,7 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	subExec.runnerScope = e.runnerScope
 	subExec.bindProjectResources(e.skillRegistry, e.mcpManager)
 	subExec.WebFetchModel = e.webFetchModel
+	subExec.bindParentFileState(e.fileStateCache)
 	subExec.inheritWork(work)
 	e.inheritSubagentIdentity(subExec)
 	subExec.bindAgentWorktreeRuntime(
@@ -121,7 +122,6 @@ func (e *QueryEngine) inheritSubagentIdentity(child *SubAgentExecutor) {
 	child.ParentModelName = e.config.Model
 	child.ExecutionBindings = e.executionBindings
 	child.ExecutionPolicy = e.executionPolicy
-	child.ParentFileState = e.fileStateCache
 	child.goalBindingSnapshot = e.currentGoalExecutionIdentity
 	child.goalUsageReporterFactory = e.bindGoalUsageReporterForChild
 	child.RunUsage = e.config.RunUsage

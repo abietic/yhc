@@ -21,7 +21,6 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
-	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/memdir"
@@ -429,10 +428,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		config.SessionID,
 		config.EnableLongSessionServices,
 	)
-	fileStateCache := config.FileStateCache
-	if fileStateCache == nil {
-		fileStateCache = NewFileStateCache()
-	}
 	approvalTracker := config.ApprovalTracker
 	loadApprovalTracker := approvalTracker == nil
 	if approvalTracker == nil {
@@ -461,7 +456,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		permissionDenials:           make([]permission.Denial, 0),
 		denialTracking:              permission.NewDenialTrackingState(),
 		contentReplacementState:     NewContentReplacementState(),
-		fileStateCache:              fileStateCache,
 		approvalTracker:             approvalTracker,
 		permissionRegistry:          permissionRegistry,
 		permissionEngineID:          generateUUID(),
@@ -2106,34 +2100,6 @@ func (e *QueryEngine) settleRuntimeItemsFromMessages(messages []*schema.Message)
 		}
 		e.mu.Unlock()
 	}
-}
-
-func snapshotFileStateCache(cache *FileStateCache) map[string]transcript.FileState {
-	if cache == nil {
-		return nil
-	}
-	cache.mu.RLock()
-	defer cache.mu.RUnlock()
-	snapshot := make(map[string]transcript.FileState)
-	for path := range cache.ReadFiles {
-		state := snapshot[path]
-		state.Path = path
-		state.WasRead = true
-		snapshot[path] = state
-	}
-	for path := range cache.EditFiles {
-		state := snapshot[path]
-		state.Path = path
-		state.WasEdit = true
-		snapshot[path] = state
-	}
-	for path := range cache.WriteFiles {
-		state := snapshot[path]
-		state.Path = path
-		state.WasWrite = true
-		snapshot[path] = state
-	}
-	return snapshot
 }
 
 func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput string) (string, error) {
@@ -4539,32 +4505,15 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	); err != nil {
 		return nil, fmt.Errorf("bind resumed assistant origins: %w", err)
 	}
-	restoredInputCoordinator, coordinatorErr := NewRuntimeInputCoordinator(
-		RuntimeInputCoordinatorConfig{
-			SessionID: resumed.SessionID,
-			ThreadID: firstSessionValue(
-				resumed.Metadata.ThreadID,
-				resumed.SessionID,
-			),
-			AgentID: resumed.Metadata.AgentID,
-			Path: RuntimeInputPersistencePath(
-				recorder.Path(),
-			),
-			Clock:                    e.config.Clock,
-			DeliveryLookup:           recorder.RuntimeItemDeliveryCoverage,
-			QueueOrder:               e.config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
-			DeferRecoveryPersistence: stagedRestore,
-			mediaStore: mediastore.New(
-				recorder.Path() + ".media",
-			),
-		},
-		runtimeItemIDsFromLoadedTranscript(loaded),
-	)
-	if coordinatorErr != nil {
-		return nil, fmt.Errorf(
-			"restore runtime input coordinator: %w",
-			coordinatorErr,
-		)
+	restoredThreadID := firstSessionValue(resumed.Metadata.ThreadID, resumed.SessionID)
+	scope := RuntimeInputScope{
+		SessionID: resumed.SessionID,
+		ThreadID:  restoredThreadID,
+		AgentID:   resumed.Metadata.AgentID,
+	}
+	rebind, err := e.prepareInputRebind(scope, recorder, loaded)
+	if err != nil {
+		return nil, err
 	}
 	restoredKernelSelection := resumedSessionQueryKernelSelection(
 		resumed.Metadata,
@@ -4572,20 +4521,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if restoredKernelSelection.err != nil {
 		return nil, restoredKernelSelection.err
 	}
-	restoredThreadID := firstSessionValue(
-		resumed.Metadata.ThreadID,
-		resumed.SessionID,
-	)
 	var restoredGraphCheckpoint *projectGraphCheckpointStore
 	var restoredGraphInterrupt *projectGraphHITLRequest
 	if restoredKernelSelection.kind == queryKernelProjectGraph {
 		restoredGraphCheckpoint, err = newProjectGraphCheckpointStore(
 			projectGraphCheckpointPath(recorder.Path()),
-			RuntimeInputScope{
-				SessionID: resumed.SessionID,
-				ThreadID:  restoredThreadID,
-				AgentID:   resumed.Metadata.AgentID,
-			},
+			scope,
 			e.config.Clock,
 		)
 		if err != nil {
@@ -4630,15 +4571,13 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	targetAgents := loadSessionAgentCatalog(e.config.RuntimeProfile, restoreContext.cwd)
 	var targetCommands *preparedPromptCommands
 	var targetMCP restoredSessionMCP
-	var targetHooks preparedProjectHooks
 	if !e.administrationOnly {
 		targetCommands = e.prepareProjectCommands(restoreContext.cwd)
 		if err := e.prepareProjectMCP(restoreContext.cwd, stagedRestore, &targetMCP); err != nil {
 			return nil, err
 		}
-		targetHooks, err = e.prepareProjectHooks(restoreContext.cwd)
-		if err != nil {
-			return nil, fmt.Errorf("restore project shell hooks: %w", err)
+		if err := rebind.prepareHooks(e, restoreContext.cwd); err != nil {
+			return nil, err
 		}
 	}
 	// A linked constructor can capture project-local state. Admit a fresh
@@ -4722,18 +4661,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				restoredThreadID,
 				resumed.Metadata.PlanState,
 			))
-	if !stagedRestore && !preserveLivePlanApproval {
-		if cancelled := e.permissionCoordinator.cancelPlanApprovals(
-			e.permissionEngineID,
-			resumed.SessionID,
-			restoredThreadID,
-		); cancelled > 0 {
-			resumed.Warnings = append(resumed.Warnings, fmt.Sprintf(
-				"cancelled %d live Plan approval(s) that could not survive session restore",
-				cancelled,
-			))
-		}
-	}
 	restoredPlanState, restoredPermissionMode, planWarnings := restorePersistedPlanState(
 		resumed.Metadata.PlanState,
 		resumed.Metadata.PermissionMode,
@@ -4782,10 +4709,20 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 
 	activeWork := e.logicalWorkAdapter
 	var releaseLogicalWorkActivation func()
-	if !stagedRestore && !e.administrationOnly {
-		activeWork, releaseLogicalWorkActivation, err = preparedLogicalWork.begin(&e.sessionWorkBinding)
+	if !stagedRestore {
+		commitInputs := func() error {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("resume canceled before activation: %w", err)
+			}
+			return rebind.inputs.commitDeferredRecovery()
+		}
+		if e.administrationOnly {
+			err = commitInputs()
+		} else {
+			activeWork, releaseLogicalWorkActivation, err = preparedLogicalWork.begin(&e.sessionWorkBinding, commitInputs)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("activate WorkBoard authority: %w", err)
+			return nil, fmt.Errorf("activate restored session: %w", err)
 		}
 	}
 	if releaseLogicalWorkActivation != nil {
@@ -4808,7 +4745,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.usageSummary = restoredUsage
 	e.contentReplacementState = NewContentReplacementState()
-	e.fileStateCache = NewFileStateCache()
+	e.bindSessionFileState(nil, loaded)
 	e.permissionDenials = make([]permission.Denial, 0)
 	e.denialTracking = permission.NewDenialTrackingState()
 	e.sessionState = session.NewStateMachine()
@@ -4875,11 +4812,10 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		restoredKernelSelection,
 	)
 	if stagedRestore {
-		e.inputCoordinator = nil
+		e.inputCoordinator, e.inputCoordinatorErr = nil, nil
 	} else {
-		e.inputCoordinator = restoredInputCoordinator
+		rebind.identityLocked.publish()
 	}
-	e.inputCoordinatorErr = nil
 	e.projectGraphCheckpoint = restoredGraphCheckpoint
 	e.projectGraphCheckpointErr = nil
 	deprecationModel := e.config.Model
@@ -4896,10 +4832,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			e.contentReplacementState = ReconstructContentReplacementState(
 				resumed.Messages, loaded.Replacements,
 			)
-		}
-		// Reconstruct file state cache from file history snapshots.
-		if len(loaded.FileSnapshots) > 0 {
-			e.reconstructFileStateCache(loaded.FileSnapshots)
 		}
 	}
 
@@ -4930,15 +4862,13 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		threadID:                 restoredThreadID,
 		metadata:                 cloneRestoreSessionMetadata(resumed.Metadata),
 		restoreContext:           restoreContext,
-		projectHooks:             targetHooks,
+		rebind:                   rebind,
 		mcp:                      targetMCP,
 		restoredGraphInterrupt:   restoredGraphInterrupt,
 		restoredPlanState:        restoredPlanState,
 		restoredPermissionMode:   restoredPermissionMode,
 		preserveLivePlanApproval: preserveLivePlanApproval,
-		restoredInputCoordinator: restoredInputCoordinator,
 		staged:                   stagedRestore,
-		cancelPlanApprovals:      stagedRestore && !preserveLivePlanApproval,
 		persistGoalCheckpoint:    stagedRestore && goalCheckpointRequired,
 		workBinding:              preparedLogicalWork,
 		executor:                 targetExecutor,
@@ -4974,7 +4904,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				"could not persist restored Session checkpoint: "+checkpointErr.Error(),
 			)
 		} else if continuationWarnings, continuationErr := e.reconcileRestoredGoalContinuation(
-			restoredInputCoordinator,
+			rebind.inputs,
 		); continuationErr != nil {
 			resumed.Warnings = append(
 				resumed.Warnings,
@@ -4993,7 +4923,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 			"could not persist restored Session checkpoint: "+checkpointErr.Error(),
 		)
 	} else if continuationWarnings, continuationErr := e.reconcileRestoredGoalContinuation(
-		restoredInputCoordinator,
+		rebind.inputs,
 	); continuationErr != nil {
 		resumed.Warnings = append(
 			resumed.Warnings,
@@ -5144,34 +5074,6 @@ func (e *QueryEngine) GetContextUsage() (percent, tokens int) {
 		percent = 100
 	}
 	return percent, tokens
-}
-
-// reconstructFileStateCache rebuilds the FileStateCache from file history snapshots
-// loaded from the transcript. Each snapshot is a map[string]FileState recorded at
-// a point in time. We merge all snapshots to get the cumulative file interaction state.
-// Must be called with e.mu held.
-func (e *QueryEngine) reconstructFileStateCache(snapshots []map[string]transcript.FileState) {
-	if e.fileStateCache == nil {
-		e.fileStateCache = NewFileStateCache()
-		if e.subagentExecutor != nil {
-			e.subagentExecutor.ParentFileState = e.fileStateCache
-		}
-	}
-	e.fileStateCache.mu.Lock()
-	defer e.fileStateCache.mu.Unlock()
-	for _, snap := range snapshots {
-		for _, fs := range snap {
-			if fs.WasRead {
-				e.fileStateCache.ReadFiles[fs.Path] = true
-			}
-			if fs.WasEdit {
-				e.fileStateCache.EditFiles[fs.Path] = true
-			}
-			if fs.WasWrite {
-				e.fileStateCache.WriteFiles[fs.Path] = true
-			}
-		}
-	}
 }
 
 // GetApprovalTracker returns the engine's permission approval tracker.

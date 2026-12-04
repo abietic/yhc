@@ -109,7 +109,6 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	e.mu.Lock()
 	if e.subagentExecutor != nil {
 		e.subagentExecutor.ParentApprovals = e.approvalTracker
-		e.subagentExecutor.ParentFileState = e.fileStateCache
 	}
 	catalogPath := e.config.SessionCatalogPath
 	transcriptDir := e.config.RuntimeProfile.SessionCatalogRoot(e.config.TranscriptDir)

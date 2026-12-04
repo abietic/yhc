@@ -36,14 +36,12 @@ type restoreStagingActivation struct {
 	threadID                 string
 	metadata                 session.SessionMetadata
 	restoreContext           resumedExecutionContext
-	projectHooks             preparedProjectHooks
+	rebind                   *preparedSessionRebind
 	restoredGraphInterrupt   *projectGraphHITLRequest
 	restoredPlanState        PlanState
 	restoredPermissionMode   permission.Mode
 	preserveLivePlanApproval bool
-	restoredInputCoordinator *RuntimeInputCoordinator
 	staged                   bool
-	cancelPlanApprovals      bool
 	persistGoalCheckpoint    bool
 	mcp                      restoredSessionMCP
 	workBinding              *preparedSessionWork
@@ -248,7 +246,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		}
 		activation.executor = child
 	}
-	if err := activation.restoredInputCoordinator.commitDeferredRecovery(); err != nil {
+	if err := activation.rebind.inputs.commitDeferredRecovery(); err != nil {
 		return fmt.Errorf(
 			"%w: commit runtime input recovery: %w",
 			ErrRestoreStagingTransition,
@@ -265,7 +263,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		}
 	}
 	continuationWarnings, err := e.reconcileRestoredGoalContinuation(
-		activation.restoredInputCoordinator,
+		activation.rebind.inputs,
 	)
 	if err != nil {
 		return fmt.Errorf(
@@ -342,7 +340,7 @@ func (e *QueryEngine) activateResumedRuntime(
 			result.Warnings = append(result.Warnings, warning)
 		}
 	}
-	if activation.cancelPlanApprovals {
+	if !activation.preserveLivePlanApproval {
 		if cancelled := e.permissionCoordinator.cancelPlanApprovals(
 			e.permissionEngineID,
 			activation.sessionID,
@@ -355,8 +353,7 @@ func (e *QueryEngine) activateResumedRuntime(
 		}
 	}
 	e.mu.Lock()
-	e.inputCoordinator = activation.restoredInputCoordinator
-	e.inputCoordinatorErr = nil
+	activation.rebind.identityLocked.publish()
 	e.mu.Unlock()
 	e.rebindPermissionRuntime(
 		activation.restoreContext.cwd,
@@ -402,7 +399,7 @@ func (e *QueryEngine) activateResumedRuntime(
 	if activation.restoredGraphInterrupt != nil {
 		e.reprojectProjectGraphInterrupt(*activation.restoredGraphInterrupt)
 	}
-	activation.projectHooks.activate()
+	activation.rebind.project.publish()
 	e.reloadResumedExecutionContext(
 		ctx,
 		activation.restoreContext.cwd,

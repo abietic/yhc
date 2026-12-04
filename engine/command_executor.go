@@ -191,10 +191,7 @@ func (e *QueryEngine) applyCommandAction(
 		e.messages = make([]*schema.Message, 0)
 		e.transcriptCheckpointRequired = false
 		e.contentReplacementState = NewContentReplacementState()
-		e.fileStateCache = NewFileStateCache()
-		if e.subagentExecutor != nil {
-			e.subagentExecutor.ParentFileState = e.fileStateCache
-		}
+		e.bindSessionFileState(nil, nil)
 		e.mu.Unlock()
 		return nil, "", nil
 	case commands.ActionCompact:

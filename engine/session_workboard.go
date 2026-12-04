@@ -93,18 +93,15 @@ func (b *sessionWorkBinding) prepare(sessionID, agentID, dir, currentID string, 
 
 // The caller holds the restore boundary. For a live authority it must hold
 // the returned guard through publication of the new engine identity.
-func (p *preparedSessionWork) begin(b *sessionWorkBinding) (*workboard.LogicalWorkAdapter, func(), error) {
+func (p *preparedSessionWork) begin(b *sessionWorkBinding, beforePublish func() error) (*workboard.LogicalWorkAdapter, func(), error) {
 	active := b.logicalWorkAdapter
-	if p.candidate == nil {
-		return active, nil, nil
-	}
 	var release func()
 	var err error
 	if active == nil {
 		active = p.candidate
-		err = active.BindPrepared(b.taskManager)
+		err = active.BindPrepared(b.taskManager, beforePublish)
 	} else {
-		release, err = active.BeginActivation(p.candidate)
+		release, err = active.BeginActivation(p.candidate, beforePublish)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -117,7 +114,7 @@ func (e *QueryEngine) commitStagedWork(p *preparedSessionWork) error {
 	if p == nil || p.candidate == nil || e.administrationOnly {
 		return nil
 	}
-	active, release, err := p.begin(&e.sessionWorkBinding)
+	active, release, err := p.begin(&e.sessionWorkBinding, nil)
 	if err != nil {
 		return err
 	}

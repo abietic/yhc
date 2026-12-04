@@ -149,6 +149,14 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 		{Name: "transcript", Requires: []string{"session"}, Start: func(s *plugins.ModuleScope) error {
 			return bootstrapTranscript.Provide(s, e.loadBootstrapTranscript())
 		}},
+		{Name: "file-state", Requires: []string{"transcript"}, Start: func(s *plugins.ModuleScope) error {
+			loaded, err := bootstrapTranscript.Get(s)
+			if err != nil {
+				return err
+			}
+			e.bindSessionFileState(e.config.FileStateCache, loaded)
+			return nil
+		}},
 		{Name: "input", Requires: []string{"transcript"}, Start: func(s *plugins.ModuleScope) error {
 			loaded, err := bootstrapTranscript.Get(s)
 			if err != nil {
@@ -161,7 +169,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 		module("commands", []string{"session", "skills"}, func() { e.initializeSessionCommands(mode) }),
 		module("deprecation", []string{"model-and-session"}, e.initializeModelDeprecation),
 		module("settings", []string{"permissions"}, func() { e.startInitialSettingsWatcher(mode) }, sessionEffect{closeWatcher, e.stopSettingsWatcher}),
-		{Name: "subagents", Requires: []string{"subagent-constructor", "workboard", "shell", "mcp", "model-and-session", "skills", "permissions"}, Start: func(s *plugins.ModuleScope) error {
+		{Name: "subagents", Requires: []string{"subagent-constructor", "workboard", "file-state", "shell", "mcp", "model-and-session", "skills", "permissions"}, Start: func(s *plugins.ModuleScope) error {
 			child, err := pendingSubagent.Get(s)
 			if err != nil {
 				return err
@@ -173,7 +181,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 			e.installSubagent(child, work)
 			return nil
 		}},
-		{Name: "query-kernel", Requires: []string{"input", "transcript", "result-storage"}, Start: func(s *plugins.ModuleScope) error {
+		{Name: "query-kernel", Requires: []string{"input", "file-state", "transcript", "result-storage"}, Start: func(s *plugins.ModuleScope) error {
 			loaded, err := bootstrapTranscript.Get(s)
 			if err != nil {
 				return err
