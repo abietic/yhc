@@ -8,7 +8,8 @@ test('a disconnected CONNECT client leaves the local preview proxy usable', asyn
   const page = http.createServer((_request, response) => response.end('local preview'));
   await new Promise(resolve => page.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => page.close(resolve)));
-  const origin = 'http://127.0.0.1:' + page.address().port;
+  const { address, port } = page.address();
+  const origin = `http://${address}:${port}`;
   const proxy = await browserUse.createLoopbackProxy(origin);
   t.after(() => new Promise(resolve => proxy.server.close(resolve)));
 
