@@ -87,6 +87,7 @@ function evaluateTrace(trace, number, field) {
   return {
     strictToolSelection,
     tools: [...names].sort(),
+    toolBatches: trace.batches.map(batch => batch.map(call => call.name)),
     requestedTools: [...new Set(requested.map(event => event.tool))].sort(),
     executedTools: [...new Set((trace.results || []).map(result => result.name).filter(Boolean))].sort(),
     ...parallelEvidence(trace),

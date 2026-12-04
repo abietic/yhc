@@ -59,6 +59,18 @@ test('rejects unrelated requested tools and never marks strict selection true', 
   assert.equal(verdict.passed, false);
 });
 
+test('reports model batch order even for a requested tool without a result', () => {
+  const trace = complete();
+  trace.batches.push([
+    {id:'unexpected', name:'Bash', input:'private command'},
+    {id:'verify', name:computer},
+  ]);
+  trace.toolCalls = trace.batches.flat();
+  const verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1});
+  assert.deepEqual(verdict.toolBatches, [[browser, computer], ['Bash', computer]]);
+  assert.equal(verdict.strictToolSelection, false);
+});
+
 test('rejects mismatched or untrusted approval cards', () => {
   const trace = complete({ clicks: [
     { requestID: 'permission-browser', tool: computer, trusted: true },
