@@ -61,10 +61,14 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 
 命令打印本次 `verification.json` 的位置。默认运行 1 次，`--attempts` 接受 1 至 10 次。每次尝试都单列记录。预检失败、清理失败或中断会提前结束；任一尝试失败时命令以非零状态退出。
 
+排查模型为何改用其他工具时，先看它是否刚请求过截图。对于只接收文字的模型，YHC 会省略图片，并保留截图结果附带的读数指引。本机预览的 `observe.status` 提供可见的输出和状态文字；原生窗口重新执行 `observe` 后，可从 `elements` 中读取字段当前的 `value`。
+
 | 报告字段 | 分母与通过条件 |
 | --- | --- |
 | `totals.mount` | 所有已开始尝试中，网页和窗口均就绪的次数。 |
 | `totals.strictToolSelection` | 已进入模型阶段的尝试中，完成回合且仅使用已挂载网页和窗口工具的次数。 |
+| `attempts[].turn.toolBatches` | 模型请求工具的顺序。每个内层数组对应一条助手消息，同批工具在一起；只保存工具名。可据此区分额外调用出现在读网页、写窗口还是读回之后。`executedTools` 列出收到过工具结果的名称。 |
+| `attempts[].turn.browserObserveHadNumberBeforeWebFetch` | 以助手第一次请求 WebFetch 为界，按调用 ID 核对之前的网页 `observe` 结果。已有本轮编号记为 `true`，此前没有观察或已知结果都没有编号记为 `false`。同批调用的结果不能算在请求之前。没有 WebFetch 请求，或结果缺失、截断而无法判定时记为 `null`。 |
 | `totals.strictTask` | 同一批模型尝试中，观察到网页编号、窗口独立记录一次变化、写后观察和最终答复均读回正确编号，且符合选工具与面板授权要求的次数。 |
 | `totals.parallelApprovals` | 模型实际发起跨能力并行授权批次的尝试中，两张卡均可及时通过面板单次批准的次数。模型串行完成时单列任务结果。 |
 | `attempts[].cleanup` | 两项能力的卸载、所属进程及控制目录清理结果。顶层另记录打包提交、二进制摘要、日常 Chrome 进程和新增测试 Dock 项。 |
