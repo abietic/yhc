@@ -1001,6 +1001,10 @@ func TestCommandExecutorClearCommitsResetBeforeMemoryMutation(t *testing.T) {
 	if result.Action != commands.ActionClear || len(eng.GetMessages()) != 0 {
 		t.Fatalf("clear result=%#v messages=%#v", result, eng.GetMessages())
 	}
+	if len(eng.contentReplacementState.SeenIDs) != 0 ||
+		len(eng.contentReplacementState.Replacements) != 0 {
+		t.Fatalf("successful clear retained preview history: %#v", eng.contentReplacementState)
+	}
 	loaded, err := recorder.LoadFull()
 	if err != nil {
 		t.Fatal(err)
@@ -1236,6 +1240,8 @@ func TestClearPersistenceFailureLeavesActiveContextUntouched(t *testing.T) {
 	eng.SetResumedMessages([]*schema.Message{
 		{Role: schema.User, Content: "must survive"},
 	})
+	eng.contentReplacementState.SeenIDs["keep-tool"] = true
+	eng.contentReplacementState.Replacements["keep-tool"] = "keep preview"
 
 	result := assertSingleCommandResultThenTerminal(
 		t,
@@ -1248,6 +1254,10 @@ func TestClearPersistenceFailureLeavesActiveContextUntouched(t *testing.T) {
 	if got := eng.GetMessages(); len(got) != 1 ||
 		got[0].Content != "must survive" {
 		t.Fatalf("failed clear mutated context: %#v", got)
+	}
+	if !eng.contentReplacementState.SeenIDs["keep-tool"] ||
+		eng.contentReplacementState.Replacements["keep-tool"] != "keep preview" {
+		t.Fatalf("failed clear mutated preview history: %#v", eng.contentReplacementState)
 	}
 }
 
@@ -1353,16 +1363,18 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 	t.Cleanup(eng.Close)
 	eng.SetResumedMessages([]*schema.Message{
 		{Role: schema.User, Content: "source question"},
+		{Role: schema.Tool, ToolCallID: "target-tool", Content: "source result"},
 	})
 	eng.totalUsage = &schema.TokenUsage{
 		PromptTokens:     99,
 		CompletionTokens: 42,
 	}
-	eng.contentReplacementState.Replacements["source-tool"] = "source replacement"
+	eng.contentReplacementState.SeenIDs["target-tool"] = true
+	eng.contentReplacementState.Replacements["target-tool"] = "source replacement"
 	eng.fileStateCache.WriteFiles["/source.go"] = true
 	eng.permissionDenials = append(eng.permissionDenials, permission.Denial{
 		ToolName:  "Bash",
-		ToolUseID: "source-tool",
+		ToolUseID: "target-tool",
 	})
 	eng.denialTracking.RecordDenial()
 	events := drainRuntimeEvents(t, eng, "/resume "+targetID)
@@ -1384,6 +1396,10 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 			"resumed replacement state = %#v",
 			eng.contentReplacementState.Replacements,
 		)
+	}
+	if !eng.contentReplacementState.SeenIDs["target-tool"] ||
+		eng.contentReplacementState.Replacements["target-tool"] == "source replacement" {
+		t.Fatalf("resumed preview freeze state = %#v", eng.contentReplacementState.SeenIDs)
 	}
 	if !eng.fileStateCache.ReadFiles["/target.go"] ||
 		eng.fileStateCache.WriteFiles["/source.go"] {

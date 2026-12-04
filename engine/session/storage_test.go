@@ -27,13 +27,22 @@ func TestJSONLStorageUsesOneFactoryForSessionActions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var opens atomic.Int32
+	var opens, released atomic.Int32
 	storage := NewJSONLStorage(func(sessionID, path string) *transcript.Recorder {
 		opens.Add(1)
-		return transcript.NewSyncRecorder(sessionID, path)
+		j := &countedStorageJournal{Recorder: transcript.NewSyncRecorder(sessionID, path), released: &released}
+		rec, err := transcript.NewRecorderWithJournal(sessionID, path, j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
 	})
 	info := SessionInfo{SessionID: sourceID, TranscriptDir: dir, TranscriptPath: seed.Path()}
-	if _, err := storage.OpenRecorder(sourceID, dir); err != nil {
+	rec, err := storage.OpenRecorder(sourceID, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Release(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := storage.InspectRecent(info, 1); err != nil {
@@ -65,11 +74,17 @@ func TestJSONLStorageUsesOneFactoryForSessionActions(t *testing.T) {
 	if err != nil || len(branches) != 1 || branches[0] != child.NewSessionID {
 		t.Fatalf("branches = %v, %v", branches, err)
 	}
+	if removed, err := storage.DiscardFork(*child, sourceID, "different-operation"); err == nil || removed {
+		t.Fatalf("foreign rollback = %v, %v", removed, err)
+	}
 	if removed, err := storage.DiscardFork(*child, sourceID, child.OperationID); err != nil || !removed {
 		t.Fatal(err)
 	}
 	if got, want := opens.Load(), int32(10); got < want {
 		t.Fatalf("factory opens = %d, want at least %d for every recorder-backed action", got, want)
+	}
+	if released.Load() != opens.Load() {
+		t.Fatalf("factory opened %d, released %d", opens.Load(), released.Load())
 	}
 }
 
@@ -105,4 +120,14 @@ func TestJSONLStorageRecoveryCandidatesAreBoundedAndOrdered(t *testing.T) {
 	if len(warnings) != 2 {
 		t.Fatalf("warnings = %#v", warnings)
 	}
+}
+
+type countedStorageJournal struct {
+	*transcript.Recorder
+	released *atomic.Int32
+}
+
+func (j *countedStorageJournal) CloseWithoutCommit() error {
+	j.released.Add(1)
+	return j.Recorder.Release()
 }

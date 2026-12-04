@@ -179,11 +179,23 @@ func (s *SessionService) Delete(
 	}
 	remove := func() (*session.DeleteResult, error) {
 		if active {
+			s.engine.recorderMu.Lock()
+			defer s.engine.recorderMu.Unlock()
 			s.engine.mu.Lock()
 			recorder := s.engine.transcript
+			activeSessionID := s.engine.config.SessionID
+			activeTranscriptDir := s.engine.config.TranscriptDir
 			s.engine.mu.Unlock()
+			if activeSessionID != sessionID ||
+				canonicalSessionDirectory(activeTranscriptDir) !=
+					canonicalSessionDirectory(sourceDir) {
+				return nil, errors.New(
+					"active Session changed before deletion",
+				)
+			}
 			if recorder != nil {
-				if err := recorder.Close(); err != nil {
+				if err := recorder.ReleaseHandle(true); err != nil {
+					recorder.RetainHandle()
 					return nil, fmt.Errorf(
 						"close active session before delete: %w",
 						err,
@@ -191,11 +203,27 @@ func (s *SessionService) Delete(
 				}
 			}
 		}
-		return s.engine.config.RuntimeProfile.StorageProvider().Delete(session.DeleteOptions{
+		result, removeErr := s.engine.config.RuntimeProfile.StorageProvider().Delete(session.DeleteOptions{
 			SessionID:  sessionID,
 			Dir:        sourceDir,
 			ProjectDir: info.CWD,
 		})
+		if active && result != nil && result.TranscriptRemoved {
+			s.engine.mu.Lock()
+			s.engine.transcript = nil
+			if s.engine.logicalWorkAdapter != nil {
+				s.engine.logicalWorkErr = errors.New("workboard authority: active Session was deleted")
+			}
+			s.engine.mu.Unlock()
+		}
+		if active && (result == nil || !result.TranscriptRemoved) {
+			s.engine.mu.Lock()
+			if s.engine.transcript != nil {
+				s.engine.transcript.RetainHandle()
+			}
+			s.engine.mu.Unlock()
+		}
+		return result, removeErr
 	}
 	s.engine.mu.Lock()
 	activeAdapter := s.engine.logicalWorkAdapter
@@ -217,17 +245,7 @@ func (s *SessionService) Delete(
 					"active Session changed before WorkBoard deletion",
 				)
 			}
-			s.engine.mu.Lock()
-			activeSessionID := s.engine.config.SessionID
-			activeTranscriptDir := s.engine.config.TranscriptDir
-			s.engine.mu.Unlock()
-			if activeSessionID != sessionID ||
-				canonicalSessionDirectory(activeTranscriptDir) !=
-					canonicalSessionDirectory(sourceDir) {
-				return errors.New(
-					"active Session changed before deletion",
-				)
-			}
+
 			if err := guardSessionExecutionDeletion(
 				snapshot,
 				s.engine.agentRunner,
@@ -236,14 +254,6 @@ func (s *SessionService) Delete(
 			}
 			var removeErr error
 			result, removeErr = remove()
-			if result != nil && result.TranscriptRemoved {
-				s.engine.mu.Lock()
-				s.engine.transcript = nil
-				s.engine.logicalWorkErr = fmt.Errorf(
-					"workboard authority: active Session was deleted",
-				)
-				s.engine.mu.Unlock()
-			}
 			return removeErr
 		})
 		if err != nil &&
@@ -1059,22 +1069,13 @@ func (s *SessionService) Rename(
 	if err != nil {
 		return nil, err
 	}
-	recorder, closeRecorder, err := s.recorderForTarget(info, active)
-	if err != nil {
-		return nil, err
-	}
-	if err := recorder.RecordMetadata("customTitle", name); err != nil {
-		if closeRecorder {
-			_ = recorder.Close()
+	if err := s.withTargetRecorder(info, active, func(lease *sessionRecorderLease) error {
+		if err := lease.recorder.RecordMetadata("customTitle", name); err != nil {
+			return fmt.Errorf("persist session name: %w", err)
 		}
-		return nil, fmt.Errorf("persist session name: %w", err)
-	}
-	if closeRecorder {
-		if err := recorder.Close(); err != nil {
-			return nil, fmt.Errorf("close renamed session transcript: %w", err)
-		}
-	} else if err := recorder.Flush(); err != nil {
-		return nil, fmt.Errorf("flush session name: %w", err)
+		return lease.finish()
+	}); err != nil {
+		return nil, fmt.Errorf("rename session: %w", err)
 	}
 	return &SessionRenameResult{SessionID: info.SessionID, Name: name}, nil
 }
@@ -1100,16 +1101,8 @@ func (s *SessionService) Export(
 	if err != nil {
 		return nil, err
 	}
-	recorder, closeRecorder, err := s.recorderForTarget(info, active)
-	if err != nil {
-		return nil, err
-	}
-	if closeRecorder {
-		if err := recorder.Close(); err != nil {
-			return nil, fmt.Errorf("close session transcript before export: %w", err)
-		}
-	} else if err := recorder.Flush(); err != nil {
-		return nil, fmt.Errorf("flush active session before export: %w", err)
+	if err := s.withTargetRecorder(info, active, (*sessionRecorderLease).finish); err != nil {
+		return nil, fmt.Errorf("prepare session transcript for export: %w", err)
 	}
 	exported, err := s.engine.config.RuntimeProfile.StorageProvider().Export(session.ExportOptions{
 		SessionID:        info.SessionID,
@@ -1209,10 +1202,23 @@ func (s *SessionService) mutationTarget(
 	return info, active, nil
 }
 
+// Keep the observed active handle alive through the caller's last read/write
+// and flush. Acquire recorderMu before engine.mu, as in session activation.
+func (s *SessionService) withTargetRecorder(info session.SessionInfo, active bool, use func(*sessionRecorderLease) error) error {
+	s.engine.recorderMu.RLock()
+	defer s.engine.recorderMu.RUnlock()
+	lease, err := s.recorderForTarget(info, active)
+	if err != nil {
+		return err
+	}
+	defer lease.release() //nolint:errcheck
+	return use(&lease)
+}
+
 func (s *SessionService) recorderForTarget(
 	info session.SessionInfo,
 	active bool,
-) (*transcript.Recorder, bool, error) {
+) (sessionRecorderLease, error) {
 	if active {
 		s.engine.mu.Lock()
 		recorder := s.engine.transcript
@@ -1223,28 +1229,28 @@ func (s *SessionService) recorderForTarget(
 			sessionID != info.SessionID ||
 			canonicalSessionDirectory(transcriptDir) !=
 				canonicalSessionDirectory(info.TranscriptDir) {
-			return nil, false, errors.New("active session changed before operation")
+			return sessionRecorderLease{}, errors.New("active session changed before operation")
 		}
 		if recorder.Path() == "" {
-			return nil, false, errors.New("active session has no transcript recorder")
+			return sessionRecorderLease{}, errors.New("active session has no transcript recorder")
 		}
-		return recorder, false, nil
+		return sessionRecorderLease{recorder: recorder}, nil
 	}
 	sourceDir := info.TranscriptDir
 	if sourceDir == "" {
 		sourceDir = filepath.Dir(info.TranscriptPath)
 	}
-	recorder, err := s.engine.newTranscriptRecorder(info.SessionID, sourceDir)
+	lease, err := s.engine.acquireSessionRecorder(info.SessionID, sourceDir)
 	if err != nil {
-		return nil, false, fmt.Errorf("create session transcript recorder: %w", err)
+		return sessionRecorderLease{}, fmt.Errorf("create session transcript recorder: %w", err)
 	}
-	if info.TranscriptPath != "" && filepath.Clean(info.TranscriptPath) != filepath.Clean(recorder.Path()) {
-		return nil, false, errors.New("session transcript locator does not match selected recorder")
+	if info.TranscriptPath != "" && filepath.Clean(info.TranscriptPath) != filepath.Clean(lease.recorder.Path()) {
+		return sessionRecorderLease{}, errors.Join(errors.New("session transcript locator does not match selected recorder"), lease.release())
 	}
-	if _, err := recorder.Stat(); err != nil {
-		return nil, false, fmt.Errorf("stat session transcript: %w", err)
+	if _, err := lease.recorder.Stat(); err != nil {
+		return sessionRecorderLease{}, fmt.Errorf("stat session transcript: %w", errors.Join(err, lease.release()))
 	}
-	return recorder, true, nil
+	return lease, nil
 }
 
 func (s *SessionService) exportPath(

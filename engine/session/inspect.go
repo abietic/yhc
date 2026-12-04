@@ -25,10 +25,11 @@ func inspectRecentWithFactory(
 	if err != nil {
 		return nil, err
 	}
-	recorder, err := transcript.NewRecorderFromFactory(factory, info.SessionID, filepath.Dir(path))
+	recorder, err := openActionRecorder(factory, info.SessionID, filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
+	defer recorder.ReleaseHandle(false) //nolint:errcheck
 	return transcript.LoadRecent(recorder.Path(), limit, 0)
 }
 
@@ -45,10 +46,11 @@ func inspectFullWithFactory(
 	if err != nil {
 		return nil, err
 	}
-	recorder, err := transcript.NewRecorderFromFactory(factory, info.SessionID, filepath.Dir(path))
+	recorder, err := openActionRecorder(factory, info.SessionID, filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
+	defer recorder.ReleaseHandle(false) //nolint:errcheck
 	return recorder.LoadFull()
 }
 

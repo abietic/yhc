@@ -412,13 +412,15 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	if cwd == "" {
 		cwd = e.AgentWorktreeBindingSnapshot().SourceDir
 	}
-	recorder, recorderErr := e.RuntimeProfile.StorageProvider().OpenRecorder(
+	lease, recorderErr := openSessionRecorder(e.RuntimeProfile.StorageProvider(),
 		opts.SessionID,
 		opts.TranscriptDir,
 	)
 	if recorderErr != nil {
 		return fmt.Errorf("subagent: create %s execution admission recorder: %w", executionKind, recorderErr)
 	}
+	defer lease.release() //nolint:errcheck
+	recorder := lease.recorder
 	role := e.roleDefinition(opts.SubagentType)
 	roleRoutingEnabled := e.modelRoleAdmissionEnabled()
 	if _, err := recorder.Stat(); err == nil {
@@ -556,7 +558,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 				err,
 			)
 		}
-		if err := recorder.Close(); err != nil {
+		if err := lease.finish(); err != nil {
 			return fmt.Errorf(
 				"subagent: commit %s execution admission update: %w",
 				executionKind,
@@ -613,8 +615,8 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 
 	created := true
 	defer func() {
-		_ = recorder.Close()
 		if created {
+			_ = lease.release()
 			_ = recorder.Remove()
 		}
 	}()
@@ -698,7 +700,7 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 			err,
 		)
 	}
-	if err := recorder.Close(); err != nil {
+	if err := lease.finish(); err != nil {
 		return fmt.Errorf(
 			"subagent: close %s execution admission: %w",
 			executionKind,

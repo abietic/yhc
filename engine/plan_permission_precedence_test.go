@@ -427,10 +427,10 @@ func p20H0PlanEngine(
 			PermissionMode: mode,
 			ToolRegistry:   registry,
 		},
-		toolRegistry:    registry,
-		approvalTracker: permission.NewApprovalTracker(),
-		permissionRules: permission.NewRulesEngine(rules),
-		denialTracking:  permission.NewDenialTrackingState(),
+		toolRegistry:           registry,
+		sessionApprovalBinding: newSessionApprovalBinding(nil),
+		permissionRules:        permission.NewRulesEngine(rules),
+		denialTracking:         permission.NewDenialTrackingState(),
 	}
 }
 

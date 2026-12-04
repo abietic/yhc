@@ -190,7 +190,7 @@ func (e *QueryEngine) applyCommandAction(
 		e.mu.Lock()
 		e.messages = make([]*schema.Message, 0)
 		e.transcriptCheckpointRequired = false
-		e.contentReplacementState = NewContentReplacementState()
+		e.bindSessionPreviewHistory(nil, nil)
 		e.bindSessionFileState(nil, nil)
 		e.mu.Unlock()
 		return nil, "", nil

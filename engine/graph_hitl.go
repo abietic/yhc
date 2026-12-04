@@ -19,6 +19,7 @@ import (
 
 	"github.com/abietic/yhc/engine/prefetch"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
 
@@ -120,6 +121,22 @@ func projectGraphCheckpointPath(transcriptPath string) string {
 		return ""
 	}
 	return transcriptPath + projectGraphCheckpointSuffix
+}
+
+// newProjectGraphCheckpointBinding selects the durable sidecar for a session
+// recorder, or an in-memory store for direct queries without a recorder. The
+// caller remains responsible for validating a restored interrupt against
+// session metadata.
+func newProjectGraphCheckpointBinding(
+	recorder *transcript.Recorder,
+	scope RuntimeInputScope,
+	clock func() time.Time,
+) (*projectGraphCheckpointStore, error) {
+	path := ""
+	if recorder != nil {
+		path = projectGraphCheckpointPath(recorder.Path())
+	}
+	return newProjectGraphCheckpointStore(path, scope, clock)
 }
 
 func projectGraphCheckpointID(scope RuntimeInputScope) string {

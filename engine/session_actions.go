@@ -8,18 +8,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/session"
-	"github.com/abietic/yhc/engine/transcript"
 )
-
-func (e *QueryEngine) newTranscriptRecorder(sessionID, dir string) (*transcript.Recorder, error) {
-	if e == nil {
-		return nil, fmt.Errorf("query engine is nil")
-	}
-	e.mu.Lock()
-	profile := e.config.RuntimeProfile
-	e.mu.Unlock()
-	return profile.StorageProvider().OpenRecorder(sessionID, dir)
-}
 
 // ResumeSessionInfo resumes a row selected by the paginated picker. The M6.3
 // restore contract applies the selected execution context before continuation.

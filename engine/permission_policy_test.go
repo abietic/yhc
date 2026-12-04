@@ -391,7 +391,7 @@ func p221aLegacyProjectGraphPolicyRevision(
 func p221aPolicyEngine() *QueryEngine {
 	return &QueryEngine{
 		config:                  QueryEngineConfig{CWD: "/workspace", AdditionalDirs: []string{"/extra"}, ToolSelection: &tools.ToolSelection{Names: []string{"Write"}}},
-		approvalTracker:         permission.NewApprovalTracker(),
+		sessionApprovalBinding:  newSessionApprovalBinding(nil),
 		permissionRules:         permission.NewRulesEngine([]permission.PermissionRule{{ToolName: "Bash", Action: permission.ActionDeny, Source: "one"}, {ToolName: "Read", Action: permission.ActionAllow, Source: "one"}}),
 		permissionRootSessionID: "root",
 		planState:               PlanState{Phase: PlanPhaseInactive, PlanFileIdentity: "/tmp/plan.md", Revision: 4},

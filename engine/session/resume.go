@@ -150,10 +150,11 @@ func resumeSessionWithFactory(
 	}
 
 	// Step 2: Load transcript messages from disk.
-	recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, sessionDir)
+	recorder, err := openActionRecorder(factory, sessionID, sessionDir)
 	if err != nil {
 		return nil, fmt.Errorf("create session recorder: %w", err)
 	}
+	defer recorder.ReleaseHandle(false) //nolint:errcheck
 	transcriptPath := recorder.Path()
 	if transcriptPath == "" {
 		return nil, errors.New("session transcript path is empty")

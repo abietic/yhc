@@ -142,10 +142,11 @@ func exportSessionWithFactory(
 	}
 
 	// Load the full session transcript.
-	rec, err := transcript.NewRecorderFromFactory(factory, opts.SessionID, dir)
+	rec, err := openActionRecorder(factory, opts.SessionID, dir)
 	if err != nil {
 		return nil, fmt.Errorf("create session recorder: %w", err)
 	}
+	defer rec.ReleaseHandle(false) //nolint:errcheck
 	loadResult, err := rec.LoadRefProjection()
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)

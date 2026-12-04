@@ -30,12 +30,8 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 				e.messages = repaired
 			}
 		}
-		if len(loaded.Replacements) > 0 {
-			e.contentReplacementState = ReconstructContentReplacementState(
-				e.messages, loaded.Replacements,
-			)
-		}
 	}
+	e.bindSessionPreviewHistory(e.messages, loadedTranscript)
 	return loadedTranscript
 }
 
@@ -43,8 +39,8 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 	config := e.config
 	scope := RuntimeInputScope{SessionID: config.SessionID, ThreadID: config.ThreadID, AgentID: config.AgentID}
 	e.inputCoordinator, e.inputCoordinatorErr = e.prepareSessionInputs(scope, e.transcript, loaded, construction.restoreStaging)
-	e.projectGraphCheckpoint, e.projectGraphCheckpointErr = newProjectGraphCheckpointStore(
-		projectGraphCheckpointPath(e.transcript.Path()),
+	e.projectGraphCheckpoint, e.projectGraphCheckpointErr = newProjectGraphCheckpointBinding(
+		e.transcript,
 		scope,
 		config.Clock,
 	)

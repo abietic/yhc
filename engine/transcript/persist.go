@@ -30,6 +30,9 @@ type Recorder struct {
 	Dir       string
 	journal   Journal
 
+	handleMu sync.Mutex
+	handles  int
+
 	mu                       sync.Mutex
 	file                     *os.File
 	parentDirSyncPending     bool
@@ -46,8 +49,10 @@ type Recorder struct {
 }
 
 // RecorderFactory constructs the recorder for one concrete session identity.
-// A host may supply a stricter implementation, while nil preserves the
-// historical JSONL recorder.
+// A host may supply a stricter implementation, while nil preserves JSONL.
+// A factory reusing a live handle must return the same Recorder pointer for
+// that identity so retained users share its lifetime. Distinct wrappers must
+// be independently releasable by their respective owners.
 type RecorderFactory func(sessionID, dir string) *Recorder
 
 // RecorderOptions opts in to stronger per-entry persistence boundaries. The
@@ -1366,6 +1371,67 @@ func (r *Recorder) Flush() error {
 	return r.syncAndConfirmOpenFileLocked()
 }
 
+// RetainHandle claims one use of a factory-provided recorder. Older Go
+// factories can return the same pointer to a session and a concurrent reader.
+func (r *Recorder) RetainHandle() *Recorder {
+	r.handleMu.Lock()
+	defer r.handleMu.Unlock()
+	r.handles++
+	return r
+}
+
+// ReleaseHandle ends one retained use. A writer still gets its durability
+// barrier while others are using the recorder. Only the last user closes it.
+func (r *Recorder) ReleaseHandle(commit bool) error {
+	if r == nil {
+		return nil
+	}
+	r.handleMu.Lock()
+	defer r.handleMu.Unlock()
+	if r.handles <= 0 {
+		return errors.New("transcript recorder handle was not retained")
+	}
+	r.handles--
+	if r.handles > 0 {
+		if commit {
+			return r.Flush()
+		}
+		return nil
+	}
+	if commit {
+		return r.Close()
+	}
+	return r.Release()
+}
+
+// Release gives up the handle without requesting a durability barrier. Native
+// JSONL closes its descriptor without syncing or confirming publication. This
+// does not undo previously written bytes. Journals that buffer writes in Close
+// should implement CloseWithoutCommit to discard unpublished state.
+func (r *Recorder) Release() error {
+	if r == nil {
+		return nil
+	}
+	if r.journal != nil {
+		if j, ok := r.journal.(interface{ CloseWithoutCommit() error }); ok {
+			return j.CloseWithoutCommit()
+		}
+		return r.journal.Close()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closeFileLocked()
+}
+
+func (r *Recorder) closeFileLocked() error {
+	if r.file == nil {
+		return nil
+	}
+	err := r.file.Close()
+	r.file = nil
+	return err
+}
+
 // Close flushes and releases the transcript file descriptor. Long-lived query
 // engines may keep a Recorder open; short-lived launch persistence should close
 // it explicitly.
@@ -1384,9 +1450,7 @@ func (r *Recorder) Close() error {
 	if err := r.syncAndConfirmOpenFileLocked(); err != nil {
 		return err
 	}
-	err := r.file.Close()
-	r.file = nil
-	return err
+	return r.closeFileLocked()
 }
 
 // encodeDurableEntryLocked preserves explicit barriers for ordinary recorders.
@@ -1658,11 +1722,9 @@ func (r *Recorder) syncOpenFileAndParent() error {
 }
 
 func (r *Recorder) closeFileAfterDurabilityFailure() {
-	if r == nil || r.file == nil {
-		return
+	if r != nil {
+		_ = r.closeFileLocked()
 	}
-	_ = r.file.Close()
-	r.file = nil
 }
 
 func syncDirectory(path string) error {

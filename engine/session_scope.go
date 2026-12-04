@@ -89,7 +89,7 @@ func runSessionRelease(release func()) (reason any) {
 
 var bootstrapTranscript = plugins.NewScopeService[*transcript.LoadResult]("bootstrap transcript")
 
-func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, loadApprovals bool) error {
+func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions) error {
 	module := e.lifetime.module
 	var ownedSchedule *tools.ScheduleScope
 	if e.config.scheduleScope == nil {
@@ -144,7 +144,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions, l
 		module("hooks", []string{"hook-binding"}, func() { e.config.HookExecutor.SetAsyncShellCompletionHandler(e.handleAsyncShellHookCompletion) }, sessionEffect{closeHooks, e.stopSessionHooks}),
 		module("skills", []string{"session"}, func() { e.initializeSessionSkills(mode) }),
 		module("catalog", []string{"extensions"}, func() { e.registerSessionCatalog(mode) }),
-		module("permissions", []string{"permission-coordinator"}, func() { e.initializeSessionPermissions(mode, loadApprovals) }),
+		module("permissions", []string{"permission-coordinator"}, func() { e.initializeSessionPermissions(mode) }),
 		module("shell-hooks", []string{"hooks", "permissions"}, func() { e.bindInitialProjectHooks(mode) }),
 		{Name: "transcript", Requires: []string{"session"}, Start: func(s *plugins.ModuleScope) error {
 			return bootstrapTranscript.Provide(s, e.loadBootstrapTranscript())

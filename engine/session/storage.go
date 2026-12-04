@@ -52,13 +52,22 @@ type jsonlStorage struct {
 
 // NewJSONLStorage creates the default JSONL session backend. The supplied
 // factory is used for every recorder-backed action, including source and child
-// recorders during a fork.
+// recorders during a fork. Temporary actions retain a shared factory handle
+// until their reads or publication checks finish.
 func NewJSONLStorage(factory transcript.RecorderFactory) Storage {
 	return jsonlStorage{factory: factory}
 }
 
 func (s jsonlStorage) OpenRecorder(sessionID, dir string) (*transcript.Recorder, error) {
 	return transcript.NewRecorderFromFactory(s.factory, sessionID, dir)
+}
+
+func openActionRecorder(factory transcript.RecorderFactory, id, dir string) (*transcript.Recorder, error) {
+	rec, err := transcript.NewRecorderFromFactory(factory, id, dir)
+	if err != nil {
+		return nil, err
+	}
+	return rec.RetainHandle(), nil
 }
 
 func (s jsonlStorage) Query(query SessionQuery) (*SessionPage, error) { return QuerySessions(query) }
@@ -180,36 +189,15 @@ func (s jsonlStorage) DiscardFork(branch BranchResult, parentID, operationID str
 	if !info.Mode().IsRegular() {
 		return false, errors.New("refusing to remove a fork target that is not a regular file")
 	}
-	recorder, err := s.OpenRecorder(branch.NewSessionID, filepath.Dir(branch.TranscriptPath))
+	recorder, err := openActionRecorder(s.factory, branch.NewSessionID, filepath.Dir(branch.TranscriptPath))
 	if err != nil {
 		return false, fmt.Errorf("create fork rollback recorder: %w", err)
 	}
-	if recorder.Path() == "" || filepath.Clean(recorder.Path()) != filepath.Clean(branch.TranscriptPath) {
-		return false, errors.New("fork rollback recorder does not own the target transcript")
+	checkErr := validateForkRollbackRecorder(recorder, branch, parentID, operationID)
+	if err := errors.Join(checkErr, recorder.ReleaseHandle(false)); err != nil {
+		return false, err
 	}
-	loaded, err := recorder.LoadFull()
-	if err != nil {
-		return false, fmt.Errorf("load fork before rollback: %w", err)
-	}
-	actualOperationID := ""
-	actualParentID := ""
-	for _, metadata := range loaded.Metadata {
-		switch metadata.Key {
-		case "fork_operation_id":
-			actualOperationID = metadata.Value
-		case "parent_session_id":
-			actualParentID = metadata.Value
-		}
-	}
-	fullMetadata := ReadSessionMetadataFull(loaded)
-	if actualOperationID == "" || actualOperationID != operationID {
-		return false, errors.New("refusing to remove fork without the matching operation marker")
-	}
-	if parentID == "" || actualParentID != parentID || fullMetadata == nil ||
-		fullMetadata.SessionID != branch.NewSessionID || fullMetadata.ParentSessionID != parentID {
-		return false, errors.New("refusing to remove fork without matching child lineage")
-	}
-	recorderInfo, err := os.Lstat(recorder.Path())
+	recorderInfo, err := os.Lstat(branch.TranscriptPath)
 	if err != nil {
 		return false, fmt.Errorf("inspect recorder fork target: %w", err)
 	}
@@ -231,4 +219,33 @@ func (s jsonlStorage) DiscardFork(branch BranchResult, parentID, operationID str
 		return true, fmt.Errorf("fork removed but rollback durability is uncertain: %w", err)
 	}
 	return true, nil
+}
+
+func validateForkRollbackRecorder(recorder *transcript.Recorder, branch BranchResult, parentID, operationID string) error {
+	if recorder.Path() == "" || filepath.Clean(recorder.Path()) != filepath.Clean(branch.TranscriptPath) {
+		return errors.New("fork rollback recorder does not own the target transcript")
+	}
+	loaded, err := recorder.LoadFull()
+	if err != nil {
+		return fmt.Errorf("load fork before rollback: %w", err)
+	}
+	actualOperationID := ""
+	actualParentID := ""
+	for _, metadata := range loaded.Metadata {
+		switch metadata.Key {
+		case "fork_operation_id":
+			actualOperationID = metadata.Value
+		case "parent_session_id":
+			actualParentID = metadata.Value
+		}
+	}
+	fullMetadata := ReadSessionMetadataFull(loaded)
+	if actualOperationID == "" || actualOperationID != operationID {
+		return errors.New("refusing to remove fork without the matching operation marker")
+	}
+	if parentID == "" || actualParentID != parentID || fullMetadata == nil ||
+		fullMetadata.SessionID != branch.NewSessionID || fullMetadata.ParentSessionID != parentID {
+		return errors.New("refusing to remove fork without matching child lineage")
+	}
+	return nil
 }
