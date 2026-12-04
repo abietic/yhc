@@ -168,10 +168,11 @@ func loadSessionReplaySnapshotWithFactory(
 	if err != nil {
 		return nil, fmt.Errorf("resolve session: %w", err)
 	}
-	recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, sessionDir)
+	recorder, err := openActionRecorder(factory, sessionID, sessionDir)
 	if err != nil {
 		return nil, fmt.Errorf("create session recorder: %w", err)
 	}
+	defer recorder.ReleaseHandle(false) //nolint:errcheck
 	if recorder.Path() == "" {
 		return nil, errors.New("session transcript path is empty")
 	}

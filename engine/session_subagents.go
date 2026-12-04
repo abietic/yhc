@@ -71,7 +71,7 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	subExec.ParentCanUseTool = config.CanUseTool
 	subExec.ParentPermissionPrompt = config.PermissionPrompt
 	subExec.ParentRepeatedToolCallPrompt = config.RepeatedToolCallPrompt
-	subExec.ParentApprovals = e.approvalTracker
+	e.sessionApprovalBinding.bindExecutor(subExec)
 	subExec.PermissionRegistry = e.permissionRegistry
 	subExec.parentModelCallSnapshot = e.modelCallIdentitySnapshot
 	subExec.ModelResolver = config.ModelResolver

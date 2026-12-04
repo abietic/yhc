@@ -51,10 +51,14 @@ func defaultEmptyCWDTranscriptDir() string {
 // One QueryEngine per conversation. Each SubmitMessage() starts a new turn.
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
+	sessionApprovalBinding
 	sessionMCPBinding
 	sessionWorkBinding
 	sessionShellBinding
 	sessionAgentRunnerBinding
+
+	// Session service borrowers finish before an active recorder is retired.
+	recorderMu sync.RWMutex
 
 	config                       QueryEngineConfig
 	mu                           sync.Mutex
@@ -90,7 +94,6 @@ type QueryEngine struct {
 	promptCommands               sessionPromptCommands
 	agentCatalog                 *sessionAgentCatalog
 	skillRegistry                *skills.SkillRegistry
-	approvalTracker              *permission.ApprovalTracker
 	permissionRules              *permission.RulesEngine
 	permissionRulesReloadMu      sync.Mutex
 	permissionRegistry           *PermissionCoordinatorRegistry
@@ -393,18 +396,19 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	config.TranscriptDir = dataDir
 	// Administration uses a synthetic ID until a real session is addressed.
 	// Its placeholder must not construct a host-owned persistence provider.
-	var recorder *transcript.Recorder
+	var initialRecorder sessionRecorderLease
 	var err error
 	if construction.administration {
-		recorder = transcript.NewRecorder(config.SessionID, config.TranscriptDir)
+		initialRecorder = sessionRecorderLease{recorder: transcript.NewRecorder(config.SessionID, config.TranscriptDir).RetainHandle(), owned: true}
 	} else {
-		recorder, err = config.RuntimeProfile.StorageProvider().OpenRecorder(
+		initialRecorder, err = openSessionRecorder(config.RuntimeProfile.StorageProvider(),
 			config.SessionID, config.TranscriptDir,
 		)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create session transcript recorder: %w", err)
 	}
+	defer initialRecorder.release() //nolint:errcheck
 	if config.MemoryProjectRoot == "" {
 		config.MemoryProjectRoot = config.CWD
 	}
@@ -428,16 +432,12 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		config.SessionID,
 		config.EnableLongSessionServices,
 	)
-	approvalTracker := config.ApprovalTracker
-	loadApprovalTracker := approvalTracker == nil
-	if approvalTracker == nil {
-		approvalTracker = permission.NewApprovalTracker()
-	}
+	approvals := newSessionApprovalBinding(config.ApprovalTracker)
 	permissionRegistry := config.PermissionRegistry
 	if permissionRegistry == nil {
 		permissionRegistry = defaultPermissionCoordinatorRegistry
 	}
-	config.ApprovalTracker = approvalTracker
+	config.ApprovalTracker = approvals.approvalTracker
 	config.PermissionRegistry = permissionRegistry
 	agentRunnerBinding := newSessionAgentRunnerBinding(config.AgentRunner, config.RuntimeProfile.StorageProvider(), config.sessionDeletionGate, config.runnerScope, config.RuntimeProfile.SchedulingProvider())
 	config.sessionDeletionGate = agentRunnerBinding.sessionDeletionGate
@@ -451,12 +451,11 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		totalUsage:                  &schema.TokenUsage{},
 		usageSummary:                transcript.UsageSummary{},
 		toolRegistry:                config.ToolRegistry,
-		transcript:                  recorder,
+		transcript:                  initialRecorder.recorder,
 		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
 		permissionDenials:           make([]permission.Denial, 0),
 		denialTracking:              permission.NewDenialTrackingState(),
-		contentReplacementState:     NewContentReplacementState(),
-		approvalTracker:             approvalTracker,
+		sessionApprovalBinding:      approvals,
 		permissionRegistry:          permissionRegistry,
 		permissionEngineID:          generateUUID(),
 		permissionRootSessionID:     config.RootSessionID,
@@ -491,9 +490,10 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		supportedInvocationPolicy: supportedInvocationPolicy,
 	}
 
-	if err := eng.startSessionRuntime(construction, loadApprovalTracker); err != nil {
+	if err := eng.startSessionRuntime(construction); err != nil {
 		return nil, err
 	}
+	initialRecorder.transfer()
 	return eng, nil
 }
 
@@ -2265,6 +2265,9 @@ func (e *QueryEngine) Close() {
 func (e *QueryEngine) closeWithPersistence(persist bool) {
 	e.closeOnce.Do(func() {
 		e.lifetime.persist = persist
+		if !persist {
+			defer e.closeActiveRecorder(false)
+		}
 		e.lifetime.close()
 	})
 }
@@ -4485,10 +4488,12 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if err != nil {
 		return nil, fmt.Errorf("resume WorkBoard authority preflight: %w", err)
 	}
-	recorder, recorderErr := e.newTranscriptRecorder(resumed.SessionID, sourceDir)
+	targetRecorder, recorderErr := e.acquireSessionRecorder(resumed.SessionID, sourceDir)
 	if recorderErr != nil {
 		return nil, fmt.Errorf("create resumed session transcript recorder: %w", recorderErr)
 	}
+	defer targetRecorder.release() //nolint:errcheck
+	recorder := targetRecorder.recorder
 	loaded, loadErr := recorder.LoadFullContext(ctx)
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
@@ -4524,8 +4529,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	var restoredGraphCheckpoint *projectGraphCheckpointStore
 	var restoredGraphInterrupt *projectGraphHITLRequest
 	if restoredKernelSelection.kind == queryKernelProjectGraph {
-		restoredGraphCheckpoint, err = newProjectGraphCheckpointStore(
-			projectGraphCheckpointPath(recorder.Path()),
+		restoredGraphCheckpoint, err = newProjectGraphCheckpointBinding(
+			recorder,
 			scope,
 			e.config.Clock,
 		)
@@ -4733,6 +4738,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		}()
 	}
 	e.stopOwnedShells()
+	e.recorderMu.Lock()
 	e.goalMu.Lock()
 	e.mu.Lock()
 	preparedGuestExecution.publish(e)
@@ -4744,7 +4750,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		TotalTokens:      restoredUsage.TotalTokens,
 	}
 	e.usageSummary = restoredUsage
-	e.contentReplacementState = NewContentReplacementState()
 	e.bindSessionFileState(nil, loaded)
 	e.permissionDenials = make([]permission.Denial, 0)
 	e.denialTracking = permission.NewDenialTrackingState()
@@ -4826,29 +4831,23 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
 	e.inheritSubagentIdentity(e.subagentExecutor)
 
-	if loaded != nil {
-		// Reconstruct content replacement state from replacement records.
-		if len(loaded.Replacements) > 0 {
-			e.contentReplacementState = ReconstructContentReplacementState(
-				resumed.Messages, loaded.Replacements,
-			)
-		}
-	}
+	e.bindSessionPreviewHistory(resumed.Messages, loaded)
 
 	// Rebind result storage with the rest of the resumed session identity.
 	// Construction is lazy, so staging remains filesystem-passive until a tool
 	// actually retains output after commit.
 	e.resultStorageBinding.bind(sourceDir, resumed.SessionID)
-	if e.transcript != nil && e.transcript != recorder {
-		_ = e.transcript.Close()
-	}
-	e.transcript = recorder
+	// A cached factory can return the current recorder again. Transfer the
+	// target claim while dropping the old claim without an extra write barrier.
+	_ = e.transcript.ReleaseHandle(!stagedRestore && e.transcript != recorder)
+	e.transcript = targetRecorder.transfer()
 	e.planState = restoredPlanState
 	e.goalState = restoredGoalState
 	e.goalTurnRuntime = nil
 	e.planActiveTurnID = turnID
 	e.mu.Unlock()
 	e.goalMu.Unlock()
+	e.recorderMu.Unlock()
 	if releaseLogicalWorkActivation != nil {
 		releaseLogicalWorkActivation()
 		releaseLogicalWorkActivation = nil

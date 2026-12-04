@@ -996,3 +996,21 @@ func TestRecorderReplaceIsAtomicForConcurrentReaders(t *testing.T) {
 	default:
 	}
 }
+
+func TestRecorderReleaseSkipsDurabilityBarrier(t *testing.T) {
+	rec := NewRecorder("abandoned", t.TempDir())
+	if err := rec.RecordMetadata("name", "example"); err != nil {
+		t.Fatal(err)
+	}
+	file := rec.file
+	if file == nil {
+		t.Fatal("missing open file")
+	}
+	rec.syncFile = func(*os.File) error { t.Fatal("release requested durability"); return nil }
+	if err := rec.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("file after release: %v", err)
+	}
+}

@@ -233,3 +233,11 @@ func TestReconstructContentReplacementState(t *testing.T) {
 		t.Fatal("expected tc99 replacement to be ignored")
 	}
 }
+
+func TestSessionPreviewHistoryLeavesLegacyTranscriptEligible(t *testing.T) {
+	messages := []*schema.Message{{Role: schema.Tool, ToolCallID: "legacy", Content: "result"}}
+	state := newSessionPreviewHistory(messages, &transcript.LoadResult{})
+	if len(state.SeenIDs) != 0 || len(state.Replacements) != 0 {
+		t.Fatalf("legacy transcript froze preview history: %#v", state)
+	}
+}

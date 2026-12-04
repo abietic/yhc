@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/tools"
 )
@@ -40,17 +39,12 @@ func (e *QueryEngine) initializeSessionSkills(construction queryEngineConstructi
 	}
 }
 
-func (e *QueryEngine) initializeSessionPermissions(construction queryEngineConstructionOptions, loadApprovalTracker bool) {
+func (e *QueryEngine) initializeSessionPermissions(construction queryEngineConstructionOptions) {
 	config := &e.config
 	if !construction.administration {
 		e.reloadPermissionRules()
-		// Load persisted approvals from disk.
-		if loadApprovalTracker {
-			if approvalsPath, err := permission.ApprovalStorePath(config.PermissionProjectRoot); err == nil {
-				_ = e.approvalTracker.LoadFrom(approvalsPath)
-			}
-		}
 	}
+	e.sessionApprovalBinding.loadInitial(config.PermissionProjectRoot, construction.administration)
 	e.wrappedCanUseTool = e.wrapCanUseTool(config.CanUseTool)
 }
 
@@ -124,8 +118,8 @@ func (e *QueryEngine) checkpointClosingSession() {
 	if e.lifetime.persist && !e.administrationOnly {
 		_ = e.persistSessionCheckpoint("")
 	}
-	if e.lifetime.persist && e.transcript != nil {
-		_ = e.transcript.Close()
+	if e.lifetime.persist {
+		e.closeActiveRecorder(true)
 	}
 }
 

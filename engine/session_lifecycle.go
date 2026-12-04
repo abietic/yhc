@@ -58,20 +58,24 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 	}
 
 	var sessionID string
-	var recorder *transcript.Recorder
+	var lease sessionRecorderLease
 	for {
 		sessionID = generateUUID()
-		createdRecorder, recorderErr := e.newTranscriptRecorder(sessionID, transcriptDir)
+		var recorderErr error
+		lease, recorderErr = e.acquireSessionRecorder(sessionID, transcriptDir)
 		if recorderErr != nil {
 			return nil, fmt.Errorf("create new session transcript recorder: %w", recorderErr)
 		}
-		recorder = createdRecorder
-		if _, err := recorder.Stat(); errors.Is(err, os.ErrNotExist) {
+		if _, err := lease.recorder.Stat(); errors.Is(err, os.ErrNotExist) {
 			break
 		} else if err != nil {
-			return nil, fmt.Errorf("inspect new session transcript: %w", err)
+			return nil, fmt.Errorf("inspect new session transcript: %w", errors.Join(err, lease.release()))
+		}
+		if err := lease.release(); err != nil {
+			return nil, fmt.Errorf("release colliding session recorder: %w", err)
 		}
 	}
+	recorder := lease.recorder
 	now := clock().UTC()
 	planState := initialPlanState(QueryEngineConfig{
 		SessionID:      sessionID,
@@ -99,7 +103,8 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		CWD:                        cwd,
 	}
 	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
-		discardUncommittedSession(recorder)
+		_ = lease.release()
+		_ = recorder.Remove()
 		return nil, fmt.Errorf("write new session metadata: %w", err)
 	}
 	// The fsynced start boundary is the commit marker for the metadata written
@@ -113,10 +118,11 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		transcript.UsageSummary{},
 		true,
 	); err != nil {
-		discardUncommittedSession(recorder)
+		_ = lease.release()
+		_ = recorder.Remove()
 		return nil, fmt.Errorf("commit new session start: %w", err)
 	}
-	_ = recorder.Close()
+	_ = lease.finish() // The durable start boundary above is the commit marker.
 
 	resumed, err := e.resumeSessionForCommandTurn(
 		context.WithoutCancel(ctx),
@@ -128,12 +134,4 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		return nil, fmt.Errorf("activate committed new session %s: %w", sessionID, err)
 	}
 	return resumed, nil
-}
-
-func discardUncommittedSession(recorder *transcript.Recorder) {
-	if recorder == nil {
-		return
-	}
-	_ = recorder.Close()
-	_ = recorder.Remove()
 }

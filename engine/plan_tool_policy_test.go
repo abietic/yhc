@@ -448,8 +448,8 @@ func TestP17H0WrappedPermissionCannotBypassPlanContainment(
 			PermissionMode: permission.ModePlan,
 			ToolRegistry:   registry,
 		},
-		toolRegistry:    registry,
-		approvalTracker: permission.NewApprovalTracker(),
+		toolRegistry:           registry,
+		sessionApprovalBinding: newSessionApprovalBinding(nil),
 		permissionRules: permission.NewRulesEngine([]permission.PermissionRule{
 			{
 				ToolName: "*",

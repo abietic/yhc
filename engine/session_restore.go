@@ -107,18 +107,13 @@ func (e *QueryEngine) reloadResumedExecutionContext(
 	e.reloadPermissionRulesForSettings(cwd, generation)
 	e.activateProjectMCP(ctx, cwd, targetMCP)
 	e.mu.Lock()
-	if e.subagentExecutor != nil {
-		e.subagentExecutor.ParentApprovals = e.approvalTracker
-	}
+	e.sessionApprovalBinding.bindExecutor(e.subagentExecutor)
 	catalogPath := e.config.SessionCatalogPath
 	transcriptDir := e.config.RuntimeProfile.SessionCatalogRoot(e.config.TranscriptDir)
 	clock := e.config.Clock
 	e.mu.Unlock()
 
-	e.approvalTracker.RevokeAll()
-	if approvalsPath, err := permission.ApprovalStorePath(cwd); err == nil {
-		_ = e.approvalTracker.LoadFrom(approvalsPath)
-	}
+	e.sessionApprovalBinding.reloadForProject(cwd)
 	_ = session.RegisterSessionRoot(catalogPath, cwd, transcriptDir, clock())
 }
 
@@ -459,7 +454,7 @@ func discoverDurableProjectGraphChildren(
 	candidates := make([]durableChildTranscript, 0, len(files))
 	for _, file := range files {
 		sessionID := file.SessionID
-		recorder, recorderErr := storage.OpenRecorder(sessionID, transcriptDir)
+		lease, recorderErr := openSessionRecorder(storage, sessionID, transcriptDir)
 		if recorderErr != nil {
 			warnings = append(warnings, fmt.Sprintf(
 				"ignored unreadable durable child Session %s: %v",
@@ -467,8 +462,8 @@ func discoverDurableProjectGraphChildren(
 			))
 			continue
 		}
-		loaded, loadErr := recorder.LoadFull()
-		loadErr = errors.Join(loadErr, recorder.Close())
+		loaded, loadErr := lease.recorder.LoadFull()
+		loadErr = errors.Join(loadErr, lease.release())
 		if loadErr != nil {
 			warnings = append(warnings, fmt.Sprintf(
 				"ignored corrupt durable child Session %s: %v",
@@ -499,7 +494,7 @@ func discoverDurableProjectGraphChildren(
 		candidates = append(candidates, durableChildTranscript{
 			metadata:       *metadata,
 			messages:       loaded.Messages,
-			transcriptPath: recorder.Path(),
+			transcriptPath: lease.recorder.Path(),
 		})
 	}
 

@@ -1,7 +1,7 @@
 # Recovery
 
 **Status:** current
-**Last verified:** 2026-12-04
+**Last verified:** 2026-12-05
 
 > **Ownership:** canonical ProjectGraph lifecycle recovery transitions;
 > `runCanonicalModelRound` model retry/fallback execution; `engine/recovery`
@@ -312,3 +312,33 @@ fresh rich fallback admission are recorded in
 [`P30.3 media-size recovery`](../../migration/history/runtime/p30-3-media-size-recovery.md).
 The final writer/reader and restart-compaction evidence is recorded in
 [`P30.6 multimodal program closeout`](../../migration/history/runtime/p30-6-multimodal-program-closeout.md).
+
+## 一次恢复怎样处理四种会话资源？
+
+假设 A 正在运行。用户选择 B 后，引擎先取得 B 的记录器，读取持久历史并核对图检查点。下面两条路径分别说明一次普通恢复和一次暂存恢复。
+
+```mermaid
+flowchart TD
+    accTitle: 恢复目标会话时记录器归谁
+    accDescr: 目标读取或检查失败时释放新取得的记录器。普通恢复在身份切换时接管目标。暂存引擎可预览目标状态，放弃时仅释放，持久提交完成后才激活目标项目的授权。
+    A["取得 B 的记录器"] --> V{"目标读取与图检查"}
+    V -->|失败| F["释放新句柄，A 继续使用原记录器"]
+    V -->|通过| H["引擎接管 B 的记录器与预览历史"]
+    H -->|普通恢复| B["激活 B 的项目授权"]
+    H -->|暂存恢复| S{"暂存引擎"}
+    S -->|放弃| X["释放 B 的句柄"]
+    S -->|提交成功| B
+```
+
+| 使用场景 | 宿主做什么 |
+|---|---|
+| 在当前会话改名 | 借用活动记录器，成功后刷新。会话切换和关闭会等待本次借用结束。对非活动会话执行相同操作时，调用方负责关闭自己打开的句柄。 |
+| B 记录过工具调用的缩略输出 | 用 B 的消息和持久化替换记录恢复预览。A 刚用过相同调用 ID 也不会带入 A 的内容。 |
+| A 的子代理曾获得本次会话授权 | 子代理与根共享 tracker。跨项目恢复在激活时重载目标项目的持久授权；管理入口保留自己的加载规则。 |
+| 调用方直接运行图查询 | 优先使用传入的图检查点句柄。没有句柄时创建内存检查点；会话恢复仍校验持久检查点和中断身份。 |
+
+**给 Go 存储后端作者**　`Recorder.Close` 用于正常结束写入；`Recorder.Release` 用于失败或放弃。原生 JSONL 可释放描述符而不触发同步。自定义 Journal 若在 `Close` 中发布缓冲写入，应实现 `CloseWithoutCommit() error` 以释放资源并丢弃待提交内容。旧 Journal 以 `Close` 作为兼容释放回调。Go 工厂复用同一记录器指针时，宿主跟踪正在使用它的句柄，最后一个使用者负责关闭。[记录器实现](../../../engine/transcript/persist.go) · [暂存测试](../../../engine/session_recorder_binding_test.go)
+
+```sh
+go test ./engine -run 'TestSessionRecorder|TestSessionApprovalBinding|TestCommandExecutorResumeReplaces|TestP138ProjectGraphColdRestart' -count=1
+```

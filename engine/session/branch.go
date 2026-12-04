@@ -109,10 +109,11 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 	}
 
 	// Create the source recorder and branch using the transcript-level Branch.
-	sourceRec, err := transcript.NewRecorderFromFactory(opts.RecorderFactory, opts.SourceSessionID, dir)
+	sourceRec, err := openActionRecorder(opts.RecorderFactory, opts.SourceSessionID, dir)
 	if err != nil {
 		return nil, fmt.Errorf("create source session recorder: %w", err)
 	}
+	defer sourceRec.ReleaseHandle(false) //nolint:errcheck
 	sourcePath := sourceRec.Path()
 	if sourcePath == "" {
 		return nil, fmt.Errorf("cannot resolve source session path for %s", opts.SourceSessionID)
@@ -170,10 +171,11 @@ func BranchSession(opts BranchOptions) (*BranchResult, error) {
 			promptBindings[binding.MessageIndex] = binding
 		}
 	}
-	targetRec, err := transcript.NewRecorderFromFactory(opts.RecorderFactory, newID, dir)
+	targetRec, err := openActionRecorder(opts.RecorderFactory, newID, dir)
 	if err != nil {
 		return nil, fmt.Errorf("create target session recorder: %w", err)
 	}
+	defer targetRec.ReleaseHandle(false) //nolint:errcheck
 	if result, ok, existingErr := existingForkResult(
 		targetRec,
 		opts.SourceSessionID,
@@ -806,12 +808,12 @@ func listBranchesWithFactory(
 			continue // Don't list the parent itself.
 		}
 
-		recorder, err := transcript.NewRecorderFromFactory(factory, sessionID, dir)
+		recorder, err := openActionRecorder(factory, sessionID, dir)
 		if err != nil {
 			continue
 		}
-		data, err := readFileHead(recorder.Path(), 32*1024)
-		if err != nil {
+		data, readErr := readFileHead(recorder.Path(), 32*1024)
+		if err := errors.Join(readErr, recorder.ReleaseHandle(false)); err != nil {
 			continue
 		}
 		content := string(data)

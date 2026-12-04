@@ -120,8 +120,8 @@ func (kernel *projectGraphQueryKernel) run(
 	)
 	checkpointStore := request.params.ProjectGraphCheckpoint
 	if checkpointStore == nil {
-		checkpointStore, _ = newProjectGraphCheckpointStore(
-			"",
+		checkpointStore, _ = newProjectGraphCheckpointBinding(
+			nil,
 			runtimeInputScopeForQuery(
 				request.params,
 				request.params.ToolUseContext,
