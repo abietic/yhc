@@ -1,7 +1,7 @@
 # Recovery
 
 **Status:** current
-**Last verified:** 2026-12-05
+**Last verified:** 2026-12-10
 
 > **Ownership:** canonical ProjectGraph lifecycle recovery transitions;
 > `runCanonicalModelRound` model retry/fallback execution; `engine/recovery`
@@ -227,7 +227,7 @@ flowchart TD
     L --> H["重建运行时投影，安装 B 的 Hooks"]
 ```
 
-`prepareSessionInputs` 使用传入的目标记录器决定队列与媒体归属。`bindSessionFileState` 处理启动、恢复和清空，子代理启动时复制读取记录。`preparedSessionRebind` 保管一次恢复中待发布的输入和 Hooks；持久提交顺序由宿主管理。[输入绑定](../../../engine/session_inputs.go) · [文件状态](../../../engine/session_file_state.go) · [恢复发布](../../../engine/session_rebind.go) · [失败与重试测试](../../../engine/session_rebind_test.go)
+`prepareSessionInputs` 使用传入的目标记录器决定队列与媒体归属。`bindSessionFileState` 处理启动、恢复和清空，子代理启动时复制读取记录。`preparedSessionRebind` 管理输入、记忆及项目资源的发布。宿主决定每一项持久提交的时刻。[输入绑定](../../../engine/session_inputs.go) · [文件状态](../../../engine/session_file_state.go) · [恢复发布](../../../engine/session_rebind.go) · [失败与重试测试](../../../engine/session_rebind_test.go)
 
 ## Invariants and edge cases
 
@@ -341,4 +341,38 @@ flowchart TD
 
 ```sh
 go test ./engine -run 'TestSessionRecorder|TestSessionApprovalBinding|TestCommandExecutorResumeReplaces|TestP138ProjectGraphColdRestart' -count=1
+```
+
+## 从项目 A 切到 B，子代理和记忆何时使用 B？
+
+例如 A 的 Agent 留下了一个待清理的 Git worktree。恢复 B 后，新 Agent 从 B 的工作目录创建 worktree。即使从 A 执行 fork 得到的新会话仍在同一个 Git 仓库，重试清理也要用 Agent 持久记录中的父会话身份，源 worktree 归 A。[worktree 绑定与清理](../../../engine/worktree_lifecycle.go) · [真实 fork 清理回归](../../../engine/session_worktree_binding_test.go)
+
+| 入口或结果 | 记忆存储 | worktree 与子代理 |
+|---|---|---|
+| 普通恢复 B | 激活 B 时先绑定存储，再重绑后台活动 | 安装 B 的项目 Hooks、设置、审批和 MCP 后，把 B 的服务和执行目录交给子代理，再恢复 Agent 记录。 |
+| 暂存回放后放弃 | 目标记忆尚未发布 | 保留暂存宿主原来的 worktree 绑定，放弃时无需清理 B 的 worktree。 |
+| 暂存提交，插件第一次启动失败 | 已到记忆发布阶段。重试交给插件同一个 B 句柄。已经写成功的 Goal 规范化检查点保留原记录 | B 的执行器仍由暂存提交持有。插件启动成功后才发布目标 worktree，重复提交沿用已激活的服务。 |
+
+```mermaid
+flowchart TD
+    accTitle: 普通恢复和暂存恢复何时发布记忆及工作树
+    accDescr: 普通恢复完成身份切换和状态投影后绑定记忆。暂存提交先完成输入、Goal 和 WorkBoard，再发布记忆并启动插件。两种路径最终共用项目资源发布和 Agent 恢复。
+    O["普通恢复：WorkBoard 复核、输入提交、切换身份"] --> OP["重建 Plan / Goal 投影"]
+    OP --> OM["绑定记忆、重绑后台活动"]
+    S["暂存回放"] -->|放弃| D["释放暂存宿主"]
+    S -->|提交| C["提交输入、按需写 Goal 检查点、核对续跑、激活 WorkBoard"]
+    C --> M["发布目标记忆"]
+    M --> P{"插件启动成功？"}
+    P -->|失败后重试| C
+    P -->|成功| SP["发布输入、重建 Plan / Goal 投影"]
+    SP --> J["恢复待处理的图中断；安装项目 Hooks、设置、审批与 MCP"]
+    OM --> J
+    J --> W["向执行器发布 worktree 服务、恢复 worktree 元数据"]
+    W --> A["回放 Agent 记录"]
+```
+
+记忆文件的路径由会话记录目录决定。新建会话沿用长会话开关，恢复时只有开启长会话服务且带模型的根会话使用共享目录。共享默认保留 500 条，每会话默认保留 100 条。[目录与保留量示例](core-module-composition.md#配置会话记忆的保留量) · [恢复发布入口](../../../engine/session_rebind.go) · [提交失败重试回归](../../../engine/session_rebind_test.go)
+
+```sh
+go test -race ./engine -run 'TestSessionWorktreeBinding|TestMemoryRetentionModule|TestSessionRebind' -count=1
 ```

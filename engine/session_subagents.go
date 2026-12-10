@@ -88,11 +88,7 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	subExec.bindParentFileState(e.fileStateCache)
 	subExec.inheritWork(work)
 	e.inheritSubagentIdentity(subExec)
-	subExec.bindAgentWorktreeRuntime(
-		e.worktreeLifecycle,
-		config.CWD,
-		config.SessionID,
-	)
+	e.worktrees.bindExecutor(subExec)
 	if config.SubagentModel != nil {
 		subExec.SubagentModel = config.SubagentModel
 		subExec.SubagentModelSelector = config.SubagentModelSelector

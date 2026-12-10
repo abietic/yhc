@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-10
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
@@ -374,7 +374,7 @@ flowchart TD
 
 ## 配置会话记忆的保留量
 
-保留策略只决定现有 `memory.json` 中保留多少条记录。首次构造沿用 `EnableLongSessionServices` 决定共享目录，包括嵌入宿主显式传入子身份或未传模型的情况。恢复只在开关开启、存在模型且为根会话时使用共享目录。真实子代理入口没有开启该标志，使用每会话目录且不启动后台活动。[策略模块](../../../engine/session_memory.go) · [绑定入口](../../../engine/session_activities.go)
+保留策略只决定现有 `memory.json` 中保留多少条记录。首次构造沿用 `EnableLongSessionServices` 决定共享目录，包括嵌入宿主显式传入子身份或未传模型的情况。恢复只在开关开启、存在模型且为根会话时使用共享目录。真实子代理入口没有开启该标志，使用每会话目录且不启动后台活动。[存储选择与绑定](../../../engine/session_memory.go) · [后台活动如何取得存储](../../../engine/session_activities.go)
 
 ```go
 module := engine.NewMemoryRetentionModule("team.short-memory", 80, 20)

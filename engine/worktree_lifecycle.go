@@ -18,7 +18,7 @@ func (e *QueryEngine) WorktreeLifecycleService() *worktree.Service {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.worktreeLifecycle
+	return e.worktrees.service
 }
 
 // WorktreeRecoveryWarnings returns bounded startup discovery diagnostics.
@@ -31,57 +31,61 @@ func (e *QueryEngine) WorktreeRecoveryWarnings() []string {
 	return append([]string(nil), e.worktreeRecoveryWarnings...)
 }
 
-func (e *QueryEngine) newWorktreeLifecycleService(
-	projectRoot string,
-) *worktree.Service {
-	if e == nil {
-		return nil
-	}
-	e.mu.Lock()
-	clock := e.config.Clock
-	e.mu.Unlock()
-	return worktree.NewService(worktree.ServiceConfig{
-		ProjectRoot: projectRoot,
-		Clock:       clock,
-		TransitionSink: func(
-			ctx context.Context,
-			transition worktree.Transition,
-		) error {
-			return e.reduceWorktreeLifecycleTransition(ctx, transition)
-		},
-	})
+// The ledger follows the project root, while a new agent worktree is based on
+// its parent's execution directory. These may differ in an embedded session.
+type sessionWorktreeBinding struct {
+	service        *worktree.Service
+	sourceDir      string
+	ownerSessionID string
 }
 
-func (e *QueryEngine) rebindWorktreeLifecycle(projectRoot string, replacement *SubAgentExecutor) {
-	if e == nil {
-		return
+func (b sessionWorktreeBinding) bindExecutor(child *SubAgentExecutor) {
+	child.bindAgentWorktreeRuntime(b.service, b.sourceDir, b.ownerSessionID)
+}
+
+func (e *QueryEngine) startSessionWorktree(mode queryEngineConstructionOptions) {
+	e.bindSessionWorktree(e.config.MemoryProjectRoot, e.config.CWD, e.config.SessionID, nil)
+	if !mode.administration && !mode.restoreStaging {
+		e.refreshWorktreeRecovery(context.Background())
 	}
-	service := e.newWorktreeLifecycleService(projectRoot)
+}
+
+func (e *QueryEngine) bindSessionWorktree(projectRoot, sourceDir, ownerSessionID string, replacement *SubAgentExecutor) {
+	binding := sessionWorktreeBinding{
+		service: worktree.NewService(worktree.ServiceConfig{
+			ProjectRoot:    projectRoot,
+			Clock:          e.config.Clock,
+			TransitionSink: e.reduceWorktreeLifecycleTransition,
+		}),
+		sourceDir:      sourceDir,
+		ownerSessionID: ownerSessionID,
+	}
 	e.mu.Lock()
-	e.worktreeLifecycle = service
-	subagentExecutor := e.subagentExecutor
-	scope := e.runnerScope
-	ownedScope := e.ownsRunnerScope
-	sessionID := e.config.SessionID
+	e.worktrees = binding
+	child, scope, owned := e.subagentExecutor, e.runnerScope, e.ownsRunnerScope
 	e.mu.Unlock()
 	if replacement != nil {
 		e.installSubagent(replacement, &e.sessionWorkBinding)
 		return
 	}
-	if subagentExecutor == nil {
+	if child == nil {
 		return
 	}
-	if ownedScope && scope != nil {
+	if owned && scope != nil {
 		scope.Rebind(nil)
 	}
-	subagentExecutor.bindAgentWorktreeRuntime(
-		service,
-		projectRoot,
-		sessionID,
-	)
-	if ownedScope && scope != nil {
-		scope.Rebind(subagentExecutor)
+	binding.bindExecutor(child)
+	if owned && scope != nil {
+		scope.Rebind(child)
 	}
+}
+
+func (e *QueryEngine) refreshWorktreeRecovery(ctx context.Context) []string {
+	warnings := e.restoreWorktreeRecoveryMetadata(ctx)
+	e.mu.Lock()
+	e.worktreeRecoveryWarnings = append([]string(nil), warnings...)
+	e.mu.Unlock()
+	return warnings
 }
 
 func (e *QueryEngine) restoreWorktreeRecoveryMetadata(
@@ -91,7 +95,7 @@ func (e *QueryEngine) restoreWorktreeRecoveryMetadata(
 		return nil
 	}
 	e.mu.Lock()
-	service := e.worktreeLifecycle
+	service := e.worktrees.service
 	runtimeState := e.runtimeState
 	e.mu.Unlock()
 	if service == nil || runtimeState == nil {
@@ -141,13 +145,17 @@ func (e *QueryEngine) RetryAgentWorktreeCleanup(
 	}
 	e.mu.Lock()
 	runner := e.agentRunner
-	service := e.worktreeLifecycle
+	binding := e.worktrees
+	service := binding.service
 	sessionID := e.config.SessionID
 	e.mu.Unlock()
 	if runner == nil || service == nil {
 		return worktree.Record{}, errors.New(
 			"engine: worktree cleanup service is unavailable",
 		)
+	}
+	if binding.ownerSessionID != sessionID {
+		return worktree.Record{}, errors.New("engine: worktree cleanup session is not active")
 	}
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {

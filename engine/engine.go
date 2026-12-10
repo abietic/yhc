@@ -34,7 +34,6 @@ import (
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/skills"
 	"github.com/abietic/yhc/engine/transcript"
-	"github.com/abietic/yhc/engine/worktree"
 	"github.com/abietic/yhc/internal/identity"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/components/model"
@@ -127,7 +126,7 @@ type QueryEngine struct {
 	sessionState                 *session.StateMachine
 	activityTracker              *session.ActivityTracker
 	sessionService               *SessionService
-	worktreeLifecycle            *worktree.Service
+	worktrees                    sessionWorktreeBinding
 	worktreeRecoveryWarnings     []string
 	activities                   plugins.SessionActivities
 	memoryStore                  *compact.MemoryStore
@@ -426,12 +425,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	if runtimeState == nil {
 		runtimeState = NewRuntimeStateStore()
 	}
-	memoryStore := sessionMemoryStore(
-		config.RuntimeProfile,
-		config.TranscriptDir,
-		config.SessionID,
-		config.EnableLongSessionServices,
-	)
 	approvals := newSessionApprovalBinding(config.ApprovalTracker)
 	permissionRegistry := config.PermissionRegistry
 	if permissionRegistry == nil {
@@ -464,7 +457,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		runtimeSequences:            make(map[string]uint64),
 		sessionState:                session.NewStateMachine(),
 		activityTracker:             session.NewActivityTracker(),
-		memoryStore:                 memoryStore,
 		sessionAgentRunnerBinding:   agentRunnerBinding,
 		sessionWorkBinding:          newSessionWorkBinding(taskManager, agentRunnerBinding.agentRunner, agentRunnerBinding.sessionDeletionGate, clock),
 		executionPolicy:             config.ExecutionPolicy,
@@ -4575,15 +4567,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
 	targetAgents := loadSessionAgentCatalog(e.config.RuntimeProfile, restoreContext.cwd)
 	var targetCommands *preparedPromptCommands
-	var targetMCP restoredSessionMCP
 	if !e.administrationOnly {
 		targetCommands = e.prepareProjectCommands(restoreContext.cwd)
-		if err := e.prepareProjectMCP(restoreContext.cwd, stagedRestore, &targetMCP); err != nil {
-			return nil, err
-		}
-		if err := rebind.prepareHooks(e, restoreContext.cwd); err != nil {
-			return nil, err
-		}
+	}
+	if err := rebind.prepareProject(e, restoreContext.cwd, stagedRestore); err != nil {
+		return nil, err
 	}
 	// A linked constructor can capture project-local state. Admit a fresh
 	// target instance before changing any task or session identity.
@@ -4860,9 +4848,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		sessionID:                resumed.SessionID,
 		threadID:                 restoredThreadID,
 		metadata:                 cloneRestoreSessionMetadata(resumed.Metadata),
-		restoreContext:           restoreContext,
 		rebind:                   rebind,
-		mcp:                      targetMCP,
 		restoredGraphInterrupt:   restoredGraphInterrupt,
 		restoredPlanState:        restoredPlanState,
 		restoredPermissionMode:   restoredPermissionMode,

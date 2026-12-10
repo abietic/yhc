@@ -140,20 +140,20 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 			ErrRestoreStagingTransition,
 		)
 	}
-	if activation.mcp.preparing || activation.mcp.prepared != nil {
+	if activation.rebind.mcp.preparing || activation.rebind.mcp.prepared != nil {
 		e.mu.Unlock()
 		return fmt.Errorf(
 			"%w: restored session MCP setup is already prepared",
 			ErrRestoreStagingTransition,
 		)
 	}
-	activation.mcp.preparing = true
+	activation.rebind.mcp.preparing = true
 	defer func() {
 		e.mu.Lock()
-		activation.mcp.preparing = false
+		activation.rebind.mcp.preparing = false
 		e.mu.Unlock()
 	}()
-	cwd := activation.restoreContext.cwd
+	cwd := activation.rebind.cwd
 	registry := e.toolRegistry
 	e.mu.Unlock()
 
@@ -170,7 +170,7 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 
 	e.mu.Lock()
 	old := e.sessionMCPBinding
-	activation.mcp.prepared = manager
+	activation.rebind.mcp.prepared = manager
 	e.mu.Unlock()
 	e.publishSessionMCP(sessionMCPBinding{mcpManager: manager, ownsMCPManager: true})
 	old.retire()

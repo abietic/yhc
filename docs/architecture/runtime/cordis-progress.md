@@ -1,7 +1,7 @@
 # Cordis 运行时重构进度
 
 **Status:** current
-**Last verified:** 2026-12-05
+**Last verified:** 2026-12-10
 
 > **Ownership:** 本页说明哪些能力可按配置替换、哪些由会话统一管理、哪些仍由宿主直接编排。配置角色、资源所有者或恢复入口变化时更新。
 
@@ -15,6 +15,7 @@ YHC 已有 12 个可按名称选择的核心角色。会话层统一管理记录
 | 可装配内容或局部参数 | 工具组、命令、Hooks、Skills、工作流、工作台面板、发现目录、记忆保留条数 | 配置决定加载什么、去哪里找、保留多少；执行和数据所有权按各模块的契约处理。 |
 | 已统一会话生命周期 | AgentRunner、WorkBoard、项目监听、Hooks 执行器绑定、MCP 连接归属、输入队列、文件读取状态、大工具结果文件 | 能追踪根会话创建或借用、子代理继承、切换或释放的入口。插件还能按会话只读查询 Agent 定义。[会话装配](../../../engine/session_scope.go) |
 | 已统一会话生命周期 | 记录器取得与释放、工具结果预览历史、项目授权记录、图检查点句柄 | 存储实现沿用选定的后端。预览重建、审批继承和图句柄选择由宿主绑定。[恢复示例与图](recovery.md#一次恢复怎样处理四种会话资源) |
+| 已统一会话生命周期 | Git worktree、长会话记忆存储、普通与暂存恢复时的资源发布 | 根引擎和子代理执行器使用同一 worktree 服务，记忆随目标会话绑定。暂存提交在插件启动失败后可重用记忆句柄。[跨项目示例与时序图](recovery.md#从项目-a-切到-b子代理和记忆何时使用-b) |
 | 内核直接编排 | 最终授权、图身份与中断协议、WorkBoard 复核和暂存持久提交顺序 | 这些决定跨越多个资源，必须由宿主保证顺序和一致性。 |
 
 ## P1 到 P4 已经交付了什么？
@@ -64,7 +65,7 @@ YHC 已有 12 个可按名称选择的核心角色。会话层统一管理记录
 | 设置监听、项目 Shell Hooks、Skills、提示命令 | 切换项目时更新监听与项目资源。Hooks 冻结目标配置，暂存提交后安装；Skills 在暂存回放前绑定目标视图 | 工厂、加载内容或目录可选，各自的切换时机由会话管理。[Hooks 时序](../capabilities/hooks.md#which-project-supplies-shell-hooks-after-restore) · [Skills 示例](../capabilities/skills.md#跨项目恢复时技能属于谁) |
 | MCP 连接、Agent 定义查询 | 根会话管理连接，子代理按归属借用。已链接插件通过 `engine.agent-definitions` 查询当前会话，取得独立只读快照 | MCP 服务可配置；Agent 查询接口提供当前视图，修改和生效由宿主管理。[连接归属](../capabilities/mcp.md#恢复会话时谁持有连接) · [只读查询](tasks-and-agents.md#会话插件怎样读取-agent-目录) |
 | 输入队列、文件读取状态、大工具结果文件 | 从目标记录器绑定队列、投递凭据和媒体目录；文件读取历史从快照重建，子代理复制当前缓存；大结果按会话延迟落盘 | 调度策略可选，队列账本、读取缓存和本地 `tool_results` 使用内置实现。[输入与文件恢复](recovery.md#从项目-a-恢复到-b哪些资源会切换) · [结果文件](../state/large-tool-results.md#会话绑定与恢复) |
-| 恢复时发布资源 | 输入队列与项目 Hooks 使用 `preparedSessionRebind`。WorkBoard、MCP、Goal 检查点仍各有提交条件 | 当前用于宿主内部。插件作用域另有依赖启动、失败回滚与释放契约。[资源发布](../../../engine/session_rebind.go) · [暂存提交](../../../engine/restore_staging.go) · [作用域](../../../engine/plugins/scope.go) |
+| 恢复时发布资源 | `preparedSessionRebind` 持有输入、记忆发布动作、目标 Hooks 和 MCP 状态，普通与暂存恢复共用项目资源发布入口。WorkBoard 复核、Goal 检查点和提交顺序由内核控制 | 当前用于宿主内部。插件作用域另有依赖启动、失败回滚与释放契约。[资源发布](../../../engine/session_rebind.go) · [暂存提交](../../../engine/restore_staging.go) · [作用域](../../../engine/plugins/scope.go) |
 
 ## 改一项能力，需要重编译吗？
 

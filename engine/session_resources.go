@@ -8,7 +8,7 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
-func (e *QueryEngine) initializeModelAndSession(construction queryEngineConstructionOptions) {
+func (e *QueryEngine) initializeModelAndSession() {
 	if e.config.ModelBinding != nil {
 		e.initializeAdmittedModelBinding(e.config.ModelBinding)
 	} else {
@@ -16,14 +16,6 @@ func (e *QueryEngine) initializeModelAndSession(construction queryEngineConstruc
 	}
 	e.sessionService = &SessionService{engine: e}
 	e.goalService = &goalService{engine: e}
-	e.worktreeLifecycle = e.newWorktreeLifecycleService(
-		e.config.MemoryProjectRoot,
-	)
-	if !construction.administration && !construction.restoreStaging {
-		e.worktreeRecoveryWarnings = e.restoreWorktreeRecoveryMetadata(
-			context.Background(),
-		)
-	}
 }
 
 func (e *QueryEngine) initializeSessionSkills(construction queryEngineConstructionOptions) {

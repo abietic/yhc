@@ -35,7 +35,6 @@ type restoreStagingActivation struct {
 	sessionID                string
 	threadID                 string
 	metadata                 session.SessionMetadata
-	restoreContext           resumedExecutionContext
 	rebind                   *preparedSessionRebind
 	restoredGraphInterrupt   *projectGraphHITLRequest
 	restoredPlanState        PlanState
@@ -43,7 +42,6 @@ type restoreStagingActivation struct {
 	preserveLivePlanApproval bool
 	staged                   bool
 	persistGoalCheckpoint    bool
-	mcp                      restoredSessionMCP
 	workBinding              *preparedSessionWork
 	executor                 *SubAgentExecutor
 }
@@ -226,8 +224,8 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			ErrRestoreStagingTransition,
 		)
 	}
-	if activation.mcp.prepared == nil && activation.mcp.config == nil && !e.administrationOnly {
-		if err := e.prepareProjectMCP(activation.restoreContext.cwd, false, &activation.mcp); err != nil {
+	if activation.rebind.mcp.prepared == nil && activation.rebind.mcp.config == nil && !e.administrationOnly {
+		if err := e.prepareProjectMCP(activation.rebind.cwd, false, &activation.rebind.mcp); err != nil {
 			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)
 		}
 	}
@@ -240,7 +238,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	// Construction is passive until commit. Keep the idle target on retries;
 	// runner publication waits for both the board and live plugins.
 	if activation.executor == nil {
-		child, err := e.constructSubagent(activation.restoreContext.cwd)
+		child, err := e.constructSubagent(activation.rebind.cwd)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)
 		}
@@ -261,6 +259,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 				err,
 			)
 		}
+		activation.persistGoalCheckpoint = false
 	}
 	continuationWarnings, err := e.reconcileRestoredGoalContinuation(
 		activation.rebind.inputs,
@@ -285,7 +284,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			err,
 		)
 	}
-	e.resetResumedMemoryStore()
+	activation.rebind.memory.publish()
 	if err := e.startProfileScope(queryEngineConstructionOptions{restoreStaging: true}); err != nil {
 		return fmt.Errorf("%w: activate session plugins: %w", ErrRestoreStagingTransition, err)
 	}
@@ -356,7 +355,7 @@ func (e *QueryEngine) activateResumedRuntime(
 	activation.rebind.identityLocked.publish()
 	e.mu.Unlock()
 	e.rebindPermissionRuntime(
-		activation.restoreContext.cwd,
+		activation.rebind.cwd,
 		activation.sessionID,
 	)
 	if !activation.preserveLivePlanApproval {
@@ -391,7 +390,7 @@ func (e *QueryEngine) activateResumedRuntime(
 		return
 	}
 	if !activation.staged {
-		e.resetResumedMemoryStore()
+		activation.rebind.memory.publish()
 		if err := e.activities.Rebind(e.sessionActivityInputs()); err != nil {
 			appendWarning("could not rebind session activities: " + err.Error())
 		}
@@ -399,20 +398,7 @@ func (e *QueryEngine) activateResumedRuntime(
 	if activation.restoredGraphInterrupt != nil {
 		e.reprojectProjectGraphInterrupt(*activation.restoredGraphInterrupt)
 	}
-	activation.rebind.project.publish()
-	e.reloadResumedExecutionContext(
-		ctx,
-		activation.restoreContext.cwd,
-		&activation.mcp,
-	)
-	e.rebindWorktreeLifecycle(activation.restoreContext.cwd, activation.executor)
-	worktreeWarnings := e.restoreWorktreeRecoveryMetadata(ctx)
-	e.mu.Lock()
-	e.worktreeRecoveryWarnings = append(
-		[]string(nil),
-		worktreeWarnings...,
-	)
-	e.mu.Unlock()
+	worktreeWarnings := activation.rebind.publishProject(ctx, e, activation.sessionID, activation.executor)
 	if result != nil {
 		result.Warnings = append(result.Warnings, worktreeWarnings...)
 	}

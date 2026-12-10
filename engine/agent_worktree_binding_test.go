@@ -89,7 +89,7 @@ func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
 	})
 	defer engine.Close()
 	if engine.subagentExecutor == nil ||
-		engine.subagentExecutor.WorktreeService != engine.worktreeLifecycle {
+		engine.subagentExecutor.WorktreeService != engine.WorktreeLifecycleService() {
 		t.Fatal("sub-agent executor is not bound to the engine worktree service")
 	}
 	ctx := tools.WithAgentRunner(context.Background(), runner)
@@ -139,7 +139,7 @@ func TestP181AgentUsesEngineWorktreeServiceAndParentCWD(t *testing.T) {
 			result.Worktree.SourceDirtyReport,
 		)
 	}
-	record, found, err := engine.worktreeLifecycle.Get(
+	record, found, err := engine.WorktreeLifecycleService().Get(
 		t.Context(),
 		result.Worktree.RecordID,
 	)

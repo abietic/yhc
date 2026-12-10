@@ -133,6 +133,37 @@ func TestMemoryRetentionModulePreservesExplicitLongServiceConstruction(t *testin
 	}
 }
 
+func TestMemoryRetentionModuleRestoresSharedStoreOnlyForModeledRoot(t *testing.T) {
+	for _, modeled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no-model", true: "modeled"}[modeled], func(t *testing.T) {
+			cfg := p234aEngineConfig(t, t.TempDir(), "source")
+			cfg.EnableLongSessionServices = true
+			if modeled {
+				cfg.ChatModel = &longSessionServicesModel{}
+			}
+			targetDir := t.TempDir()
+			const id = "restored"
+			project := t.TempDir()
+			writeP234aRestoreSource(t, targetDir, id, project)
+			eng := NewQueryEngine(cfg)
+			t.Cleanup(eng.Close)
+			if _, err := eng.ResumeSessionInfo(t.Context(), session.SessionInfo{
+				SessionID: id, CWD: project, TranscriptDir: targetDir, TranscriptPath: transcript.NewRecorder(id, targetDir).Path(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			addMemoryEntries(t, eng.memoryStore, 1)
+			want := id
+			if modeled {
+				want = "memory"
+			}
+			if _, err := os.Stat(filepath.Join(targetDir, want, "memory.json")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestMemoryRetentionModuleRejectsNonPositiveLimits(t *testing.T) {
 	for _, limits := range [][2]int{{0, 1}, {1, 0}, {-1, 1}} {
 		if _, err := plugins.NewRuntimeProfile(NewMemoryRetentionModule("test.invalid-memory", limits[0], limits[1])); err == nil {
