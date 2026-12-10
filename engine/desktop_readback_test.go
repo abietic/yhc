@@ -49,8 +49,8 @@ func TestDesktopReadbackAnswerOnlyRecovery(t *testing.T) {
 		wantAnswer bool
 	}{
 		{"answer", true, errors.New("fixture transport failure"), schema.AssistantMessage("已确认 123", nil), 2, true},
-		{"rate limited", true, errors.New("429 rate limit"), schema.AssistantMessage("已确认 123", nil), 2, true},
-		{"overloaded again", true, errors.New("529 overloaded"), nil, 2, false},
+		{"rate limited", true, errors.New("provider: 429 rate limit"), schema.AssistantMessage("已确认 123", nil), 2, true},
+		{"overloaded again", true, errors.New("provider: 529 overloaded"), nil, 2, false},
 		{"initial stream failure", true, errors.New("fixture stream failure"), schema.AssistantMessage("已确认 123", nil), 2, true},
 		{"attempts second write", true, errors.New("fixture transport failure"), schema.AssistantMessage("", []schema.ToolCall{write}), 2, false},
 		{"repeated failure", true, errors.New("fixture transport failure"), nil, 2, false},
@@ -59,13 +59,16 @@ func TestDesktopReadbackAnswerOnlyRecovery(t *testing.T) {
 		{"auth", true, errors.New("invalid api key"), nil, 1, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			calls, recoveredAnswers := 0, 0
+			calls, recoveredAnswers, retryWaits := 0, 0, 0
 			visible := []*schema.ToolInfo{{Name: write.Function.Name}}
 			result := runCanonicalModelRound(t.Context(), canonicalModelRoundInput{
 				params: QueryParams{ChatModel: &canonicalScriptModel{}, retryBaseDelay: time.Millisecond}, confirmedReadback: tt.verified,
 				toolUseContext:   &ToolUseContext{Options: &ToolUseOptions{Tools: visible}},
 				messagesForQuery: []*schema.Message{schema.UserMessage("confirm")},
 				yield: func(e QueryEvent) {
+					if e.Type == EventAttachment && e.AttachmentMessage != nil && e.AttachmentMessage.Extra["attachment_kind"] == "system_api_error" {
+						retryWaits++
+					}
 					if e.Type == EventAssistant && e.Message != nil && e.Message.Content == "已确认 123" {
 						recoveredAnswers++
 					}
@@ -93,6 +96,9 @@ func TestDesktopReadbackAnswerOnlyRecovery(t *testing.T) {
 					return &execution.CallModelResult{StreamReader: schema.StreamReaderFromArray([]*schema.Message{tt.answer})}, nil
 				}},
 			})
+			if (tt.name == "rate limited" || tt.name == "overloaded again") && retryWaits != 1 {
+				t.Fatalf("retry wait events=%d, want 1", retryWaits)
+			}
 			if (recoveredAnswers == 1) != tt.wantAnswer || calls != tt.wantCalls || (result.terminal == nil) != tt.wantAnswer || result.needsFollowUp || len(result.toolUseBlocks) != 0 {
 				t.Fatalf("calls=%d recoveredAnswers=%d terminal=%v followup=%t", calls, recoveredAnswers, result.terminal, result.needsFollowUp)
 			}

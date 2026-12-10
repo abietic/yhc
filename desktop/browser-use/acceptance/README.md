@@ -1,7 +1,7 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-04
+**Last verified:** 2026-12-10
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
@@ -75,6 +75,28 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 | `attempts[].cleanup` | 两项能力的卸载、所属进程及控制目录清理结果。顶层另记录打包提交、二进制摘要、日常 Chrome 进程和新增测试 Dock 项。 |
 
 2026-12-03，在当时尚未合入主线的本地修复提交 `7fb6e44a` 上，macOS ARM64 打包版连续通过 16 次驱动挂载和 10 次完整桌面挂载。3 次真实模型会话都成功挂载，第 3 次满足全部任务判据。DeepSeek V4 Pro 在面板获得 6 次单次批准，窗口只写入一次并正确读回。前两轮分别出现额外的 Bash 调用和预期范围外的授权请求。
+
+### 按模型能力复验截图与读回
+
+使用同一个 macOS ARM64 打包版，在已配置 `PROV_API_KEY` 的环境中逐条运行下列命令。每次都使用上节的原业务指令，模型自行选工具，面板逐次批准。普通网页把编号放在可观察的文本里。加上 `--pixels` 后，随机编号只出现在本机服务生成的 PNG 像素里，页面正文、图片替代文字和 URL 均不包含编号。
+
+```sh
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels
+```
+
+2026-12-10 的候选包来自本地干净提交 `e5e25dcc`，三个场景使用同一个后端二进制（SHA-256 前 12 位为 `9e636aafb3e1`）。下表的截图、WebFetch 和 Bash 均按模型请求的次数统计。一次尝试可以同时截网页与窗口。
+
+| 真实模型及编号来源 | 完整任务 | 网页 / 窗口截图 | WebFetch / Bash | 写入恰好一次且读回答对 |
+| --- | ---: | ---: | ---: | ---: |
+| Pro，网页文本 | 6/6 | 0 / 0 | 0 / 0 | 6/6 |
+| Flash，网页文本 | 6/6 | 2 / 2 | 0 / 0 | 6/6 |
+| Flash，仅 PNG 像素 | 1/1 | 1 / 1 | 0 / 0 | 1/1 |
+
+Pro 的请求清单中没有网页和窗口截图。Flash 的请求清单包含这两项工具，在普通网页的 3 轮中主动截图。纯图片那一轮，写入前的工具文本均未提供编号，模型先取得网页截图，再写入并从授权窗口读回。这项检查能区分“工具清单里有截图”和“模型实际用像素读对了编号”。复跑时可在 `attempts[].turn.pixelEvidence` 核对网页截图是否先于写入、写入前的工具文字是否含有编号，以及写后是否观察到了正确字段值。三组结束后，测试进程和控制目录均已清理，日常 Chrome 保留，新增 Dock 项为零。
+
+两组各六轮的真实模型任务均未自然触发答复恢复。同一个候选包另接本机脚本化 provider，在已确认读回后注入一次 HTTP 503。下一次请求携带原读回结果，工具数为 0，模型给出正确终答，窗口独立计数仍为 1。另用会交替显示红、蓝两色的网页和原生窗口检查浮窗，在纯文本与视觉路由下都从浮窗解码到了两种颜色。[恢复边界回归](../../../engine/desktop_readback_test.go) · [运行时契约](../../../docs/architecture/desktop-computer-use.md#模型和用户分别看到什么)
 
 ## 让真实模型选择共享的 Chrome 标签
 

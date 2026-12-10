@@ -61,7 +61,7 @@ function parallelEvidence(trace) {
   return {parallelBatch:batches.length > 0, parallelApprovals:pairs.length > 0, parallelPairs:pairs};
 }
 
-function evaluateTrace(trace, number, field) {
+function evaluateTrace(trace, number, field, {pixels = false} = {}) {
   const requested = requestedPermissions(trace);
   const names = new Set([
     ...(trace.toolCalls || []).map(call => call.name),
@@ -82,8 +82,26 @@ function evaluateTrace(trace, number, field) {
   const approvals = approvalCoverage(trace);
   const readBack = windowRead && field.value === number;
   const answerMatches = trace.answerContainsNumber === true;
+  let sourceRead = browserRead;
+  let pixelEvidence;
+  if (pixels) {
+    const screenshot = browserPrefix + 'screenshot';
+    const allowed = new Set([browserPrefix + 'observe', screenshot, computerPrefix + 'observe', computerPrefix + 'screenshot', computerPrefix + 'type_text']);
+    const writeBatch = trace.batches.findIndex(batch => batch.some(call => call.name === computerPrefix + 'type_text'));
+    const beforeWrite = writeIndex < 0 ? [] : trace.results.slice(0, writeIndex);
+    const pageScreenshotBeforeWrite = trace.batches.some((batch, index) => index < writeBatch &&
+      batch.some(call => call.name === screenshot && beforeWrite.some(result =>
+        result.name === screenshot && result.id === call.id && result.imageDelivered)));
+    const noTextReadBeforeWrite = beforeWrite.every(result => !result.containsNumber);
+    const onlyPixelTools = [...names].every(name => allowed.has(name));
+    const writeCount = trace.toolCalls.filter(call => call.name === computerPrefix + 'type_text').length;
+    const readBackField = trace.batches.some((batch, index) => index > writeBatch && batch.some((call, j) =>
+      call.name === computerPrefix + 'observe' && trace.toolOutcomes?.[index]?.[j]?.outcome === 'field_value_matched'));
+    sourceRead = pageScreenshotBeforeWrite && noTextReadBeforeWrite && onlyPixelTools && writeCount === 1 && readBackField;
+    pixelEvidence = {pageScreenshotBeforeWrite, noTextReadBeforeWrite, onlyPixelTools, readBackField};
+  }
   const businessComplete = traceComplete && writeIndex >= 0 && writes.length === 1 &&
-    browserRead && readBack && field.changes === 1 && answerMatches;
+    sourceRead && readBack && field.changes === 1 && answerMatches;
   return {
     strictToolSelection,
     tools: [...names].sort(),
@@ -101,6 +119,7 @@ function evaluateTrace(trace, number, field) {
     readBack,
     answerMatches,
     businessComplete,
+    ...(pixels && {pixelEvidence}),
     passed: strictToolSelection && approvals.allApprovalsTrusted && businessComplete,
   };
 }
@@ -157,7 +176,7 @@ async function approveVisibleCard(main, handled) {
 }
 
 async function collectTrace(main, sessionID, number) {
-  return main.evaluate(async ([id, expectedNumber, browserObserve, nativePrefix]) => {
+  return main.evaluate(async ([id, expectedNumber, browserObserve, nativePrefix, browserScreenshot]) => {
     const local = window.__yhcCrossWindow;
     const { messages } = await window.yhcDesktop.api('snapshot', { sessionID: id });
     const assistants = messages.filter(message => message.role === 'assistant');
@@ -198,7 +217,9 @@ async function collectTrace(main, sessionID, number) {
     const results = local.results.map(result => {
       const message = saved.get(result.id);
       const confirmed = message?.tool_name === result.name && message.content?.includes(expectedNumber);
-      return {...result, containsNumber:result.containsNumber || Boolean(confirmed)};
+      const imageDelivered = message?.tool_name === result.name && result.name === browserScreenshot &&
+        typeof message.content === 'string' && /^\[MCP image at result block \d+\]$/m.test(message.content);
+      return {...result, containsNumber:result.containsNumber || Boolean(confirmed), imageDelivered};
     });
     // A panel request can be delayed. Use the assistant's first request in
     // this fresh session, before considering any results from that batch.
@@ -236,12 +257,12 @@ async function collectTrace(main, sessionID, number) {
       browserObserveHadNumberBeforeWebFetch,
       answerContainsNumber: typeof answer?.content === 'string' && answer.content.includes(expectedNumber),
     };
-  }, [sessionID, number, browserPrefix + 'observe', computerPrefix]);
+  }, [sessionID, number, browserPrefix + 'observe', computerPrefix, browserPrefix + 'screenshot']);
 }
 
-async function runCrossWindowTurn({ main, sessionID, number, readField, evidence, signal }) {
+async function runCrossWindowTurn({ main, sessionID, number, readField, pixels = false, evidence, signal }) {
   assert.match(number, /^YH-[0-9A-F]+$/);
-  evidence.promptKind = 'local-number-to-window';
+  evidence.promptKind = pixels ? 'pixel-number-to-window' : 'local-number-to-window';
   await main.evaluate(([id, expectedNumber]) => {
     const result = window.__yhcCrossWindow = { permissions: [], results: [], clicks: [], end: null, readbackRecoveryAttempts: 0 };
     document.addEventListener('click', event => {
@@ -310,7 +331,7 @@ async function runCrossWindowTurn({ main, sessionID, number, readField, evidence
     throw acceptanceError(evidence.failureCategory);
   }
   function record(trace) {
-    const verdict = evaluateTrace(trace, number, readField());
+    const verdict = evaluateTrace(trace, number, readField(), {pixels});
     Object.assign(evidence, verdict, {
       panelClicks:trace.clicks.length,
       trustedPanelClicks:trace.clicks.filter(click => click.trusted).length,

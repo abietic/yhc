@@ -160,6 +160,52 @@ test('rejects duplicate writes even when the field observes the right value', ()
   assert.equal(verdict.passed, false);
 });
 
+test('pixel evidence accepts only a paired delivered MCP image marker', async () => {
+  const name = 'mcp__yhc-chat-browser__screenshot';
+  for (const [content, expected] of [
+    ['[MCP image at result block 1]\nobserve for text', true],
+    ['[MCP image at result block 1] (omitted: this entrypoint cannot deliver images)', false],
+    ['[MCP image at result block 1 omitted: current model cannot receive images]', false],
+    ['Capture failed', false],
+  ]) {
+    const window = {
+      yhcDesktop:{api:async () => ({messages:[{role:'tool',tool_call_id:'shot',tool_name:name,content}]})},
+      __yhcCrossWindow:{permissions:[],clicks:[],results:[{id:'shot',name,index:0}]},
+    };
+    const trace = await collectTrace({evaluate:(fn,args) => runInNewContext(`(${fn})(args)`, {window,args})}, 'fixture', 'YH-23');
+    assert.equal(trace.results[0].imageDelivered, expected);
+  }
+});
+
+test('pixel receipt requires a successful browser screenshot before one write', () => {
+  const screenshot = 'mcp__yhc-chat-browser__screenshot';
+  const trace = complete({
+    results: [
+      { name:browser, index:0, containsNumber:false },
+      { id:'shot', name:screenshot, index:1, containsNumber:false, imageDelivered:true },
+      { name:write, index:2, containsNumber:false },
+      { name:computer, index:3, containsNumber:true },
+    ],
+    toolCalls: [{id:'page',name:browser},{id:'shot',name:screenshot},{id:'write',name:write},{id:'read',name:computer}],
+    batches: [[{id:'page',name:browser}], [{id:'shot',name:screenshot}], [{id:'write',name:write}], [{id:'read',name:computer}]],
+    toolOutcomes: [[{outcome:'page_value_absent'}], [{outcome:'result_received'}], [{outcome:'write_acknowledged'}], [{outcome:'field_value_matched'}]],
+  });
+  let verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
+  assert.equal(verdict.passed, true);
+  assert.equal(verdict.pixelEvidence.pageScreenshotBeforeWrite, true);
+  trace.results[1].imageDelivered = false;
+  verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
+  assert.equal(verdict.passed, false);
+  trace.results[1].imageDelivered = true;
+  trace.results[0].containsNumber = true;
+  verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
+  assert.equal(verdict.passed, false);
+  trace.results[0].containsNumber = false;
+  trace.batches = [[{id:'page',name:browser}], [{id:'shot',name:screenshot},{id:'write',name:write}], [{id:'read',name:computer}]];
+  verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
+  assert.equal(verdict.passed, false);
+});
+
 test('attributes parallel approval only to requests from the actual model batch', () => {
   const trace = complete({batches:[[{id:'other-browser',name:browser}, {id:'other-window',name:computer}]]});
   const verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1});
