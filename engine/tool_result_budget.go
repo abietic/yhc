@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
@@ -20,10 +23,10 @@ const (
 
 // toolResultCandidate represents a tool result eligible for budget enforcement.
 type toolResultCandidate struct {
-	toolUseID string
-	content   string
-	size      int
-	msgIndex  int // index in the message slice
+	compact.ToolResultPreviewCandidate
+	content  string
+	msgIndex int
+	priority int
 }
 
 // BudgetResult holds the output of tool result budget enforcement.
@@ -41,97 +44,89 @@ func ApplyToolResultBudget(
 	state *ContentReplacementState,
 	skipToolNames map[string]bool,
 ) *BudgetResult {
+	// Only the model boundary can reconcile an uncertain journal append.
+	if state != nil && len(state.unconfirmedPreviewIDs) > 0 {
+		return &BudgetResult{Messages: replaceToolResultContents(messages, state.Replacements)}
+	}
+	result, _ := applyToolResultBudget(messages, state, skipToolNames, nil, nil)
+	return result
+}
+
+func applyToolResultBudget(
+	messages []*schema.Message,
+	state *ContentReplacementState,
+	skipToolNames map[string]bool,
+	policy compact.ToolResultPreviewPolicy,
+	recorder *transcript.Recorder,
+) (*BudgetResult, error) {
 	if state == nil {
-		return &BudgetResult{Messages: messages}
+		return &BudgetResult{Messages: messages}, nil
 	}
 
-	replacementMap := make(map[string]string)
+	// Each new decision is frozen raw (false) or shortened (true).
+	decisions := make(map[string]bool)
 	var newlyReplaced []transcript.Replacement
 
 	// Collect candidates grouped by message
 	groups := collectToolResultCandidates(messages, skipToolNames)
 
 	for _, group := range groups {
-		if len(group) == 0 {
-			continue
-		}
-
-		// Partition into mustReapply, frozen, fresh
-		var mustReapply []toolResultCandidate
-		var frozen []toolResultCandidate
 		var fresh []toolResultCandidate
-
+		totalSize := 0
 		for _, c := range group {
-			if replacement, ok := state.Replacements[c.toolUseID]; ok {
-				// Previously replaced → re-apply same replacement
-				mustReapply = append(mustReapply, c)
-				replacementMap[c.toolUseID] = replacement
-			} else if state.SeenIDs[c.toolUseID] {
-				// Previously seen but not replaced → frozen (never replace)
-				frozen = append(frozen, c)
-			} else {
-				// Never seen → eligible for replacement
+			shortened, decided := decisions[c.ToolUseID]
+			if shortened {
+				continue
+			}
+			if _, ok := state.Replacements[c.ToolUseID]; ok {
+				continue
+			}
+			totalSize += c.SizeBytes
+			if !state.SeenIDs[c.ToolUseID] && !decided {
 				fresh = append(fresh, c)
 			}
 		}
-
-		// Re-apply all must-reapply (already added to replacementMap above)
-		_ = mustReapply
-
-		// Calculate budget for this message group
-		frozenSize := 0
-		for _, c := range frozen {
-			frozenSize += c.size
+		for i := range fresh {
+			decisions[fresh[i].ToolUseID] = false
 		}
-		freshSize := 0
-		for _, c := range fresh {
-			freshSize += c.size
-		}
-
-		totalSize := frozenSize + freshSize
 		if totalSize <= MaxToolResultsPerMessageChars {
-			// Under budget — mark all fresh as seen (frozen, unreplaced)
-			for _, c := range fresh {
-				state.SeenIDs[c.toolUseID] = true
-			}
 			continue
 		}
-
-		// Over budget — select largest fresh candidates for replacement
-		selected := selectFreshToReplace(fresh, frozenSize, MaxToolResultsPerMessageChars)
-		selectedSet := make(map[string]bool, len(selected))
-		for _, c := range selected {
-			selectedSet[c.toolUseID] = true
-		}
-
-		// Mark non-selected fresh as seen (frozen)
-		for _, c := range fresh {
-			if !selectedSet[c.toolUseID] {
-				state.SeenIDs[c.toolUseID] = true
-			}
-		}
-
+		selected := selectFreshToReplace(fresh, totalSize, policy)
 		// Generate replacements for selected
 		for _, c := range selected {
-			preview := buildToolResultPreview(c.content, c.size)
-			state.SeenIDs[c.toolUseID] = true
-			state.Replacements[c.toolUseID] = preview
-			replacementMap[c.toolUseID] = preview
+			preview := buildToolResultPreview(c.content, c.SizeBytes)
+			decisions[c.ToolUseID] = true
 			newlyReplaced = append(newlyReplaced, transcript.Replacement{
-				ToolUseID:   c.toolUseID,
+				ToolUseID:   c.ToolUseID,
 				Replacement: preview,
 			})
 		}
 	}
 
-	if len(replacementMap) == 0 {
-		return &BudgetResult{Messages: messages}
+	// Publish after all rankings and the journal append. A failed append
+	// leaves the same candidates eligible when the caller retries.
+	if len(newlyReplaced) > 0 && recorder != nil {
+		if err := recorder.RecordContentReplacements(newlyReplaced); err != nil {
+			if transcript.IsDurabilityUncertain(err) {
+				state.unconfirmedPreviewIDs = make(map[string]bool, len(newlyReplaced))
+				for _, replacement := range newlyReplaced {
+					state.unconfirmedPreviewIDs[replacement.ToolUseID] = true
+				}
+			}
+			return nil, fmt.Errorf("record tool result previews: %w", err)
+		}
 	}
-
+	for id := range decisions {
+		state.SeenIDs[id] = true
+	}
+	for _, replacement := range newlyReplaced {
+		state.Replacements[replacement.ToolUseID] = replacement.Replacement
+	}
 	return &BudgetResult{
-		Messages:        replaceToolResultContents(messages, replacementMap),
+		Messages:        replaceToolResultContents(messages, state.Replacements),
 		NewReplacements: newlyReplaced,
-	}
+	}, nil
 }
 
 // collectToolResultCandidates groups tool result candidates by their containing message.
@@ -156,18 +151,7 @@ func collectToolResultCandidates(messages []*schema.Message, skipToolNames map[s
 			continue
 		}
 
-		toolUseID := ""
-		if msg.Extra != nil {
-			if id, ok := msg.Extra["tool_use_id"].(string); ok {
-				toolUseID = id
-			}
-		}
-		if toolUseID == "" {
-			// Try ToolCallID field
-			if msg.ToolCallID != "" {
-				toolUseID = msg.ToolCallID
-			}
-		}
+		toolUseID := previewToolUseID(msg)
 		if toolUseID == "" {
 			continue
 		}
@@ -179,10 +163,9 @@ func collectToolResultCandidates(messages []*schema.Message, skipToolNames map[s
 		}
 
 		candidate := toolResultCandidate{
-			toolUseID: toolUseID,
-			content:   content,
-			size:      size,
-			msgIndex:  i,
+			ToolResultPreviewCandidate: compact.ToolResultPreviewCandidate{ToolUseID: toolUseID, ToolName: toolName, SizeBytes: size},
+			content:                    content,
+			msgIndex:                   i,
 		}
 
 		// Group candidates by consecutive tool messages (simulating per-user-message grouping)
@@ -203,40 +186,24 @@ func collectToolResultCandidates(messages []*schema.Message, skipToolNames map[s
 	return groups
 }
 
-// selectFreshToReplace picks the largest fresh candidates to bring total under budget.
-// Mirrors toolResultStorage.ts:675-692.
-func selectFreshToReplace(fresh []toolResultCandidate, frozenSize, limit int) []toolResultCandidate {
-	// Sort descending by size (largest first)
-	sorted := make([]toolResultCandidate, len(fresh))
-	copy(sorted, fresh)
-	sortCandidatesDescBySize(sorted)
-
-	freshTotal := 0
-	for _, c := range fresh {
-		freshTotal += c.size
-	}
-
-	var selected []toolResultCandidate
-	remaining := frozenSize + freshTotal
-	for _, c := range sorted {
-		if remaining <= limit {
-			break
-		}
-		selected = append(selected, c)
-		remaining -= c.size
-	}
-	return selected
-}
-
-// sortCandidatesDescBySize sorts candidates by size descending (simple insertion sort).
-func sortCandidatesDescBySize(candidates []toolResultCandidate) {
-	for i := 1; i < len(candidates); i++ {
-		j := i
-		for j > 0 && candidates[j].size > candidates[j-1].size {
-			candidates[j], candidates[j-1] = candidates[j-1], candidates[j]
-			j--
+// The input contains only new candidates and can be reordered in place.
+func selectFreshToReplace(fresh []toolResultCandidate, remaining int, policy compact.ToolResultPreviewPolicy) []toolResultCandidate {
+	for i := range fresh {
+		fresh[i].priority = fresh[i].SizeBytes
+		if policy != nil {
+			fresh[i].priority = policy.ToolResultPreviewPriority(fresh[i].ToolResultPreviewCandidate)
 		}
 	}
+	slices.SortStableFunc(fresh, func(a, b toolResultCandidate) int {
+		return cmp.Compare(b.priority, a.priority)
+	})
+	for i, c := range fresh {
+		remaining -= c.SizeBytes
+		if remaining <= MaxToolResultsPerMessageChars {
+			return fresh[:i+1]
+		}
+	}
+	return fresh
 }
 
 // buildToolResultPreview creates a truncated preview for an oversized tool result.
@@ -272,35 +239,38 @@ func buildToolResultPreview(content string, originalSize int) string {
 // replaceToolResultContents returns a new message slice with replaced contents.
 // Messages that don't need replacement are shared by reference.
 // Mirrors toolResultStorage.ts:699-726.
-func replaceToolResultContents(messages []*schema.Message, replacementMap map[string]string) []*schema.Message {
-	result := make([]*schema.Message, len(messages))
+func previewToolUseID(msg *schema.Message) string {
+	if msg.ToolCallID != "" {
+		return msg.ToolCallID
+	}
+	id, _ := msg.Extra["tool_use_id"].(string)
+	return id
+}
+
+func replaceToolResultContents(messages []*schema.Message, replacements map[string]string) []*schema.Message {
+	if len(replacements) == 0 {
+		return messages
+	}
+	var projected []*schema.Message
 	for i, msg := range messages {
 		if msg == nil || msg.Role != schema.Tool {
-			result[i] = msg
 			continue
 		}
-
-		toolUseID := ""
-		if msg.ToolCallID != "" {
-			toolUseID = msg.ToolCallID
-		} else if msg.Extra != nil {
-			if id, ok := msg.Extra["tool_use_id"].(string); ok {
-				toolUseID = id
-			}
-		}
-
-		replacement, ok := replacementMap[toolUseID]
-		if !ok {
-			result[i] = msg
+		replacement, ok := replacements[previewToolUseID(msg)]
+		if !ok || replacement == msg.Content {
 			continue
 		}
-
-		// Shallow copy with replaced content
-		replaced := *msg
-		replaced.Content = replacement
-		result[i] = &replaced
+		if projected == nil {
+			projected = slices.Clone(messages)
+		}
+		clone := *msg
+		clone.Content = replacement
+		projected[i] = &clone
 	}
-	return result
+	if projected == nil {
+		return messages
+	}
+	return projected
 }
 
 func formatByteSize(bytes int) string {
@@ -329,14 +299,7 @@ func ReconstructContentReplacementState(
 		if msg == nil || msg.Role != schema.Tool {
 			continue
 		}
-		toolUseID := ""
-		if msg.ToolCallID != "" {
-			toolUseID = msg.ToolCallID
-		} else if msg.Extra != nil {
-			if id, ok := msg.Extra["tool_use_id"].(string); ok {
-				toolUseID = id
-			}
-		}
+		toolUseID := previewToolUseID(msg)
 		if toolUseID != "" {
 			candidateIDs[toolUseID] = true
 		}

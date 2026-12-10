@@ -324,6 +324,7 @@ func builtinCoreModules() []RuntimeModule {
 		}),
 		builtinSyncStorageModule,
 		NewContextModule(defaultCore.Context, compact.StandardContext{}),
+		NewContextModule("yhc.preview-oldest-first", compact.OldestPreviewFirstContext{}),
 		NewCompactionModule(defaultCore.Compaction, compact.StandardCompaction{}),
 		NewContextModule("yhc.budget-only", compact.BudgetOnlyContext{}),
 		NewCompactionModule("yhc.partial-compact", compact.PartialCompaction{}),

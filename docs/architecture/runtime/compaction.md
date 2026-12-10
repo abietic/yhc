@@ -1,7 +1,7 @@
 # Compaction
 
 **Status:** current
-**Last verified:** 2026-12-01
+**Last verified:** 2026-12-10
 
 > **Ownership:** canonical ProjectGraph preparation/reconciliation ordering;
 > `engine/compact` transformations
@@ -15,6 +15,7 @@ and during overflow recovery. `engine/compact` supplies the transformations;
 the default preparation policy orders local transforms. The canonical round lifecycle records boundaries, invokes
 hooks, and installs the resulting message state. `QueryEngine` then appends one
 durable lifecycle record for each completed automatic or manual compaction.
+
 P30.3 media recovery reuses the same transcript lifecycle kind for one
 historical-media active-context projection, but not the ordinary compaction
 pipeline or its retry counters.
@@ -37,6 +38,32 @@ pipeline or its retry counters.
 
 The execution-time content-replacement budget runs again immediately before the
 model call because it is stateful and records newly persisted replacements.
+
+## 怎样选择新工具结果的预览顺序？
+
+```sh
+yhc plugins select context yhc.preview-oldest-first
+yhc plugins validate --output-format json
+# 切回默认策略
+yhc plugins select context yhc.context
+```
+
+例如，上下文准备完成后，一组连续且符合预算条件的新结果依次为 12,000 字节和八份 24,000 字节，总计 204,000 字节。超过宿主的 200,000 字节预算时，默认策略先缩短第一份 24,000 字节的结果。`yhc.preview-oldest-first` 先缩短 12,000 字节的结果。两种选择都只需生成一个预览。[候选分组与默认排序](../../../engine/tool_result_budget.go)
+
+已链接的 Go 模块也可按工具名排序。例如，让诊断工具的结果尽量保留全文，可以实现可选的 `ToolResultPreviewPolicy`，再将该实例交给 `plugins.NewContextModule`。
+
+```go
+type diagnosticsContext struct{ compact.StandardContext }
+
+func (diagnosticsContext) ToolResultPreviewPriority(c compact.ToolResultPreviewCandidate) int {
+    if c.ToolName == "Diagnostics" {
+        return 0
+    }
+    return c.SizeBytes
+}
+```
+
+分数高的先生成预览，同分沿用消息顺序。已有模块可继续只实现 `Budget` 和 `Prepare`。宿主过滤豁免工具，冻结已见结果，保存新决定。已有预览直接按调用 ID 回放，即使该工具现在豁免预算。记录器拒绝写入时，当前回合以持久化错误结束，模型不会收到未保存的预览。修复写入后可重试。如果后端无法确认是否已经写入，下一次尝试先读回该会话，复用已存在的预览，只补写缺失的决定。媒体恢复提供的重试请求继续使用它自己的消息快照。[可选接口](../../../engine/compact/policy.go) · [模型调用入口](../../../engine/model_round.go)
 
 ## Invariants and edge cases
 
@@ -91,7 +118,8 @@ model call because it is stateful and records newly persisted replacements.
   with existing user overrides allowed to narrow it. Without authoritative
   metadata, known routes use their actual API model's capability lookup and
   unknown routes retain the conservative fallback. A profile's display name
-  cannot supply API capabilities. Dispatch and compaction guards retain the original
+  cannot supply API capabilities.
+- Dispatch and compaction guards retain the original
   selector and re-evaluate the existing routing policy after transformations;
   pressure calculation does not create a client or pin a route.
 - An API-name compatibility alias can reuse a valid committed binding only

@@ -51,6 +51,7 @@ func defaultEmptyCWDTranscriptDir() string {
 // Mirrors QueryEngine.ts:184-1177.
 type QueryEngine struct {
 	sessionApprovalBinding
+	sessionRunState
 	sessionMCPBinding
 	sessionWorkBinding
 	sessionShellBinding
@@ -73,7 +74,6 @@ type QueryEngine struct {
 	goalService                  *goalService
 	planActiveTurnID             string
 	messages                     []*schema.Message
-	totalUsage                   *schema.TokenUsage
 	usageSummary                 transcript.UsageSummary
 	usagePersistenceMu           sync.Mutex
 	abortController              *AbortController
@@ -123,8 +123,6 @@ type QueryEngine struct {
 	subagentProgressDescription  string
 	subagentProgressToolUseID    string
 	subagentProgressSeedPending  bool
-	sessionState                 *session.StateMachine
-	activityTracker              *session.ActivityTracker
 	sessionService               *SessionService
 	worktrees                    sessionWorktreeBinding
 	worktreeRecoveryWarnings     []string
@@ -441,8 +439,6 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	eng := &QueryEngine{
 		config:                      config,
 		messages:                    make([]*schema.Message, 0),
-		totalUsage:                  &schema.TokenUsage{},
-		usageSummary:                transcript.UsageSummary{},
 		toolRegistry:                config.ToolRegistry,
 		transcript:                  initialRecorder.recorder,
 		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
@@ -455,8 +451,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		planState:                   initialPlanState(config),
 		runtimeState:                runtimeState,
 		runtimeSequences:            make(map[string]uint64),
-		sessionState:                session.NewStateMachine(),
-		activityTracker:             session.NewActivityTracker(),
+		sessionRunState:             newSessionRunState(),
 		sessionAgentRunnerBinding:   agentRunnerBinding,
 		sessionWorkBinding:          newSessionWorkBinding(taskManager, agentRunnerBinding.agentRunner, agentRunnerBinding.sessionDeletionGate, clock),
 		executionPolicy:             config.ExecutionPolicy,
@@ -801,6 +796,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}()
 			return events, terminal
 		}
+		run := e.currentSessionRunState()
 		go func() {
 			defer close(events)
 			defer emitter.Close()
@@ -809,12 +805,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				if cleanedUp {
 					return
 				}
-				e.activityTracker.Stop(session.ActivityAPICall)
-				e.sessionState.TransitionToIdle()
+				run.finishTurn()
 				e.endPlanTurn(turnID)
 			}()
-			e.sessionState.TransitionToRunning()
-			e.activityTracker.Start(session.ActivityAPICall)
+			run.startTurn()
 
 			execution := e.executeCommand(ctx, prompt, turnID, emitter.Emit)
 			if execution.attachment != nil {
@@ -827,8 +821,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			// Terminal visibility is the caller's follow-up boundary. Release
 			// runtime admission and observable session activity before
 			// publishing it, while retaining the submit-time event identity.
-			e.activityTracker.Stop(session.ActivityAPICall)
-			e.sessionState.TransitionToIdle()
+			run.finishTurn()
 			e.endPlanTurn(turnID)
 			cleanedUp = true
 			emitter.Emit(QueryEvent{
@@ -1034,6 +1027,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	turnAbortController := newAbortControllerFromContext(ctx)
 	e.abortController = turnAbortController
 	inputCoordinator := e.inputCoordinator
+	run := e.sessionRunState
 	runtimeInputScope := RuntimeInputScope{
 		SessionID: e.config.SessionID,
 		ThreadID:  e.config.ThreadID,
@@ -1075,10 +1069,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}
 			emitter.Emit(event)
 		})
-		e.sessionState.TransitionToRunning()
-		e.activityTracker.Start(session.ActivityAPICall)
-		defer e.sessionState.TransitionToIdle()
-		defer e.activityTracker.Stop(session.ActivityAPICall)
+		run.startTurn()
+		defer run.finishTurn()
 		if initialRuntimeItemID != "" {
 			emitter.Emit(QueryEvent{
 				Type: EventCommandLifecycle,
@@ -4684,10 +4676,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		resumed.Metadata.AgentID,
 	)
 	resumed.Warnings = append(resumed.Warnings, goalBindingWarnings...)
-	restoredUsage := transcript.UsageSummary{}
-	if loaded != nil {
-		restoredUsage = loaded.Usage
-	}
 	if err := validateResumedModelRole(resumed.Metadata); err != nil {
 		return nil, err
 	}
@@ -4734,17 +4722,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	preparedGuestExecution.publish(e)
 	e.messages = append([]*schema.Message(nil), resumed.Messages...)
 	e.transcriptCheckpointRequired = false
-	e.totalUsage = &schema.TokenUsage{
-		PromptTokens:     restoredUsage.PromptTokens,
-		CompletionTokens: restoredUsage.CompletionTokens,
-		TotalTokens:      restoredUsage.TotalTokens,
-	}
-	e.usageSummary = restoredUsage
+	e.bindSessionUsage(loaded)
 	e.bindSessionFileState(nil, loaded)
 	e.permissionDenials = make([]permission.Denial, 0)
 	e.denialTracking = permission.NewDenialTrackingState()
-	e.sessionState = session.NewStateMachine()
-	e.activityTracker = session.NewActivityTracker()
+	e.sessionRunState.rebind()
 	// P31.1a is observation-only and deliberately does not participate in
 	// resume, fork, or new-session activation. Retaining the old lineage
 	// observer here would write later mutations to the source Session sidecar.
@@ -4967,10 +4949,7 @@ func (e *QueryEngine) GetTokenBudget() *budget.TokenBudget {
 func (e *QueryEngine) GetTotalUsage() (promptTokens, completionTokens int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.totalUsage == nil {
-		return 0, 0
-	}
-	return e.totalUsage.PromptTokens, e.totalUsage.CompletionTokens
+	return e.usageSummary.PromptTokens, e.usageSummary.CompletionTokens
 }
 
 func (e *QueryEngine) observeProviderUsageMessage(message *schema.Message) {
@@ -4980,7 +4959,6 @@ func (e *QueryEngine) observeProviderUsageMessage(message *schema.Message) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.usageSummary.ObserveMessage(message)
-	e.syncLegacyTotalUsageLocked()
 }
 
 func (e *QueryEngine) observeAuxiliaryProviderUsageMessage(
@@ -4995,7 +4973,6 @@ func (e *QueryEngine) observeAuxiliaryProviderUsageMessage(
 	delta.ObserveAuxiliaryMessage(message)
 	e.mu.Lock()
 	e.usageSummary.ObserveAuxiliaryMessage(message)
-	e.syncLegacyTotalUsageLocked()
 	recorder := e.transcript
 	e.mu.Unlock()
 	if recorder == nil {
@@ -5019,14 +4996,6 @@ func (e *QueryEngine) observeCompactBoundaryUsageMessage(message *schema.Message
 	e.observeProviderUsageMessage(message)
 }
 
-func (e *QueryEngine) restoreUsageSummary(summary transcript.UsageSummary) {
-	if e == nil {
-		return
-	}
-	e.usageSummary = summary
-	e.syncLegacyTotalUsageLocked()
-}
-
 func (e *QueryEngine) providerUsageSummary() transcript.UsageSummary {
 	if e == nil {
 		return transcript.UsageSummary{}
@@ -5034,15 +5003,6 @@ func (e *QueryEngine) providerUsageSummary() transcript.UsageSummary {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.usageSummary
-}
-
-func (e *QueryEngine) syncLegacyTotalUsageLocked() {
-	if e.totalUsage == nil {
-		e.totalUsage = &schema.TokenUsage{}
-	}
-	e.totalUsage.PromptTokens = e.usageSummary.PromptTokens
-	e.totalUsage.CompletionTokens = e.usageSummary.CompletionTokens
-	e.totalUsage.TotalTokens = e.usageSummary.TotalTokens
 }
 
 // GetContextUsage returns the latest main-loop provider input-token usage as a

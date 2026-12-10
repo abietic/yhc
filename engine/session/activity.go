@@ -23,6 +23,7 @@ const activityIntervalDuration = 30 * time.Second
 // Reference: src/utils/sessionActivity.ts (133 lines)
 type ActivityTracker struct {
 	mu              sync.Mutex
+	closed          bool
 	refcount        int
 	activeReasons   map[ActivityReason]int
 	oldestStartedAt time.Time
@@ -45,6 +46,9 @@ func NewActivityTracker() *ActivityTracker {
 func (t *ActivityTracker) RegisterCallback(cb func()) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
 	t.callback = cb
 	if t.refcount > 0 && t.heartbeatTicker == nil {
 		t.startHeartbeat()
@@ -64,6 +68,9 @@ func (t *ActivityTracker) UnregisterCallback() {
 func (t *ActivityTracker) OnIdle(cb func()) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
 	t.onIdle = cb
 }
 
@@ -86,6 +93,9 @@ func (t *ActivityTracker) Refcount() int {
 func (t *ActivityTracker) Start(reason ActivityReason) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
 
 	t.refcount++
 	t.activeReasons[reason]++
@@ -104,6 +114,9 @@ func (t *ActivityTracker) Start(reason ActivityReason) {
 func (t *ActivityTracker) Stop(reason ActivityReason) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
 
 	if t.refcount > 0 {
 		t.refcount--
@@ -133,13 +146,18 @@ func (t *ActivityTracker) Signal() {
 	}
 }
 
-// Close stops all timers and cleans up.
+// Close releases callbacks and timers. A turn that finishes on a retired
+// tracker cannot recreate its idle timer.
 func (t *ActivityTracker) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.stopHeartbeat()
 	t.stopIdleTimer()
 	t.callback = nil
+	t.onIdle = nil
+	t.closed = true
+	t.refcount = 0
+	clear(t.activeReasons)
 }
 
 func (t *ActivityTracker) startHeartbeat() {

@@ -1,6 +1,19 @@
 package engine
 
-import modelcaps "github.com/abietic/yhc/engine/model"
+import (
+	modelcaps "github.com/abietic/yhc/engine/model"
+	"github.com/abietic/yhc/engine/transcript"
+)
+
+// Bind the cumulative and active-context views together at bootstrap or under
+// the restore identity lock. Missing usage keeps the context fact unknown.
+func (e *QueryEngine) bindSessionUsage(loaded *transcript.LoadResult) {
+	if loaded == nil {
+		e.usageSummary = transcript.UsageSummary{}
+		return
+	}
+	e.usageSummary = loaded.Usage
+}
 
 // ContextUsageSnapshot keeps model capacity separate from the latest provider
 // input usage. A zero window is unknown; InputKnown distinguishes unknown usage

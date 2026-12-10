@@ -59,6 +59,7 @@ func (e *QueryEngine) quiesceSession() {
 	e.mediaLifecycleClosed = true
 	e.mediaLifecycleMu.Unlock()
 	e.mu.Lock()
+	e.sessionRunState.release()
 	e.promptRouteClosed = true
 	e.promptRouteGeneration++
 	activePromptMedia := make([]*turnMediaStore, 0, len(e.activePromptMedia))
