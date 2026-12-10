@@ -75,7 +75,24 @@ type projectGraphKernelInput struct {
 	Values        []string
 }
 
+// Persist the dispatched route across permission interrupts. An empty value
+// comes from a checkpoint created before capabilities were recorded.
+type projectGraphToolMedia string
+
+const (
+	projectGraphToolMediaText   projectGraphToolMedia = "text"
+	projectGraphToolMediaImages projectGraphToolMedia = "images"
+)
+
+func toolMediaForModel(images bool) projectGraphToolMedia {
+	if images {
+		return projectGraphToolMediaImages
+	}
+	return projectGraphToolMediaText
+}
+
 type projectGraphRound struct {
+	ToolMedia projectGraphToolMedia
 	RunID     string
 	Number    int
 	Values    []string
@@ -90,6 +107,7 @@ type projectGraphPreparedRound struct {
 }
 
 type projectGraphModelRound struct {
+	ToolMedia projectGraphToolMedia
 	Decision  projectGraphModelDecision
 	Value     string
 	ToolCalls []schema.ToolCall
@@ -405,6 +423,7 @@ func bindProjectGraphCanonicalModelRound(
 				Decision:  projectGraphModelToolCalls,
 				Value:     committedModelRoundValue(result),
 				ToolCalls: toolCalls,
+				ToolMedia: toolMediaForModel(result.mediaSupported),
 			}, nil
 		}
 		return projectGraphModelRound{
@@ -652,6 +671,7 @@ func makeProjectGraphToolRoundNode(
 					Number:    state.Round,
 					Values:    cloneStrings(state.Prepared.Values),
 					ToolCalls: toolCalls,
+					ToolMedia: state.Model.ToolMedia,
 				}
 				return nil
 			},

@@ -1096,6 +1096,12 @@ func queryEventData(event engine.QueryEvent, ownedImmediateCancel bool) json.Raw
 		}
 		return marshalEventData(map[string]any{})
 	default:
+		if event.Type == engine.EventAttachment && event.AttachmentMessage != nil &&
+			event.AttachmentMessage.Extra["attachment_kind"] == "desktop_readback_recovery" {
+			return marshalEventData(map[string]any{
+				"kind": "desktop_readback_recovery", "transcript_entry_id": event.TranscriptEntryID,
+			})
+		}
 		return marshalEventData(map[string]any{
 			"transcript_entry_id": event.TranscriptEntryID,
 		})

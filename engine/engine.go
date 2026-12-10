@@ -2176,7 +2176,9 @@ func (e *QueryEngine) toolExecutor(ctx context.Context, toolName, jsonInput stri
 		e.currentProviderUsageAdmitter(),
 		e.goalProviderUsageRequired(),
 	)
-	ctx = tools.WithMediaSupport(ctx, modelcaps.GetCapabilities(e.config.Model).SupportsImages)
+	if !tools.HasMediaSupport(ctx) {
+		ctx = tools.WithMediaSupport(ctx, modelcaps.GetCapabilities(e.config.Model).SupportsImages)
+	}
 	if hasBinding {
 		if binding.action.admission == permissionAdmissionProofBoundBash {
 			freshAction, freshErr := e.buildPermissionActionDescriptor(

@@ -129,7 +129,8 @@ class ComputerSession {
         return undefined;
       elements.set(element.ref, new Set(element.actions));
     }
-    return { revision: value.revision, elements: value.elements, allowed: elements };
+    return { revision: value.revision, elements: value.elements, allowed: elements,
+      ...(revision(value.readbackReceipt) && {readbackReceipt: value.readbackReceipt}) };
   }
   async observe(signal) {
     return this.enqueueModel(async () => {
@@ -138,7 +139,8 @@ class ComputerSession {
       if (!observed || cancelled(signal) || this.closed)
         throw Object.assign(new Error('stale'), { code: 'stale' });
       this.observation = { modelRevision: crypto.randomUUID(), ...observed };
-      return { revision: this.observation.modelRevision, elements: observed.elements };
+      return { revision: this.observation.modelRevision, elements: observed.elements,
+        ...(observed.readbackReceipt && {readbackReceipt: observed.readbackReceipt}) };
     }, signal);
   }
   async act(action, request, signal) {
@@ -159,7 +161,8 @@ class ComputerSession {
         const value = await this.callHelper(action, { revision: observed.revision, ref: request.ref, ...(action === 'type_text' ? { text: request.text } : {}), ...(action === 'scroll' ? { direction: request.direction } : {}), ...(action === 'press_key' ? { key: request.key } : {}) }, { signal, dispatched: () => { dispatched = true; } });
         if (!value || value.performed !== true || cancelled(signal) || this.closed)
           throw new Error('unknown');
-        return { performed: true };
+        return { performed: true,
+          ...(action === 'type_text' && revision(value.writeReceipt) && {writeReceipt: value.writeReceipt}) };
       } catch (error) {
         if (dispatched || error.message === 'unknown')
           throw Object.assign(new Error('unknown'), { code: 'unknown' });

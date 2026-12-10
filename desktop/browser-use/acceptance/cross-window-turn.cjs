@@ -89,6 +89,7 @@ function evaluateTrace(trace, number, field) {
     tools: [...names].sort(),
     toolBatches: trace.batches.map(batch => batch.map(call => call.name)),
     toolOutcomes: trace.toolOutcomes ?? [],
+    readbackRecoveryAttempts: trace.readbackRecoveryAttempts ?? 0,
     requestedTools: [...new Set(requested.map(event => event.tool))].sort(),
     executedTools: [...new Set((trace.results || []).map(result => result.name).filter(Boolean))].sort(),
     ...parallelEvidence(trace),
@@ -225,6 +226,7 @@ async function collectTrace(main, sessionID, number) {
     const answer = assistants.findLast(message => message.completed && !message.tool_calls?.length);
     return {
       permissions: local.permissions,
+      readbackRecoveryAttempts: local.readbackRecoveryAttempts,
       clicks: local.clicks,
       results,
       terminal: local.end?.reason || '',
@@ -241,7 +243,7 @@ async function runCrossWindowTurn({ main, sessionID, number, readField, evidence
   assert.match(number, /^YH-[0-9A-F]+$/);
   evidence.promptKind = 'local-number-to-window';
   await main.evaluate(([id, expectedNumber]) => {
-    const result = window.__yhcCrossWindow = { permissions: [], results: [], clicks: [], end: null };
+    const result = window.__yhcCrossWindow = { permissions: [], results: [], clicks: [], end: null, readbackRecoveryAttempts: 0 };
     document.addEventListener('click', event => {
       const button = event.target.closest?.('#interaction-panel button');
       if (!button || button.textContent.trim() !== 'Allow once') return;
@@ -254,6 +256,7 @@ async function runCrossWindowTurn({ main, sessionID, number, readField, evidence
     }, true);
     window.yhcDesktop.onEventStream(({ sessionID: owner, event }) => {
       if (!event || owner !== id) return;
+      if (event.type === 'attachment' && event.data?.kind === 'desktop_readback_recovery') result.readbackRecoveryAttempts++;
       if (['interaction_requested', 'interaction_answered', 'interaction_resolved'].includes(event.type)) {
         const interaction = event.data?.interaction || event.data || {};
         result.permissions.push({

@@ -61,7 +61,7 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 
 命令打印本次 `verification.json` 的位置。默认运行 1 次，`--attempts` 接受 1 至 10 次。每次尝试都单列记录。预检失败、清理失败或中断会提前结束；任一尝试失败时命令以非零状态退出。
 
-排查模型为何改用其他工具时，先看它是否刚请求过截图。对于只接收文字的模型，YHC 会省略图片，并保留截图结果附带的读数指引。本机预览的 `observe.status` 提供可见的输出和状态文字；原生窗口重新执行 `observe` 后，可从 `elements` 中读取字段当前的 `value`。
+每次请求按当前模型路由的视觉能力提供截图工具。纯文本模型用网页 `observe.status` 读取可见输出，用窗口 `observe.elements` 读取字段当前的 `value`。用户在两种模型上都可以看实时浮窗。排查读回后的失败时，`attempts[].turn.readbackRecoveryAttempts` 记录进入仅文本答复恢复的次数。把这个计数和 `fieldChanges`、`answerMatches` 一起看，可以区分是否恢复过、是否重复写入、最终是否答对。
 
 | 报告字段 | 分母与通过条件 |
 | --- | --- |

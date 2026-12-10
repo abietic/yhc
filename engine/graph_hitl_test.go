@@ -22,9 +22,11 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 	registry := tools.NewRegistry()
 	var executions atomic.Int32
 	var executedInput atomic.Value
+	var canReceiveImages atomic.Bool
 	registry.Register(tools.ToolImpl{
 		Info: &schema.ToolInfo{Name: "GraphWrite"},
-		ExecuteCtx: func(_ context.Context, input string) (string, error) {
+		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
+			canReceiveImages.Store(tools.MediaSupported(ctx))
 			executions.Add(1)
 			executedInput.Store(input)
 			return "ok", nil
@@ -56,6 +58,7 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 		registry,
 		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
+	config.Model = "gpt-4o"
 	config.PermissionMode = permission.ModeDefault
 	config.PermissionPrompt = func(
 		context.Context,
@@ -151,6 +154,9 @@ func TestP138ProjectGraphInterruptResumeExecutesToolExactlyOnce(t *testing.T) {
 			second.resolved,
 			second.toolResult,
 		)
+	}
+	if !canReceiveImages.Load() {
+		t.Fatal("permission resume lost the image capability of the calling model")
 	}
 	if input, _ := executedInput.Load().(string); !strings.Contains(
 		input,

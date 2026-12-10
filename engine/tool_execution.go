@@ -102,6 +102,9 @@ func executeToolCall(
 		}
 	}
 	canonicalToolName := preparedInput.resolution.CanonicalName
+	if !tools.DesktopToolAvailable(ctx, canonicalToolName) {
+		return &toolExecutionOutcome{Result: newToolResultMessage(toolCall, "This model cannot receive screenshots. Use observe to read the shared target.", true)}
+	}
 	input = preparedInput.input
 
 	if ticket != nil {

@@ -1233,6 +1233,27 @@ func WithMediaSupport(ctx context.Context, supported bool) context.Context {
 	return context.WithValue(ctx, mediaSupportKeyType{}, supported)
 }
 
+// IsDesktopScreenshotTool identifies image-only capture actions on the mounted desktop targets.
+func IsDesktopScreenshotTool(name string) bool {
+	switch name {
+	case "mcp__yhc-chat-browser__screenshot", "mcp__yhc-chat-browser__browser_take_screenshot", "mcp__yhc-computer-use__screenshot":
+		return true
+	default:
+		return false
+	}
+}
+
+// DesktopToolAvailable also supports callers that have no per-round projection.
+func DesktopToolAvailable(ctx context.Context, name string) bool {
+	return !IsDesktopScreenshotTool(name) || !HasMediaSupport(ctx) || MediaSupported(ctx)
+}
+
+// HasMediaSupport reports whether the caller selected a model image capability.
+func HasMediaSupport(ctx context.Context) bool {
+	_, ok := ctx.Value(mediaSupportKeyType{}).(bool)
+	return ok
+}
+
 // MediaSupported returns the active model's image-input capability.
 func MediaSupported(ctx context.Context) bool {
 	supported, _ := ctx.Value(mediaSupportKeyType{}).(bool)

@@ -7,6 +7,7 @@ import (
 
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/plugins"
+	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
@@ -348,6 +349,7 @@ func runProjectGraphQueryModelRound(
 		deps:                      runtime.deps,
 		messagesForQuery:          prepared.messagesForQuery,
 		fullSystemPrompt:          systemPrompt,
+		confirmedReadback:         runtime.state.TurnCount > 2 && confirmedDesktopReadback(prepared.messagesForQuery),
 		userContext:               runtime.params.UserContext,
 		queryTracking:             prepared.queryTracking,
 		taskBudgetRemaining:       runtime.taskBudgetRemaining,
@@ -387,6 +389,7 @@ func runProjectGraphQueryModelRound(
 			Decision:  projectGraphModelToolCalls,
 			Value:     committedModelRoundValue(runtime.model),
 			ToolCalls: toolCalls,
+			ToolMedia: toolMediaForModel(runtime.model.mediaSupported),
 		}, nil
 	}
 	return projectGraphModelRound{
@@ -430,8 +433,12 @@ func runProjectGraphQueryToolRound(
 			Decision: projectGraphAfterToolContinue,
 		}, nil
 	}
+	executionCtx := ctx
+	if round.ToolMedia != "" {
+		executionCtx = tools.WithMediaSupport(executionCtx, round.ToolMedia == projectGraphToolMediaImages)
+	}
 	request := probeProjectGraphHITL(
-		ctx,
+		executionCtx,
 		runtime,
 		round.ToolCalls,
 		decisions,
@@ -448,9 +455,8 @@ func runProjectGraphQueryToolRound(
 			state,
 		)
 	}
-	executionCtx := ctx
 	if runtime.params.ProjectGraphHITLEnabled {
-		executionCtx = withProjectGraphHITLExecution(ctx, decisions)
+		executionCtx = withProjectGraphHITLExecution(executionCtx, decisions)
 	}
 	runtime.tool, err = runCanonicalToolRound(executionCtx, canonicalToolRoundInput{
 		params:            runtime.params,

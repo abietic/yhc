@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-04
+**Last verified:** 2026-12-10
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -46,6 +46,11 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 
 `observe` 返回可读文字、控件引用、该控件支持的动作和本次观察版本。用 `press` 触发按键，`type_text` 替换可编辑文本控件的值，`scroll` 按控件声明的方向滚动，`press_key` 调用控件提供的 Enter 确认或 Escape 取消动作。`screenshot` 返回所选窗口的 JPEG 图像。这版支持可唯一识别且仍显示在屏幕上的窗口，辅助功能树最多 128 个节点。部分自绘控件只有图像可看。每次修改前校验进程实例、窗口和控件；一次观察只能提交一次修改。辅助功能树或窗口身份无法确认时，调用会返回错误。[原生工具集](../../desktop/native-use/computer-server.cjs) · [窗口绑定和动作执行](../../desktop/native-use/ComputerWindow.swift)
 
+### 模型和用户分别看到什么
+
+引擎在每次发出模型请求时检查当前路由的图像输入能力。具有视觉输入能力的模型可以选择共享目标的截图工具，纯文本模型可以通过 `observe` 读取网页和窗口。用户的实时浮窗直接从共享目标取帧，独立于模型工具清单。[模型请求](../../engine/model_round.go)
+
+原生窗口完成 `type_text` 后生成一次性写入回执。下次 `observe` 只有从同一辅助功能控件读到相同的值，才返回对应的读回回执。两次工具结果连续匹配、模型尚未输出答复且恢复策略允许时，引擎遇到可恢复的模型错误可以在同一路由上再请求一次纯文本答复。该请求没有可执行工具，失败会保留错误状态。[回执校验](../../engine/desktop_readback.go) · [原生窗口](../../desktop/native-use/ComputerWindow.swift)
 
 ## 为什么浮窗不会抢键盘
 
