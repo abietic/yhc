@@ -68,13 +68,7 @@ func TestSessionWorktreeBindingPublishesTargetOnlyAfterRestoreCommit(t *testing.
 }
 
 func TestSessionWorktreeBindingForkPreservesSourceAgentWorktree(t *testing.T) {
-	project := t.TempDir()
-	runEngineWorktreeGit(t, project, "init", "-b", "master")
-	runEngineWorktreeGit(t, project, "config", "user.email", "test@example.com")
-	runEngineWorktreeGit(t, project, "config", "user.name", "Test User")
-	mustWriteRuntimePluginFile(t, filepath.Join(project, "tracked.txt"), "base\n")
-	runEngineWorktreeGit(t, project, "add", "tracked.txt")
-	runEngineWorktreeGit(t, project, "commit", "-m", "base")
+	project := newEngineWorktreeProject(t)
 
 	runner := tools.NewAgentRunner(1)
 	runner.SetOutputDir(filepath.Join(t.TempDir(), "agent-output"))

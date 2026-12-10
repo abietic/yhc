@@ -14,7 +14,8 @@ import (
 	"github.com/abietic/yhc/engine/worktree"
 )
 
-func TestQueryEngineWorktreeLifecycleReducesCommittedRecords(t *testing.T) {
+func newEngineWorktreeProject(t *testing.T) string {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not available")
 	}
@@ -27,6 +28,11 @@ func TestQueryEngineWorktreeLifecycleReducesCommittedRecords(t *testing.T) {
 	}
 	runEngineWorktreeGit(t, root, "add", "tracked.txt")
 	runEngineWorktreeGit(t, root, "commit", "-m", "base")
+	return root
+}
+
+func TestQueryEngineWorktreeLifecycleReducesCommittedRecords(t *testing.T) {
+	root := newEngineWorktreeProject(t)
 
 	engine := NewQueryEngine(QueryEngineConfig{
 		SessionID:         "parent-session",
