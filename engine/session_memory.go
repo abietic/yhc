@@ -2,7 +2,9 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
 
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/plugins"
 )
 
@@ -45,4 +47,32 @@ func memoryRetentionFor(profile *plugins.RuntimeProfile) memoryRetention {
 		return retention
 	}
 	return defaults
+}
+
+func sessionMemoryStore(profile *plugins.RuntimeProfile, dir, id string, shared bool) *compact.MemoryStore {
+	retention := memoryRetentionFor(profile)
+	if shared {
+		return compact.NewMemoryStore(filepath.Join(dir, "memory"), retention.SharedLimit)
+	}
+	return compact.NewMemoryStore(filepath.Join(dir, id), retention.SessionLimit)
+}
+
+type sessionMemoryPhase uint8
+
+const (
+	memoryOnOpen sessionMemoryPhase = iota
+	memoryOnRestore
+)
+
+// Embedders may request shared storage on open even without a model. Restore
+// shares memory only for a root session capable of running background work.
+func (e *QueryEngine) bindSessionMemory(phase sessionMemoryPhase) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg := &e.config
+	shared := cfg.EnableLongSessionServices
+	if phase == memoryOnRestore {
+		shared = shared && cfg.AgentID == "" && cfg.ChatModel != nil
+	}
+	e.memoryStore = sessionMemoryStore(cfg.RuntimeProfile, cfg.TranscriptDir, cfg.SessionID, shared)
 }

@@ -4323,7 +4323,7 @@ privacy:
       match_sha256: 973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b
       purpose: synthetic-security-fixture
     - path: engine/worktree_lifecycle_test.go
-      line: 23
+      line: 24
       rule_id: private-email
       match_sha256: 973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b
       purpose: synthetic-security-fixture

@@ -6,10 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/plugins"
+	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/tools"
 )
 
 // Simulate a dead process which claimed an input but never delivered it.
@@ -152,5 +156,78 @@ func TestSessionRebindAdmitsBoardAndInputsBeforeSwitch(t *testing.T) {
 				t.Fatal("rejected WorkBoard advanced the target input ledger")
 			}
 		})
+	}
+}
+
+func TestSessionRebindRetriesPluginsWithCommittedGoalAndMemory(t *testing.T) {
+	const id = "target"
+	goal := validP241PersistedGoal(time.Now().UTC())
+	goal.Status = string(goalStatusActive)
+	recorder, project, targetDir := writeP241GoalSession(t, id, goal)
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := p234aEngineConfig(t, t.TempDir(), "source")
+	var eng *QueryEngine
+	var attempts []*compact.MemoryStore
+	reject := errors.New("reject first session activation")
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name: "test.memory-retry",
+		Session: func(*plugins.ModuleScope) error {
+			attempts = append(attempts, eng.memoryStore)
+			if len(attempts) == 1 {
+				return reject
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeProfile = profile
+	cfg.ChatModel = &fixedResponseModel{response: "unused"}
+	cfg.ToolRegistry = tools.NewBuiltinRegistry()
+	eng = NewRestoreStagingQueryEngine(cfg)
+	t.Cleanup(eng.Close)
+	source := eng.memoryStore
+	sourceWorktree := eng.WorktreeLifecycleService()
+	if _, err := eng.ResumeSessionInfo(t.Context(), session.SessionInfo{
+		SessionID: id, CWD: project, TranscriptDir: targetDir, TranscriptPath: recorder.Path(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if eng.memoryStore != source || len(attempts) != 0 {
+		t.Fatal("staging exposed target memory before commit")
+	}
+	if err := eng.CommitRestoreStaging(); !errors.Is(err, reject) {
+		t.Fatalf("first commit = %v", err)
+	}
+	committed := readP234aTranscript(t, recorder.Path())
+	if eng.WorktreeLifecycleService() != sourceWorktree || eng.currentSubagentExecutor() != nil {
+		t.Fatal("failed plugin admission published the target worktree or executor")
+	}
+	if err := eng.CommitRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(committed, readP234aTranscript(t, recorder.Path())) {
+		t.Fatal("plugin retry rewrote the committed Goal checkpoint")
+	}
+	targetWorktree := eng.WorktreeLifecycleService()
+	child := eng.currentSubagentExecutor()
+	if targetWorktree == sourceWorktree || child == nil || child.WorktreeService != targetWorktree || child.OwnerSessionID != id {
+		t.Fatal("successful retry did not publish the target worktree to the child")
+	}
+	if err := eng.CommitRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if eng.WorktreeLifecycleService() != targetWorktree || eng.currentSubagentExecutor() != child {
+		t.Fatal("repeated commit replaced the admitted executor or worktree")
+	}
+	if len(attempts) != 2 || attempts[0] == source || attempts[0] != attempts[1] || eng.memoryStore != attempts[0] {
+		t.Fatal("plugin retry must reuse the target memory store")
+	}
+	addMemoryEntries(t, eng.memoryStore, 1)
+	if _, err := os.Stat(filepath.Join(targetDir, id, "memory.json")); err != nil {
+		t.Fatal(err)
 	}
 }

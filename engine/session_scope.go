@@ -98,6 +98,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions) e
 	}
 	modules := []plugins.ScopeModule{
 		module("session", nil, nil, sessionEffect{closeIngress, e.quiesceSession}, sessionEffect{closeAgents, e.stopAgentRunner}, sessionEffect{closeBackground, ownedSchedule.Close}),
+		module("session-memory", []string{"session"}, func() { e.bindSessionMemory(memoryOnOpen) }),
 		module("result-storage", []string{"session"}, func() {
 			e.resultStorageBinding.bind(e.config.TranscriptDir, e.config.SessionID)
 		}),
@@ -137,7 +138,8 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions) e
 				e.permissionReviewAudit = newReviewAuditDispatcher(reviewAuditDispatcherOptions{Capacity: permissionReviewAuditQueueCapacity, Sink: e.config.ApprovalReviewAudit})
 			}
 		}, sessionEffect{closeAudit, e.stopReviewAudit}),
-		module("model-and-session", []string{"session"}, func() { e.initializeModelAndSession(mode) }),
+		module("model-and-session", []string{"session"}, e.initializeModelAndSession),
+		module("worktrees", []string{"model-and-session"}, func() { e.startSessionWorktree(mode) }),
 		module("permission-coordinator", []string{"session"}, func() {
 			e.permissionCoordinator, e.permissionProjectIdentity = e.permissionRegistry.acquire(e.config.PermissionProjectRoot, e.permissionEngineID)
 		}, sessionEffect{closePermissions, e.releaseSessionPermissions}),
@@ -169,7 +171,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions) e
 		module("commands", []string{"session", "skills"}, func() { e.initializeSessionCommands(mode) }),
 		module("deprecation", []string{"model-and-session"}, e.initializeModelDeprecation),
 		module("settings", []string{"permissions"}, func() { e.startInitialSettingsWatcher(mode) }, sessionEffect{closeWatcher, e.stopSettingsWatcher}),
-		{Name: "subagents", Requires: []string{"subagent-constructor", "workboard", "file-state", "shell", "mcp", "model-and-session", "skills", "permissions"}, Start: func(s *plugins.ModuleScope) error {
+		{Name: "subagents", Requires: []string{"subagent-constructor", "workboard", "file-state", "shell", "mcp", "model-and-session", "worktrees", "skills", "permissions"}, Start: func(s *plugins.ModuleScope) error {
 			child, err := pendingSubagent.Get(s)
 			if err != nil {
 				return err
@@ -193,7 +195,7 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions) e
 	// The staging owner can acquire an extension scope only after it commits
 	// the resumed session. A diagnostic or administration host never runs it.
 	modules = append(modules, module("extensions-lifetime", []string{"session"}, nil, sessionEffect{closeExtensions, func() { e.profileScope.Close() }}))
-	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "agent-definitions", "commands", "hooks", "query-kernel", "model-and-session"}, Start: func(*plugins.ModuleScope) error {
+	modules = append(modules, plugins.ScopeModule{Name: "extensions", Requires: []string{"extensions-lifetime", "agent-definitions", "commands", "hooks", "query-kernel", "model-and-session", "session-memory"}, Start: func(*plugins.ModuleScope) error {
 		if mode.administration || mode.restoreStaging {
 			return nil
 		}

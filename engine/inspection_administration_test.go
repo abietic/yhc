@@ -68,7 +68,7 @@ func TestInspectionAdministrationEngineLoadsOnlyInspectionOwners(t *testing.T) {
 		eng.runtimeState != nil || eng.inputCoordinator != nil ||
 		eng.projectGraphCheckpoint != nil || eng.agentRunner != nil ||
 		eng.taskManager != nil || eng.shellManager != nil || eng.sessionService != nil ||
-		eng.worktreeLifecycle != nil || eng.permissionRegistry != nil ||
+		eng.WorktreeLifecycleService() != nil || eng.permissionRegistry != nil ||
 		eng.permissionCoordinator != nil || eng.config.HookExecutor != nil ||
 		eng.sessionSettingsBinding.settingsWatcher != nil || eng.skillRegistry != nil ||
 		hasSessionBackground(eng) || eng.subagentExecutor != nil ||
