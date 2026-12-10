@@ -15,11 +15,12 @@ func bashToolPrompt() string {
 	return fmt.Sprintf(`# Instructions for Bash tool usage
 
 - Prefer dedicated tools over Bash when one fits (Read, Edit, Write, Glob, Grep) — reserve Bash for shell-only operations.
+- A shared page or window is already connected. Use its observation tool directly. Skip shell setup or directory probes such as pwd, even alongside an observation. Use Bash when the task needs a separate terminal result.
 - Foreground Bash defaults to %d ms. Set `+"`timeout`"+` in milliseconds for commands that need longer, up to %d ms.
 - Use `+"`run_in_background`"+` when you can continue other work during execution. Background Bash defaults to %d ms. Use the returned Shell ID to read progress in BashOutput or wait for completion with `+"`wait=true`"+`. BashOutput's `+"`timeout_ms`"+` controls only its wait.
 - Always quote file paths that contain spaces with double quotes in your command.
 - Try to maintain your current working directory throughout the session by using absolute paths and avoiding usage of cd.
-- When issuing multiple commands: if they are independent and can run in parallel, make multiple Bash tool calls. If they depend on each other, use && to chain them.
+- When the task requires multiple shell commands, run independent commands in parallel. If they depend on each other, use && to chain them.
 - For git commands: prefer to create a new commit rather than amending an existing commit. Never skip hooks (--no-verify) unless the user explicitly asks.`,
 		bashDefaultForegroundTimeout.Milliseconds(), bashMaxExecutionTimeout.Milliseconds(), bashMaxExecutionTimeout.Milliseconds())
 }
