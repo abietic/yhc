@@ -1373,7 +1373,7 @@ func probeProjectGraphHITL(
 	}
 	for index := range toolCalls {
 		call := &toolCalls[index]
-		input, err := projectGraphHITLValidatedInput(runtime, call)
+		input, err := projectGraphHITLValidatedInput(ctx, runtime, call)
 		if err != nil {
 			// The canonical tool boundary will return the existing model-visible
 			// validation result. Invalid calls must not create an approval.
@@ -1398,6 +1398,7 @@ func probeProjectGraphHITL(
 }
 
 func projectGraphHITLValidatedInput(
+	ctx context.Context,
 	runtime *canonicalQueryRuntime,
 	call *schema.ToolCall,
 ) (map[string]any, error) {
@@ -1434,6 +1435,9 @@ func projectGraphHITLValidatedInput(
 				return nil, err
 			}
 		}
+	}
+	if !tools.DesktopToolAvailable(ctx, canonicalToolName) {
+		return nil, fmt.Errorf("desktop screenshot is unavailable on the calling model route")
 	}
 	planDecision := evaluateToolContextPlanPolicy(
 		runtime.prepared.toolUseContext,

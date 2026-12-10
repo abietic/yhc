@@ -14,7 +14,7 @@
       "model_request": {
         "ordinal": 1,
         "model": "primary-model",
-        "system_prompt_digest": "cd01e2a747e3b337",
+        "system_prompt_digest": "296ca479bdeb2feb",
         "messages": [
           {
             "role": "user",

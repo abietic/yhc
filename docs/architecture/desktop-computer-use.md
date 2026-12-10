@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-04
+**Last verified:** 2026-12-10
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -46,6 +46,17 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 
 `observe` 返回可读文字、控件引用、该控件支持的动作和本次观察版本。用 `press` 触发按键，`type_text` 替换可编辑文本控件的值，`scroll` 按控件声明的方向滚动，`press_key` 调用控件提供的 Enter 确认或 Escape 取消动作。`screenshot` 返回所选窗口的 JPEG 图像。这版支持可唯一识别且仍显示在屏幕上的窗口，辅助功能树最多 128 个节点。部分自绘控件只有图像可看。每次修改前校验进程实例、窗口和控件；一次观察只能提交一次修改。辅助功能树或窗口身份无法确认时，调用会返回错误。[原生工具集](../../desktop/native-use/computer-server.cjs) · [窗口绑定和动作执行](../../desktop/native-use/ComputerWindow.swift)
 
+### 模型和用户分别看到什么
+
+会话授权决定 Agent 能操作哪个目标，本轮模型的图像输入能力决定它能否截图。纯文本模型用网页 `observe.status` 读编号，再用窗口 `observe.elements` 读回字段。视觉模型还可以截取网页或窗口，从图片里读取编号。两种模型下，用户的浮窗都直接从共享目标取帧，观看画面不会产生模型截图调用。[工具能力判定](../../tools/registry.go) · [浮窗取帧](../../desktop/floating_preview.cjs)
+
+引擎每次发起模型请求时都检查实际路由。优先使用该路由的图像能力元数据，缺失时查询模型能力表。切换备用模型后重新计算工具清单。工具发现、执行和授权面板使用同一轮的能力，因此纯文本模型即使猜中截图工具名也不会触发截图授权。[模型请求与路由判定](../../engine/model_round.go) · [工具搜索](../../tools/tool_search.go) · [授权后继续执行](../../engine/graph_query_kernel.go)
+
+### 读回成功后，模型答复中断怎么办
+
+通用窗口的 `type_text` 成功后，helper 给写入操作分配一次性回执。紧接着的 `observe` 只有在**同一辅助功能控件**上读到相同的值时才返回匹配回执。引擎核对最近两次单独调用的名称、调用 ID 和两份回执。仅凭字段相同，或模型在消息里说“已经写好”，都不足以触发恢复。[原生写入和读回](../../desktop/native-use/ComputerWindow.swift) · [调用与回执配对](../../engine/desktop_readback.go)
+
+如果最终答复在输出前遇到可恢复的模型错误，且当前策略允许同路由重试和答复恢复，引擎保留已有读回结果，最多再发一次请求。该请求的工具清单为空。只有收到完整、非空的文本答复后才发布；取消、鉴权失败或恢复请求再次失败时，保留终止原因。即使模型在恢复请求里又要求写入，该调用也不会执行。[恢复入口](../../engine/model_round.go) · [取消、限流、流中断和重复写入回归](../../engine/desktop_readback_test.go) · [打包版验收](../../desktop/browser-use/acceptance/README.md#按模型能力复验截图与读回)
 
 ## 为什么浮窗不会抢键盘
 

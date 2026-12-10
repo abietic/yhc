@@ -9,17 +9,19 @@ const { compileReceiptFixture } = require('./cross-window-fixture.cjs');
 const { runAttempt } = require('./cross-window-attempt.cjs');
 const { liveProviderEnvironment } = require('./live-tab-selection.cjs');
 
-const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--attempts 1..10]';
+const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels] [--attempts 1..10]';
 
 function parseOptions(args) {
-  let live = false, attempts;
+  let live = false, pixels = false, attempts;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === '--live' && !live) live = true;
+    else if (arg === '--pixels' && !pixels) pixels = true;
     else if (arg === '--attempts' && attempts === undefined && /^(?:[1-9]|10)$/.test(args[index + 1])) attempts = Number(args[++index]);
     else throw new Error(usage);
   }
-  return {live, attempts:attempts ?? 1};
+  if (pixels && !live) throw new Error(usage);
+  return {live, pixels, attempts:attempts ?? 1};
 }
 
 function counts(attempts, check) {
@@ -62,7 +64,7 @@ async function main(args) {
   const base = path.resolve(__dirname, '../../../build/desktop/browser-acceptance/runs');
   fs.mkdirSync(base, {recursive:true});
   const file = path.join(fs.mkdtempSync(path.join(base, 'cross-window-')), 'verification.json');
-  const report = {mode:options.live ? 'live' : 'mount-only', planned:options.attempts, attempts:[], passed:false};
+  const report = {mode:options.live ? 'live' : 'mount-only', fixture:options.pixels ? 'pixels' : 'text', planned:options.attempts, attempts:[], passed:false};
   function save() {
     report.totals = summarize(report.attempts);
     fs.writeFileSync(file + '.tmp', JSON.stringify(report, null, 2) + '\n', {mode:0o600});
@@ -99,14 +101,14 @@ async function main(args) {
     tiles = dockTiles(bundles);
     report.phase = 'compile';
     save();
-    const compiled = compileReceiptFixture(root);
+    const compiled = compileReceiptFixture(root, {pixels:options.pixels});
     report.phase = 'attempts';
     for (let i = 1; i <= options.attempts && !controller.signal.aborted; i++) {
       const attempt = {index:i, passed:false};
       report.attempts.push(attempt);
       save();
       const attemptRoot = fs.mkdtempSync(path.join(root, 'case-'));
-      await runAttempt({root:attemptRoot, paths, compiled, provider, receipt:attempt, signal:controller.signal, save});
+      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, receipt:attempt, signal:controller.signal, save});
       if (!attempt.cleanup?.passed) break;
     }
   } catch (error) {

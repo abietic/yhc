@@ -20,7 +20,7 @@ private let axScrollRightAction = "AXScrollRight"
 private let axConfirmAction = "AXConfirm"
 private let axCancelAction = "AXCancel"
 
-private enum WindowError: Error, CustomStringConvertible {
+private enum WindowError: String, Error, CustomStringConvertible {
     case access, screen, invalid, stale, window, sensitive, unsupported, unknown
 
     var description: String {
@@ -203,6 +203,7 @@ private final class ComputerWindow {
     private let token: Token
     private var bound: BoundWindow?
     private var latest: Observation?
+    private var pendingWrite: (element: AXUIElement, value: String, receipt: String)?
     private var revisionCounter: UInt64 = 0
 
     init(_ token: Token) { self.token = token }
@@ -253,6 +254,9 @@ private final class ComputerWindow {
     }
 
     func observe() throws -> [String: Any] {
+        let write = pendingWrite
+        pendingWrite = nil
+        var confirmedReceipt: String?
         let current = try currentWindow()
         guard !containsSensitiveInput(current.window) else { throw WindowError.sensitive }
         var pending = [current.window]
@@ -275,6 +279,9 @@ private final class ComputerWindow {
                 var output: [String: Any] = ["ref": ref, "role": role, "actions": verbs]
                 if let label = bounded(axString(element, kAXTitleAttribute as CFString) ?? axString(element, kAXDescriptionAttribute as CFString)) { output["label"] = label }
                 if let value = bounded(axValue(element, kAXValueAttribute as CFString) as? String) { output["value"] = value }
+                if let write, CFEqual(element, write.element), output["value"] as? String == write.value {
+                    confirmedReceipt = write.receipt
+                }
                 outputs.append(output)
             }
             pending.append(contentsOf: axElements(element, kAXChildrenAttribute as CFString).reversed())
@@ -282,10 +289,13 @@ private final class ComputerWindow {
         revisionCounter += 1
         let revision = SHA256.hash(data: Data("\(token.raw):\(revisionCounter)".utf8)).map { String(format: "%02x", $0) }.joined()
         latest = Observation(revision: revision, elements: retained)
-        return ["revision": revision, "elements": outputs]
+        var result: [String: Any] = ["revision": revision, "elements": outputs]
+        if let confirmedReceipt { result["readbackReceipt"] = confirmedReceipt }
+        return result
     }
 
     func perform(_ request: [String: Any]) throws -> [String: Any] {
+        pendingWrite = nil
         guard let revision = request["revision"] as? String, let ref = request["ref"] as? String,
               let observation = latest, observation.revision == revision, let retained = observation.elements[ref] else { throw WindowError.stale }
         let current = try currentWindow()
@@ -297,6 +307,9 @@ private final class ComputerWindow {
             guard let text = request["text"] as? String, !text.isEmpty, text.utf8.count <= maximumTextBytes, !text.utf8.contains(0),
                   editableText(retained.element),
                   AXUIElementSetAttributeValue(retained.element, kAXValueAttribute as CFString, text as CFTypeRef) == .success else { throw WindowError.unsupported }
+            let receipt = UUID().uuidString
+            pendingWrite = (retained.element, text, receipt)
+            return ["performed": true, "writeReceipt": receipt]
         case "press", "scroll", "press_key":
             let verb: String
             switch action {
@@ -418,7 +431,8 @@ private final class Server {
                 }
                 reply = ["id": id, "ok": true, "value": value]
             } catch {
-                reply = ["id": id, "ok": false, "error": "computer-window: \((error as? WindowError) ?? .unknown)"]
+                let failure = (error as? WindowError) ?? .unknown
+                reply = ["id": id, "ok": false, "code": failure.rawValue, "error": "computer-window: \(failure)"]
             }
             print(json(reply)); fflush(stdout)
         }

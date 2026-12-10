@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/plugins"
+	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
@@ -336,11 +338,18 @@ func runProjectGraphQueryModelRound(
 	if attempt != mediaRecoveryAttemptNone {
 		usageLogicalRoundID = runtime.state.MediaRecovery.UsageLogicalRoundID
 	}
+	systemPrompt := prepared.fullSystemPrompt
+	if limit := runtime.params.MaxTurns; limit != nil && *limit > 0 && runtime.state.TurnCount == *limit {
+		systemPrompt = promptctx.AppendSystemContext(systemPrompt, map[string]string{
+			"Round limit": "This is the final model round for this request. A tool call can still run, but there will be no subsequent round to read its result or reply. If the existing observations satisfy the request, report them now. Identify any outcome that remains unverified.",
+		})
+	}
 	runtime.model = runCanonicalModelRound(ctx, canonicalModelRoundInput{
 		params:                    runtime.params,
 		deps:                      runtime.deps,
 		messagesForQuery:          prepared.messagesForQuery,
-		fullSystemPrompt:          prepared.fullSystemPrompt,
+		fullSystemPrompt:          systemPrompt,
+		confirmedReadback:         runtime.state.TurnCount > 2 && confirmedDesktopReadback(prepared.messagesForQuery),
 		userContext:               runtime.params.UserContext,
 		queryTracking:             prepared.queryTracking,
 		taskBudgetRemaining:       runtime.taskBudgetRemaining,
@@ -380,6 +389,7 @@ func runProjectGraphQueryModelRound(
 			Decision:  projectGraphModelToolCalls,
 			Value:     committedModelRoundValue(runtime.model),
 			ToolCalls: toolCalls,
+			ToolMedia: toolMediaForModel(runtime.model.mediaSupported),
 		}, nil
 	}
 	return projectGraphModelRound{
@@ -423,8 +433,12 @@ func runProjectGraphQueryToolRound(
 			Decision: projectGraphAfterToolContinue,
 		}, nil
 	}
+	executionCtx := ctx
+	if round.ToolMedia != "" {
+		executionCtx = tools.WithMediaSupport(executionCtx, round.ToolMedia == projectGraphToolMediaImages)
+	}
 	request := probeProjectGraphHITL(
-		ctx,
+		executionCtx,
 		runtime,
 		round.ToolCalls,
 		decisions,
@@ -441,9 +455,8 @@ func runProjectGraphQueryToolRound(
 			state,
 		)
 	}
-	executionCtx := ctx
 	if runtime.params.ProjectGraphHITLEnabled {
-		executionCtx = withProjectGraphHITLExecution(ctx, decisions)
+		executionCtx = withProjectGraphHITLExecution(executionCtx, decisions)
 	}
 	runtime.tool, err = runCanonicalToolRound(executionCtx, canonicalToolRoundInput{
 		params:            runtime.params,

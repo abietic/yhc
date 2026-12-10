@@ -8,6 +8,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 
 	engineconfig "github.com/abietic/yhc/engine/config"
+	enginemodel "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/provider"
 	"github.com/abietic/yhc/engine/session"
 )
@@ -37,6 +38,7 @@ type modelCallIdentity struct {
 	Provider  string
 	APIModel  string
 	Reasoning string
+	Images    enginemodel.MetadataField[bool]
 	binding   *session.PersistedModelBinding
 }
 
@@ -141,6 +143,7 @@ func modelCallIdentityFromRoleSnapshot(
 		Provider:  snapshot.Provider,
 		APIModel:  snapshot.APIModel,
 		Reasoning: snapshot.ReasoningEffort,
+		Images:    snapshot.Metadata.Images,
 		binding:   binding,
 	}, nil
 }

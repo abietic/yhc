@@ -11,8 +11,10 @@ import (
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
+	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/prefetch"
 	"github.com/abietic/yhc/engine/recovery"
+	"github.com/abietic/yhc/tools"
 )
 
 // canonicalModelRoundInput contains the live dependencies for one model
@@ -36,6 +38,7 @@ type canonicalModelRoundInput struct {
 	disableGenericFallback    bool
 	usageLogicalRoundID       string
 	mediaRecoveryAttempt      mediaRecoveryAttempt
+	confirmedReadback         bool
 	yield                     func(QueryEvent)
 }
 
@@ -58,6 +61,7 @@ type canonicalModelRoundResult struct {
 	mediaRecoveryAttempt      mediaRecoveryAttempt
 	requestedOutputTokens     int
 	outputTokenCeiling        int
+	mediaSupported            bool
 	terminal                  *Terminal
 }
 
@@ -284,6 +288,28 @@ func runCanonicalModelRound(
 			return result
 		}
 	}
+	recoveryPolicy := input.params.RuntimeProfile.ModelRecoveryProvider()
+	canRecoverReadback := input.confirmedReadback && forcedToolName == "" && (toolChoice == "" || toolChoice == "auto") &&
+		input.mediaRecoveryAttempt == mediaRecoveryAttemptNone &&
+		recoveryPolicy.Allows(recovery.RecoverOutput) && recoveryPolicy.Allows(recovery.RetrySameRoute)
+	replyOnly := false
+	startReadbackReply := func(failure execution.ModelFailureClass) bool {
+		if !canRecoverReadback || replyOnly || modelCtx.Err() != nil {
+			return false
+		}
+		switch failure {
+		case execution.ModelFailureUnknown, execution.ModelFailureTransportUnavailable,
+			execution.ModelFailureTimeout, execution.ModelFailureOverloaded, execution.ModelFailureRateLimited:
+			replyOnly = true
+			coordinator.switchAllowed = false
+			input.yield(QueryEvent{Type: EventAttachment, AttachmentMessage: &schema.Message{
+				Role: schema.User, Content: "Recovering the answer from the confirmed window readback.",
+				Extra: map[string]any{"is_meta": true, "attachment_kind": "desktop_readback_recovery"},
+			}})
+			return true
+		}
+		return false
+	}
 	for {
 		result.assistantMessages = nil
 		result.toolUseBlocks = nil
@@ -398,6 +424,15 @@ func runCanonicalModelRound(
 			callOpts.Provider = ""
 			callOpts.ModelProfile = ""
 		}
+		if name := strings.TrimSpace(forcedToolName); name != "" &&
+			tools.IsDesktopScreenshotTool(name) &&
+			!modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt) {
+			result.terminal = &Terminal{
+				Reason: TerminalModelError,
+				Err:    fmt.Errorf("forced tool %q requires a model route that supports images", name),
+			}
+			return result
+		}
 		retryConfig := execution.RetryConfig{
 			MaxRetries: 0,
 			BaseDelay:  input.params.retryBaseDelay,
@@ -417,9 +452,8 @@ func runCanonicalModelRound(
 			retryConfig.Budget = coordinator.budget
 			callOpts.ProviderCallBudget = coordinator.budget
 		}
-		recoveryPolicy := input.params.RuntimeProfile.ModelRecoveryProvider()
 		retryConfig.AllowRetry = func() bool {
-			return recoveryPolicy.Allows(recovery.RetrySameRoute)
+			return !replyOnly && recoveryPolicy.Allows(recovery.RetrySameRoute)
 		}
 		if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 			if err := modelCtx.Err(); err != nil {
@@ -462,16 +496,35 @@ func runCanonicalModelRound(
 						restoreErr,
 					)
 				}
+				if !modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt) {
+					dispatchToolInfos = filterDesktopScreenshotTools(dispatchToolInfos)
+				}
 				dispatchCallOpts := callOpts
 				dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
 				dispatchCallOpts.Tools = dispatchToolInfos
+				if len(immutableToolInfos) > 0 && len(dispatchToolInfos) == 0 {
+					dispatchCallOpts.BindEmptyTools = true
+				}
+				if replyOnly {
+					dispatchSystemPrompt = promptctx.AppendSystemContext(dispatchSystemPrompt, map[string]string{
+						"Confirmed window readback": "Recover the interrupted reply using the existing tool results. Report the observed value and identify any remaining work. Only a text answer is available.",
+					})
+					dispatchToolInfos = nil
+					dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
+					dispatchCallOpts.Tools = nil
+					dispatchCallOpts.BindEmptyTools = true
+					dispatchCallOpts.ToolChoice = ""
+					if retryIndex == 0 {
+						retryIndex = 1
+					}
+				}
 				if activeAttempt != nil {
 					activeAttempt.retries = retryIndex
 					dispatchCallOpts.UsageLogicalRequestID = coordinator.logicalRequestID
 					dispatchCallOpts.UsageModelAttemptID = activeAttempt.id
 					dispatchCallOpts.UsageModelAttemptIndex = activeAttempt.index
-					dispatchCallOpts.UsageModelRetryIndex = retryIndex
 				}
+				dispatchCallOpts.UsageModelRetryIndex = retryIndex
 				dispatchCtx := providerorigin.WithBindingResolver(
 					retryCtx,
 					originResolver,
@@ -486,6 +539,7 @@ func runCanonicalModelRound(
 				)
 			},
 			func(info execution.RetryWaitInfo) {
+				startReadbackReply(execution.ClassifyModelFailure(info.Error))
 				if input.mediaRecoveryAttempt != mediaRecoveryAttemptNone {
 					return
 				}
@@ -537,6 +591,9 @@ func runCanonicalModelRound(
 			return result
 		}
 		callFailure := execution.ClassifyModelFailure(callErr)
+		if callErr != nil && startReadbackReply(callFailure) {
+			continue
+		}
 		nextCandidate, canSwitch := coordinator.nextSwitchCandidate(
 			modelCtx,
 			activeAttempt,
@@ -606,11 +663,16 @@ func runCanonicalModelRound(
 			},
 		)
 		var pendingToolResults []QueryEvent
+		outputStarted := false
 		streamResult, streamErr := execution.ProcessStream(
 			modelCtx,
 			callResult.StreamReader,
 			streamingExecutor,
 			func(event execution.QueryEvent) {
+				if replyOnly {
+					return // Publish the answer only after checking the complete stream.
+				}
+				outputStarted = true
 				projected := coordinator.annotate(toEngineQueryEvent(event), activeAttempt)
 				if projected.Type == EventToolResult {
 					// A deferred collector only yields rejected calls. Classify
@@ -637,6 +699,9 @@ func runCanonicalModelRound(
 			input.yield(event)
 		}
 		streamFailure := execution.ClassifyModelFailure(streamErr)
+		if streamErr != nil && !outputStarted && startReadbackReply(streamFailure) {
+			continue
+		}
 		nextCandidate, canSwitch = coordinator.nextSwitchCandidate(
 			modelCtx,
 			activeAttempt,
@@ -745,6 +810,12 @@ func runCanonicalModelRound(
 			result.terminal = &terminal
 			return result
 		}
+		if replyOnly && (len(streamResult.AssistantMessages) != 1 || len(streamResult.ToolUseBlocks) > 0 ||
+			streamResult.Withheld != nil || streamResult.WithheldReason != "" ||
+			strings.TrimSpace(streamResult.AssistantMessages[0].Content) == "") {
+			result.terminal = &Terminal{Reason: TerminalModelError, Err: fmt.Errorf("window readback reply did not produce a text answer")}
+			return result
+		}
 		if callResult.ProviderOrigin != nil &&
 			len(streamResult.AssistantMessages) > 0 &&
 			input.params.commitProviderOrigin != nil {
@@ -763,6 +834,9 @@ func runCanonicalModelRound(
 			}
 		}
 
+		if replyOnly {
+			input.yield(coordinator.annotate(toEngineQueryEvent(execution.QueryEvent{Type: "assistant", Message: streamResult.AssistantMessages[0]}), activeAttempt))
+		}
 		result.assistantMessages = streamResult.AssistantMessages
 		result.toolUseBlocks = streamResult.ToolUseBlocks
 		result.toolResults = streamResult.ToolResults
@@ -791,11 +865,51 @@ func runCanonicalModelRound(
 			}
 		}
 		result.attemptedModel = currentModel
+		result.mediaSupported = modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt)
 		if activeAttempt != nil {
 			coordinator.commit(input.yield, activeAttempt)
 		}
 		return result
 	}
+}
+
+func filterDesktopScreenshotTools(toolInfos []*schema.ToolInfo) []*schema.ToolInfo {
+	if len(toolInfos) == 0 {
+		return toolInfos
+	}
+	filtered := make([]*schema.ToolInfo, 0, len(toolInfos))
+	for _, tool := range toolInfos {
+		if tool == nil || !tools.IsDesktopScreenshotTool(tool.Name) {
+			filtered = append(filtered, tool)
+		}
+	}
+	return filtered
+}
+
+func modelRoundSupportsImages(
+	currentModel string,
+	identity *modelCallIdentity,
+	attempt *activeModelAttempt,
+) bool {
+	if attempt != nil {
+		metadata := attempt.candidate.call.Metadata.Images
+		if metadata.Source != "" && metadata.Source != "unknown" {
+			return metadata.Value
+		}
+		if modelName := strings.TrimSpace(attempt.candidate.call.APIModel); modelName != "" {
+			return modelcaps.GetCapabilities(modelName).SupportsImages
+		}
+	}
+	if identity != nil && modelCallIdentityMatches(identity, currentModel) {
+		metadata := identity.Images
+		if metadata.Source != "" && metadata.Source != "unknown" {
+			return metadata.Value
+		}
+		if modelName := strings.TrimSpace(identity.APIModel); modelName != "" {
+			return modelcaps.GetCapabilities(modelName).SupportsImages
+		}
+	}
+	return modelcaps.GetCapabilities(currentModel).SupportsImages
 }
 
 func cloneModelRequestSystemPrompt(

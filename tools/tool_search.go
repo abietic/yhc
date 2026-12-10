@@ -57,10 +57,10 @@ func toolSearchTool(registry func() *Registry) ToolImpl {
 				"query": {Type: "string", Desc: "Search query to match against tool names and descriptions", Required: true},
 			}),
 		},
-		Execute: func(input string) (string, error) { return searchTools(registry(), input, nil) },
+		Execute: func(input string) (string, error) { return searchTools(context.Background(), registry(), input, nil) },
 		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
 			scope, _ := ctx.Value(toolSearchScopeKey{}).(map[string]bool)
-			return searchTools(registry(), input, scope)
+			return searchTools(ctx, registry(), input, scope)
 		},
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
@@ -69,10 +69,10 @@ func toolSearchTool(registry func() *Registry) ToolImpl {
 }
 
 func executeToolSearch(input string) (string, error) {
-	return searchTools(loadDefaultRegistry(), input, nil)
+	return searchTools(context.Background(), loadDefaultRegistry(), input, nil)
 }
 
-func searchTools(registry *Registry, input string, scope map[string]bool) (string, error) {
+func searchTools(ctx context.Context, registry *Registry, input string, scope map[string]bool) (string, error) {
 	var params struct {
 		Query string `json:"query"`
 	}
@@ -92,7 +92,7 @@ func searchTools(registry *Registry, input string, scope map[string]bool) (strin
 
 	var matches []string
 	for _, info := range toolInfos {
-		if info == nil || (scope != nil && !scope[info.Name]) {
+		if info == nil || (scope != nil && !scope[info.Name]) || !DesktopToolAvailable(ctx, info.Name) {
 			continue
 		}
 		implementation, registered := registry.Get(info.Name)

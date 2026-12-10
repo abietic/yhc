@@ -31,14 +31,21 @@ function revision(value) { return typeof value === 'string' && /^[A-Za-z0-9._:-]
 
 function binding(value) { return value && typeof value === 'object' && /^[a-zA-Z0-9-]{1,64}$/.test(value.session) && Number.isSafeInteger(value.epoch) && value.epoch >= 0; }
 
+const helperErrors = new Map([
+  ['window', 'The approved window is unavailable.'],
+  ['access', 'Accessibility permission is unavailable.'],
+  ['screen', 'Screen recording permission is unavailable.'],
+  ['sensitive', 'The approved window contains sensitive input.'],
+  ['unsupported', 'The requested window operation is unsupported.'],
+  ['invalid', 'The window request is invalid.'],
+  ['stale', 'Observe the window again before acting.'],
+]);
 function publicError(error) {
   if (error?.code === 'unknown')
     return new Error('Action outcome unknown. Observe before another action.');
-  if (error?.code === 'stale')
-    return new Error('Observe the window again before acting.');
   if (error?.code === 'cancelled')
     return new Error('Window operation was cancelled.');
-  return new Error('Computer window is unavailable.');
+  return new Error(helperErrors.get(error?.code) ?? 'Computer window is unavailable.');
 }
 
 class ComputerSession {
@@ -74,7 +81,10 @@ class ComputerSession {
         if (error.code !== 'ENOENT')
           throw error;
       }
-      attachHelper(this, this.helperArgs || ['--window', this.window], { maxLineBytes: MAX_CHILD_LINE_BYTES });
+      attachHelper(this, this.helperArgs || ['--window', this.window], {
+        maxLineBytes: MAX_CHILD_LINE_BYTES,
+        rejectionCode: code => helperErrors.has(code) ? code : 'unavailable',
+      });
       await this.callHelper('bind');
       this.control = net.createServer({ allowHalfOpen: true }, socket => this.handleControl(socket));
       await new Promise((resolve, reject) => { this.control.once('error', reject); this.control.listen(this.socketPath, resolve); });
@@ -119,7 +129,8 @@ class ComputerSession {
         return undefined;
       elements.set(element.ref, new Set(element.actions));
     }
-    return { revision: value.revision, elements: value.elements, allowed: elements };
+    return { revision: value.revision, elements: value.elements, allowed: elements,
+      ...(revision(value.readbackReceipt) && {readbackReceipt: value.readbackReceipt}) };
   }
   async observe(signal) {
     return this.enqueueModel(async () => {
@@ -128,7 +139,8 @@ class ComputerSession {
       if (!observed || cancelled(signal) || this.closed)
         throw Object.assign(new Error('stale'), { code: 'stale' });
       this.observation = { modelRevision: crypto.randomUUID(), ...observed };
-      return { revision: this.observation.modelRevision, elements: observed.elements };
+      return { revision: this.observation.modelRevision, elements: observed.elements,
+        ...(observed.readbackReceipt && {readbackReceipt: observed.readbackReceipt}) };
     }, signal);
   }
   async act(action, request, signal) {
@@ -149,7 +161,8 @@ class ComputerSession {
         const value = await this.callHelper(action, { revision: observed.revision, ref: request.ref, ...(action === 'type_text' ? { text: request.text } : {}), ...(action === 'scroll' ? { direction: request.direction } : {}), ...(action === 'press_key' ? { key: request.key } : {}) }, { signal, dispatched: () => { dispatched = true; } });
         if (!value || value.performed !== true || cancelled(signal) || this.closed)
           throw new Error('unknown');
-        return { performed: true };
+        return { performed: true,
+          ...(action === 'type_text' && revision(value.writeReceipt) && {writeReceipt: value.writeReceipt}) };
       } catch (error) {
         if (dispatched || error.message === 'unknown')
           throw Object.assign(new Error('unknown'), { code: 'unknown' });
@@ -157,22 +170,27 @@ class ComputerSession {
       }
     }, signal);
   }
-  async screenshot(owner) {
-    if (!this.valid(owner) || this.closed || this.previewBusy)
+  async screenshot(owner, signal) {
+    if (!this.valid(owner) || this.closed)
+      throw Object.assign(new Error('stale'), { code: 'stale' });
+    const value = await this.callHelper('frame', {}, {signal});
+    if (!this.valid(owner) || this.closed || !Number.isInteger(value?.width) || !Number.isInteger(value?.height) || value.width < 1 || value.height < 1 || value.width > 2048 || value.height > 1536 || typeof value.jpeg !== 'string' || !/^[a-zA-Z0-9+/]+={0,2}$/.test(value.jpeg) || Buffer.byteLength(value.jpeg, 'base64') > MAX_FRAME_BYTES)
+      throw Object.assign(new Error('stale'), { code: 'stale' });
+    return { width: value.width, height: value.height, jpeg: value.jpeg };
+  }
+  async previewFrame(owner) {
+    if (this.previewBusy)
       throw Object.assign(new Error('stale'), { code: 'stale' });
     this.previewBusy = true;
     try {
-      const value = await this.callHelper('frame');
-      if (!this.valid(owner) || this.closed || !Number.isInteger(value?.width) || !Number.isInteger(value?.height) || value.width < 1 || value.height < 1 || value.width > 2048 || value.height > 1536 || typeof value.jpeg !== 'string' || !/^[a-zA-Z0-9+/]+={0,2}$/.test(value.jpeg) || Buffer.byteLength(value.jpeg, 'base64') > MAX_FRAME_BYTES)
-        throw Object.assign(new Error('stale'), { code: 'stale' });
-      return { width: value.width, height: value.height, jpeg: value.jpeg };
+      return await this.screenshot(owner);
     } finally {
       this.previewBusy = false;
     }
   }
   async modelScreenshot(signal) {
     return this.enqueueModel(async () => {
-      const shot = await this.screenshot(this.status());
+      const shot = await this.screenshot(this.status(), signal);
       if (cancelled(signal))
         throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
       return shot;
@@ -204,7 +222,7 @@ class ComputerSession {
         return;
       }
       const operation = request?.action === 'preview'
-        ? this.screenshot(request.binding).then(value => ({ ...this.status(), document: 0, ...value, marker: null }))
+        ? this.previewFrame(request.binding).then(value => ({ ...this.status(), document: 0, ...value, marker: null }))
         : request?.action === 'status' ? Promise.resolve(this.status()) : Promise.reject(new Error('invalid'));
       operation.then(value => socket.end(JSON.stringify(value))).catch(() => socket.end(JSON.stringify({ error: 'request rejected' })));
     });
@@ -253,12 +271,12 @@ async function serve(argv) {
   const server = new Server({ name: 'yhc-computer', version: '0.1.0' }, { capabilities: { tools: {} } });
   session.mcpServer = server;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
-      { name: 'observe', description: 'Read accessible text, controls and their current values in the shared window. Use the revision and a control ref for one action. Qualified actions list allowed directions and keys.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+      { name: 'observe', description: 'Read accessible text, controls and their current values in the shared window. For a readback, report the requested control’s observed value. Use its revision and ref for one action when a change is needed.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
       { name: 'press', description: 'Press an element from the most recent observation.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' } }, required: ['revision', 'ref'], additionalProperties: false } },
       { name: 'type_text', description: 'Replace the value of an observed editable field. To confirm the edit, call observe again and read its current value in the elements array.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['revision', 'ref', 'text'], additionalProperties: false } },
       { name: 'scroll', description: 'Scroll an observed scrollable element.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] } }, required: ['revision', 'ref', 'direction'], additionalProperties: false } },
-      { name: 'press_key', description: 'Invoke the observed confirmation or cancellation action on this element.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, key: { type: 'string', enum: ['Enter', 'Escape'] } }, required: ['revision', 'ref', 'key'], additionalProperties: false } },
-      { name: 'screenshot', description: 'Capture only the approved native window.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+      { name: 'press_key', description: 'Activate this control’s Enter or Escape action when the user asks to submit or cancel. This can change or close the window.', inputSchema: { type: 'object', properties: { revision: { type: 'string' }, ref: { type: 'string' }, key: { type: 'string', enum: ['Enter', 'Escape'] } }, required: ['revision', 'ref', 'key'], additionalProperties: false } },
+      { name: 'screenshot', description: 'Capture pixels of the approved window for visual details. For text and field values, use observe. Reading screenshot pixels requires an image-capable model.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
     ] }));
   server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     try {
@@ -271,7 +289,7 @@ async function serve(argv) {
         const shot = await session.modelScreenshot(signal);
         return { content: [
           { type: 'image', data: shot.jpeg, mimeType: 'image/jpeg' },
-          { type: 'text', text: 'If the image is unavailable, call observe on the shared window and read the current value of the control in the elements array.' },
+          { type: 'text', text: 'For text, use the shared window’s observe result and read the control’s value in elements. Observe again after an edit. A matching field value verifies the edit. Keep window access within the shared window tools.' },
         ] };
       }
       throw new Error('invalid');

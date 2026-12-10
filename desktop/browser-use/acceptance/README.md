@@ -1,7 +1,7 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-04
+**Last verified:** 2026-12-10
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
@@ -61,7 +61,7 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 
 命令打印本次 `verification.json` 的位置。默认运行 1 次，`--attempts` 接受 1 至 10 次。每次尝试都单列记录。预检失败、清理失败或中断会提前结束；任一尝试失败时命令以非零状态退出。
 
-排查模型为何改用其他工具时，先看它是否刚请求过截图。对于只接收文字的模型，YHC 会省略图片，并保留截图结果附带的读数指引。本机预览的 `observe.status` 提供可见的输出和状态文字；原生窗口重新执行 `observe` 后，可从 `elements` 中读取字段当前的 `value`。
+每次请求按当前模型路由的视觉能力提供截图工具。纯文本模型用网页 `observe.status` 读取可见输出，用窗口 `observe.elements` 读取字段当前的 `value`。用户在两种模型上都可以看实时浮窗。排查读回后的失败时，`attempts[].turn.readbackRecoveryAttempts` 记录进入仅文本答复恢复的次数。把这个计数和 `fieldChanges`、`answerMatches` 一起看，可以区分是否恢复过、是否重复写入、最终是否答对。
 
 | 报告字段 | 分母与通过条件 |
 | --- | --- |
@@ -69,11 +69,34 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 | `totals.strictToolSelection` | 已进入模型阶段的尝试中，完成回合且仅使用已挂载网页和窗口工具的次数。 |
 | `attempts[].turn.toolBatches` | 模型请求工具的顺序。每个内层数组对应一条助手消息，同批工具在一起；只保存工具名。可据此区分额外调用出现在读网页、写窗口还是读回之后。`executedTools` 列出收到过工具结果的名称。 |
 | `attempts[].turn.browserObserveHadNumberBeforeWebFetch` | 以助手第一次请求 WebFetch 为界，按调用 ID 核对之前的网页 `observe` 结果。已有本轮编号记为 `true`，此前没有观察或已知结果都没有编号记为 `false`。同批调用的结果不能算在请求之前。没有 WebFetch 请求，或结果缺失、截断而无法判定时记为 `null`。 |
+| `attempts[].turn.toolOutcomes` | 与 `toolBatches` 逐项对应。先看网页是否返回编号、写入是否获工具确认、窗口可编辑字段是否读回相同值，再看模型是否继续调用工具。图像被省略和窗口要求重新观察分别记录。`result_received` 仅表示收到结果。Bash 只记录可识别的首个程序名，其余归为 `other`。 |
 | `totals.strictTask` | 同一批模型尝试中，观察到网页编号、窗口独立记录一次变化、写后观察和最终答复均读回正确编号，且符合选工具与面板授权要求的次数。 |
 | `totals.parallelApprovals` | 模型实际发起跨能力并行授权批次的尝试中，两张卡均可及时通过面板单次批准的次数。模型串行完成时单列任务结果。 |
 | `attempts[].cleanup` | 两项能力的卸载、所属进程及控制目录清理结果。顶层另记录打包提交、二进制摘要、日常 Chrome 进程和新增测试 Dock 项。 |
 
 2026-12-03，在当时尚未合入主线的本地修复提交 `7fb6e44a` 上，macOS ARM64 打包版连续通过 16 次驱动挂载和 10 次完整桌面挂载。3 次真实模型会话都成功挂载，第 3 次满足全部任务判据。DeepSeek V4 Pro 在面板获得 6 次单次批准，窗口只写入一次并正确读回。前两轮分别出现额外的 Bash 调用和预期范围外的授权请求。
+
+### 按模型能力复验截图与读回
+
+使用同一个 macOS ARM64 打包版，在已配置 `PROV_API_KEY` 的环境中逐条运行下列命令。每次都使用上节的原业务指令，模型自行选工具，面板逐次批准。普通网页把编号放在可观察的文本里。加上 `--pixels` 后，随机编号只出现在本机服务生成的 PNG 像素里，页面正文、图片替代文字和 URL 均不包含编号。
+
+```sh
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels
+```
+
+2026-12-10 的候选包来自本地干净提交 `e5e25dcc`，三个场景使用同一个后端二进制（SHA-256 前 12 位为 `9e636aafb3e1`）。下表的截图、WebFetch 和 Bash 均按模型请求的次数统计。一次尝试可以同时截网页与窗口。
+
+| 真实模型及编号来源 | 完整任务 | 网页 / 窗口截图 | WebFetch / Bash | 写入恰好一次且读回答对 |
+| --- | ---: | ---: | ---: | ---: |
+| Pro，网页文本 | 6/6 | 0 / 0 | 0 / 0 | 6/6 |
+| Flash，网页文本 | 6/6 | 2 / 2 | 0 / 0 | 6/6 |
+| Flash，仅 PNG 像素 | 1/1 | 1 / 1 | 0 / 0 | 1/1 |
+
+Pro 的请求清单中没有网页和窗口截图。Flash 的请求清单包含这两项工具，在普通网页的 3 轮中主动截图。纯图片那一轮，写入前的工具文本均未提供编号，模型先取得网页截图，再写入并从授权窗口读回。这项检查能区分“工具清单里有截图”和“模型实际用像素读对了编号”。复跑时可在 `attempts[].turn.pixelEvidence` 核对网页截图是否先于写入、写入前的工具文字是否含有编号，以及写后是否观察到了正确字段值。三组结束后，测试进程和控制目录均已清理，日常 Chrome 保留，新增 Dock 项为零。
+
+两组各六轮的真实模型任务均未自然触发答复恢复。同一个候选包另接本机脚本化 provider，在已确认读回后注入一次 HTTP 503。下一次请求携带原读回结果，工具数为 0，模型给出正确终答，窗口独立计数仍为 1。另用会交替显示红、蓝两色的网页和原生窗口检查浮窗，在纯文本与视觉路由下都从浮窗解码到了两种颜色。[恢复边界回归](../../../engine/desktop_readback_test.go) · [运行时契约](../../../docs/architecture/desktop-computer-use.md#模型和用户分别看到什么)
 
 ## 让真实模型选择共享的 Chrome 标签
 
