@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/compact"
 	promptctx "github.com/abietic/yhc/engine/context"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
@@ -185,15 +186,24 @@ func runCanonicalModelRound(
 		if result.toolUseContext.Options != nil {
 			skipTools = buildSkipToolNames(result.toolUseContext.Options.Tools, input.params.ToolRegistry)
 		}
-		budgetResult := ApplyToolResultBudget(
-			result.messagesForQuery,
-			result.toolUseContext.ContentReplacementState,
-			skipTools,
-		)
-		result.messagesForQuery = budgetResult.Messages
-		if len(budgetResult.NewReplacements) > 0 && input.deps.Transcript != nil {
-			_ = input.deps.Transcript.RecordContentReplacements(budgetResult.NewReplacements)
+		state := result.toolUseContext.ContentReplacementState
+		if err := state.reconcilePreviewAppend(ctx, input.deps.Transcript); err != nil {
+			result.terminal = &Terminal{Reason: TerminalPersistenceError, Err: err}
+			return result
 		}
+		previewPolicy, _ := input.params.RuntimeProfile.ContextProvider().(compact.ToolResultPreviewPolicy)
+		budgetResult, err := applyToolResultBudget(
+			result.messagesForQuery,
+			state,
+			skipTools,
+			previewPolicy,
+			input.deps.Transcript,
+		)
+		if err != nil {
+			result.terminal = &Terminal{Reason: TerminalPersistenceError, Err: err}
+			return result
+		}
+		result.messagesForQuery = budgetResult.Messages
 	}
 
 	messagesForCall := result.messagesForQuery

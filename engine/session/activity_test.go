@@ -121,3 +121,18 @@ func (t *ActivityTracker) idleTimerStopped() bool {
 	defer t.mu.Unlock()
 	return t.idleTimer == nil
 }
+
+func TestActivityTrackerCloseRetiresTimersAndLateTurns(t *testing.T) {
+	tracker := NewActivityTracker()
+	tracker.OnIdle(func() { t.Error("retired tracker reported idle") })
+	tracker.RegisterCallback(func() { t.Error("retired tracker sent heartbeat") })
+	tracker.Start(ActivityAPICall)
+	tracker.Close()
+	// A command's deferred completion may arrive after /resume or Close.
+	tracker.Stop(ActivityAPICall)
+	tracker.Start(ActivityAPICall)
+	tracker.Signal()
+	if tracker.heartbeatTicker != nil || tracker.idleTimer != nil || tracker.onIdle != nil || tracker.Refcount() != 0 {
+		t.Fatal("retired tracker acquired activity or retained a timer or callback")
+	}
+}

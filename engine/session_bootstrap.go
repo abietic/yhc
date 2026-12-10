@@ -10,7 +10,6 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 	var loadedTranscript *transcript.LoadResult
 	if loaded, err := e.transcript.LoadFull(); err == nil {
 		loadedTranscript = loaded
-		e.restoreUsageSummary(loaded.Usage)
 		if len(loaded.Messages) > 0 {
 			repaired, _ := repairLoadedMessagesWithInterruption(loaded.Messages)
 			promptErr := e.transcript.RebindPromptRecords(
@@ -31,6 +30,7 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 			}
 		}
 	}
+	e.bindSessionUsage(loadedTranscript)
 	e.bindSessionPreviewHistory(e.messages, loadedTranscript)
 	return loadedTranscript
 }

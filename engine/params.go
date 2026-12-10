@@ -292,6 +292,9 @@ type ContentReplacementState struct {
 	SeenIDs map[string]bool
 	// Replacements maps tool_use_id → replacement text for results that were replaced.
 	Replacements map[string]string
+
+	// Only an ambiguous journal append needs reconciliation before retry.
+	unconfirmedPreviewIDs map[string]bool
 }
 
 // NewContentReplacementState creates a fresh state.

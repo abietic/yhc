@@ -1365,7 +1365,7 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 		{Role: schema.User, Content: "source question"},
 		{Role: schema.Tool, ToolCallID: "target-tool", Content: "source result"},
 	})
-	eng.totalUsage = &schema.TokenUsage{
+	eng.usageSummary = transcript.UsageSummary{
 		PromptTokens:     99,
 		CompletionTokens: 42,
 	}
@@ -1377,7 +1377,11 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 		ToolUseID: "target-tool",
 	})
 	eng.denialTracking.RecordDenial()
+	sourceRun := eng.sessionRunState
 	events := drainRuntimeEvents(t, eng, "/resume "+targetID)
+	if sourceRun == eng.sessionRunState || sourceRun.sessionState.GetState() != session.StateIdle || eng.sessionState.GetState() != session.StateIdle {
+		t.Fatal("resume command did not finish on its original state machine")
+	}
 	result := commandResultFromEvents(t, events)
 	if result.Status != CommandResultSucceeded {
 		t.Fatalf("resume status = %#v", result)

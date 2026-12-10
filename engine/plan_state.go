@@ -184,12 +184,11 @@ func (e *QueryEngine) applyPlanTransition(
 				e.planState.ApprovalRequestID,
 			)
 		}
-		if e.sessionState != nil &&
-			e.sessionState.GetState() != session.StateIdle {
+		if state := e.currentSessionRunState().sessionState; state != nil && state.GetState() != session.StateIdle {
 			return nil, false, fmt.Errorf(
 				"%w: session is %s",
 				ErrPlanTransitionInFlight,
-				e.sessionState.GetState(),
+				state.GetState(),
 			)
 		}
 	default:
@@ -673,8 +672,8 @@ func (e *QueryEngine) transitionPermissionModeForTurn(
 			if emit != nil {
 				emit(event)
 			}
-			if e.sessionState != nil {
-				e.sessionState.NotifyPermissionModeChanged(
+			if state := e.currentSessionRunState().sessionState; state != nil {
+				state.NotifyPermissionModeChanged(
 					string(transition.PermissionMode),
 				)
 			}
@@ -709,8 +708,8 @@ func (e *QueryEngine) transitionPermissionModeForCommandTurn(
 	if emit != nil {
 		emit(event)
 	}
-	if e.sessionState != nil {
-		e.sessionState.NotifyPermissionModeChanged(
+	if state := e.currentSessionRunState().sessionState; state != nil {
+		state.NotifyPermissionModeChanged(
 			string(transition.PermissionMode),
 		)
 	}
@@ -746,8 +745,8 @@ func (e *QueryEngine) setPermissionMode(
 	}
 	event.CausationID = transition.RequestID
 	e.decorateRuntimeEvent("external-plan-"+requestID, event)
-	if e.sessionState != nil {
-		e.sessionState.NotifyPermissionModeChanged(
+	if state := e.currentSessionRunState().sessionState; state != nil {
+		state.NotifyPermissionModeChanged(
 			string(transition.PermissionMode),
 		)
 	}

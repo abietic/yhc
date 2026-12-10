@@ -221,7 +221,7 @@ func TestRuntimeProfileWithModulesPreservesRecipesAndDependencies(t *testing.T) 
 		"yhc.scheduling", "yhc.serial-agents", "yhc.model-suggestions", "yhc.session-memory",
 		"yhc.model-recovery", "yhc.fail-fast",
 		"yhc.project-graph", "yhc.permission", "yhc.jsonl", "yhc.bounded-graph", "yhc.read-only", "yhc.jsonl-sync",
-		"yhc.context", "yhc.compaction", "yhc.budget-only", "yhc.partial-compact",
+		"yhc.context", "yhc.preview-oldest-first", "yhc.compaction", "yhc.budget-only", "yhc.partial-compact",
 		"yhc.tool-visibility", "yhc.no-mcp-tools", "base", "consumer",
 	}
 	if names := profile.ModuleNames(); !slices.Equal(names, wantNames) {

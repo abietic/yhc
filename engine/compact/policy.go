@@ -23,6 +23,29 @@ type ContextPreparation interface {
 	Prepare(context.Context, PreparationRequest) ([]*schema.Message, int, error)
 }
 
+// ToolResultPreviewCandidate describes one fresh, eligible result in an
+// over-budget group. Contents, stored previews and other sessions stay private.
+type ToolResultPreviewCandidate struct {
+	ToolUseID string
+	ToolName  string
+	SizeBytes int
+}
+
+// ToolResultPreviewPolicy is optional on a ContextPreparation. Higher priorities
+// are shortened first, with ties resolved in message order. The host owns the
+// budget, formatting, stored decisions and exempt tools.
+type ToolResultPreviewPolicy interface {
+	ToolResultPreviewPriority(ToolResultPreviewCandidate) int
+}
+
+// OldestPreviewFirstContext keeps standard preparation and shortens older
+// eligible results first when their aggregate output exceeds the host budget.
+type OldestPreviewFirstContext struct{ StandardContext }
+
+func (OldestPreviewFirstContext) ToolResultPreviewPriority(ToolResultPreviewCandidate) int {
+	return 0
+}
+
 type StandardContext struct{}
 
 func (StandardContext) Budget(messages []*schema.Message) []*schema.Message {
