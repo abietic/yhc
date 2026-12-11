@@ -78,14 +78,13 @@ func TestP20H0ExactPlanCapabilityPrecedesOrdinaryAsk(t *testing.T) {
 					probe.captured,
 				)
 			}
-			if len(eng.permissionDenials) != 0 ||
-				eng.denialTracking.ConsecutiveDenials != 0 ||
-				eng.denialTracking.TotalDenials != 0 {
+			consecutive, total := eng.GetDenialTrackingState()
+			if len(eng.GetPermissionDenials()) != 0 || consecutive != 0 || total != 0 {
 				t.Fatalf(
 					"exact %s changed denial bookkeeping: denials=%d tracking=%#v",
 					toolName,
-					len(eng.permissionDenials),
-					eng.denialTracking,
+					len(eng.GetPermissionDenials()),
+					[]int{consecutive, total},
 				)
 			}
 		})
@@ -430,7 +429,7 @@ func p20H0PlanEngine(
 		toolRegistry:           registry,
 		sessionApprovalBinding: newSessionApprovalBinding(nil),
 		permissionRules:        permission.NewRulesEngine(rules),
-		denialTracking:         permission.NewDenialTrackingState(),
+		sessionDenials:         newSessionDenials(),
 	}
 }
 
