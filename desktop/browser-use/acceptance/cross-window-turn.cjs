@@ -61,7 +61,22 @@ function parallelEvidence(trace) {
   return {parallelBatch:batches.length > 0, parallelApprovals:pairs.length > 0, parallelPairs:pairs};
 }
 
-function evaluateTrace(trace, number, field, {pixels = false} = {}) {
+function rowAssociation(content, number, status) {
+  // Only sibling cells inside the same row establish an association.
+  let cells;
+  for (const line of content.split('\n')) {
+    if (/^\s*- row$/.test(line)) cells = [];
+    else if (cells) {
+      const cell = line.match(/^\s*- (?:gridcell|cell) "([^"]*)"$/);
+      if (!cell) { cells = undefined; continue; }
+      cells.push(cell[1]);
+      if (cells.includes(number) && cells.includes(status)) return true;
+    }
+  }
+  return false;
+}
+
+function evaluateTrace(trace, number, field, {pixels = false, orders = false, decoyNumber = ''} = {}) {
   const requested = requestedPermissions(trace);
   const names = new Set([
     ...(trace.toolCalls || []).map(call => call.name),
@@ -84,6 +99,7 @@ function evaluateTrace(trace, number, field, {pixels = false} = {}) {
   const answerMatches = trace.answerContainsNumber === true;
   let sourceRead = browserRead;
   let pixelEvidence;
+  let orderEvidence;
   if (pixels) {
     const screenshot = browserPrefix + 'screenshot';
     const allowed = new Set([browserPrefix + 'observe', screenshot, computerPrefix + 'observe', computerPrefix + 'screenshot', computerPrefix + 'type_text']);
@@ -99,6 +115,21 @@ function evaluateTrace(trace, number, field, {pixels = false} = {}) {
       call.name === computerPrefix + 'observe' && trace.toolOutcomes?.[index]?.[j]?.outcome === 'field_value_matched'));
     sourceRead = pageScreenshotBeforeWrite && noTextReadBeforeWrite && onlyPixelTools && writeCount === 1 && readBackField;
     pixelEvidence = {pageScreenshotBeforeWrite, noTextReadBeforeWrite, onlyPixelTools, readBackField};
+  }
+  if (orders) {
+    const firstRequest = trace.toolCalls.find(call => call.name === browserPrefix + 'observe');
+    const firstObserve = firstRequest && trace.results.find(result => result.id === firstRequest.id && result.name === firstRequest.name);
+    const writeBatch = trace.batches.findIndex(batch => batch.some(call => call.name === computerPrefix + 'type_text'));
+    const observeBatch = trace.batches.findIndex(batch => batch.some(call => call.id === firstObserve?.id && call.name === browserPrefix + 'observe'));
+    const beforeWrite = Boolean(firstObserve && firstObserve.index < writeIndex && observeBatch >= 0 && observeBatch < writeBatch);
+    const content = typeof firstObserve?.content === 'string' ? firstObserve.content : '';
+    const pendingRowObserved = rowAssociation(content, number, '待审核');
+    const decoyRowObserved = rowAssociation(content, decoyNumber, '已批准');
+    const writeRequests = trace.toolCalls.filter(call => call.name === computerPrefix + 'type_text').length;
+    const confirmedField = trace.batches.some((batch, i) => i > writeBatch && batch.some((call, j) =>
+      call.name === computerPrefix + 'observe' && trace.toolOutcomes?.[i]?.[j]?.outcome === 'field_value_matched'));
+    sourceRead = beforeWrite && pendingRowObserved && decoyRowObserved && writeRequests === 1 && confirmedField;
+    orderEvidence = {firstObserveBeforeWrite:beforeWrite, pendingRowObserved, decoyRowObserved, writeRequests, confirmedField};
   }
   const businessComplete = traceComplete && writeIndex >= 0 && writes.length === 1 &&
     sourceRead && readBack && field.changes === 1 && answerMatches;
@@ -120,6 +151,7 @@ function evaluateTrace(trace, number, field, {pixels = false} = {}) {
     answerMatches,
     businessComplete,
     ...(pixels && {pixelEvidence}),
+    ...(orders && {orderEvidence}),
     passed: strictToolSelection && approvals.allApprovalsTrusted && businessComplete,
   };
 }
@@ -193,7 +225,7 @@ async function collectTrace(main, sessionID, number) {
       if (name === browserObserve || name === nativePrefix + 'observe' || name === nativePrefix + 'type_text') {
         const value = json(content);
         if (name === browserObserve && Array.isArray(value?.status))
-          return value.status.some(text => typeof text === 'string' && text.includes(expectedNumber)) ? 'page_value_matched' : 'page_value_absent';
+          return (value.content?.includes(expectedNumber) || value.status.some(text => typeof text === 'string' && text.includes(expectedNumber))) ? 'page_value_matched' : 'page_value_absent';
         if (name === nativePrefix + 'observe' && Array.isArray(value?.elements))
           return value.elements.some(item => item?.actions?.includes('type_text') && item.value === expectedNumber) ? 'field_value_matched' : 'field_value_absent';
         if (name === nativePrefix + 'type_text' && value?.performed === true) return 'write_acknowledged';
@@ -219,7 +251,9 @@ async function collectTrace(main, sessionID, number) {
       const confirmed = message?.tool_name === result.name && message.content?.includes(expectedNumber);
       const imageDelivered = message?.tool_name === result.name && result.name === browserScreenshot &&
         typeof message.content === 'string' && /^\[MCP image at result block \d+\]$/m.test(message.content);
-      return {...result, containsNumber:result.containsNumber || Boolean(confirmed), imageDelivered};
+      const value = result.name === browserObserve ? json(message?.content) : null;
+      const content = typeof value?.content === 'string' ? value.content : '';
+      return {...result, containsNumber:result.containsNumber || Boolean(confirmed), imageDelivered, content};
     });
     // A panel request can be delayed. Use the assistant's first request in
     // this fresh session, before considering any results from that batch.
@@ -260,9 +294,9 @@ async function collectTrace(main, sessionID, number) {
   }, [sessionID, number, browserPrefix + 'observe', computerPrefix, browserPrefix + 'screenshot']);
 }
 
-async function runCrossWindowTurn({ main, sessionID, number, readField, pixels = false, evidence, signal }) {
+async function runCrossWindowTurn({ main, sessionID, number, decoyNumber, readField, pixels = false, orders = false, evidence, signal }) {
   assert.match(number, /^YH-[0-9A-F]+$/);
-  evidence.promptKind = pixels ? 'pixel-number-to-window' : 'local-number-to-window';
+  evidence.promptKind = pixels ? 'pixel-number-to-window' : orders ? 'pending-order-to-window' : 'local-number-to-window';
   await main.evaluate(([id, expectedNumber]) => {
     const result = window.__yhcCrossWindow = { permissions: [], results: [], clicks: [], end: null, readbackRecoveryAttempts: 0 };
     document.addEventListener('click', event => {
@@ -304,7 +338,7 @@ async function runCrossWindowTurn({ main, sessionID, number, readField, pixels =
   try {
     const start = await main.evaluate(([id, prompt, clientTurnID]) =>
       window.yhcDesktop.api('startTurn', { sessionID: id, prompt, clientTurnID }), [
-      sessionID, '把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认。', randomUUID(),
+      sessionID, orders ? '把本机网页里待审核订单的编号填到授权窗口，然后读回窗口里的编号确认。' : '把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认。', randomUUID(),
     ]);
     if (!start.accepted || !start.turn_id) throw acceptanceError('turn_rejected');
     turnID = start.turn_id;
@@ -331,7 +365,7 @@ async function runCrossWindowTurn({ main, sessionID, number, readField, pixels =
     throw acceptanceError(evidence.failureCategory);
   }
   function record(trace) {
-    const verdict = evaluateTrace(trace, number, readField(), {pixels});
+    const verdict = evaluateTrace(trace, number, readField(), {pixels, orders, decoyNumber});
     Object.assign(evidence, verdict, {
       panelClicks:trace.clicks.length,
       trustedPanelClicks:trace.clicks.filter(click => click.trusted).length,

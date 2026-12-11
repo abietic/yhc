@@ -27,6 +27,59 @@ const PREVIEW_CAPTURE_TIMEOUT_MS = 3500;
 const OWNER_TIMEOUT_MS = 12000;
 const OWNER_KILL_GRACE_MS = 500;
 
+// Only publish document text and semantic states. Input values, link URLs,
+// iframe documents and Chromium node IDs do not belong to this read channel.
+const documentRoles = new Set(['main', 'article', 'region', 'dialog', 'heading', 'paragraph',
+  'list', 'listitem', 'table', 'grid', 'rowgroup', 'row', 'cell', 'gridcell', 'rowheader',
+  'columnheader', 'checkbox', 'radio', 'switch', 'tab', 'tablist', 'tabpanel', 'option',
+  'listbox', 'combobox', 'treeitem', 'DisclosureTriangle', 'image', 'link']);
+const opaqueRoles = new Set(['Iframe', 'IframePresentational', 'textbox', 'searchbox',
+  'spinbutton', 'button', 'InlineTextBox']);
+
+async function readDocumentContent(page) {
+  const client = await page.context().newCDPSession(page);
+  try {
+    const {nodes} = await client.send('Accessibility.getFullAXTree');
+    const byId = new Map(nodes.map(node => [node.nodeId, node]));
+    const stack = nodes.length ? [{node:nodes[0], depth:0}] : [];
+    const lines = [];
+    let length = 0;
+    while (stack.length) {
+      const {node, depth} = stack.pop();
+      const role = node.role?.value;
+      if (opaqueRoles.has(role)) continue;
+      const children = (node.childIds || []).map(id => byId.get(id)).filter(Boolean);
+      const text = role === 'StaticText';
+      const emit = !node.ignored && (text || documentRoles.has(role));
+      let descend = true;
+      if (emit) {
+        // Chromium supplies names for whole rows by concatenating their cells.
+        // Keep the child boundaries and never repeat a descendant control's value.
+        const onlyText = children.length === 1 && children[0].role?.value === 'StaticText';
+        const semanticName = node.name?.sources?.some(source => !source.superseded && source.value?.value && source.type !== 'contents');
+        const name = text || !children.length || semanticName ? node.name?.value : onlyText ? children[0].name?.value : '';
+        const states = (node.properties || []).filter(p => ['checked','expanded','selected','pressed'].includes(p.name))
+          .map(p => ` [${p.name}=${p.value.value}]`).join('');
+        const label = name ? ' ' + JSON.stringify(name) : '';
+        const line = '  '.repeat(Math.min(depth, 16)) + '- ' + (text ? 'text' : role) + label + states;
+        if (length + line.length + 1 > 8192) {
+          lines.push(line.slice(0, Math.max(0, 8192 - length)), '[… truncated]');
+          break;
+        }
+        lines.push(line);
+        length += line.length + 1;
+        descend = !text && !(onlyText && name === children[0].name?.value);
+      }
+      if (descend) {
+        for (let i = children.length - 1; i >= 0; i--) stack.push({node:children[i], depth:depth + Number(emit)});
+      }
+    }
+    return lines.join('\n');
+  } finally {
+    await client.detach().catch(() => {});
+  }
+}
+
 function ownerProcessPath() {
   return path.join(__dirname, 'chromium-owner.cjs');
 }
@@ -649,11 +702,15 @@ class BrowserUseSession {
             if (inputType === 'file' || inputType === 'password') return null;
             const href = tag === 'a' ? node.getAttribute('href') : '';
             if (href && new URL(href, origin).origin !== origin) return null;
+            const labelledBy = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/)
+              .map(id => node.getRootNode().getElementById(id)?.textContent || '').join(' ').trim();
             return {
               tag,
               role: node.getAttribute('role') || '',
-              text: (node.innerText || node.getAttribute('aria-label') || node.getAttribute('placeholder') || '').trim().slice(0, 160),
+              text: (labelledBy || node.getAttribute('aria-label') || node.innerText ||
+                (node.labels && Array.from(node.labels, label => label.innerText).join(' ')) || node.getAttribute('placeholder') || '').trim().slice(0, 160),
               disabled: Boolean(node.disabled),
+              ...(node.hasAttribute('aria-expanded') && {expanded:node.getAttribute('aria-expanded') === 'true'}),
               inputType, editable: node.isContentEditable,
               ...(tag === 'canvas' ? {
                 canvas: true,
@@ -674,13 +731,15 @@ class BrowserUseSession {
         }
         const status = await this.page.locator('output:visible, [role="status"]:visible').evaluateAll(
           nodes => nodes.slice(0, 12).map(node => node.innerText.trim().slice(0, 240)));
+        const content = await readDocumentContent(this.page);
         const generation = await this.page.evaluate(() => globalThis.__yhcBrowserUseGeneration || 0);
         this.ensureLive(epoch, signal);
+        this.assertTopLevelOrigin();
         if (generation !== before || this.version !== observationVersion) {
           throw new Error('page changed while observing');
         }
         this.observation = { version: this.version, generation, refs };
-        return { session: this.session, version: this.version, url: this.page.url(), elements, status };
+        return { session: this.session, version: this.version, url: this.page.url(), elements, status, content };
       } catch (error) {
         await Promise.allSettled(handles.map(handle => handle.dispose()));
         throw error;

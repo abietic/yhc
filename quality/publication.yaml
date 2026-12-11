@@ -718,7 +718,7 @@ privacy:
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: synthetic-security-fixture
     - path: desktop/browser-use/lib.cjs
-      line: 112
+      line: 165
       rule_id: private-url
       match_sha256: bac199bf60353843a6aa9850b856d0513e6525de8dba42e14425a4fb64252523
       purpose: runtime-loopback
@@ -6425,7 +6425,12 @@ privacy:
       purpose: synthetic-security-fixture
 
     - path: desktop/browser-use/test/browser-use.test.cjs
-      line: 373
+      line: 127
+      rule_id: private-url
+      match_sha256: 4f95ac017fe80a37488f3a66556b78c5ce15ee79599a5601110b9828c3df8b37
+      purpose: synthetic-security-fixture
+    - path: desktop/browser-use/test/browser-use.test.cjs
+      line: 399
       rule_id: private-url
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
       purpose: synthetic-security-fixture

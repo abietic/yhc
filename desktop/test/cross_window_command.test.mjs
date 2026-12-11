@@ -3,10 +3,11 @@ import test from 'node:test';
 import { parseOptions, summarize } from '../browser-use/acceptance/run-cross-window.cjs';
 
 test('live calls require explicit opt-in and sample counts are bounded', () => {
-  assert.deepEqual(parseOptions([]), {live:false, pixels:false, attempts:1});
-  assert.deepEqual(parseOptions(['--attempts', '3', '--live']), {live:true, pixels:false, attempts:3});
-  assert.deepEqual(parseOptions(['--live', '--pixels']), {live:true, pixels:true, attempts:1});
-  for (const args of [['--attempts'], ['--attempts','0'], ['--attempts','11'], ['--attempts','2.5'], ['--live','--live'], ['--pixels'], ['--pixels','--attempts','2']]) {
+  assert.deepEqual(parseOptions([]), {live:false, pixels:false, orders:false, attempts:1});
+  assert.deepEqual(parseOptions(['--attempts', '3', '--live']), {live:true, pixels:false, orders:false, attempts:3});
+  assert.deepEqual(parseOptions(['--live', '--pixels']), {live:true, pixels:true, orders:false, attempts:1});
+  assert.deepEqual(parseOptions(['--live', '--orders']), {live:true, pixels:false, orders:true, attempts:1});
+  for (const args of [['--attempts'], ['--attempts','0'], ['--attempts','11'], ['--attempts','2.5'], ['--live','--live'], ['--pixels'], ['--orders'], ['--live','--pixels','--orders'], ['--orders','--attempts','2']]) {
     assert.throws(() => parseOptions(args));
   }
 });

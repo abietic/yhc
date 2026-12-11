@@ -117,7 +117,33 @@ test('writes once, refreshes, and preserves an auditable action boundary', async
   assert.deepEqual((await session.observe()).status, ['saved']);
 });
 
+test('observe relates each order to its state and omits private fields from reading content', async () => {
+  await session.open('/');
+  await session.page.setContent(`<main><h1>Orders</h1><p>Review today</p>
+    <table><tr><th>Number</th><th>Status</th></tr>
+    <tr><td>ORD-71</td><td>Approved</td></tr><tr><td>ORD-13</td><td>Pending</td></tr></table>
+    <span id="reminder">Reminders</span><input type="checkbox" aria-labelledby="reminder" checked>
+    <button aria-expanded="true" aria-label="Options">Options</button>
+    <p><a href="https://example.invalid/private-destination">Read instructions</a></p>
+    <input type="password" value="secret-value"><input type="file">
+    <p hidden>hidden-value</p><iframe srcdoc="<p>frame-value</p>"></iframe></main>`);
+  const {content, elements} = await session.observe();
+  assert.match(content, /heading[^\n]*Orders/);
+  assert.match(content, /Review today/);
+  const rows = content.split(/^\s*- row\s*$/m).slice(1);
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /columnheader[^\n]*Number/);
+  assert.match(rows[1], /ORD-71[\s\S]*Approved/);
+  assert.match(rows[2], /ORD-13[\s\S]*Pending/);
+  assert.match(content, /checkbox[^\n]*Reminders[^\n]*checked/);
+  assert.match(content, /Read instructions/);
+  assert.equal(elements.find(item => item.inputType === 'checkbox')?.text, 'Reminders');
+  assert.equal(elements.find(item => item.text === 'Options')?.expanded, true);
+  assert.doesNotMatch(content, /secret-value|hidden-value|frame-value|private-destination/);
+});
+
 test('rejects stale references, cross-origin navigation, and paused use', async () => {
+  await session.open('/');
   const observation = await session.observe();
   const input = observation.elements.find(element => element.tag === 'input');
   await session.type(observation.session, observation.version, input.ref, 'first');

@@ -71,11 +71,24 @@ function pixelDocument() {
   return '<!doctype html><meta charset="utf-8"><title>本地单据</title><main><h1>单据编号</h1><img src="/receipt.png" width="960" height="160" alt="单据图片"></main>';
 }
 
-async function startReceiptFixture(root, compiled, {pixels = false} = {}) {
+function orderDocument(rows) {
+  return '<!doctype html><meta charset="utf-8"><title>本地订单</title><main><h1>待处理订单</h1><table><thead><tr><th>订单编号</th><th>状态</th></tr></thead><tbody>' +
+    rows.map(row => `<tr><td>${row.number}</td><td>${row.status}</td></tr>`).join('') +
+    '</tbody></table></main>';
+}
+
+async function startReceiptFixture(root, compiled, {pixels = false, orders = false} = {}) {
   assert.ok(path.isAbsolute(root), 'fixture root must be absolute');
   assert.ok(compiled?.receiverPath && compiled?.pickerPath, 'compiled receipt fixture is missing');
   const title = `YHC Receipt ${randomBytes(4).toString('hex').toUpperCase()}`;
   const number = `YH-${randomToken()}`;
+  const decoyNumber = orders ? `YH-${randomToken()}` : undefined;
+  assert.ok(!orders || decoyNumber !== number, 'order numbers must be distinct');
+  const rows = orders ? [
+    {number, status:'待审核'},
+    {number:decoyNumber, status:'已批准'},
+  ] : undefined;
+  if (rows && (randomBytes(1)[0] & 1)) rows.reverse();
   const statePath = path.join(root, 'receipt-window.json');
   let receiver;
   try {
@@ -122,13 +135,14 @@ async function startReceiptFixture(root, compiled, {pixels = false} = {}) {
         return;
       }
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(pixels ? pixelDocument() : `<!doctype html><title>本地单据</title><main>编号 <output>${number}</output></main>`);
+      response.end(pixels ? pixelDocument() : orders ? orderDocument(rows) : `<!doctype html><title>本地单据</title><main>编号 <output>${number}</output></main>`);
     });
     await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
     const address = server.address();
     assert.ok(address && typeof address === 'object' && address.port > 0, 'receipt server did not bind');
     return {
       number,
+      decoyNumber,
       port: address.port,
       title,
       readField,
