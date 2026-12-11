@@ -1372,11 +1372,8 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 	eng.contentReplacementState.SeenIDs["target-tool"] = true
 	eng.contentReplacementState.Replacements["target-tool"] = "source replacement"
 	eng.fileStateCache.WriteFiles["/source.go"] = true
-	eng.permissionDenials = append(eng.permissionDenials, permission.Denial{
-		ToolName:  "Bash",
-		ToolUseID: "target-tool",
-	})
-	eng.denialTracking.RecordDenial()
+	eng.sessionDenials.append("Bash", "target-tool", nil)
+	eng.sessionDenials.tracking.RecordDenial()
 	sourceRun := eng.sessionRunState
 	events := drainRuntimeEvents(t, eng, "/resume "+targetID)
 	if sourceRun == eng.sessionRunState || sourceRun.sessionState.GetState() != session.StateIdle || eng.sessionState.GetState() != session.StateIdle {
@@ -1388,6 +1385,12 @@ func TestCommandExecutorResumeReplacesSessionLocalStateWithDurableTargetState(t 
 	}
 	if result.Action != commands.ActionResume || eng.SessionID() != targetID {
 		t.Fatalf("resume result=%#v session=%q", result, eng.SessionID())
+	}
+	if got := eng.GetPermissionDenials(); len(got) != 0 {
+		t.Fatalf("resume retained source permission denials: %#v", got)
+	}
+	if consecutive, total := eng.GetDenialTrackingState(); consecutive != 0 || total != 0 {
+		t.Fatalf("resume retained source denial tracking: consecutive=%d total=%d", consecutive, total)
 	}
 	if got := eng.GetMessages(); len(got) != len(targetMessages) ||
 		got[0].Content != "target question" {

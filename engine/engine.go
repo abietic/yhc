@@ -82,8 +82,7 @@ type QueryEngine struct {
 	transcriptCheckpointRequired bool
 	fileStateSnapshotWriter      func(map[string]transcript.FileState) error
 	initialTurnTranscriptStored  bool
-	permissionDenials            []permission.Denial
-	denialTracking               *permission.DenialTrackingState
+	sessionDenials               sessionDenials
 	wrappedCanUseTool            CanUseToolFn
 	contentReplacementState      *ContentReplacementState
 	fileStateCache               *FileStateCache
@@ -442,8 +441,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 		toolRegistry:                config.ToolRegistry,
 		transcript:                  initialRecorder.recorder,
 		initialTurnTranscriptStored: config.InitialTurnTranscriptStored,
-		permissionDenials:           make([]permission.Denial, 0),
-		denialTracking:              permission.NewDenialTrackingState(),
+		sessionDenials:              newSessionDenials(),
 		sessionApprovalBinding:      approvals,
 		permissionRegistry:          permissionRegistry,
 		permissionEngineID:          generateUUID(),
@@ -2605,18 +2603,7 @@ func applyPermissionModeToToolContext(toolCtx *ToolUseContext, mode permission.M
 func (e *QueryEngine) GetPermissionDenials() []permission.Denial {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.permissionDenials) == 0 {
-		return make([]permission.Denial, 0)
-	}
-	out := make([]permission.Denial, 0, len(e.permissionDenials))
-	for _, denial := range e.permissionDenials {
-		out = append(out, permission.Denial{
-			ToolName:  denial.ToolName,
-			ToolUseID: denial.ToolUseID,
-			Input:     cloneInputMap(denial.Input),
-		})
-	}
-	return out
+	return e.sessionDenials.snapshot()
 }
 
 // ShouldFallbackToPrompting returns true when accumulated permission denials
@@ -2626,14 +2613,14 @@ func (e *QueryEngine) GetPermissionDenials() []permission.Denial {
 func (e *QueryEngine) ShouldFallbackToPrompting() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.denialTracking.ShouldFallbackToPrompting()
+	return e.sessionDenials.tracking.ShouldFallbackToPrompting()
 }
 
 // GetDenialTrackingState returns a snapshot of the denial tracking counters.
 func (e *QueryEngine) GetDenialTrackingState() (consecutiveDenials, totalDenials int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.denialTracking.ConsecutiveDenials, e.denialTracking.TotalDenials
+	return e.sessionDenials.tracking.ConsecutiveDenials, e.sessionDenials.tracking.TotalDenials
 }
 
 // GeneratePermissionExplanation generates a structured explanation for a
@@ -2670,7 +2657,7 @@ func (e *QueryEngine) GeneratePermissionExplanation(
 func (e *QueryEngine) resetPermissionDenials() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.permissionDenials = e.permissionDenials[:0]
+	e.sessionDenials.resetTurn()
 }
 
 func (e *QueryEngine) reloadPermissionRules() {
@@ -3068,7 +3055,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	if mode == permission.ModeAuto &&
 		projectGraphHITLProbeFromContext(ctx) == nil &&
 		e.config.ChatModel != nil &&
-		!e.denialTracking.ShouldFallbackToPrompting() {
+		!e.ShouldFallbackToPrompting() {
 		reviewFallback = true
 		ReportClassifierStatusChecking(ctx, toolName)
 		providerUsage, usageErr := e.providerUsageForPotentialGoalCall()
@@ -3104,7 +3091,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 				result.Decision = permission.DecisionAllow
 				result.Message = "auto classifier approved"
 				ReportClassifierStatusCompleted(ctx, result)
-				e.denialTracking.RecordSuccess()
+				e.recordClassifierPermissionSuccess()
 				return reviewInvocationPolicy(true, "")
 			case permission.ClassifierDeny:
 				e.recordPermissionReviewComparison(
@@ -3116,14 +3103,12 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 				result.Decision = permission.DecisionDeny
 				result.Message = "auto classifier denied"
 				ReportClassifierStatusCompleted(ctx, result)
-				e.denialTracking.RecordDenialWithDetails(toolName, cloneInputMap(input), permission.ReasonClassifier, result.Message)
-				e.mu.Lock()
-				e.permissionDenials = append(e.permissionDenials, permission.Denial{
-					ToolName:  sdkCompatToolName(toolName),
-					ToolUseID: currentToolUseID(ctx),
-					Input:     cloneInputMap(input),
-				})
-				e.mu.Unlock()
+				e.recordClassifierPermissionDenial(
+					toolName,
+					currentToolUseID(ctx),
+					input,
+					result.Message,
+				)
 				return reviewInvocationPolicy(false, result.Message)
 			}
 		}
@@ -3134,14 +3119,15 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 	// interactively instead of auto-classifying.
 	// Mirrors permissions.ts:879-901.
 	callCtx := ctx
-	if mode == permission.ModeAuto && e.denialTracking.ShouldFallbackToPrompting() {
+	if mode == permission.ModeAuto && e.ShouldFallbackToPrompting() {
 		callCtx = permission.WithFallbackPrompting(ctx)
 		// Notify via hooks that auto-mode is falling back to prompting.
 		if e.config.HookExecutor != nil {
+			consecutive, _ := e.GetDenialTrackingState()
 			e.config.HookExecutor.ExecuteNotification(
 				containment.WithSnapshot(ctx, e.executionPolicy), "warning",
 				"Auto-mode falling back to interactive prompting due to repeated denials",
-				map[string]any{"consecutive_denials": e.denialTracking.ConsecutiveDenials})
+				map[string]any{"consecutive_denials": consecutive})
 		}
 	}
 
@@ -3209,18 +3195,18 @@ func (e *QueryEngine) recordPromptPolicyOutcome(
 	}
 	e.mu.Lock()
 	if !allowed {
-		e.permissionDenials = append(e.permissionDenials, permission.Denial{
-			ToolName:  sdkCompatToolName(action.RequestedToolName),
-			ToolUseID: currentToolUseID(ctx),
-			Input:     cloneInputMap(input),
-		})
+		e.sessionDenials.append(
+			sdkCompatToolName(action.RequestedToolName),
+			currentToolUseID(ctx),
+			input,
+		)
 		// Only track denials for auto mode (fallback-to-prompting threshold).
 		// Mirrors permissions.ts:879-901.
 		if action.Mode.IsDenialTrackingEnabled() {
-			e.denialTracking.RecordDenial()
+			e.sessionDenials.tracking.RecordDenial()
 		}
 	} else if action.Mode.IsDenialTrackingEnabled() {
-		e.denialTracking.RecordSuccess()
+		e.sessionDenials.tracking.RecordSuccess()
 	}
 	e.mu.Unlock()
 	if reviewFallback {
@@ -4724,8 +4710,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.transcriptCheckpointRequired = false
 	e.bindSessionUsage(loaded)
 	e.bindSessionFileState(nil, loaded)
-	e.permissionDenials = make([]permission.Denial, 0)
-	e.denialTracking = permission.NewDenialTrackingState()
+	e.sessionDenials.rebind()
 	e.sessionRunState.rebind()
 	// P31.1a is observation-only and deliberately does not participate in
 	// resume, fork, or new-session activation. Retaining the old lineage
