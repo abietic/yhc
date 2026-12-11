@@ -19,6 +19,7 @@ type ScopeModule struct {
 // Scope owns the resources started for one session. It has no process-global
 // registry, so separate sessions cannot observe each other's services.
 type Scope struct {
+	projects  sessionProjects
 	services  map[any]scopeServiceValue
 	started   []*ModuleScope
 	closeOnce sync.Once
@@ -214,6 +215,9 @@ func (s *Scope) Close() {
 		return
 	}
 	s.closeOnce.Do(func() {
+		s.projects.mu.Lock()
+		s.projects.effects = nil // Drain any publication before module disposers run.
+		s.projects.mu.Unlock()
 		started := s.started
 		s.started = nil
 		closeModuleScopes(started, true)
