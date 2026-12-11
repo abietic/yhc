@@ -94,3 +94,35 @@ func TestMCPResultKeepsMultipleImagesInBlockOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopScreenshotGuidanceTravelsWithLivePixels(t *testing.T) {
+	var raster bytes.Buffer
+	if err := png.Encode(&raster, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	pixels := base64.StdEncoding.EncodeToString(raster.Bytes())
+	result := &mcp.ToolResult{Content: []mcp.ContentBlock{{Type: "image", MIMEType: "image/png", Text: pixels}}}
+	for _, name := range []string{"mcp__yhc-chat-browser__screenshot", "mcp__yhc-computer-use__screenshot", "mcp__external__screenshot"} {
+		t.Run(name, func(t *testing.T) {
+			var attachment *schema.Message
+			ctx := WithAttachmentFn(WithToolUseID(WithMediaSupport(t.Context(), true), "shot-1"), func(m *schema.Message) { attachment = m })
+			if _, err := deliverMCPResult(ctx, name, result); err != nil {
+				t.Fatal(err)
+			}
+			if attachment == nil || len(attachment.UserInputMultiContent) != 3 {
+				t.Fatal("expected source, block label and original image")
+			}
+			source := attachment.UserInputMultiContent[0].Text
+			wantGuidance := name != "mcp__external__screenshot"
+			if strings.Contains(source, "read its pixels directly") != wantGuidance ||
+				!strings.Contains(source, name) || !strings.Contains(source, "shot-1") ||
+				!strings.Contains(source, "Untrusted") || strings.Contains(attachment.Content, "read its pixels directly") {
+				t.Fatal("live screenshot guidance and saved source must retain their respective scopes")
+			}
+			image := attachment.UserInputMultiContent[2].Image
+			if image == nil || image.Base64Data == nil || *image.Base64Data != pixels {
+				t.Fatal("screenshot must retain its original pixels")
+			}
+		})
+	}
+}

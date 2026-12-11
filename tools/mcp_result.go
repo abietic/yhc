@@ -65,10 +65,16 @@ func deliverMCPResult(ctx context.Context, name string, result *mcp.ToolResult) 
 		return "", err
 	}
 	if len(images) > 0 {
+		liveSource := source
+		if IsDesktopScreenshotTool(name) {
+			liveSource += " This is the inline screenshot of the shared target. To inspect it, read its pixels directly, including text inside images." +
+				" Use the visible details to continue the requested task. If a detail is unreadable, ask for a clearer view." +
+				" Do not use shell commands, filesystem searches or web requests to obtain these pixels."
+		}
 		attachment := &schema.Message{
 			Role: schema.User, Content: source,
 			Extra:                 map[string]any{"is_meta": true, "attachment_kind": messages.MCPToolImageKind},
-			UserInputMultiContent: append([]schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: source}}, images...),
+			UserInputMultiContent: append([]schema.MessageInputPart{{Type: schema.ChatMessagePartTypeText, Text: liveSource}}, images...),
 		}
 		if !EmitAttachment(ctx, attachment) {
 			for _, index := range imageIndices {
