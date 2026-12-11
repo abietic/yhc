@@ -9,19 +9,20 @@ const { compileReceiptFixture } = require('./cross-window-fixture.cjs');
 const { runAttempt } = require('./cross-window-attempt.cjs');
 const { liveProviderEnvironment } = require('./live-tab-selection.cjs');
 
-const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels] [--attempts 1..10]';
+const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10]';
 
 function parseOptions(args) {
-  let live = false, pixels = false, attempts;
+  let live = false, pixels = false, orders = false, attempts;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === '--live' && !live) live = true;
     else if (arg === '--pixels' && !pixels) pixels = true;
+    else if (arg === '--orders' && !orders) orders = true;
     else if (arg === '--attempts' && attempts === undefined && /^(?:[1-9]|10)$/.test(args[index + 1])) attempts = Number(args[++index]);
     else throw new Error(usage);
   }
-  if (pixels && !live) throw new Error(usage);
-  return {live, pixels, attempts:attempts ?? 1};
+  if ((pixels || orders) && !live || (pixels && orders)) throw new Error(usage);
+  return {live, pixels, orders, attempts:attempts ?? 1};
 }
 
 function counts(attempts, check) {
@@ -64,7 +65,8 @@ async function main(args) {
   const base = path.resolve(__dirname, '../../../build/desktop/browser-acceptance/runs');
   fs.mkdirSync(base, {recursive:true});
   const file = path.join(fs.mkdtempSync(path.join(base, 'cross-window-')), 'verification.json');
-  const report = {mode:options.live ? 'live' : 'mount-only', fixture:options.pixels ? 'pixels' : 'text', planned:options.attempts, attempts:[], passed:false};
+  const fixture = options.pixels ? 'pixels' : options.orders ? 'orders' : 'text';
+  const report = {mode:options.live ? 'live' : 'mount-only', fixture, planned:options.attempts, attempts:[], passed:false};
   function save() {
     report.totals = summarize(report.attempts);
     fs.writeFileSync(file + '.tmp', JSON.stringify(report, null, 2) + '\n', {mode:0o600});
@@ -91,7 +93,8 @@ async function main(args) {
     const backend = path.join(resources, 'bin/yhc');
     const version = JSON.parse(execFileSync(backend, ['version','--output-format','json']));
     report.package = {commit:version.commit, modified:version.modified, arch:version.arch,
-      appArchiveSHA256:await digest(path.join(resources, 'app.asar')), backendSHA256:await digest(backend)};
+      appArchiveSHA256:await digest(path.join(resources, 'app.asar')), backendSHA256:await digest(backend),
+      browserDriverSHA256:await digest(path.join(resources, 'chat-browser/browser-use/lib.cjs'))};
     if (provider) report.provider = {name:provider.PROV, model:provider.PROV_MODEL};
     const access = execFileSync(path.join(resources, 'bin/yhc-computer'), ['--access-status'], {encoding:'utf8',timeout:10000}).trim();
     assert.equal(access, 'ready', 'Accessibility and Screen Recording required');
@@ -108,7 +111,7 @@ async function main(args) {
       report.attempts.push(attempt);
       save();
       const attemptRoot = fs.mkdtempSync(path.join(root, 'case-'));
-      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, receipt:attempt, signal:controller.signal, save});
+      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, orders:options.orders, receipt:attempt, signal:controller.signal, save});
       if (!attempt.cleanup?.passed) break;
     }
   } catch (error) {

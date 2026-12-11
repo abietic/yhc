@@ -48,7 +48,7 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 
 ### 模型和用户分别看到什么
 
-会话授权决定 Agent 能操作哪个目标，本轮模型的图像输入能力决定它能否截图。纯文本模型用网页 `observe.status` 读编号，再用窗口 `observe.elements` 读回字段。视觉模型还可以截取网页或窗口，从图片里读取编号。两种模型下，用户的浮窗都直接从共享目标取帧，观看画面不会产生模型截图调用。[工具能力判定](../../tools/registry.go) · [浮窗取帧](../../desktop/floating_preview.cjs)
+会话授权决定 Agent 能操作哪个目标，本轮模型的图像输入能力决定它能否截图。纯文本模型用隔离网页的 `observe.content` 读取正文、表格行列及控件状态，用 `status` 读取可见输出，再用窗口 `observe.elements` 读回字段。视觉模型还可以截取网页或窗口，从图片里读取编号。两种模型下，用户的浮窗都直接从共享目标取帧，观看画面不会产生模型截图调用。[工具能力判定](../../tools/registry.go) · [浮窗取帧](../../desktop/floating_preview.cjs)
 
 引擎每次发起模型请求时都检查实际路由。优先使用该路由的图像能力元数据，缺失时查询模型能力表。切换备用模型后重新计算工具清单。工具发现、执行和授权面板使用同一轮的能力，因此纯文本模型即使猜中截图工具名也不会触发截图授权。[模型请求与路由判定](../../engine/model_round.go) · [工具搜索](../../tools/tool_search.go) · [授权后继续执行](../../engine/graph_query_kernel.go)
 

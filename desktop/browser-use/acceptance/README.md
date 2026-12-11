@@ -61,7 +61,9 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 
 命令打印本次 `verification.json` 的位置。默认运行 1 次，`--attempts` 接受 1 至 10 次。每次尝试都单列记录。预检失败、清理失败或中断会提前结束；任一尝试失败时命令以非零状态退出。
 
-每次请求按当前模型路由的视觉能力提供截图工具。纯文本模型用网页 `observe.status` 读取可见输出，用窗口 `observe.elements` 读取字段当前的 `value`。用户在两种模型上都可以看实时浮窗。排查读回后的失败时，`attempts[].turn.readbackRecoveryAttempts` 记录进入仅文本答复恢复的次数。把这个计数和 `fieldChanges`、`answerMatches` 一起看，可以区分是否恢复过、是否重复写入、最终是否答对。
+每次请求按当前模型路由的视觉能力提供截图工具。隔离网页的 `observe.content` 按页面结构返回正文和表格，`status` 保留可见输出，窗口的 `observe.elements` 提供字段当前的 `value`。用户在两种模型上都可以看实时浮窗。排查读回后的失败时，`attempts[].turn.readbackRecoveryAttempts` 记录进入仅文本答复恢复的次数。把这个计数和 `fieldChanges`、`answerMatches` 一起看，可以区分是否恢复过、是否重复写入、最终是否答对。
+
+用 `--live --orders` 检查按状态选单。两行订单都用随机编号，行序随机，编号只出现在普通表格单元格。验收要求模型第一次观察网页就读到两行各自的编号和状态，随后仅请求一次写入。原生窗口独立记录一次字段变化，后续窗口观察和最终答复都须包含待审核编号。报告的 `turn.orderEvidence` 记录行匹配、观察顺序、写入请求数和字段读回。
 
 | 报告字段 | 分母与通过条件 |
 | --- | --- |

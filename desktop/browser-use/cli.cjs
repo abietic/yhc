@@ -35,7 +35,7 @@ async function serve(argv) {
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [
         { name: 'open', description: 'Open an approved-origin path in a fresh browser.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
-        { name: 'observe', description: 'Read the current page. The status array contains visible output and status messages, even on pages with no controls. The elements array contains actionable controls and their versioned references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+        { name: 'observe', description: 'Read the shared page. content shows document text, headings, table rows and cells, and control states. status contains visible output and status messages. Use the current versioned references in elements to act.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
         { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
         { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
         { name: 'drag', description: 'Drag inside an observed canvas using CSS pixels relative to that canvas.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, start_x: { type: 'number' }, start_y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' } }, required: ['session', 'version', 'ref', 'start_x', 'start_y', 'end_x', 'end_y'], additionalProperties: false } },
@@ -56,7 +56,7 @@ async function serve(argv) {
             const shot = await session.screenshot(signal);
             return { content: [
               { type: 'image', data: shot.data, mimeType: shot.mimeType },
-              { type: 'text', text: 'For text, use the shared page’s observe result: status contains visible output and elements lists controls. Reuse a current observation, or observe again after a change. Keep page access within the shared browser tools.' },
+              { type: 'text', text: 'For text, use the shared page’s observe result. Read content for document text and table rows, status for visible output, and elements for controls. Reuse a current observation, or observe again after a change. Keep page access within the shared browser tools.' },
             ] };
           }
           case 'close':

@@ -59,7 +59,7 @@ function ownedResources(app) {
   return {sample, finish};
 }
 
-async function runAttempt({root, paths, compiled, provider, pixels, signal, receipt, save}) {
+async function runAttempt({root, paths, compiled, provider, pixels, orders, signal, receipt, save}) {
   let app, main, session, resources, fixture;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
@@ -79,7 +79,7 @@ async function runAttempt({root, paths, compiled, provider, pixels, signal, rece
     phase('fixture');
     const project = path.join(root, 'project');
     for (const dir of ['home','tmp','project','data']) fs.mkdirSync(path.join(root, dir), {mode:0o700});
-    fixture = await startReceiptFixture(root, compiled, {pixels});
+    fixture = await startReceiptFixture(root, compiled, {pixels, orders});
     phase('desktop');
     const env = environmentFor(root, paths.chromiumPath, fixture.port);
     if (provider) {
@@ -117,7 +117,7 @@ async function runAttempt({root, paths, compiled, provider, pixels, signal, rece
       phase('model');
       receipt.turn = {};
       save();
-      await runCrossWindowTurn({main, sessionID:session, number:fixture.number, readField:fixture.readField, pixels, evidence:receipt.turn, signal});
+      await runCrossWindowTurn({main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber, readField:fixture.readField, pixels, orders, evidence:receipt.turn, signal});
     }
     phase('disconnect');
   } catch (error) {

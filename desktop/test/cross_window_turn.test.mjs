@@ -160,6 +160,33 @@ test('rejects duplicate writes even when the field observes the right value', ()
   assert.equal(verdict.passed, false);
 });
 
+test('requires the first browser observe to associate both order rows before one write', () => {
+  const calls = [{id:'b',name:browser}, {id:'w',name:write}, {id:'r',name:computer}];
+  const observation = {name:browser, id:'b', index:0, containsNumber:true, content:'- row\n  - cell "YH-PENDING"\n  - cell "待审核"\n- row\n  - cell "已批准"\n  - cell "YH-DECOY"'};
+  const trace = complete({
+    toolCalls:calls, batches:calls.map(call => [call]),
+    toolOutcomes:[[{outcome:'page_value_matched'}],[{outcome:'write_acknowledged'}],[{outcome:'field_value_matched'}]],
+    results:[observation, {name:write, index:1}, {name:computer, index:2, containsNumber:true}],
+  });
+  const check = () => evaluateTrace(trace, 'YH-PENDING', {value:'YH-PENDING', changes:1}, {orders:true, decoyNumber:'YH-DECOY'});
+  assert.equal(check().passed, true);
+  assert.equal(check().orderEvidence.writeRequests, 1);
+  trace.toolCalls = [{id:'missing', name:browser}, ...calls];
+  trace.batches.unshift([trace.toolCalls[0]]);
+  assert.equal(check().passed, false);
+  trace.results.unshift({id:'missing', name:browser, index:0, content:'', containsNumber:false});
+  assert.equal(check().orderEvidence.pendingRowObserved, false);
+  trace.results.shift();
+  trace.toolCalls = calls;
+  trace.batches = [[calls[0], calls[1]], [calls[2]]];
+  assert.equal(check().orderEvidence.firstObserveBeforeWrite, false);
+  trace.batches = calls.map(call => [call]);
+  observation.content = '- row\n  - cell "YH-PENDING"\n  - cell "已批准"\n- row\n  - cell "YH-DECOY"\n  - cell "待审核"';
+  assert.equal(check().orderEvidence.pendingRowObserved, false);
+  assert.equal(check().orderEvidence.decoyRowObserved, false);
+  assert.equal(check().passed, false);
+});
+
 test('pixel evidence accepts only a paired delivered MCP image marker', async () => {
   const name = 'mcp__yhc-chat-browser__screenshot';
   for (const [content, expected] of [
