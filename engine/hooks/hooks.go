@@ -144,8 +144,8 @@ type Executor struct {
 	postCompactHooks  []PostCompactHook
 	notificationHooks []NotificationHook
 	commandHooks      []CommandHook
-	turnStartHooks    []TurnStartHook
-	turnEndHooks      []TurnEndHook
+	turnStartHooks    turnSubscriptions[TurnStartHook]
+	turnEndHooks      turnSubscriptions[TurnEndHook]
 
 	// Prompt hooks (modify system prompt before model call).
 	promptHooks []PromptHook

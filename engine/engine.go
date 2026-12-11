@@ -1239,6 +1239,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 
 		var userMsg *schema.Message
+		var hookTurn int
+		var turnStartAttachments []*schema.Message
 		if !isGraphResume {
 			if admittedPrompt == nil {
 				userMsg = newUserMessage(prompt, extra, images)
@@ -1258,11 +1260,25 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					return
 				}
 			}
+			if run.promptTurns != nil && !isGoalContinuation && !isAsyncHookRewakeMetadata(extra) {
+				hookTurn = int(run.promptTurns.Add(1))
+				turnStartAttachments = e.config.HookExecutor.ExecuteTurnStart(queryCtx, hookTurn, prompt).Attachments
+				promptHookAttachments = append(promptHookAttachments, turnStartAttachments...)
+			}
 			baseMessages = append(baseMessages, userMsg)
 			baseMessages = append(baseMessages, promptHookAttachments...)
 		}
 		history := newConversationHistory(baseMessages)
-		history.observeAssistant = e.observeProviderUsageMessage
+		var turnReply string
+		history.observeAssistant = func(msg *schema.Message) {
+			e.observeProviderUsageMessage(msg)
+			turnReply = msg.Content
+		}
+		finishPromptHooks := func() {
+			if hookTurn != 0 {
+				e.config.HookExecutor.ExecuteTurnEnd(queryCtx, hookTurn, turnReply)
+			}
+		}
 
 		userContext := promptctx.BuildUserContext(e.config.CWD, e.config.Clock())
 		systemContext := promptctx.BuildSystemContext(queryCtx, e.config.CWD)
@@ -1391,8 +1407,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		} else if initialTurnTranscriptStored {
 			// AgentRunner already replaced the child transcript with resume
 			// history plus this first user turn before executor entry. Do not
-			// append the same prompt a second time.
-			transcriptPersistenceErr = nil
+			// append the same prompt a second time. Turn-start attachments
+			// were produced here, after the runner's initial write.
+			if len(turnStartAttachments) > 0 {
+				transcriptPersistenceErr = e.recordTranscriptMessages(turnStartAttachments)
+			}
 		} else if transcriptNeedsCheckpoint {
 			transcriptPersistenceErr = e.recordTranscriptBoundary(
 				transcript.LifecycleCheckpoint,
@@ -1408,6 +1427,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			transcriptNeedsCheckpoint = true
 		}
 		if durableRichPrompt && transcriptPersistenceErr != nil {
+			finishPromptHooks()
 			terminal := &Terminal{
 				Reason: TerminalPersistenceError,
 				Err: fmt.Errorf(
@@ -1876,6 +1896,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			})
 		}
 
+		finishPromptHooks()
 		// Emit terminal as the final event so callers can observe why the loop ended.
 		emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
 
