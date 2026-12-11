@@ -2,7 +2,7 @@
 
 **Status:** current
 **Compatibility:** includes the legacy `engine/tasks` surface where it still affects behavior
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-12
 
 > **Ownership:** This file owns the task-record and local Agent runtime truth
 > split. TUI projection and reducer ownership belong in
@@ -165,6 +165,30 @@ flowchart LR
     ChildJSONL --> Selector["AgentTranscriptPage"]
     ReadModel --> Selector
 ```
+
+## 子代理怎样继承会话依赖？
+
+| 依赖 | 传递方式 | 子会话中的结果 |
+|---|---|---|
+| 工具注册表、审批、AgentRunner、TaskManager、MCP | 借用根会话的受控服务 | 根与子代理继续使用同一授权、任务和连接归属 |
+| Skills、文件读取状态、项目根目录 | 在启动子会话前取一次项目快照 | 子会话读取当时的项目视图，文件状态使用独立副本 |
+| 会话、线程、Agent、CWD、模型绑定 | 按一次 Agent 执行构造新的配置 | 前台和后台子会话各自拥有身份、拒绝记录和关闭生命周期 |
+
+~~~mermaid
+sequenceDiagram
+    accTitle: 子代理如何取得会话依赖
+    accDescr: 父会话先向执行器绑定服务，随后每个子代理取得借用的服务、自己的文件状态副本及执行身份。
+    participant P as "父 QueryEngine"
+    participant E as "SubAgentExecutor"
+    participant C as "子 QueryEngine"
+    P->>E: "绑定借用服务与项目快照"
+    E->>E: "按 Agent 执行冻结身份、CWD 和工具范围"
+    E->>C: "构造独立子会话配置"
+    C-->>E: "关闭时释放子会话状态"
+    E-->>P: "根会话继续持有 Runner 与任务权威"
+~~~
+
+`bindSessionSubagentDependencies` 与 `applyInheritedDependencies` 分别负责父会话到执行器的绑定，以及执行器到子会话配置的投影。普通恢复发布新项目后更新后续 Agent 的快照。运行中的子会话保留启动时取得的副本。[实现](../../../engine/subagent_inheritance.go) · [生产执行回归](../../../engine/session_subagent_factory_test.go)
 
 ## Verification and terminal results
 

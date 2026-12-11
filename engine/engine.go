@@ -4807,7 +4807,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		deprecationModel = e.modelBinding.APIModel
 	}
 	e.deprecationWarning = modelcaps.CheckDeprecation(deprecationModel)
-	e.inheritSubagentIdentity(e.subagentExecutor)
+	e.bindSessionSubagentIdentity(e.subagentExecutor)
 
 	e.bindSessionPreviewHistory(resumed.Messages, loaded)
 

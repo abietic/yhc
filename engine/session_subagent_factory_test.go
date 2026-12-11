@@ -99,6 +99,7 @@ func TestSubagentExecutorModuleCreatesIndependentInheritedExecutors(t *testing.T
 			executor.ExecutionPolicy != fixture.engine.executionPolicy {
 			t.Fatalf("executor for %q did not inherit the root runtime dependencies", fixture.cwd)
 		}
+		executor.ParentFileState.ReadFiles["parent-owned.go"] = true
 		result, err := executor.ExecuteAgent(t.Context(), tools.AgentExecOptions{
 			Task: "finish this child task", SubagentType: "general-purpose", TranscriptDir: fixture.cwd,
 		})
@@ -111,7 +112,9 @@ func TestSubagentExecutorModuleCreatesIndependentInheritedExecutors(t *testing.T
 		if child == nil || child == executor || child.TaskManager != fixture.tasks ||
 			child.AgentRunner != executor.AgentRunner || child.ParentApprovals != fixture.approvals ||
 			child.ToolRegistry != fixture.registry || child.MCPManager != fixture.mcp ||
-			child.logicalWorkAdapter != executor.logicalWorkAdapter {
+			child.logicalWorkAdapter != executor.logicalWorkAdapter ||
+			child.ParentFileState == executor.ParentFileState ||
+			!child.ParentFileState.ReadFiles["parent-owned.go"] {
 			t.Fatalf("child of %q did not inherit the active root owners", fixture.cwd)
 		}
 		if _, err := fixture.tasks.CreateWithError("after child", "parent remains active", "", nil); err != nil {
