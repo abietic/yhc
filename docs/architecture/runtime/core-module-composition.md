@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-10
+**Last verified:** 2026-12-11
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
