@@ -669,3 +669,40 @@ sequenceDiagram
 | 绑定成功，后续插件首次启动失败 | 提交返回插件错误；重试只继续尚未完成的工作，任务权威和子代理引用保持一致。 |
 
 [首次绑定和重检](../../../engine/internal/workboard/adapter.go) · [暂存提交顺序](../../../engine/restore_staging.go)
+
+## 插件怎样跟随会话切换项目？
+
+已链接的 Go 模块在 `Session` 中登记项目资源。这个例子用调用方提供的 `watch` 打开目录监听器，返回停止监听的函数。每个根会话和子代理各自持有一份绑定。
+
+```go
+func watchModule(watch func(string) (func(), error)) plugins.RuntimeModule {
+    return plugins.RuntimeModule{
+        Name: "example.project-watch",
+        SessionRequires: []string{"engine.session"},
+        Session: func(s *plugins.ModuleScope) error {
+            return plugins.OnSessionProject(s, func(id plugins.SessionIdentity) (func(), error) {
+                return watch(id.CWD)
+            })
+        },
+    }
+}
+```
+
+```mermaid
+sequenceDiagram
+    accTitle: 跨项目恢复时监听器的所有权
+    accDescr: 普通恢复发布目标项目后，插件释放旧监听并取得新监听。暂存宿主在成功提交时首次取得监听，关闭时释放当前监听。
+    participant E as 会话内核
+    participant S as 插件作用域
+    participant W as 目录监听器
+    E->>S: 冷启动 A
+    S->>W: 监听 A
+    E->>S: 已发布 B 的身份与项目资源
+    S->>W: 停止 A，再监听 B
+    E->>S: 关闭
+    S->>W: 停止 B
+```
+
+回调同步执行，限于本插件的资源操作。普通恢复准入失败会保留 A。暂存宿主等到成功启动扩展并发布项目资源才触发绑定。旧资源按注册逆序释放，新资源按注册顺序取得。相同会话身份重复发布时只重试先前失败的绑定。
+
+冷启动取得资源失败会撤销本次启动。普通恢复发布后取得失败会留下警告，目标身份继续生效。暂存提交在同一位置失败则返回错误。再次提交仅重试失败的绑定，沿用已发布的 WorkBoard、检查点和项目服务。回调若返回部分资源的释放函数及错误，宿主立即调用释放函数。插件仅需读取当前身份时，可直接使用 `SessionIdentityService`。[作用域实现](../../../engine/plugins/session_project.go) · [跨项目和暂存回归](../../../engine/session_project_plugin_test.go)

@@ -17,7 +17,6 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/abietic/yhc/engine/prefetch"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
@@ -670,8 +669,7 @@ func restoreProjectGraphRuntimeForToolResume(
 	runtime.state.TurnCount = round.Number
 	runtime.state.NeedsFollowUp = true
 	runtime.state.ToolUseBlocks = toolCalls
-	skillPrefetch := prefetch.NewSkillPrefetch(runtime.params.SkillRegistry)
-	skillPrefetch.Start(runtime.params.Messages)
+	skillPrefetch := startAutomaticSkillPrefetch(runtime.params, runtime.params.Messages)
 	runtime.prepared.messagesForQuery = runtime.params.Messages
 	runtime.prepared.toolUseContext = runtime.params.ToolUseContext
 	runtime.prepared.skillPrefetch = skillPrefetch
@@ -695,9 +693,7 @@ func ensureProjectGraphAfterToolRuntime(runtime *canonicalQueryRuntime) {
 		runtime.prepared.toolUseContext = runtime.params.ToolUseContext
 	}
 	if runtime.prepared.skillPrefetch == nil {
-		skillPrefetch := prefetch.NewSkillPrefetch(runtime.params.SkillRegistry)
-		skillPrefetch.Start(runtime.params.Messages)
-		runtime.prepared.skillPrefetch = skillPrefetch
+		runtime.prepared.skillPrefetch = startAutomaticSkillPrefetch(runtime.params, runtime.params.Messages)
 	}
 	if runtime.model.messagesForQuery == nil {
 		runtime.model.messagesForQuery = runtime.params.Messages
