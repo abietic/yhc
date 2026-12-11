@@ -1,7 +1,7 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-11
+**Last verified:** 2026-12-12
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
@@ -121,6 +121,30 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 Pro 的请求清单中没有网页和窗口截图。Flash 的请求清单包含这两项工具，在普通网页的 3 轮中主动截图。纯图片那一轮，写入前的工具文本均未提供编号，模型先取得网页截图，再写入并从授权窗口读回。这项检查能区分“工具清单里有截图”和“模型实际用像素读对了编号”。复跑时可在 `attempts[].turn.pixelEvidence` 核对网页截图是否先于写入、写入前的工具文字是否含有编号，以及写后是否观察到了正确字段值。三组结束后，测试进程和控制目录均已清理，日常 Chrome 保留，新增 Dock 项为零。
 
 两组各六轮的真实模型任务均未自然触发答复恢复。同一个候选包另接本机脚本化 provider，在已确认读回后注入一次 HTTP 503。下一次请求携带原读回结果，工具数为 0，模型给出正确终答，窗口独立计数仍为 1。另用会交替显示红、蓝两色的网页和原生窗口检查浮窗，在纯文本与视觉路由下都从浮窗解码到了两种颜色。[恢复边界回归](../../../engine/desktop_readback_test.go) · [运行时契约](../../../docs/architecture/desktop-computer-use.md#模型和用户分别看到什么)
+
+### Flash 如何读取只在图片里的编号
+
+在已配置 DeepSeek 凭证的 macOS 图形会话中，将 `YHC_ACCEPTANCE_APP` 指向待验收的 `.app`，从仓库根目录运行六轮。沿用原业务指令「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认。」每轮换一个只出现在网页 PNG 中的编号。
+
+```sh
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels --attempts 6
+```
+
+先看 `toolBatches` 中截图之后模型请求了哪个工具，再核对 `pixelEvidence.writeRequests` 和 `fieldChanges` 都为 1、`pixelEvidence.readBackField` 和 `answerMatches` 都为真。严格通过还要求写入前的工具文字未给出编号，且全程只选择本用例允许的共享目标工具。[判定逻辑](cross-window-turn.cjs)
+
+2026-12-11 同机打包对照。原包第 6 轮调了两次 Bash，随后仍写对并读回。只改工具说明的版本有两轮转向 Bash，均未写入。最终版将读取说明同时放到实际图片旁边。
+
+| macOS ARM64 打包提交 | 严格通过 | 单次写入、读回与终答均正确 | 调用 Bash 的轮数 | Bash 总次数 |
+| --- | ---: | ---: | ---: | ---: |
+| `c0c9d401` 原包 | 5/6 | 6/6 | 1/6 | 2 |
+| `e74abae7` 修订截图工具说明 | 4/6 | 4/6 | 2/6 | 10 |
+| `48d242b4` 增加图片旁的读取说明 | 6/6 | 6/6 | 0/6 | 0 |
+
+**如何判别图片是否送达。** 历史首轮的工具回执能看到截图后调用 Bash 五次、写入零次，但无法据此还原发给模型的图片。本次排查额外核对了实际转发的请求与同一响应的工具名。原包第 6 轮的请求含网页 PNG，独立 OCR 读对编号，DeepSeek 返回 HTTP 200 并选择 Bash。第 4 轮收到可读网页图后直接选择写入。常规验收命令生成工具与窗口回执。需要排查投递时，可在发送边界按截图调用 ID 关联图片，只记录是否含图、尺寸、HTTP 状态和返回的工具名。
+
+同一张合成图另做了两次协议对照。作为独立图片消息发送时，Flash 返回 HTTP 200 并请求写入正确编号。嵌入 `function_call_output` 的那次请求返回 HTTP 400。这两次只检查工具选择，均未执行写入。
+
+最终包六轮的请求均含网页图片和读取说明，WebFetch 与 Bash 调用均为零。独立 OCR 精确匹配了 5/6，第 1 轮模型仍正确写入并读回。OCR 只用于这次独立核对，结果未提供给模型。三组共 18 轮均完成清理，测试进程、临时窗口目录和新增 Dock 项均为零，日常 Chrome 保留。[截图在模型与历史中的呈现](../../../docs/architecture/desktop-computer-use.md#模型和用户分别看到什么)
 
 ### Pro 首次观察是否额外调用 Bash
 
