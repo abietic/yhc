@@ -1,7 +1,7 @@
 # Hooks
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-12
 
 > **Ownership:** `engine/hooks.Executor`, with canonical QueryEngine/ProjectGraph lifecycle integration
 
@@ -103,3 +103,30 @@ sequenceDiagram
 | A child starts with its own working directory | The child uses the parent's selected loader and a fresh executor. The parent's hooks stay active when the child exits. |
 
 The default loader reads `.claude/hooks.json`. The profile also determines which installed hook contributions are included. [Session binding](../../../engine/session_project_hooks.go) · [Restore and child tests](../../../engine/session_project_hooks_test.go)
+
+## 插件怎样只撤销自己的回合监听？
+
+已链接的插件声明依赖 `engine.session` 和 `engine.hooks`，用 `OnSessionProject` 在项目生效时订阅回合。示例模块把 `SubscribeTurnEnd` 返回的释放函数交给项目作用域。[完整 Go 插件](../../../examples/plugins/project-turns/module.go)
+
+```mermaid
+sequenceDiagram
+    accTitle: 回合监听随项目切换
+    accDescr: 宿主接受 A 的提示，两个插件各收到一次通知。恢复到 B 时旧订阅撤销。只有完成发布的项目才能收到后续回合。
+    participant E as 会话引擎
+    participant S as 项目作用域
+    participant H as 回合监听
+    S->>H: 为项目 A 登记
+    E->>H: 提示通过准入，开始回合
+    E->>H: 本次提交结束，交付助手文本
+    E->>S: 发布项目 B
+    S->>H: 撤销 A 的登记，再登记 B
+```
+
+| 操作 | 可观察结果 |
+|---|---|
+| 两个模块订阅同一事件 | 按注册顺序调用。释放句柄可重复调用，只移除该次注册。分发开始时取得快照，正在执行的分发沿用原快照。单个回调 panic 会写入日志，随后继续其余回调。 |
+| 提交新的普通提示或子代理提示 | 开始回调在提示准入后运行，可返回模型可见附件。结束回调在该次提交的终态事件前运行，取得本次最后一条助手消息的文本。编号从当前会话绑定的 1 开始。 |
+| 运行斜杠命令、回放记录、继续图中断、内部 Goal 续跑或异步 Hook 唤醒 | 这些入口不创建新的插件提示回合。一次提交因权限中断而等待时，该次回调也随提交结束。 |
+| 暂存恢复 B 后放弃 | 保留活动 A 的监听。提交 B 后注册 B 的监听，关闭会话时释放当前监听。 |
+
+[注册与分发](../../../engine/hooks/lifecycle.go) · [真实提交、撤销与跨项目测试](../../../engine/session_turn_hooks_test.go)

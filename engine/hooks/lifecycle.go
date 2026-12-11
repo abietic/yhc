@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"log"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -121,12 +122,23 @@ func (e *Executor) RegisterCommand(h CommandHook) {
 
 // RegisterTurnStart registers a turn-start hook.
 func (e *Executor) RegisterTurnStart(h TurnStartHook) {
-	e.turnStartHooks = append(e.turnStartHooks, h)
+	e.SubscribeTurnStart(h)
 }
 
 // RegisterTurnEnd registers a turn-end hook.
 func (e *Executor) RegisterTurnEnd(h TurnEndHook) {
-	e.turnEndHooks = append(e.turnEndHooks, h)
+	e.SubscribeTurnEnd(h)
+}
+
+// SubscribeTurnStart registers a callback and returns an idempotent release.
+// Dispatches already in progress retain their original snapshot.
+func (e *Executor) SubscribeTurnStart(h TurnStartHook) func() {
+	return e.turnStartHooks.subscribe(h)
+}
+
+// SubscribeTurnEnd has the same lifetime and ordering as SubscribeTurnStart.
+func (e *Executor) SubscribeTurnEnd(h TurnEndHook) func() {
+	return e.turnEndHooks.subscribe(h)
 }
 
 // ---------------------------------------------------------------------------
@@ -216,19 +228,28 @@ func (e *Executor) ExecuteCommand(ctx context.Context, command, args string) *Co
 // ExecuteTurnStart runs all turn-start hooks and returns the aggregated result.
 func (e *Executor) ExecuteTurnStart(ctx context.Context, turnNumber int, userMessage string) *TurnStartHookResult {
 	result := &TurnStartHookResult{}
-	for _, h := range e.turnStartHooks {
-		r := h(ctx, turnNumber, userMessage)
-		if r == nil {
-			continue
-		}
-		result.Attachments = append(result.Attachments, r.Attachments...)
+	for _, h := range e.turnStartHooks.snapshot() {
+		callTurnHook("TurnStart", func() {
+			if r := (*h)(ctx, turnNumber, userMessage); r != nil {
+				result.Attachments = append(result.Attachments, r.Attachments...)
+			}
+		})
 	}
 	return result
 }
 
 // ExecuteTurnEnd runs all turn-end hooks.
 func (e *Executor) ExecuteTurnEnd(ctx context.Context, turnNumber int, assistantMessage string) {
-	for _, h := range e.turnEndHooks {
-		h(ctx, turnNumber, assistantMessage)
+	for _, h := range e.turnEndHooks.snapshot() {
+		callTurnHook("TurnEnd", func() { (*h)(ctx, turnNumber, assistantMessage) })
 	}
+}
+
+func callTurnHook(kind string, call func()) {
+	defer func() {
+		if recover() != nil {
+			log.Printf("[hooks] %s callback panicked", kind)
+		}
+	}()
+	call()
 }

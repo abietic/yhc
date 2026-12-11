@@ -1,16 +1,25 @@
 package engine
 
-import "github.com/abietic/yhc/engine/session"
+import (
+	"sync/atomic"
+
+	"github.com/abietic/yhc/engine/session"
+)
 
 // A command can resume another session before its turn returns. Each turn
 // keeps the pair it started on, even after the engine publishes a new pair.
 type sessionRunState struct {
 	sessionState    *session.StateMachine
 	activityTracker *session.ActivityTracker
+	promptTurns     *atomic.Int64
 }
 
 func newSessionRunState() sessionRunState {
-	return sessionRunState{session.NewStateMachine(), session.NewActivityTracker()}
+	return sessionRunState{
+		sessionState:    session.NewStateMachine(),
+		activityTracker: session.NewActivityTracker(),
+		promptTurns:     new(atomic.Int64),
+	}
 }
 
 // The caller holds engine.mu while changing the binding. The zero binding is

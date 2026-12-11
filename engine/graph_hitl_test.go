@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/tools"
 )
@@ -244,6 +245,17 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 		registry,
 		&tools.ToolSelection{Names: []string{"GraphWrite"}},
 	)
+	var starts, ends int
+	newTurnHooks := func() *hooks.Executor {
+		h := hooks.NewExecutor()
+		h.SubscribeTurnStart(func(context.Context, int, string) *hooks.TurnStartHookResult {
+			starts++
+			return nil
+		})
+		h.SubscribeTurnEnd(func(context.Context, int, string) { ends++ })
+		return h
+	}
+	config.HookExecutor = newTurnHooks()
 	config.PermissionPrompt = func(
 		context.Context,
 		PermissionPromptRequest,
@@ -262,6 +274,9 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 		t.Fatalf("initial terminal = %#v", initial.terminal)
 	}
 	initialInterrupt, _ := first.projectGraphCheckpoint.ActiveInterrupt()
+	if starts != 1 || ends != 1 {
+		t.Fatalf("waiting submission fired %d starts, %d ends", starts, ends)
+	}
 	initialPolicyDetails := []any{
 		first.permissionRulesSnapshot().Snapshot(),
 		first.approvalTracker.List(),
@@ -274,6 +289,7 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 	first.Close()
 
 	resumeHostConfig := config
+	resumeHostConfig.HookExecutor = newTurnHooks()
 	resumeHostConfig.SessionID = "graph-hitl-resume-host"
 	resumeHostConfig.ThreadID = ""
 	resumeHostConfig.CWD = t.TempDir()
@@ -356,6 +372,9 @@ func TestP138ProjectGraphColdRestartResumesPersistedInterrupt(t *testing.T) {
 			executions.Load(),
 			model.callCount,
 		)
+	}
+	if starts != 1 || ends != 1 {
+		t.Fatalf("cold decision replay fired fresh turn hooks: starts=%d ends=%d", starts, ends)
 	}
 }
 

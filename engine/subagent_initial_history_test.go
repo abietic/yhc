@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
@@ -15,6 +17,23 @@ import (
 func TestAdmittedAgentInitialHistoryExcludesSeededCurrentTurn(t *testing.T) {
 	const task = "Verify the same task without duplicating its current turn."
 	const priorAnswer = "The previous verification finished."
+	const annotation = "child turn annotation"
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name: "test.child-turn-annotation",
+		Configure: func(f *plugins.RuntimeFactories) error {
+			f.NewHooks = func() *hooks.Executor {
+				h := hooks.NewExecutor()
+				h.SubscribeTurnStart(func(context.Context, int, string) *hooks.TurnStartHookResult {
+					return &hooks.TurnStartHookResult{Attachments: []*schema.Message{{Role: schema.System, Content: annotation}}}
+				})
+				return h
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, background := range []bool{false, true} {
 		for _, history := range []struct {
 			name     string
@@ -35,6 +54,7 @@ func TestAdmittedAgentInitialHistoryExcludesSeededCurrentTurn(t *testing.T) {
 			t.Run(mode+history.name, func(t *testing.T) {
 				mdl := &autoCompactRestartCaptureModel{}
 				executor := NewSubAgentExecutor(mdl, tools.NewRegistry(), t.TempDir())
+				executor.RuntimeProfile = profile
 				runner := tools.NewAgentRunner(1)
 				runner.SetOutputDir(t.TempDir())
 				runner.SetExecutor(executor)
@@ -89,10 +109,17 @@ func TestAdmittedAgentInitialHistoryExcludesSeededCurrentTurn(t *testing.T) {
 					t.Fatal(err)
 				}
 				durableCopies := 0
+				durableAnnotations := 0
 				for _, message := range loaded.Messages {
 					if message.Role == schema.User && message.Content == task {
 						durableCopies++
 					}
+					if message.Role == schema.System && message.Content == annotation {
+						durableAnnotations++
+					}
+				}
+				if durableAnnotations != 1 {
+					t.Fatalf("reopened child transcript has %d turn annotations, want 1", durableAnnotations)
 				}
 				if durableCopies != history.want {
 					t.Fatalf("durable task copies=%d, want %d", durableCopies, history.want)
