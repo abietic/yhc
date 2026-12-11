@@ -1,7 +1,7 @@
 # Recovery
 
 **Status:** current
-**Last verified:** 2026-12-10
+**Last verified:** 2026-12-12
 
 > **Ownership:** canonical ProjectGraph lifecycle recovery transitions;
 > `runCanonicalModelRound` model retry/fallback execution; `engine/recovery`
@@ -228,6 +228,37 @@ flowchart TD
 ```
 
 `prepareSessionInputs` 使用传入的目标记录器决定队列与媒体归属。`bindSessionFileState` 处理启动、恢复和清空，子代理启动时复制读取记录。`preparedSessionRebind` 管理输入、记忆及项目资源的发布。宿主决定每一项持久提交的时刻。[输入绑定](../../../engine/session_inputs.go) · [文件状态](../../../engine/session_file_state.go) · [恢复发布](../../../engine/session_rebind.go) · [失败与重试测试](../../../engine/session_rebind_test.go)
+
+### Agent、命令和 Skills 的目标项目视图
+
+恢复 B 时，`preparedSessionRebind` 会先读取 B 的 Agent 定义和提示命令候选。身份切换处发布命令并将 B 的目录定义交给已选中的子代理执行器。Skills 在锁外按原来的时机加载，加载器即使返回部分 registry 和诊断，已读取的技能也能用于 B，诊断写入恢复结果。
+
+暂存宿主可在提交前检查 B 的这些视图。放弃只关闭暂存宿主，活动 A 继续使用自己的 Agent、命令和 Skills。提交时插件启动失败，重试沿用已提交的输入、Goal 和 WorkBoard，只重新完成尚未发布的会话资源。
+
+```mermaid
+sequenceDiagram
+    accTitle: 项目视图在普通与暂存恢复中的归属
+    accDescr: 目标目录的 Agent 定义和命令候选先准备。Skills 保持在身份发布和解锁之后加载。暂存放弃不影响活动会话，提交重试不重放已持久提交的资源。
+    participant A as "活动宿主 A"
+    participant S as "暂存宿主"
+    participant B as "项目目录 B"
+    alt 普通恢复
+        A->>B: 准备定义、命令候选
+        A->>A: 切换身份时绑定命令与定义
+        A->>B: 锁外加载 Skills
+    else 暂存恢复
+        S->>B: 在自己的宿主准备并绑定视图
+        S->>B: 锁外加载 Skills
+        alt 放弃
+            S->>S: 释放暂存资源，活动 A 继续使用 A
+        else 提交
+            S->>S: 完成持久提交并激活目标插件
+            S->>S: 激活失败时重试尚未发布的绑定
+        end
+    end
+```
+
+回归同时覆盖活动 A、暂存 B 的放弃，以及 B 第一次插件启动失败后的提交重试。[项目视图绑定测试](../../../engine/session_project_views_test.go) · [定义加载](../../../engine/session_agent_definitions.go) · [命令候选](../../../engine/session_prompt_commands.go) · [技能加载](../../../engine/session_skills.go)
 
 ## Invariants and edge cases
 
