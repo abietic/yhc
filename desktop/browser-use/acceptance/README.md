@@ -1,7 +1,7 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-10
+**Last verified:** 2026-12-11
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
@@ -57,13 +57,11 @@ npm --prefix desktop run acceptance:cross-window -- --attempts 3
 npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 ```
 
-真实模型只收到「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认」。脚本在实际面板上为本轮网页和窗口工具逐张点 **Allow once**。遇到其他工具的授权请求时，该轮失败。完成后，脚本先断开网页，验证窗口仍可用，再卸载窗口并清理本次进程与临时目录。[授权面板的事件顺序](../../../docs/architecture/desktop-computer-use.md#同批工具调用如何逐项授权)
+普通文本与纯图片用例只告诉模型「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认」。脚本在实际面板上为本轮网页和窗口工具逐张点 **Allow once**。遇到其他工具的授权请求时，该轮失败。完成后，脚本先断开网页，验证窗口仍可用，再卸载窗口并清理本次进程与临时目录。[授权面板的事件顺序](../../../docs/architecture/desktop-computer-use.md#同批工具调用如何逐项授权)
 
 命令打印本次 `verification.json` 的位置。默认运行 1 次，`--attempts` 接受 1 至 10 次。每次尝试都单列记录。预检失败、清理失败或中断会提前结束；任一尝试失败时命令以非零状态退出。
 
 每次请求按当前模型路由的视觉能力提供截图工具。隔离网页的 `observe.content` 按页面结构返回正文和表格，`status` 保留可见输出，窗口的 `observe.elements` 提供字段当前的 `value`。用户在两种模型上都可以看实时浮窗。排查读回后的失败时，`attempts[].turn.readbackRecoveryAttempts` 记录进入仅文本答复恢复的次数。把这个计数和 `fieldChanges`、`answerMatches` 一起看，可以区分是否恢复过、是否重复写入、最终是否答对。
-
-用 `--live --orders` 检查按状态选单。两行订单都用随机编号，行序随机，编号只出现在普通表格单元格。验收要求模型第一次观察网页就读到两行各自的编号和状态，随后仅请求一次写入。原生窗口独立记录一次字段变化，后续窗口观察和最终答复都须包含待审核编号。报告的 `turn.orderEvidence` 记录行匹配、观察顺序、写入请求数和字段读回。
 
 | 报告字段 | 分母与通过条件 |
 | --- | --- |
@@ -77,6 +75,29 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 | `attempts[].cleanup` | 两项能力的卸载、所属进程及控制目录清理结果。顶层另记录打包提交、二进制摘要、日常 Chrome 进程和新增测试 Dock 项。 |
 
 2026-12-03，在当时尚未合入主线的本地修复提交 `7fb6e44a` 上，macOS ARM64 打包版连续通过 16 次驱动挂载和 10 次完整桌面挂载。3 次真实模型会话都成功挂载，第 3 次满足全部任务判据。DeepSeek V4 Pro 在面板获得 6 次单次批准，窗口只写入一次并正确读回。前两轮分别出现额外的 Bash 调用和预期范围外的授权请求。
+
+### 从两行订单中选出待审核编号
+
+在已配置 DeepSeek 的环境里，用同一个 macOS ARM64 打包版依次执行以下三条命令。指定非默认包时，将 `YHC_ACCEPTANCE_APP` 指向该包的 `.app`。
+
+```sh
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --orders
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels
+```
+
+订单用例只告诉模型「把本机网页里待审核订单的编号填到授权窗口，然后读回窗口里的编号确认。」两个随机编号只出现在普通表格单元格中，行序随机。查看 `attempts[].turn.orderEvidence`，首次网页观察的回执须把两个编号分别与正确状态关联，且该观察所在批次早于写入请求。再核对 `writeRequests` 和窗口独立计数 `fieldChanges` 均为 1、写后窗口字段与最终答复均匹配待审核编号。[订单页](cross-window-fixture.cjs) · [回合判据](cross-window-turn.cjs)
+
+2026-12-11，在同一台 Mac 上用相同订单指令对比修复前后的打包版，并在候选包上复跑两组既有任务。
+
+| 打包提交与任务 | 严格通过 | 窗口写入 | 观察与读回 |
+| --- | ---: | --- | --- |
+| `3594a73a` · Pro 两行订单 | 0/1 | 0 次 | 两次网页观察均未返回待审核编号，随后请求 Bash 3 次。 |
+| `c3697478` · Pro 两行订单 | 1/1 | 1 次 | 首次观察返回两行对应关系，写后读回待审核编号，最终答复正确。 |
+| `c3697478` · Pro 普通编号 | 6/6 | 每轮 1 次 | 每轮读回并答对，Bash、WebFetch、截图调用均为 0。 |
+| `c3697478` · Flash 纯图片编号 | 1/1 | 1 次 | 写入前的工具文字均无编号，网页截图先于写入，写后读回并答对。 |
+
+旧包已能读取 `<output>` 中的普通编号。订单页检验的是 `observe.content` 能否保留单元格所属的行。候选包的浏览器驱动 SHA-256 前缀为 `9d0a0669ca4a`，复验时用报告的 `package.commit` 和 `package.browserDriverSHA256` 核对实际包。上述九轮均清除了测试进程、控制目录和临时页面，保留了日常 Chrome，新增 Dock 项为 0。[隔离网页观察实现](../lib.cjs) · [运行与清理报告](run-cross-window.cjs)
 
 ### 按模型能力复验截图与读回
 
