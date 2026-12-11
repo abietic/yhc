@@ -71,6 +71,20 @@ func TestBashTimeoutGuidanceInModelToolPool(t *testing.T) {
 	}
 }
 
+func TestBashGuidanceForSharedTargets(t *testing.T) {
+	r := NewRegistry()
+	RegisterDefaults(r)
+	pool := AssembleToolPool(r, ToolPoolOptions{AllowedNames: []string{"Bash"}})
+	if len(pool) != 1 || pool[0].Name != "Bash" {
+		t.Fatalf("expected Bash to remain available, got %v", pool)
+	}
+	for _, guidance := range []string{"shared page or window", "observation tool", "pwd", "terminal result"} {
+		if !strings.Contains(pool[0].Desc, guidance) {
+			t.Errorf("model-facing Bash description lacks %q", guidance)
+		}
+	}
+}
+
 func TestWithPromptHelper(t *testing.T) {
 	impl := ToolImpl{}
 	fn := func() string { return "test prompt" }
