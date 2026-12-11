@@ -1021,12 +1021,6 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// Create isolated hooks for the sub-agent.
 	hookExec := e.RuntimeProfile.Factories().NewHooks()
 
-	// Wire the parent's CanUseTool so permission denials propagate back.
-	var canUseTool CanUseToolFn
-	if e.ParentCanUseTool != nil {
-		canUseTool = e.ParentCanUseTool
-	}
-
 	// Consume the role call frozen by durable execution admission. Direct
 	// executor embeddings retain the compatibility seam without a fixed
 	// provider-specific model name.
@@ -1050,26 +1044,9 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		)
 	}
 
-	// Create a minimal QueryEngineConfig for the sub-agent.
-	agentRunner := e.AgentRunner
-	if agentRunner == nil {
-		agentRunner = tools.AgentRunnerFromCtx(ctx)
-	}
-	taskManager := e.TaskManager
-	if taskManager == nil {
-		taskManager = tools.TaskManagerFromCtx(ctx)
-	}
-	if mcpManager == nil {
-		mcpManager = tools.MCPManagerFromCtx(ctx)
-	}
-	childBindings, err := e.childExecutionBindings(ctx, cwd, opts.AgentID)
-	if err != nil {
-		return nil, fmt.Errorf("derive child execution bindings: %w", err)
-	}
+	// The execution admission supplies identity, model, prompt, and tool scope.
+	// The executor then projects its currently bound session dependencies.
 	engineCfg := QueryEngineConfig{
-		RuntimeProfile:              e.RuntimeProfile,
-		PluginDirs:                  e.pluginDirs,
-		DisableBundledWorkflows:     e.disableBundledWorkflows,
 		SessionID:                   opts.SessionID,
 		ThreadID:                    opts.ThreadID,
 		ParentSessionID:             opts.ParentSessionID,
@@ -1079,52 +1056,28 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 		CWD:                         cwd,
 		TranscriptDir:               opts.TranscriptDir,
 		InitialTurnTranscriptStored: true,
-		MemoryProjectRoot:           e.MemoryProjectRoot,
-		EnablePersistentMemory:      e.EnablePersistentMemory,
 		AgentID:                     opts.AgentID,
 		AgentName:                   opts.Name,
 		AgentRole:                   opts.SubagentType,
 		AgentGeneration:             opts.Generation,
 		goalBinding:                 cloneGoalExecutionIdentity(goalBinding),
 		goalUsageReporter:           goalUsageReporter,
-		RunUsage:                    e.RunUsage,
-		RunDeadline:                 e.RunDeadline,
-		RuntimeState:                e.RuntimeState,
 		CustomSystemPrompt:          systemPrompt,
 		MaxTurns:                    maxTurns,
 		ChatModel:                   chatModel,
 		Model:                       modelName,
 		ModelRole:                   modelRole,
 		ModelBinding:                modelBinding,
-		ModelResolver:               e.ModelResolver,
-		PromptCapabilityResolver:    e.PromptCapabilityResolver,
-		ToolRegistry:                e.ToolRegistry,
 		Tools:                       scopedTools,
 		toolScope:                   toolScope,
 		childSkillTool:              childSkillTool,
-		ToolSelection:               e.ToolSelection,
-		SimpleTools:                 e.SimpleTools,
 		HookExecutor:                hookExec,
 		PermissionMode:              permMode,
-		ExecutionBindings:           childBindings,
-		CanUseTool:                  canUseTool,
-		PermissionPrompt:            e.ParentPermissionPrompt,
-		PermissionRegistry:          e.PermissionRegistry,
 		PermissionProjectRoot:       permissionProjectRoot,
-		RootSessionID:               e.RootSessionID,
-		ApprovalTracker:             e.ParentApprovals,
-		RepeatedToolCallPrompt:      e.ParentRepeatedToolCallPrompt,
-		AgentRunner:                 agentRunner,
-		scheduleScope:               e.scheduleScope,
-		TaskManager:                 taskManager,
-		workBoardShadow:             e.workBoardShadow,
-		logicalWorkAdapter:          e.logicalWorkAdapter,
-		sessionDeletionGate:         e.sessionDeletionGate,
-		runnerScope:                 e.runnerScope,
-		MCPManager:                  mcpManager,
-		SkillRegistry:               skillRegistry,
-		WebFetchModel:               e.WebFetchModel,
-		FileStateCache:              e.cloneParentFileState(),
+	}
+	err := e.applyInheritedDependencies(ctx, &engineCfg, cwd, skillRegistry, mcpManager)
+	if err != nil {
+		return nil, err
 	}
 
 	// Create an isolated query engine for this sub-agent execution. Foreground

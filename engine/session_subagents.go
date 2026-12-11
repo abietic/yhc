@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/tools"
@@ -61,34 +60,9 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 		}
 		return
 	}
-	config := &e.config
-	subExec.ChatModel = config.ChatModel
-	subExec.ToolRegistry = config.ToolRegistry
-	subExec.RuntimeProfile = config.RuntimeProfile
-	subExec.pluginDirs = append([]string(nil), config.PluginDirs...)
-	subExec.disableBundledWorkflows = config.DisableBundledWorkflows
-	subExec.EnablePersistentMemory = config.EnablePersistentMemory
-	subExec.ParentCanUseTool = config.CanUseTool
-	subExec.ParentPermissionPrompt = config.PermissionPrompt
-	subExec.ParentRepeatedToolCallPrompt = config.RepeatedToolCallPrompt
-	e.sessionApprovalBinding.bindExecutor(subExec)
-	subExec.PermissionRegistry = e.permissionRegistry
-	subExec.parentModelCallSnapshot = e.modelCallIdentitySnapshot
-	subExec.ModelResolver = config.ModelResolver
-	subExec.PromptCapabilityResolver = config.PromptCapabilityResolver
-	subExec.RuntimeState = e.runtimeState
-	subExec.ToolSelection = config.ToolSelection
-	subExec.SimpleTools = config.SimpleTools
-	subExec.AgentRunner = e.agentRunner
-	subExec.scheduleScope = config.scheduleScope
-	subExec.sessionDeletionGate = e.sessionDeletionGate
-	subExec.runnerScope = e.runnerScope
-	subExec.bindProjectResources(e.skillRegistry, e.mcpManager)
-	subExec.WebFetchModel = e.webFetchModel
-	subExec.bindParentFileState(e.fileStateCache)
-	subExec.inheritWork(work)
-	e.inheritSubagentIdentity(subExec)
+	e.bindSessionSubagentDependencies(subExec, work)
 	e.worktrees.bindExecutor(subExec)
+	config := &e.config
 	if config.SubagentModel != nil {
 		subExec.SubagentModel = config.SubagentModel
 		subExec.SubagentModelSelector = config.SubagentModelSelector
@@ -103,30 +77,6 @@ func (e *QueryEngine) installSubagent(subExec *SubAgentExecutor, work *sessionWo
 	e.mu.Lock()
 	e.subagentExecutor, e.subagentExecutorInstalled = subExec, installed
 	e.mu.Unlock()
-}
-
-// Called before publication on startup and at the admitted identity switch on
-// resume. The worktree binding has its own runner-generation handoff.
-func (e *QueryEngine) inheritSubagentIdentity(child *SubAgentExecutor) {
-	if child == nil {
-		return
-	}
-	child.MemoryProjectRoot = e.config.MemoryProjectRoot
-	child.PermissionProjectRoot = e.config.PermissionProjectRoot
-	child.RootSessionID = e.config.RootSessionID
-	child.PermissionMode = e.config.PermissionMode
-	child.ParentModelName = e.config.Model
-	child.ExecutionBindings = e.executionBindings
-	child.ExecutionPolicy = e.executionPolicy
-	child.goalBindingSnapshot = e.currentGoalExecutionIdentity
-	child.goalUsageReporterFactory = e.bindGoalUsageReporterForChild
-	child.RunUsage = e.config.RunUsage
-	child.RunDeadline = e.config.RunDeadline
-	if e.goalService != nil && strings.TrimSpace(e.config.AgentID) == "" {
-		child.beginGoalChildWait = e.goalService.beginForegroundChildWait
-	} else {
-		child.beginGoalChildWait = nil
-	}
 }
 
 func (e *SubAgentExecutor) inheritWork(work *sessionWorkBinding) {
