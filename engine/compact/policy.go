@@ -23,6 +23,22 @@ type ContextPreparation interface {
 	Prepare(context.Context, PreparationRequest) ([]*schema.Message, int, error)
 }
 
+// PrefetchKind identifies a best-effort automatic attachment. Explicit tool
+// calls remain available regardless of this policy.
+type PrefetchKind string
+
+const (
+	PrefetchMemory PrefetchKind = "memory"
+	PrefetchSkill  PrefetchKind = "skill"
+)
+
+// PrefetchPolicy is optional on a ContextPreparation. The query runtime owns
+// when an attachment is collected and projected. Context implementations that
+// do not implement this interface retain the default of enabling both kinds.
+type PrefetchPolicy interface {
+	AllowsPrefetch(PrefetchKind) bool
+}
+
 // ToolResultPreviewCandidate describes one fresh, eligible result in an
 // over-budget group. Contents, stored previews and other sessions stay private.
 type ToolResultPreviewCandidate struct {

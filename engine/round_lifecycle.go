@@ -192,8 +192,7 @@ func runCanonicalRoundPreparation(
 	}
 
 	cancellationChain := NewCancellationChain(ctx)
-	skillPrefetch := prefetch.NewSkillPrefetch(input.params.SkillRegistry)
-	skillPrefetch.Start(messages)
+	skillPrefetch := startAutomaticSkillPrefetch(input.params, messages)
 	input.yield(QueryEvent{Type: EventStreamRequestStart})
 	for _, message := range asyncHookMessages {
 		if message != nil {
@@ -443,8 +442,7 @@ func prepareMediaRecoveryRound(
 		toolUseContext.Messages = messages
 		queryTracking = toolUseContext.QueryTracking
 	}
-	skillPrefetch := prefetch.NewSkillPrefetch(input.params.SkillRegistry)
-	skillPrefetch.Start(messages)
+	skillPrefetch := startAutomaticSkillPrefetch(input.params, messages)
 	return canonicalRoundPreparationResult{
 		canonicalLoopDecision: canonicalLoopDecision{
 			action: canonicalLoopModel,
@@ -1033,19 +1031,23 @@ func runCanonicalAfterToolRound(
 		})
 		toolResults = append(toolResults, attachment)
 	}
-	for _, message := range input.memoryPrefetch.CollectMissing(input.messagesForQuery) {
-		input.yield(QueryEvent{
-			Type:              EventAttachment,
-			AttachmentMessage: message,
-		})
-		toolResults = append(toolResults, message)
+	if input.memoryPrefetch != nil {
+		for _, message := range input.memoryPrefetch.CollectMissing(input.messagesForQuery) {
+			input.yield(QueryEvent{
+				Type:              EventAttachment,
+				AttachmentMessage: message,
+			})
+			toolResults = append(toolResults, message)
+		}
 	}
-	for _, message := range input.skillPrefetch.CollectMissing(input.messagesForQuery) {
-		input.yield(QueryEvent{
-			Type:              EventAttachment,
-			AttachmentMessage: message,
-		})
-		toolResults = append(toolResults, message)
+	if input.skillPrefetch != nil {
+		for _, message := range input.skillPrefetch.CollectMissing(input.messagesForQuery) {
+			input.yield(QueryEvent{
+				Type:              EventAttachment,
+				AttachmentMessage: message,
+			})
+			toolResults = append(toolResults, message)
+		}
 	}
 
 	if input.params.JSONSchema != nil {
