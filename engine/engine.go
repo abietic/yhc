@@ -4566,11 +4566,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		defer preparedGuestExecution.shell.stopOwnedShells()
 	}
 	resumed.Warnings = append(resumed.Warnings, restoreContext.warnings...)
-	targetAgents := loadSessionAgentCatalog(e.config.RuntimeProfile, restoreContext.cwd)
-	var targetCommands *preparedPromptCommands
-	if !e.administrationOnly {
-		targetCommands = e.prepareProjectCommands(restoreContext.cwd)
-	}
 	if err := rebind.prepareProject(e, restoreContext.cwd, stagedRestore); err != nil {
 		return nil, err
 	}
@@ -4767,7 +4762,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	e.modelDispatchBlock = cloneModelDispatchBlock(modelAdmission.block)
 	e.reasoningEffort = modelAdmission.reasoning
 	e.config.PermissionMode = restoredPermissionMode
-	if err := e.promptCommands.bind(e.commandRegistry, targetCommands); err != nil {
+	if err := rebind.bindProjectCommands(e); err != nil {
 		resumed.Warnings = append(resumed.Warnings, "could not load project prompt commands: "+err.Error())
 	}
 	e.config.CWD = restoreContext.cwd
@@ -4775,7 +4770,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if effectiveExecutor == nil {
 		effectiveExecutor = e.subagentExecutor
 	}
-	e.bindAgentCatalogLocked(targetAgents.forExecutor(effectiveExecutor), e.subagentExecutor)
+	rebind.bindProjectAgentCatalog(e, effectiveExecutor)
 	e.config.MemoryProjectRoot = restoreContext.cwd
 	e.config.PermissionProjectRoot = restoreContext.cwd
 	e.config.RootSessionID = resumed.SessionID
@@ -4848,12 +4843,8 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		workBinding:              preparedLogicalWork,
 		executor:                 targetExecutor,
 	}
-	if !e.administrationOnly {
-		registry, loadErr := e.loadProjectSkills(restoreContext.cwd)
-		if loadErr != nil {
-			resumed.Warnings = append(resumed.Warnings, "could not load all project skills: "+loadErr.Error())
-		}
-		e.bindSessionSkills(registry, false)
+	if loadErr := rebind.bindProjectSkills(e); loadErr != nil {
+		resumed.Warnings = append(resumed.Warnings, "could not load all project skills: "+loadErr.Error())
 	}
 	if stagedRestore {
 		e.mu.Lock()
