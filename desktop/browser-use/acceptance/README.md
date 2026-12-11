@@ -70,6 +70,7 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 | `attempts[].turn.toolBatches` | 模型请求工具的顺序。每个内层数组对应一条助手消息，同批工具在一起；只保存工具名。可据此区分额外调用出现在读网页、写窗口还是读回之后。`executedTools` 列出收到过工具结果的名称。 |
 | `attempts[].turn.browserObserveHadNumberBeforeWebFetch` | 以助手第一次请求 WebFetch 为界，按调用 ID 核对之前的网页 `observe` 结果。已有本轮编号记为 `true`，此前没有观察或已知结果都没有编号记为 `false`。同批调用的结果不能算在请求之前。没有 WebFetch 请求，或结果缺失、截断而无法判定时记为 `null`。 |
 | `attempts[].turn.toolOutcomes` | 与 `toolBatches` 逐项对应。先看网页是否返回编号、写入是否获工具确认、窗口可编辑字段是否读回相同值，再看模型是否继续调用工具。图像被省略和窗口要求重新观察分别记录。`result_received` 仅表示收到结果。Bash 只记录可识别的首个程序名，其余归为 `other`。 |
+| `attempts[].turn.pixelEvidence` | 纯图片用例按调用 ID 核对网页截图结果。即使没有写入，`pageImageAttached` 也会记录工具结果是否标记了图片附件。`pageScreenshotBeforeWrite` 另查截图与写入的先后，`writeRequests` 记录模型请求写入的次数。判断 provider 收到哪些像素，还需核对实际发送的请求。 |
 | `totals.strictTask` | 同一批模型尝试中，观察到网页编号、窗口独立记录一次变化、写后观察和最终答复均读回正确编号，且符合选工具与面板授权要求的次数。 |
 | `totals.parallelApprovals` | 模型实际发起跨能力并行授权批次的尝试中，两张卡均可及时通过面板单次批准的次数。模型串行完成时单列任务结果。 |
 | `attempts[].cleanup` | 两项能力的卸载、所属进程及控制目录清理结果。顶层另记录打包提交、二进制摘要、日常 Chrome 进程和新增测试 Dock 项。 |
