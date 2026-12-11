@@ -205,6 +205,10 @@ func (e *QueryEngine) startSessionRuntime(mode queryEngineConstructionOptions) e
 	if err != nil {
 		return err
 	}
+	if err := e.profileScope.PublishSessionProject(e.profileSessionIdentity()); err != nil {
+		scope.Close()
+		return err
+	}
 	e.lifetime.scope = scope
 	return nil
 }
