@@ -1,7 +1,7 @@
 # Permissions
 
 **Status:** current
-**Last verified:** 2026-08-24
+**Last verified:** 2026-12-11
 
 > **Ownership:** QueryEngine permission coordinator; `engine/permission` primitives
 
@@ -367,6 +367,17 @@ P22.2a delivery evidence is retained in the
 [`permission reviewer shadow record`](../../migration/history/runtime/p22-2a-permission-review-shadow.md).
 P22.2b delivery evidence is retained in the
 [`permission review audit record`](../../migration/history/runtime/p22-2b-permission-review-audit.md).
+
+## 权限拒绝记录属于哪个会话？
+
+| 情形 | 本轮拒绝明细 | Auto 模式的拒绝计数 |
+|---|---|---|
+| A 开始下一轮 | 清空 | 保留累计值。成功会清零连续拒绝次数 |
+| A 成功恢复到 B | B 从空明细开始 | B 从零开始 |
+| 在另一宿主暂存 B，随后放弃或提交重试 | 活动 A 的明细保持原样 | A 保留计数，提交的 B 使用自己的计数 |
+| 子代理收到拒绝后关闭 | 只记录在子引擎 | 父引擎继续使用自己的计数 |
+
+例如 A 连续拒绝三次后，Auto 会回到人工询问。此时暂存 B 再放弃，A 仍会询问。`sessionDenials` 在原有引擎锁内绑定这两种状态。项目审批记录、权限模块的否决和最终裁决继续遵循各自的规则。[会话绑定](../../../engine/session_denials.go) · [恢复与子代理回归](../../../engine/session_denials_test.go)
 
 ## Plan approval entrypoints
 
