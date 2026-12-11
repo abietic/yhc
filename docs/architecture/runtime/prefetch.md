@@ -2,7 +2,7 @@
 
 **Status:** current
 **Wiring:** query enrichers are active; the standalone runner is outside production wiring
-**Last verified:** 2026-10-22
+**Last verified:** 2026-12-11
 
 > **Ownership:** This file owns asynchronous memory/skill enrichment used by
 > canonical ProjectGraph round preparation and the separate generic prefetch library. Prompt construction
@@ -34,6 +34,29 @@ sequenceDiagram
         Q->>R: append attachments to continuation
     end
 ```
+
+### 只关闭自动技能预取
+
+将以下内容保存为 `manual-skills/plugin.json`。安装包后选择它贡献的 `context` 角色，对新宿主生效。
+
+```json
+{"name":"manual-skills","coreProviders":{"skipPrefetch":["skill"]}}
+```
+
+```sh
+yhc plugins install ./manual-skills
+yhc plugins select context package.manual-skills.context
+yhc plugins validate --output-format json
+```
+
+| 配置 | 工具回合后可自动加入的附件 |
+|---|---|
+| 默认 `yhc.context` | 先记忆，再技能，已有相同附件时跳过 |
+| `skipPrefetch: ["skill"]` | 记忆。显式调用 `Skill` 仍从当前会话目录读取技能 |
+| `skipPrefetch: ["memory"]` | 技能 |
+| `skipPrefetch: ["memory", "skill"]` | 两种预取器都不启动 |
+
+执行 `yhc plugins select context yhc.context` 可切回默认策略。包还可在同一份 `coreProviders` 中声明 `"context":"budget-only"`。已链接的 Go 模块可以在上下文实现上增加 `AllowsPrefetch(compact.PrefetchKind) bool`，原有实现默认启用两种预取。上图中的收集时机、压缩后的去重以及恢复时的投递顺序均由宿主保持。[包配置](../../../engine/plugins/package_core.go) · [普通回合、媒体和中断恢复测试](../../../engine/prefetch_policy_test.go)
 
 ### Memory prefetch
 

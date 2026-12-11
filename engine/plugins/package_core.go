@@ -19,6 +19,27 @@ import (
 // omitted selector when a package contributes several roles.
 type presentationSelector string
 
+// packagePrefetchContext is deliberately private to manifest composition. It
+// only wraps the package-supported StandardContext and BudgetOnlyContext, so a
+// trusted Go module can expose both PrefetchPolicy and another optional context
+// capability such as ToolResultPreviewPolicy without losing either interface.
+type packagePrefetchContext struct {
+	compact.ContextPreparation
+	skipMemory bool
+	skipSkill  bool
+}
+
+func (c packagePrefetchContext) AllowsPrefetch(kind compact.PrefetchKind) bool {
+	switch kind {
+	case compact.PrefetchMemory:
+		return !c.skipMemory
+	case compact.PrefetchSkill:
+		return !c.skipSkill
+	default:
+		return false
+	}
+}
+
 func (s *presentationSelector) UnmarshalJSON(raw []byte) error {
 	var name string
 	if err := json.Unmarshal(raw, &name); err != nil {
@@ -46,14 +67,15 @@ func (pkg *Plugin) coreModules(captureStorage bool) ([]RuntimeModule, error) {
 			QueueOrder          json.RawMessage       `json:"queueOrder"`
 			SkipActivities      []scheduling.Activity `json:"skipActivities"`
 		} `json:"scheduling"`
-		SkipRecovery   []recovery.Action   `json:"skipRecovery"`
-		Context        string              `json:"context"`
-		Compaction     string              `json:"compaction"`
-		MaxGraphSteps  *int                `json:"maxGraphSteps"`
-		DenyTools      []string            `json:"denyTools"`
-		HideTools      []string            `json:"hideTools"`
-		SessionStorage *storageDeclaration `json:"sessionStorage"`
-		Transcript     string              `json:"transcript"`
+		SkipRecovery   []recovery.Action      `json:"skipRecovery"`
+		SkipPrefetch   []compact.PrefetchKind `json:"skipPrefetch"`
+		Context        string                 `json:"context"`
+		Compaction     string                 `json:"compaction"`
+		MaxGraphSteps  *int                   `json:"maxGraphSteps"`
+		DenyTools      []string               `json:"denyTools"`
+		HideTools      []string               `json:"hideTools"`
+		SessionStorage *storageDeclaration    `json:"sessionStorage"`
+		Transcript     string                 `json:"transcript"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(pkg.coreProviders))
 	decoder.DisallowUnknownFields()
@@ -161,11 +183,30 @@ func (pkg *Plugin) coreModules(captureStorage bool) ([]RuntimeModule, error) {
 		}
 		modules = append(modules, NewPersistenceModule(prefix+"persistence", transcript.NewSyncRecorder))
 	}
+	var preparation compact.ContextPreparation
 	if spec.Context != "" {
 		if spec.Context != "budget-only" {
 			return nil, fmt.Errorf("package %q: unknown context policy %q", pkg.Name, spec.Context)
 		}
-		modules = append(modules, NewContextModule(prefix+"context", compact.BudgetOnlyContext{}))
+		preparation = compact.BudgetOnlyContext{}
+	}
+	if spec.SkipPrefetch != nil {
+		allowed, err := exceptActions(pkg.Name, "skipPrefetch", spec.SkipPrefetch,
+			compact.PrefetchMemory, compact.PrefetchSkill)
+		if err != nil {
+			return nil, err
+		}
+		if preparation == nil {
+			preparation = compact.StandardContext{}
+		}
+		preparation = packagePrefetchContext{
+			ContextPreparation: preparation,
+			skipMemory:         !allowed(compact.PrefetchMemory),
+			skipSkill:          !allowed(compact.PrefetchSkill),
+		}
+	}
+	if preparation != nil {
+		modules = append(modules, NewContextModule(prefix+"context", preparation))
 	}
 	if spec.Compaction != "" {
 		if spec.Compaction != "partial" {

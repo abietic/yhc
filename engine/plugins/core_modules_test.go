@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/recovery"
 	"github.com/abietic/yhc/engine/services"
 )
@@ -32,6 +33,41 @@ func TestInstalledRecoveryPolicyOnlyNarrowsSelectedHost(t *testing.T) {
 		if _, err := pkg.coreModules(false); err == nil {
 			t.Fatalf("accepted invalid recipe %s", data)
 		}
+	}
+}
+
+func TestInstalledPrefetchPolicyCanSelectKindsAndContext(t *testing.T) {
+	pkg := Plugin{Name: "lean", coreProviders: json.RawMessage(`{"context":"budget-only","skipPrefetch":["memory"]}`)}
+	var defaults *RuntimeProfile
+	profile, err := defaults.withPackageCore([]*Plugin{&pkg}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := profile.WithCore(CoreSelection{Context: "package.lean.context"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := selected.ContextProvider().(compact.PrefetchPolicy)
+	if !ok || policy.AllowsPrefetch(compact.PrefetchMemory) || !policy.AllowsPrefetch(compact.PrefetchSkill) {
+		t.Fatalf("prefetch policy = %#v", selected.ContextProvider())
+	}
+	if _, ok := selected.ContextProvider().(packagePrefetchContext).ContextPreparation.(compact.BudgetOnlyContext); !ok {
+		t.Fatalf("context policy = %#v", selected.ContextProvider())
+	}
+	for _, raw := range []string{
+		`{"skipPrefetch":[]}`,
+		`{"skipPrefetch":["memory","memory"]}`,
+		`{"skipPrefetch":["unknown"]}`,
+		`{"skipPrefetch":"memory"}`,
+	} {
+		pkg.coreProviders = json.RawMessage(raw)
+		if _, err := pkg.coreModules(false); err == nil {
+			t.Fatalf("accepted invalid prefetch policy %s", raw)
+		}
+	}
+	pkg.coreProviders = json.RawMessage(`{"context":"budget-only","skipPrefetch":null}`)
+	if _, err := pkg.coreModules(false); err != nil {
+		t.Fatalf("rejected null optional prefetch policy: %v", err)
 	}
 }
 
