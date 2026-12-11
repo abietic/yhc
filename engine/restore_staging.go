@@ -31,6 +31,9 @@ type restoreStagingLifecycle struct {
 }
 
 type restoreStagingActivation struct {
+	// Once the native owners have published, only failed extension bindings
+	// may be retried. Replaying a native owner could repeat durable effects.
+	runtimePublished         bool
 	result                   *session.ResumedSession
 	sessionID                string
 	threadID                 string
@@ -224,6 +227,9 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			ErrRestoreStagingTransition,
 		)
 	}
+	if activation.runtimePublished {
+		return e.finishStagedProjectBindings(lifecycle)
+	}
 	if activation.rebind.mcp.prepared == nil && activation.rebind.mcp.config == nil && !e.administrationOnly {
 		if err := e.prepareProjectMCP(activation.rebind.cwd, false, &activation.rebind.mcp); err != nil {
 			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)
@@ -291,6 +297,15 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	e.planMu.Lock()
 	e.activateResumedRuntime(context.Background(), activation)
 	e.planMu.Unlock()
+	activation.runtimePublished = true
+	return e.finishStagedProjectBindings(lifecycle)
+}
+
+// The caller holds lifecycle.mu across publication and the commit decision.
+func (e *QueryEngine) finishStagedProjectBindings(lifecycle *restoreStagingLifecycle) error {
+	if err := e.profileScope.PublishSessionProject(e.profileSessionIdentity()); err != nil {
+		return fmt.Errorf("%w: bind staged project: %w", ErrRestoreStagingTransition, err)
+	}
 	e.mu.Lock()
 	e.pendingRestoreActivation = nil
 	e.mu.Unlock()
@@ -410,5 +425,10 @@ func (e *QueryEngine) activateResumedRuntime(
 	if result != nil {
 		result.RestoredAgents = restoredAgents
 		result.Warnings = append(result.Warnings, agentWarnings...)
+	}
+	if !activation.staged {
+		if err := e.profileScope.PublishSessionProject(e.profileSessionIdentity()); err != nil {
+			appendWarning(err.Error())
+		}
 	}
 }
