@@ -6,6 +6,7 @@ import (
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/prefetch"
+	"github.com/cloudwego/eino/schema"
 )
 
 // canonicalQueryRuntime owns the live, per-invocation ProjectGraph resources.
@@ -50,8 +51,7 @@ func newCanonicalQueryRuntime(
 	if hookExecutor == nil {
 		hookExecutor = hooks.NewExecutor()
 	}
-	memoryPrefetch := prefetch.NewMemoryPrefetch(params.MemoryStore, 2000)
-	memoryPrefetch.Start(params.Messages)
+	memoryPrefetch := startAutomaticMemoryPrefetch(params)
 	tokenBudget := params.TokenBudgetTracker
 	if tokenBudget == nil {
 		tokenBudget = budget.NewTokenBudget(200000)
@@ -93,4 +93,27 @@ func newCanonicalQueryRuntime(
 		eventValidator:  eventValidator,
 		yield:           validatedYield,
 	}
+}
+
+func automaticPrefetchEnabled(params QueryParams, kind compact.PrefetchKind) bool {
+	policy, ok := params.RuntimeProfile.ContextProvider().(compact.PrefetchPolicy)
+	return !ok || policy.AllowsPrefetch(kind)
+}
+
+func startAutomaticMemoryPrefetch(params QueryParams) *prefetch.MemoryPrefetch {
+	if !automaticPrefetchEnabled(params, compact.PrefetchMemory) {
+		return nil
+	}
+	prefetcher := prefetch.NewMemoryPrefetch(params.MemoryStore, 2000)
+	prefetcher.Start(params.Messages)
+	return prefetcher
+}
+
+func startAutomaticSkillPrefetch(params QueryParams, messages []*schema.Message) *prefetch.SkillPrefetch {
+	if !automaticPrefetchEnabled(params, compact.PrefetchSkill) {
+		return nil
+	}
+	prefetcher := prefetch.NewSkillPrefetch(params.SkillRegistry)
+	prefetcher.Start(messages)
+	return prefetcher
 }
