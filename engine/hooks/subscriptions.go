@@ -7,12 +7,12 @@ import (
 
 // Registrations have distinct identities even when they use the same function.
 // A dispatch takes an ordered snapshot, then calls plugins without the lock.
-type turnSubscriptions[H any] struct {
+type subscriptions[H any] struct {
 	mu    sync.Mutex
 	hooks []*H
 }
 
-func (s *turnSubscriptions[H]) subscribe(h H) func() {
+func (s *subscriptions[H]) subscribe(h H) func() {
 	s.mu.Lock()
 	s.hooks = append(s.hooks, &h)
 	s.mu.Unlock()
@@ -24,13 +24,17 @@ func (s *turnSubscriptions[H]) subscribe(h H) func() {
 	})
 }
 
-func (s *turnSubscriptions[H]) snapshot() []*H {
+func (s *subscriptions[H]) snapshot() []H {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.hooks)
+	callbacks := make([]H, len(s.hooks))
+	for i, h := range s.hooks {
+		callbacks[i] = *h
+	}
+	return callbacks
 }
 
-func (s *turnSubscriptions[H]) active() bool {
+func (s *subscriptions[H]) active() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.hooks) != 0
