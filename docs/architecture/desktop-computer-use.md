@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-10
+**Last verified:** 2026-12-12
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -53,6 +53,8 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 引擎每次发起模型请求时都检查实际路由。优先使用该路由的图像能力元数据，缺失时查询模型能力表。切换备用模型后重新计算工具清单。工具发现、执行和授权面板使用同一轮的能力，因此纯文本模型即使猜中截图工具名也不会触发截图授权。[模型请求与路由判定](../../engine/model_round.go) · [工具搜索](../../tools/tool_search.go) · [授权后继续执行](../../engine/graph_query_kernel.go)
 
 共享页面或窗口已经绑定到当前会话。Bash 的工具说明引导模型直接观察该目标，只在任务另外需要终端结果时调用 Bash。例如，把网页编号填入窗口可以直接从两个目标读取，无需先用 `pwd` 查询工作目录。[Bash 工具说明](../../tools/tool_prompts.go)
+
+如果编号画在 PNG 或画布里，网页的 `observe` 可能只返回图片名称。视觉模型可以调用网页 `screenshot`。工具结果保留图片块的位置，引擎把通过校验的像素作为单独的图片消息交给下一次模型请求。图片旁标明来源工具和调用 ID，并提示模型直接读取像素。写入目标窗口后，模型再用窗口 `observe` 读取可编辑字段的值。保存会话历史时会省略截图像素，恢复会话后如需查看画面，应重新观察共享目标。[截图结果](../../desktop/browser-use/cli.cjs) · [图片附件组装](../../tools/mcp_result.go) · [历史中的图片处理](../../engine/messages/tool_results.go) · [Flash 纯图片验收](../../desktop/browser-use/acceptance/README.md#flash-如何读取只在图片里的编号)
 
 ### 读回成功后，模型答复中断怎么办
 
