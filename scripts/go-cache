@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Run a foreground Go task with the configured shared cache or a fresh cache."""
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from contextlib import suppress
+
+
+def isolated(command, env):
+    # A cache program can serve hits even when the disk directory starts empty.
+    env.pop("GOCACHEPROG", None)
+    stopping = None
+
+    def request_stop(signum, _frame):
+        nonlocal stopping
+        stopping = stopping or signum
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, request_stop)
+
+    with tempfile.TemporaryDirectory(prefix="yhc-go-") as directory:
+        env["GOCACHE"] = os.path.abspath(directory)
+        if subprocess.check_output(["go", "env", "GOCACHEPROG"], env=env).strip():
+            sys.exit("isolated builds require GOCACHEPROG disabled in GOENV")
+        if stopping:
+            return 128 + stopping
+
+        # Own the foreground task's process group. Stop its writers before cleanup.
+        with subprocess.Popen(command, env=env, start_new_session=True) as task:
+            try:
+                while not stopping:
+                    try:
+                        status = task.wait(timeout=0.1)
+                        return status if status >= 0 else 128 - status
+                    except subprocess.TimeoutExpired:
+                        pass
+                with suppress(ProcessLookupError):
+                    os.killpg(task.pid, stopping)
+                with suppress(subprocess.TimeoutExpired):
+                    task.wait(timeout=5)
+                return 128 + stopping
+            finally:
+                # A shell can exit before a compiler that ignored the signal.
+                with suppress(ProcessLookupError):
+                    os.killpg(task.pid, signal.SIGKILL)
+                task.wait()
+
+
+def main(args):
+    cold = args[:1] == ["--isolated"]
+    command = args[1:] if cold else args
+    if not command or command[0].startswith("-"):
+        sys.exit("usage: scripts/go-cache [--isolated] COMMAND [ARG ...]")
+
+    env = os.environ.copy()
+    env.pop("GOCACHE", None)
+    if cold:
+        return isolated(command, env)
+
+    # Use the user's Go configuration, even when the calling shell has a
+    # leftover per-task override. Do not create a fallback on permission errors.
+    env["GOCACHE"] = subprocess.check_output(
+        ["go", "env", "GOCACHE"], env=env, text=True
+    ).strip()
+    os.execvpe(command[0], command, env)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except OSError as error:
+        sys.exit(str(error))
