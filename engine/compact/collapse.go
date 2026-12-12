@@ -120,8 +120,10 @@ func ApplyCollapsesForContextWindow(
 		state = NewCollapseState()
 	}
 
-	// Detect collapsible tool-use groups
-	groups := detectToolUseGroups(messages)
+	// A collapse only records tool names and counts. Do not stage results
+	// until a later assistant has had a chance to consume them. Count the
+	// entire request for pressure, including the protected round.
+	groups := detectToolUseGroups(messages[:unconsumedToolRoundStart(messages)])
 	if len(groups) == 0 {
 		return &CollapseResult{Messages: messages, State: state}
 	}
