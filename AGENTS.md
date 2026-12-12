@@ -19,6 +19,19 @@ adoption.
 - Use standard `(T, error)` returns, wrapped errors, grouped imports, white-box
   Go tests, and gofumpt formatting through repository commands.
 
+## Go build tasks
+
+Ordinary builds, tests (including race and cross-builds), vet, reviews and Make
+targets share the configured Go build cache. Do not set a per-task `GOCACHE`.
+On macOS/Linux use `scripts/go-cache go test ./...` or
+`scripts/go-cache make verify-focused` to discard a stale shell override.
+If the sandbox blocks the shared cache, request access for the same command.
+
+For a cold build or a task that must be isolated, run
+`scripts/go-cache --isolated COMMAND [ARG ...]` once per trial. Keep outputs
+outside the cache and wait for all foreground work. Leave the evaluator's
+own isolation and cleanup intact.
+
 ## Iteration contract
 
 Preserve unrelated user changes. Work from current `origin/master` on a short-
