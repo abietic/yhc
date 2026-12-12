@@ -50,27 +50,6 @@ source roots in that list rather than replacing it with the repository root.
 `fmt-check` fails if the formatter itself fails, as well as when source files
 need formatting.
 
-### Go build cache
-
-Ordinary Go and Make commands use the configured shared cache. On macOS and
-Linux, the [Go task launcher](../../scripts/go-cache) uses Python 3 to resolve
-`go env GOCACHE` without a shell override. Use it at the outer task boundary.
-It passes the command and arguments through, including race and target flags.
-
-```bash
-scripts/go-cache go test -race ./scripts
-scripts/go-cache make verify-focused
-scripts/go-cache --isolated go test -count=1 ./internal/buildinfo
-```
-
-Use a separate isolated invocation for each cold trial. It owns a new empty
-build cache, stops the task on interrupt or termination, and removes that
-directory on exit. Keep reports outside it. Module downloads are separate.
-Use `-count=1` alone to rerun tests with warm compilation. Existing graders
-manage their own caches. A hard kill or host crash can prevent cleanup.
-
-### Additional checks
-
 Add risk-proportional checks when the boundary requires them:
 
 | Boundary | Additional evidence |
@@ -180,6 +159,25 @@ a migration queue row and does not imply that P44 is ready.
 The executable details and privacy-safe defect workflow are owned by the
 [`S4 defect and boundary plan`](../superpowers/plans/2026-08-08-iteration-quality-s4-defect-boundaries.md)
 and [testing strategy](testing-strategy.md).
+
+## Go build cache
+
+Ordinary Go and Make commands use the configured shared cache. On macOS and
+Linux, the [Go task launcher](../../scripts/go-cache) uses Python 3 to resolve
+`go env GOCACHE` without a shell override. Use it at the outer task boundary.
+It passes the command and arguments through, including race and target flags.
+
+```bash
+scripts/go-cache go test -race ./scripts
+scripts/go-cache make verify-focused
+scripts/go-cache --isolated go test -count=1 ./internal/buildinfo
+```
+
+Use a separate isolated invocation for each cold trial. It owns a new empty
+build cache, stops the task on interrupt or termination, and removes that
+directory on exit. Keep reports outside it. Module downloads are separate.
+Use `-count=1` alone to rerun tests with warm compilation. Existing graders
+manage their own caches. A hard kill or host crash can prevent cleanup.
 
 ## Persist evidence for a reviewed change
 
