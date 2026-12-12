@@ -142,7 +142,9 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	modules := []plugins.ScopeModule{{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error { return plugins.SessionToolsService.Provide(s, reg) }}}
+	modules := []plugins.ScopeModule{{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error {
+		return plugins.ProvideSessionTools(s, reg, false)
+	}}}
 	scope, err := plugins.OpenScope(append(modules, cfg.RuntimeProfile.ToolServerModules()...)...)
 	if err != nil {
 		return fmt.Errorf("activate MCP server plugins: %w", err)

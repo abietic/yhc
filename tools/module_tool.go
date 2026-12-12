@@ -6,9 +6,56 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 var moduleToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// RegisterModuleTools publishes one atomic session contribution. The commit
+// generation distinguishes batches from the same module on a shared registry.
+func (r *Registry) RegisterModuleTools(module string, impls ...ToolImpl) (func(), error) {
+	if r == nil || len(impls) == 0 {
+		return nil, errors.New("module tools require a registry and at least one tool")
+	}
+	batch := make([]ToolImpl, len(impls))
+	for i, impl := range impls {
+		bound, err := BindModuleTool(module, impl)
+		if err != nil {
+			return nil, err
+		}
+		batch[i] = bound
+	}
+	for {
+		generation := r.Generation()
+		owner := fmt.Sprintf("session:%d:%s", generation, module)
+		for i := range batch {
+			batch[i].RegistrationOwner = owner
+		}
+		_, notify, err := r.replaceOwnedToolsDeferred(generation, nil, batch)
+		if errors.Is(err, ErrRegistryGenerationChanged) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return r.deliverModuleRegistration(owner, notify), nil
+	}
+}
+
+// The batch is already visible if a listener panics before the caller can
+// take ownership. Roll it back unless all notifications returned normally.
+func (r *Registry) deliverModuleRegistration(owner string, notify func()) func() {
+	release := sync.OnceFunc(func() { r.RemoveOwnedTools(owner) })
+	delivered := false
+	defer func() {
+		if !delivered {
+			release()
+		}
+	}()
+	notify()
+	delivered = true
+	return release
+}
 
 // BindModuleTool attaches host provenance before registry publication. The
 // compiled implementation supplies its own schema and declared effects. A

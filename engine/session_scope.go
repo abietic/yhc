@@ -232,7 +232,9 @@ func (e *QueryEngine) startProfileScope(mode queryEngineConstructionOptions) err
 		{Name: "engine.session", Start: func(s *plugins.ModuleScope) error {
 			return plugins.SessionIdentityService.Provide(s, e.profileSessionIdentity)
 		}},
-		{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error { return plugins.SessionToolsService.Provide(s, e.toolRegistry) }},
+		{Name: "engine.tools", Start: func(s *plugins.ModuleScope) error {
+			return plugins.ProvideSessionTools(s, e.toolRegistry, mode.borrowSkillTool)
+		}},
 		{Name: "engine.commands", Start: func(s *plugins.ModuleScope) error {
 			return plugins.SessionCommandsService.Provide(s, e.commandRegistry)
 		}},
