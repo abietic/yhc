@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-11
+**Last verified:** 2026-12-12
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
@@ -703,6 +703,72 @@ sequenceDiagram
     S->>W: 停止 B
 ```
 
-回调同步执行，限于本插件的资源操作。普通恢复准入失败会保留 A。暂存宿主等到成功启动扩展并发布项目资源才触发绑定。旧资源按注册逆序释放，新资源按注册顺序取得。相同会话身份重复发布时只重试先前失败的绑定。
+回调同步执行，限于本插件的资源操作。普通恢复准入失败会保留 A。暂存宿主等到成功启动扩展并发布项目资源才触发绑定。旧资源按注册逆序释放，新资源按依赖顺序取得。
 
-冷启动取得资源失败会撤销本次启动。普通恢复发布后取得失败会留下警告，目标身份继续生效。暂存提交在同一位置失败则返回错误。再次提交仅重试失败的绑定，沿用已发布的 WorkBoard、检查点和项目服务。回调若返回部分资源的释放函数及错误，宿主立即调用释放函数。插件仅需读取当前身份时，可直接使用 `SessionIdentityService`。[作用域实现](../../../engine/plugins/session_project.go) · [跨项目和暂存回归](../../../engine/session_project_plugin_test.go)
+冷启动取得资源失败会撤销本次启动。普通恢复发布后取得失败会留下警告，目标身份继续生效。暂存提交在同一位置失败则返回错误。再次提交沿用已发布的 WorkBoard、检查点和项目服务。回调若返回部分资源的释放函数及错误，宿主立即调用释放函数。插件仅需读取当前身份时，可直接使用 `SessionIdentityService`。[作用域实现](../../../engine/plugins/session_project.go) · [跨项目和暂存回归](../../../engine/session_project_plugin_test.go)
+
+### 上游项目资源失败时谁需要重试？
+
+下面的索引插件依赖上面的目录监听器。宿主调用 `build` 时，监听器已经绑定到同一个项目。
+
+```go
+func indexModule(build func(string) (func(), error)) plugins.RuntimeModule {
+    return plugins.RuntimeModule{
+        Name: "example.index",
+        SessionRequires: []string{"engine.session", "example.project-watch"},
+        Session: func(s *plugins.ModuleScope) error {
+            return plugins.OnSessionProject(s, func(id plugins.SessionIdentity) (func(), error) {
+                return build(id.CWD)
+            })
+        },
+    }
+}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 切换项目时逐条检查依赖
+    accDescr: B 的监听器首次失败时，索引和依赖索引的搜索等待。独立插件照常绑定。重试成功后，索引和搜索才各取得一次资源。
+    B["发布 B"] --> W["监听器失败"]
+    B --> U["独立插件已就绪"]
+    W --> R["重试 B，监听器就绪"]
+    R --> I["建立 B 的索引"] --> S["启用搜索"]
+```
+
+同一模块的多次登记可以独立成功。任何一次取得失败都会暂缓直接和间接依赖者，即使中间模块没有项目回调。再次发布同一身份只补齐失败与等待中的资源。[多资源与传递依赖回归](../../../engine/plugins/session_project_test.go)
+
+## 怎样让命令、工具和监听随插件一起释放？
+
+把 [示例模块](../../../examples/plugins/scoped-contributions/module.go) 链接到 Go 宿主，调用 `scopedcontributions.Profile(selection, report)`。示例将插件追加到 `plugins.BuiltinRuntimeModules()`，保留宿主的工具和命令工厂。宿主用 `profile.NewToolRegistry()` 创建工具表，连同 profile 一起传入 `engine.OpenQueryEngine`。把 `true` 改为 `false` 后，新会话不再登记这些资源。
+
+```json
+{
+  "plugin_profile": {
+    "version": 1,
+    "modules": { "example.catalog-status": true }
+  }
+}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 示例插件的注册和清理
+    accDescr: 根会话先注册命令和监听，再发布工具。子代理只借用过滤后的工具。关闭或启动失败时各自按相反顺序清理。
+    R["根会话"] --> C["/catalog-status 和别名"]
+    C --> L["注册与移除监听"] --> T["CatalogStatus 工具"]
+    S["子代理"] --> SC["子命令与子监听"]
+    S -. "按原规则过滤后借用" .-> T
+    T --> D["撤工具 → 退订 → 撤命令"]
+    SC --> SD["只撤子监听和子命令"]
+```
+
+| 在 `Session` 中调用 | 归属和可观察结果 |
+|---|---|
+| `s.RegisterCommand(cmd)` | 直接依赖 `engine.commands`。主名和别名一起取得、一起移除。与现有或退役命令冲突就返回错误。重新登记同名命令会换操作令牌。 |
+| `s.OnToolRegistered(fn)`、`s.OnToolUnregistered(fn)` | 直接依赖 `engine.tools`。示例先监听再登记工具，因而能收到 `added` 和关闭时的 `removed`。已取出的通知快照照常分发。 |
+| `s.RegisterTools(a, b)` | 直接依赖 `engine.tools`。一批中有一个名称冲突，整批都不发布。保持内置名、MCP 命名空间、模型可见性和权限限制。 |
+| `s.OnDispose(events.Listen(fn))` | 宿主提供 `HookEventBroadcaster` 时，用返回的释放函数只撤本次登记。`SessionHookRegistry.Subscribe` 同样按登记实例撤销。 |
+
+启动失败和关闭都按登记逆序释放。暂存恢复在提交时才启动插件。会话命令与监听在普通恢复时延续，需要跟随目录变化的资源用上面的 `OnSessionProject`。旧的 `Register`、`OnRegister`、`OnUnregister` 和静态 `RuntimeModule.Tools` 保留原生命周期。
+
+[会话接口](../../../engine/plugins/session_contributions.go) · [启动失败、父子会话与暂存重试](../../../engine/session_contributions_test.go) · [批次冲突和监听回归](../../../tools/registry_listeners_test.go)

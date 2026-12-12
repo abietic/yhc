@@ -17,7 +17,17 @@ func TestProjectPluginFollowsPublishedSession(t *testing.T) {
 	var events []string
 	reject := errors.New("reject one scope")
 	var rejectNext, rejectBinding bool
-	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{Name: "test.watcher", SessionRequires: []string{"engine.session"}, Session: func(s *plugins.ModuleScope) error {
+	var observed []string
+	consumer := plugins.RuntimeModule{
+		Name: "test.consumer", SessionRequires: []string{"engine.session", "test.watcher"},
+		Session: func(s *plugins.ModuleScope) error {
+			return plugins.OnSessionProject(s, func(id plugins.SessionIdentity) (func(), error) {
+				observed = append(observed, id.SessionID)
+				return nil, nil
+			})
+		},
+	}
+	profile, err := plugins.NewRuntimeProfile(consumer, plugins.RuntimeModule{Name: "test.watcher", SessionRequires: []string{"engine.session"}, Session: func(s *plugins.ModuleScope) error {
 		identity, err := plugins.SessionIdentityService.Get(s)
 		if err != nil {
 			return err
@@ -78,10 +88,16 @@ func TestProjectPluginFollowsPublishedSession(t *testing.T) {
 		t.Fatalf("ordinary post-publication failure: result=%v err=%v", restored, err)
 	}
 	check("close:source", "open:target", "close:target")
+	if !slices.Equal(observed, []string{"source"}) {
+		t.Fatalf("consumer started without its watcher: %v", observed)
+	}
 	if _, err := active.ResumeSessionInfo(t.Context(), target); err != nil {
 		t.Fatal(err)
 	}
 	check("open:target")
+	if !slices.Equal(observed, []string{"source", "target"}) {
+		t.Fatalf("consumer did not follow watcher retry: %v", observed)
+	}
 	if _, err := active.ResumeSessionInfo(t.Context(), target); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +111,7 @@ func TestProjectPluginFollowsPublishedSession(t *testing.T) {
 	child.Close()
 	check("open:child", "close:child")
 	for _, abort := range []bool{true, false} {
+		observed = nil
 		staged := NewRestoreStagingQueryEngine(config("staging"))
 		t.Cleanup(staged.Close)
 		if _, err := staged.ResumeSessionInfo(t.Context(), target); err != nil {
@@ -118,6 +135,9 @@ func TestProjectPluginFollowsPublishedSession(t *testing.T) {
 			t.Fatalf("staged project failure = %v", err)
 		}
 		check("open:target", "close:target")
+		if len(observed) != 0 {
+			t.Fatalf("staged consumer started before retry: %v", observed)
+		}
 		worktree := staged.WorktreeLifecycleService()
 		if err := staged.AbortRestoreStaging(); !errors.Is(err, ErrRestoreStagingTransition) {
 			t.Fatalf("partly committed abort = %v", err)
@@ -134,6 +154,9 @@ func TestProjectPluginFollowsPublishedSession(t *testing.T) {
 		}
 		staged.Close()
 		check("close:target")
+		if !slices.Equal(observed, []string{"target"}) {
+			t.Fatalf("staged consumer activation: %v", observed)
+		}
 	}
 	active.Close()
 	check("close:target")

@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -20,69 +21,61 @@ type SessionHookEvent struct {
 // SessionHookRegistry manages per-session in-memory function hooks.
 // Separate from the file-based hook config manager.
 type SessionHookRegistry struct {
-	mu    sync.RWMutex
-	hooks map[string][]SessionHookEntry
+	mu    sync.Mutex
+	hooks map[string][]*SessionHookEntry
 }
 
 // SessionHookEntry is a registered session hook with metadata.
 type SessionHookEntry struct {
-	ID       string
-	Source   string
-	Fn       SessionHookFn
-	Once     bool
-	executed bool
+	ID     string
+	Source string
+	Fn     SessionHookFn
+	Once   bool
 }
 
 // NewSessionHookRegistry creates a new empty registry.
 func NewSessionHookRegistry() *SessionHookRegistry {
 	return &SessionHookRegistry{
-		hooks: make(map[string][]SessionHookEntry),
+		hooks: make(map[string][]*SessionHookEntry),
 	}
 }
 
 // Register adds a session-scoped hook for the given event type.
 func (r *SessionHookRegistry) Register(eventType string, entry SessionHookEntry) {
+	r.Subscribe(eventType, entry)
+}
+
+// Subscribe owns a single entry even when another listener uses the same ID.
+func (r *SessionHookRegistry) Subscribe(eventType string, entry SessionHookEntry) func() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.hooks[eventType] = append(r.hooks[eventType], entry)
+	r.hooks[eventType] = append(r.hooks[eventType], &entry)
+	r.mu.Unlock()
+	return sync.OnceFunc(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		entries := r.hooks[eventType]
+		if i := slices.Index(entries, &entry); i >= 0 {
+			r.hooks[eventType] = slices.Delete(entries, i, i+1)
+		}
+	})
 }
 
 // Execute runs all registered hooks for the given event type.
-// Once-hooks are removed after execution.
+// Claim once-hooks when taking the snapshot, before concurrent or nested emits.
 func (r *SessionHookRegistry) Execute(event SessionHookEvent) []error {
 	r.mu.Lock()
-	entries := make([]SessionHookEntry, len(r.hooks[event.Type]))
-	copy(entries, r.hooks[event.Type])
+	entries := slices.Clone(r.hooks[event.Type])
+	if len(entries) > 0 {
+		r.hooks[event.Type] = slices.DeleteFunc(r.hooks[event.Type], func(e *SessionHookEntry) bool { return e.Once })
+	}
 	r.mu.Unlock()
 
 	var errs []error
-	var executedOnce []string
-
 	for _, entry := range entries {
-		if entry.Once && entry.executed {
-			continue
-		}
 		if err := entry.Fn(event); err != nil {
 			errs = append(errs, err)
 		}
-		if entry.Once {
-			executedOnce = append(executedOnce, entry.ID)
-		}
 	}
-
-	if len(executedOnce) > 0 {
-		r.mu.Lock()
-		for _, id := range executedOnce {
-			hooks := r.hooks[event.Type]
-			for i := range hooks {
-				if hooks[i].ID == id {
-					hooks[i].executed = true
-				}
-			}
-		}
-		r.mu.Unlock()
-	}
-
 	return errs
 }
 
@@ -90,7 +83,7 @@ func (r *SessionHookRegistry) Execute(event SessionHookEvent) []error {
 func (r *SessionHookRegistry) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.hooks = make(map[string][]SessionHookEntry)
+	clear(r.hooks)
 }
 
 // HookEventBroadcaster emits started/progress/response events for hook
@@ -98,8 +91,7 @@ func (r *SessionHookRegistry) Clear() {
 //
 // Reference: src/utils/hooks/hookEvents.ts (192 lines)
 type HookEventBroadcaster struct {
-	mu        sync.RWMutex
-	listeners []func(HookExecutionEvent)
+	listeners subscriptions[func(HookExecutionEvent)]
 }
 
 // HookExecutionEvent represents a hook lifecycle event.
@@ -118,19 +110,17 @@ func NewHookEventBroadcaster() *HookEventBroadcaster {
 
 // Subscribe registers a listener for hook execution events.
 func (b *HookEventBroadcaster) Subscribe(cb func(HookExecutionEvent)) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.listeners = append(b.listeners, cb)
+	b.Listen(cb)
+}
+
+// Listen returns the disposer for just this listener.
+func (b *HookEventBroadcaster) Listen(cb func(HookExecutionEvent)) func() {
+	return b.listeners.subscribe(cb)
 }
 
 // Emit broadcasts a hook execution event to all listeners.
 func (b *HookEventBroadcaster) Emit(event HookExecutionEvent) {
-	b.mu.RLock()
-	listeners := make([]func(HookExecutionEvent), len(b.listeners))
-	copy(listeners, b.listeners)
-	b.mu.RUnlock()
-
-	for _, cb := range listeners {
+	for _, cb := range b.listeners.snapshot() {
 		cb(event)
 	}
 }

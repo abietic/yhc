@@ -37,9 +37,10 @@ type ModuleScope struct {
 	name     string
 	requires []string
 
-	mu        sync.Mutex
-	active    bool
-	disposers []func()
+	mu             sync.Mutex
+	active         bool
+	disposers      []func()
+	projectEffects []*projectEffect
 }
 
 type scopeBinding[T any] struct{ value T }
@@ -216,10 +217,10 @@ func (s *Scope) Close() {
 	}
 	s.closeOnce.Do(func() {
 		s.projects.mu.Lock()
-		s.projects.effects = nil // Drain any publication before module disposers run.
-		s.projects.mu.Unlock()
+		// Detach the graph after any publication and before running disposers.
 		started := s.started
 		s.started = nil
+		s.projects.mu.Unlock()
 		closeModuleScopes(started, true)
 	})
 }
@@ -243,6 +244,7 @@ func closeModuleScope(scope *ModuleScope) (recovered any) {
 	scope.mu.Lock()
 	disposers := slices.Clone(scope.disposers)
 	scope.disposers = nil
+	scope.projectEffects = nil
 	scope.active = false
 	scope.mu.Unlock()
 	for index := len(disposers) - 1; index >= 0; index-- {

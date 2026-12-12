@@ -200,7 +200,7 @@ test('pixel evidence accepts only a paired delivered MCP image marker', async ()
       __yhcCrossWindow:{permissions:[],clicks:[],results:[{id:'shot',name,index:0}]},
     };
     const trace = await collectTrace({evaluate:(fn,args) => runInNewContext(`(${fn})(args)`, {window,args})}, 'fixture', 'YH-23');
-    assert.equal(trace.results[0].imageDelivered, expected);
+    assert.equal(trace.results[0].imageAttached, expected);
   }
 });
 
@@ -209,7 +209,7 @@ test('pixel receipt requires a successful browser screenshot before one write', 
   const trace = complete({
     results: [
       { name:browser, index:0, containsNumber:false },
-      { id:'shot', name:screenshot, index:1, containsNumber:false, imageDelivered:true },
+      { id:'shot', name:screenshot, index:1, containsNumber:false, imageAttached:true },
       { name:write, index:2, containsNumber:false },
       { name:computer, index:3, containsNumber:true },
     ],
@@ -220,10 +220,11 @@ test('pixel receipt requires a successful browser screenshot before one write', 
   let verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
   assert.equal(verdict.passed, true);
   assert.equal(verdict.pixelEvidence.pageScreenshotBeforeWrite, true);
-  trace.results[1].imageDelivered = false;
+  assert.equal(verdict.pixelEvidence.writeRequests, 1);
+  trace.results[1].imageAttached = false;
   verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
   assert.equal(verdict.passed, false);
-  trace.results[1].imageDelivered = true;
+  trace.results[1].imageAttached = true;
   trace.results[0].containsNumber = true;
   verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
   assert.equal(verdict.passed, false);
@@ -231,6 +232,23 @@ test('pixel receipt requires a successful browser screenshot before one write', 
   trace.batches = [[{id:'page',name:browser}], [{id:'shot',name:screenshot},{id:'write',name:write}], [{id:'read',name:computer}]];
   verdict = evaluateTrace(trace, 'YH-1A', {value:'YH-1A', changes:1}, {pixels:true});
   assert.equal(verdict.passed, false);
+});
+
+test('pixel receipt keeps the screenshot result when the model never writes', () => {
+  const name = 'mcp__yhc-chat-browser__screenshot';
+  const shot = {id:'page-shot', name};
+  const trace = complete({
+    toolCalls:[shot], batches:[[shot]], results:[{...shot, index:0, imageAttached:true, containsNumber:true}],
+    terminal:'cancelled', answerContainsNumber:false,
+  });
+  const check = () => evaluateTrace(trace, 'YH-1A', {value:'', changes:0}, {pixels:true});
+  assert.equal(check().passed, false);
+  assert.equal(check().pixelEvidence.pageImageAttached, true);
+  assert.equal(check().pixelEvidence.pageScreenshotBeforeWrite, false);
+  assert.equal(check().pixelEvidence.noTextReadBeforeWrite, false);
+  assert.equal(check().pixelEvidence.writeRequests, 0);
+  trace.results[0].id = 'different-call';
+  assert.equal(check().pixelEvidence.pageImageAttached, false);
 });
 
 test('attributes parallel approval only to requests from the actual model batch', () => {

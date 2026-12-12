@@ -135,17 +135,32 @@ type AggregatedAgentFailResult struct {
 
 // RegisterAgentStart registers an agent-start hook.
 func (e *Executor) RegisterAgentStart(h AgentStartHook) {
-	e.agentStartHooks = append(e.agentStartHooks, h)
+	e.SubscribeAgentStart(h)
+}
+
+// SubscribeAgentStart registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeAgentStart(h AgentStartHook) func() {
+	return e.agentStartHooks.subscribe(h)
 }
 
 // RegisterAgentComplete registers an agent-complete hook.
 func (e *Executor) RegisterAgentComplete(h AgentCompleteHook) {
-	e.agentCompleteHooks = append(e.agentCompleteHooks, h)
+	e.SubscribeAgentComplete(h)
+}
+
+// SubscribeAgentComplete registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeAgentComplete(h AgentCompleteHook) func() {
+	return e.agentCompleteHooks.subscribe(h)
 }
 
 // RegisterAgentFail registers an agent-fail hook.
 func (e *Executor) RegisterAgentFail(h AgentFailHook) {
-	e.agentFailHooks = append(e.agentFailHooks, h)
+	e.SubscribeAgentFail(h)
+}
+
+// SubscribeAgentFail registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeAgentFail(h AgentFailHook) func() {
+	return e.agentFailHooks.subscribe(h)
 }
 
 // ExecuteAgentStart runs all agent-start hooks and returns the aggregated result.
@@ -156,13 +171,14 @@ func (e *Executor) ExecuteAgentStart(
 ) *AggregatedAgentStartResult {
 	result := &AggregatedAgentStartResult{}
 
-	if len(e.agentStartHooks) == 0 {
+	callbacks := e.agentStartHooks.snapshot()
+	if len(callbacks) == 0 {
 		return result
 	}
 
 	agentCtx.Event = AgentHookEventStart
 
-	for i, h := range e.agentStartHooks {
+	for i, h := range callbacks {
 		hookResult, err := executeAgentStartHookSafe(ctx, h, agentCtx)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Errorf("agent start hook %d: %w", i, err))
@@ -211,13 +227,14 @@ func (e *Executor) ExecuteAgentComplete(
 		FinalResult: agentCtx.Result,
 	}
 
-	if len(e.agentCompleteHooks) == 0 {
+	callbacks := e.agentCompleteHooks.snapshot()
+	if len(callbacks) == 0 {
 		return result
 	}
 
 	agentCtx.Event = AgentHookEventComplete
 
-	for i, h := range e.agentCompleteHooks {
+	for i, h := range callbacks {
 		hookResult, err := executeAgentCompleteHookSafe(ctx, h, agentCtx)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Errorf("agent complete hook %d: %w", i, err))
@@ -248,13 +265,14 @@ func (e *Executor) ExecuteAgentFail(
 ) *AggregatedAgentFailResult {
 	result := &AggregatedAgentFailResult{}
 
-	if len(e.agentFailHooks) == 0 {
+	callbacks := e.agentFailHooks.snapshot()
+	if len(callbacks) == 0 {
 		return result
 	}
 
 	agentCtx.Event = AgentHookEventFail
 
-	for i, h := range e.agentFailHooks {
+	for i, h := range callbacks {
 		hookResult, err := executeAgentFailHookSafe(ctx, h, agentCtx)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Errorf("agent fail hook %d: %w", i, err))
@@ -279,7 +297,7 @@ func (e *Executor) ExecuteAgentFail(
 
 // HasAgentHooks returns true if any agent hooks are registered.
 func (e *Executor) HasAgentHooks() bool {
-	return len(e.agentStartHooks) > 0 || len(e.agentCompleteHooks) > 0 || len(e.agentFailHooks) > 0
+	return e.agentStartHooks.active() || e.agentCompleteHooks.active() || e.agentFailHooks.active()
 }
 
 // ---------------------------------------------------------------------------

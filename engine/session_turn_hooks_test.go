@@ -19,6 +19,7 @@ func TestProjectTurnSubscriptionsFollowRealSubmissions(t *testing.T) {
 	writeP234aRestoreSource(t, dir, "target", cwd)
 	target := session.SessionInfo{SessionID: "target", TranscriptDir: dir, CWD: cwd}
 	var reports []string
+	var submissions []string
 	var revoke func()
 	module := func(name string, subscribe func(*hooks.Executor, plugins.SessionIdentity) func()) plugins.RuntimeModule {
 		return plugins.RuntimeModule{Name: name, SessionRequires: []string{"engine.session", "engine.hooks"}, Session: func(s *plugins.ModuleScope) error {
@@ -37,13 +38,21 @@ func TestProjectTurnSubscriptionsFollowRealSubmissions(t *testing.T) {
 		})
 	})
 	annotator := module("test.annotations", func(h *hooks.Executor, id plugins.SessionIdentity) func() {
+		stopSubmit := h.SubscribeUserPromptSubmit(func(_ context.Context, prompt string) *hooks.UserPromptSubmitHookResult {
+			submissions = append(submissions, id.SessionID+"/"+prompt)
+			return nil
+		})
 		stopStart := h.SubscribeTurnStart(func(_ context.Context, n int, prompt string) *hooks.TurnStartHookResult {
 			return &hooks.TurnStartHookResult{Attachments: []*schema.Message{{Role: schema.System, Content: fmt.Sprintf("annotation:%s:%d:%s", id.SessionID, n, prompt)}}}
 		})
 		stopEnd := h.SubscribeTurnEnd(func(_ context.Context, n int, reply string) {
 			reports = append(reports, fmt.Sprintf("annotation:%s:%d:%s", id.SessionID, n, reply))
 		})
-		revoke = func() { stopStart(); stopEnd() }
+		revoke = func() {
+			stopEnd()
+			stopStart()
+			stopSubmit()
+		}
 		return revoke
 	})
 	profile, err := plugins.NewRuntimeProfile(observer, annotator)
@@ -125,6 +134,10 @@ func TestProjectTurnSubscriptionsFollowRealSubmissions(t *testing.T) {
 	run(active, "after", "annotation:target:1:after", "target:1:reply")
 	active.Close()
 	reports = nil
+	active.config.HookExecutor.ExecuteUserPromptSubmit(t.Context(), "closed")
+	if !slices.Equal(submissions, []string{"source/one", "target/after"}) {
+		t.Fatalf("prompt listener ownership: %v", submissions)
+	}
 	active.config.HookExecutor.ExecuteTurnEnd(t.Context(), 1, "closed")
 	if len(reports) != 0 {
 		t.Fatalf("closed scope reported %v", reports)

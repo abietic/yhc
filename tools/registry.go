@@ -143,8 +143,8 @@ type Registry struct {
 	order             []string
 	disabled          map[string]bool
 	metadata          map[string]*ToolMetadata
-	onRegisterHooks   []RegistryHook
-	onUnregisterHooks []RegistryHook
+	onRegisterHooks   registryListeners
+	onUnregisterHooks registryListeners
 	generation        uint64
 }
 
@@ -214,22 +214,12 @@ func NewRegistry() *Registry {
 
 // OnRegister adds a hook that fires after a tool is registered.
 func (r *Registry) OnRegister(hook RegistryHook) {
-	if r == nil || hook == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.onRegisterHooks = append(r.onRegisterHooks, hook)
+	r.SubscribeRegister(hook)
 }
 
 // OnUnregister adds a hook that fires after a tool is unregistered.
 func (r *Registry) OnUnregister(hook RegistryHook) {
-	if r == nil || hook == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.onUnregisterHooks = append(r.onUnregisterHooks, hook)
+	r.SubscribeUnregister(hook)
 }
 
 // Register adds a tool implementation to the registry.
@@ -272,8 +262,7 @@ func (r *Registry) Register(impl ToolImpl) {
 	}
 	r.generation++
 	// Copy hooks before releasing the lock.
-	hooks := make([]RegistryHook, len(r.onRegisterHooks))
-	copy(hooks, r.onRegisterHooks)
+	hooks := r.onRegisterHooks.snapshot()
 	r.mu.Unlock()
 
 	// Fire register hooks outside the lock to avoid deadlocks.
@@ -333,8 +322,7 @@ func (r *Registry) Unregister(name string) {
 	}
 	r.generation++
 	// Copy hooks before releasing the lock.
-	hooks := make([]RegistryHook, len(r.onUnregisterHooks))
-	copy(hooks, r.onUnregisterHooks)
+	hooks := r.onUnregisterHooks.snapshot()
 	r.mu.Unlock()
 
 	// Fire unregister hooks outside the lock.
@@ -749,8 +737,8 @@ func (r *Registry) replaceOwnedToolsDeferred(
 	}
 	r.generation++
 	generation := r.generation
-	unregisterHooks := append([]RegistryHook(nil), r.onUnregisterHooks...)
-	registerHooks := append([]RegistryHook(nil), r.onRegisterHooks...)
+	unregisterHooks := r.onUnregisterHooks.snapshot()
+	registerHooks := r.onRegisterHooks.snapshot()
 	r.mu.Unlock()
 
 	dispatchHooks := func() {
@@ -834,7 +822,7 @@ func (r *Registry) removeOwnedToolsDeferred(owners ...string) (uint64, func()) {
 	r.order = keptOrder
 	r.generation++
 	generation := r.generation
-	hooks := append([]RegistryHook(nil), r.onUnregisterHooks...)
+	hooks := r.onUnregisterHooks.snapshot()
 	r.mu.Unlock()
 
 	sort.Slice(removed, func(i, j int) bool {

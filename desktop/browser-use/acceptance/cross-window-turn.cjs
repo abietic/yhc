@@ -104,17 +104,21 @@ function evaluateTrace(trace, number, field, {pixels = false, orders = false, de
     const screenshot = browserPrefix + 'screenshot';
     const allowed = new Set([browserPrefix + 'observe', screenshot, computerPrefix + 'observe', computerPrefix + 'screenshot', computerPrefix + 'type_text']);
     const writeBatch = trace.batches.findIndex(batch => batch.some(call => call.name === computerPrefix + 'type_text'));
-    const beforeWrite = writeIndex < 0 ? [] : trace.results.slice(0, writeIndex);
-    const pageScreenshotBeforeWrite = trace.batches.some((batch, index) => index < writeBatch &&
-      batch.some(call => call.name === screenshot && beforeWrite.some(result =>
-        result.name === screenshot && result.id === call.id && result.imageDelivered)));
+    const beforeWrite = writeIndex < 0 ? trace.results : trace.results.slice(0, writeIndex);
+    function hasPageImage(call, results) {
+      return call.name === screenshot && results.some(result =>
+        result.name === screenshot && result.id === call.id && result.imageAttached);
+    }
+    const pageImageAttached = trace.toolCalls.some(call => hasPageImage(call, trace.results));
+    const pageScreenshotBeforeWrite = writeIndex >= 0 && trace.batches.some((batch, index) =>
+      index < writeBatch && batch.some(call => hasPageImage(call, beforeWrite)));
     const noTextReadBeforeWrite = beforeWrite.every(result => !result.containsNumber);
     const onlyPixelTools = [...names].every(name => allowed.has(name));
     const writeCount = trace.toolCalls.filter(call => call.name === computerPrefix + 'type_text').length;
     const readBackField = trace.batches.some((batch, index) => index > writeBatch && batch.some((call, j) =>
       call.name === computerPrefix + 'observe' && trace.toolOutcomes?.[index]?.[j]?.outcome === 'field_value_matched'));
     sourceRead = pageScreenshotBeforeWrite && noTextReadBeforeWrite && onlyPixelTools && writeCount === 1 && readBackField;
-    pixelEvidence = {pageScreenshotBeforeWrite, noTextReadBeforeWrite, onlyPixelTools, readBackField};
+    pixelEvidence = {pageImageAttached, pageScreenshotBeforeWrite, noTextReadBeforeWrite, onlyPixelTools, writeRequests:writeCount, readBackField};
   }
   if (orders) {
     const firstRequest = trace.toolCalls.find(call => call.name === browserPrefix + 'observe');
@@ -249,11 +253,11 @@ async function collectTrace(main, sessionID, number) {
     const results = local.results.map(result => {
       const message = saved.get(result.id);
       const confirmed = message?.tool_name === result.name && message.content?.includes(expectedNumber);
-      const imageDelivered = message?.tool_name === result.name && result.name === browserScreenshot &&
+      const imageAttached = message?.tool_name === result.name && result.name === browserScreenshot &&
         typeof message.content === 'string' && /^\[MCP image at result block \d+\]$/m.test(message.content);
       const value = result.name === browserObserve ? json(message?.content) : null;
       const content = typeof value?.content === 'string' ? value.content : '';
-      return {...result, containsNumber:result.containsNumber || Boolean(confirmed), imageDelivered, content};
+      return {...result, containsNumber:result.containsNumber || Boolean(confirmed), imageAttached, content};
     });
     // A panel request can be delayed. Use the assistant's first request in
     // this fresh session, before considering any results from that batch.

@@ -3,6 +3,7 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -23,8 +24,8 @@ func OnSessionProject(s *ModuleScope, acquire func(SessionIdentity) (func(), err
 		return fmt.Errorf("scope module %q is no longer active", s.name)
 	}
 	effect := &projectEffect{name: s.name, acquire: acquire}
-	// Start functions run in dependency order. Freeze the list when OpenScope returns.
-	s.scope.projects.effects = append(s.scope.projects.effects, effect)
+	// Retain the owner so publication can follow the same graph as OpenScope.
+	s.projectEffects = append(s.projectEffects, effect)
 	s.disposers = append(s.disposers, effect.stop)
 	return nil
 }
@@ -71,12 +72,11 @@ func runProjectCallback(name string, call func() error) (err error) {
 type sessionProjects struct {
 	mu       sync.Mutex
 	identity SessionIdentity
-	effects  []*projectEffect
 }
 
 // PublishSessionProject switches opted-in resources after the host has admitted
 // the identity. Release consumers first, then acquire in module start order.
-// Publishing the same identity only retries previously failed acquisitions.
+// Retry failed and previously blocked acquisitions on the same identity.
 func (s *Scope) PublishSessionProject(id SessionIdentity) error {
 	if s == nil {
 		return nil
@@ -84,22 +84,30 @@ func (s *Scope) PublishSessionProject(id SessionIdentity) error {
 	p := &s.projects
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.effects) == 0 {
-		return nil
-	}
 	var errs []error
 	if p.identity != id {
-		for i := len(p.effects) - 1; i >= 0; i-- {
-			effect := p.effects[i]
-			if err := runProjectCallback(effect.name, func() error { effect.stop(); return nil }); err != nil {
-				errs = append(errs, err)
+		for _, module := range slices.Backward(s.started) {
+			for _, effect := range slices.Backward(module.projectEffects) {
+				if err := runProjectCallback(module.name, func() error { effect.stop(); return nil }); err != nil {
+					errs = append(errs, err)
+				}
 			}
 		}
 		p.identity = id
 	}
-	for _, effect := range p.effects {
-		if err := runProjectCallback(effect.name, func() error { return effect.start(id) }); err != nil {
-			errs = append(errs, err)
+	// Include modules without callbacks: a service may relay a dependency.
+	// Active effects survive a sibling failure and stay idle on retry.
+	unavailable := make(map[string]bool)
+	for _, module := range s.started {
+		if slices.ContainsFunc(module.requires, func(dep string) bool { return unavailable[dep] }) {
+			unavailable[module.name] = true
+			continue
+		}
+		for _, effect := range module.projectEffects {
+			if err := runProjectCallback(module.name, func() error { return effect.start(id) }); err != nil {
+				unavailable[module.name] = true
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)

@@ -128,32 +128,32 @@ type PermissionDeniedHook func(
 
 // Executor manages hook execution.
 type Executor struct {
-	postSamplingHooks     []PostSamplingHook
-	preToolHooks          []PreToolHook
-	postToolHooks         []PostToolHook
-	postToolFailureHooks  []PostToolFailureHook
-	stopHooks             []StopHook
-	stopFailureHooks      []StopFailureHook
-	permissionDeniedHooks []PermissionDeniedHook
-	userPromptSubmitHooks []UserPromptSubmitHook
+	postSamplingHooks     subscriptions[PostSamplingHook]
+	preToolHooks          subscriptions[PreToolHook]
+	postToolHooks         subscriptions[PostToolHook]
+	postToolFailureHooks  subscriptions[PostToolFailureHook]
+	stopHooks             subscriptions[StopHook]
+	stopFailureHooks      subscriptions[StopFailureHook]
+	permissionDeniedHooks subscriptions[PermissionDeniedHook]
+	userPromptSubmitHooks subscriptions[UserPromptSubmitHook]
 
 	// Lifecycle hooks
-	sessionStartHooks []SessionStartHook
-	sessionEndHooks   []SessionEndHook
-	preCompactHooks   []PreCompactHook
-	postCompactHooks  []PostCompactHook
-	notificationHooks []NotificationHook
-	commandHooks      []CommandHook
-	turnStartHooks    turnSubscriptions[TurnStartHook]
-	turnEndHooks      turnSubscriptions[TurnEndHook]
+	sessionStartHooks subscriptions[SessionStartHook]
+	sessionEndHooks   subscriptions[SessionEndHook]
+	preCompactHooks   subscriptions[PreCompactHook]
+	postCompactHooks  subscriptions[PostCompactHook]
+	notificationHooks subscriptions[NotificationHook]
+	commandHooks      subscriptions[CommandHook]
+	turnStartHooks    subscriptions[TurnStartHook]
+	turnEndHooks      subscriptions[TurnEndHook]
 
 	// Prompt hooks (modify system prompt before model call).
-	promptHooks []PromptHook
+	promptHooks subscriptions[PromptHook]
 
 	// Agent lifecycle hooks (sub-agent start/complete/fail).
-	agentStartHooks    []AgentStartHook
-	agentCompleteHooks []AgentCompleteHook
-	agentFailHooks     []AgentFailHook
+	agentStartHooks    subscriptions[AgentStartHook]
+	agentCompleteHooks subscriptions[AgentCompleteHook]
+	agentFailHooks     subscriptions[AgentFailHook]
 
 	// Lifecycle ordering enforcer (optional, for validation).
 	orderEnforcer *LifecycleOrderEnforcer
@@ -376,37 +376,67 @@ func cloneShellHooks(source []ShellHook) []ShellHook {
 
 // RegisterPostSampling registers a post-sampling hook.
 func (e *Executor) RegisterPostSampling(h PostSamplingHook) {
-	e.postSamplingHooks = append(e.postSamplingHooks, h)
+	e.SubscribePostSampling(h)
+}
+
+// SubscribePostSampling registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePostSampling(h PostSamplingHook) func() {
+	return e.postSamplingHooks.subscribe(h)
 }
 
 // RegisterPreTool registers a pre-tool hook.
 func (e *Executor) RegisterPreTool(h PreToolHook) {
-	e.preToolHooks = append(e.preToolHooks, h)
+	e.SubscribePreTool(h)
+}
+
+// SubscribePreTool registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePreTool(h PreToolHook) func() {
+	return e.preToolHooks.subscribe(h)
 }
 
 // RegisterPostTool registers a post-tool hook.
 func (e *Executor) RegisterPostTool(h PostToolHook) {
-	e.postToolHooks = append(e.postToolHooks, h)
+	e.SubscribePostTool(h)
+}
+
+// SubscribePostTool registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePostTool(h PostToolHook) func() {
+	return e.postToolHooks.subscribe(h)
 }
 
 // RegisterPostToolFailure registers a post-tool-failure hook.
 func (e *Executor) RegisterPostToolFailure(h PostToolFailureHook) {
-	e.postToolFailureHooks = append(e.postToolFailureHooks, h)
+	e.SubscribePostToolFailure(h)
+}
+
+// SubscribePostToolFailure registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePostToolFailure(h PostToolFailureHook) func() {
+	return e.postToolFailureHooks.subscribe(h)
 }
 
 // RegisterStop registers a stop hook.
 func (e *Executor) RegisterStop(h StopHook) {
-	e.stopHooks = append(e.stopHooks, h)
+	e.SubscribeStop(h)
+}
+
+// SubscribeStop registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeStop(h StopHook) func() {
+	return e.stopHooks.subscribe(h)
 }
 
 // RegisterStopFailure registers a stop-failure hook.
 func (e *Executor) RegisterStopFailure(h StopFailureHook) {
-	e.stopFailureHooks = append(e.stopFailureHooks, h)
+	e.SubscribeStopFailure(h)
+}
+
+// SubscribeStopFailure registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeStopFailure(h StopFailureHook) func() {
+	return e.stopFailureHooks.subscribe(h)
 }
 
 // ExecutePostSampling fires all post-sampling hooks (goroutine, non-blocking).
 func (e *Executor) ExecutePostSampling(messages []*schema.Message) {
-	for _, h := range e.postSamplingHooks {
+	for _, h := range e.postSamplingHooks.snapshot() {
 		go h(messages)
 	}
 }
@@ -423,7 +453,7 @@ func (e *Executor) ExecutePreTool(
 	currentInput := input
 
 	// 1. Run programmatic hooks.
-	for _, h := range e.preToolHooks {
+	for _, h := range e.preToolHooks.snapshot() {
 		r := h(ctx, toolName, toolUseID, currentInput)
 		if r == nil {
 			continue
@@ -563,7 +593,7 @@ func (e *Executor) ExecutePostTool(
 	currentResult := resultText
 
 	// 1. Run programmatic hooks.
-	for _, h := range e.postToolHooks {
+	for _, h := range e.postToolHooks.snapshot() {
 		r := h(ctx, toolName, toolUseID, input, currentResult)
 		if r == nil {
 			continue
@@ -684,7 +714,7 @@ func (e *Executor) ExecutePostToolFailure(
 	err error,
 ) *PostToolFailureHookResult {
 	result := &PostToolFailureHookResult{}
-	for _, h := range e.postToolFailureHooks {
+	for _, h := range e.postToolFailureHooks.snapshot() {
 		r := h(ctx, toolName, toolUseID, input, err)
 		if r == nil {
 			continue
@@ -707,7 +737,7 @@ func (e *Executor) ExecuteStop(
 	stopHookActive bool,
 ) *StopHookResult {
 	result := &StopHookResult{}
-	for _, h := range e.stopHooks {
+	for _, h := range e.stopHooks.snapshot() {
 		r := h(messagesForQuery, assistantMessages, stopHookActive)
 		if r == nil {
 			continue
@@ -722,14 +752,19 @@ func (e *Executor) ExecuteStop(
 
 // ExecuteStopFailure fires all stop-failure hooks (goroutine, non-blocking).
 func (e *Executor) ExecuteStopFailure(lastMessage *schema.Message) {
-	for _, h := range e.stopFailureHooks {
+	for _, h := range e.stopFailureHooks.snapshot() {
 		go h(lastMessage)
 	}
 }
 
 // RegisterPermissionDenied registers a permission-denied hook.
 func (e *Executor) RegisterPermissionDenied(h PermissionDeniedHook) {
-	e.permissionDeniedHooks = append(e.permissionDeniedHooks, h)
+	e.SubscribePermissionDenied(h)
+}
+
+// SubscribePermissionDenied registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePermissionDenied(h PermissionDeniedHook) func() {
+	return e.permissionDeniedHooks.subscribe(h)
 }
 
 // ExecutePermissionDenied runs all permission-denied hooks and returns the aggregated result.
@@ -741,11 +776,12 @@ func (e *Executor) ExecutePermissionDenied(
 	input map[string]any,
 	reason string,
 ) *PermissionDeniedHookResult {
-	if len(e.permissionDeniedHooks) == 0 {
+	callbacks := e.permissionDeniedHooks.snapshot()
+	if len(callbacks) == 0 {
 		return nil
 	}
 	result := &PermissionDeniedHookResult{}
-	for _, h := range e.permissionDeniedHooks {
+	for _, h := range callbacks {
 		r := h(ctx, toolName, toolUseID, input, reason)
 		if r == nil {
 			continue
@@ -760,7 +796,7 @@ func (e *Executor) ExecutePermissionDenied(
 
 // HasPermissionDeniedHooks returns true if any permission-denied hooks are registered.
 func (e *Executor) HasPermissionDeniedHooks() bool {
-	return len(e.permissionDeniedHooks) > 0
+	return e.permissionDeniedHooks.active()
 }
 
 // UserPromptSubmitHookResult aggregates results from user-prompt-submit hooks.
@@ -786,7 +822,12 @@ type UserPromptSubmitHook func(
 
 // RegisterUserPromptSubmit registers a user-prompt-submit hook.
 func (e *Executor) RegisterUserPromptSubmit(h UserPromptSubmitHook) {
-	e.userPromptSubmitHooks = append(e.userPromptSubmitHooks, h)
+	e.SubscribeUserPromptSubmit(h)
+}
+
+// SubscribeUserPromptSubmit registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeUserPromptSubmit(h UserPromptSubmitHook) func() {
+	return e.userPromptSubmitHooks.subscribe(h)
 }
 
 // ExecuteUserPromptSubmit runs all user-prompt-submit hooks (programmatic + shell)
@@ -799,7 +840,7 @@ func (e *Executor) ExecuteUserPromptSubmit(
 	currentPrompt := prompt
 
 	// 1. Run programmatic hooks.
-	for _, h := range e.userPromptSubmitHooks {
+	for _, h := range e.userPromptSubmitHooks.snapshot() {
 		r := h(ctx, currentPrompt)
 		if r == nil {
 			continue

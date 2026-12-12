@@ -470,6 +470,7 @@ test('publishes the fixed MCP tools and text readback guidance with screenshots'
   assert.equal(shot.content[0].type, 'image');
   assert.equal(shot.content[0].mimeType, 'image/png');
   assert.equal(shot.content[1]?.type, 'text');
+  assert.match(shot.content[1].text, /read.*directly from the attached image/i);
   assert.match(shot.content[1].text, /observe.*status/);
   const closed = await client.callTool({ name: 'close', arguments: {} });
   assert.equal(closed.isError, undefined);

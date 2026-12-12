@@ -677,30 +677,30 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Register validates and atomically adds one command. Canonical names and
-// aliases share one normalized namespace and can never overwrite an existing
-// record.
-func (r *Registry) Register(cmd *Command) error {
+// register returns the exact record published under all its names. Keep
+// validation and collision checks identical for permanent and scoped entries.
+// The returned record is immutable while attached to the registry.
+func (r *Registry) register(cmd *Command) (*Command, error) {
 	if r == nil {
-		return fmt.Errorf("command registry is nil")
+		return nil, fmt.Errorf("command registry is nil")
 	}
 	prepared, err := prepareCommand(cmd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, key := range commandKeys(prepared) {
 		if _, exists := r.commands[key]; exists {
-			return fmt.Errorf("command name or alias %q conflicts with an existing command", key)
+			return nil, fmt.Errorf("command name or alias %q conflicts with an existing command", key)
 		}
 		if _, exists := r.removed[key]; exists {
-			return fmt.Errorf("command name or alias %q conflicts with a removed command", key)
+			return nil, fmt.Errorf("command name or alias %q conflicts with a removed command", key)
 		}
 	}
 	r.registerLocked(prepared)
-	return nil
+	return prepared, nil
 }
 
 // RegisterRemoved validates and atomically reserves a retired command name.
