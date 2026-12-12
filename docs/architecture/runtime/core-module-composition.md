@@ -1,7 +1,7 @@
 # 会话运行时的核心模块装配
 
 **Status:** current
-**Last verified:** 2026-12-11
+**Last verified:** 2026-12-12
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
@@ -703,6 +703,36 @@ sequenceDiagram
     S->>W: 停止 B
 ```
 
-回调同步执行，限于本插件的资源操作。普通恢复准入失败会保留 A。暂存宿主等到成功启动扩展并发布项目资源才触发绑定。旧资源按注册逆序释放，新资源按注册顺序取得。相同会话身份重复发布时只重试先前失败的绑定。
+回调同步执行，限于本插件的资源操作。普通恢复准入失败会保留 A。暂存宿主等到成功启动扩展并发布项目资源才触发绑定。旧资源按注册逆序释放，新资源按依赖顺序取得。
 
-冷启动取得资源失败会撤销本次启动。普通恢复发布后取得失败会留下警告，目标身份继续生效。暂存提交在同一位置失败则返回错误。再次提交仅重试失败的绑定，沿用已发布的 WorkBoard、检查点和项目服务。回调若返回部分资源的释放函数及错误，宿主立即调用释放函数。插件仅需读取当前身份时，可直接使用 `SessionIdentityService`。[作用域实现](../../../engine/plugins/session_project.go) · [跨项目和暂存回归](../../../engine/session_project_plugin_test.go)
+冷启动取得资源失败会撤销本次启动。普通恢复发布后取得失败会留下警告，目标身份继续生效。暂存提交在同一位置失败则返回错误。再次提交沿用已发布的 WorkBoard、检查点和项目服务。回调若返回部分资源的释放函数及错误，宿主立即调用释放函数。插件仅需读取当前身份时，可直接使用 `SessionIdentityService`。[作用域实现](../../../engine/plugins/session_project.go) · [跨项目和暂存回归](../../../engine/session_project_plugin_test.go)
+
+### 上游项目资源失败时谁需要重试？
+
+下面的索引插件依赖上面的目录监听器。宿主调用 `build` 时，监听器已经绑定到同一个项目。
+
+```go
+func indexModule(build func(string) (func(), error)) plugins.RuntimeModule {
+    return plugins.RuntimeModule{
+        Name: "example.index",
+        SessionRequires: []string{"engine.session", "example.project-watch"},
+        Session: func(s *plugins.ModuleScope) error {
+            return plugins.OnSessionProject(s, func(id plugins.SessionIdentity) (func(), error) {
+                return build(id.CWD)
+            })
+        },
+    }
+}
+```
+
+```mermaid
+flowchart LR
+    accTitle: 切换项目时逐条检查依赖
+    accDescr: B 的监听器首次失败时，索引和依赖索引的搜索等待。独立插件照常绑定。重试成功后，索引和搜索才各取得一次资源。
+    B["发布 B"] --> W["监听器失败"]
+    B --> U["独立插件已就绪"]
+    W --> R["重试 B，监听器就绪"]
+    R --> I["建立 B 的索引"] --> S["启用搜索"]
+```
+
+同一模块的多次登记可以独立成功。任何一次取得失败都会暂缓直接和间接依赖者，即使中间模块没有项目回调。再次发布同一身份只补齐失败与等待中的资源。[多资源与传递依赖回归](../../../engine/plugins/session_project_test.go)
