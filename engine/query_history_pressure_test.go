@@ -58,6 +58,68 @@ func TestQuerySnipPreservesHealthyLongHistory(t *testing.T) {
 	}
 }
 
+func TestQueryPreservesUnconsumedToolRoundUnderPressure(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "16384")
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+	t.Setenv("TIME_BASED_MC_ENABLED", "false")
+	for _, tc := range []struct {
+		name        string
+		size        int
+		truncated   bool
+		attachments bool
+	}{
+		{name: "collapse", size: 11000},
+		{name: "over-budget", size: 40959, truncated: true},
+		{name: "over-budget-with-attachments", size: 40959, truncated: true, attachments: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := "first-record" + strings.Repeat("x", tc.size) + "last-record"
+			history := []*schema.Message{
+				schema.UserMessage("Compare the two measurements."),
+				schema.AssistantMessage(strings.Repeat("previous observations ", 80), nil),
+				schema.AssistantMessage("", []schema.ToolCall{
+					{ID: "large", Type: "function", Function: schema.FunctionCall{Name: "Read", Arguments: `{}`}},
+					{ID: "small", Type: "function", Function: schema.FunctionCall{Name: "Bash", Arguments: `{}`}},
+				}),
+				schema.ToolMessage(content, "large"),
+				schema.ToolMessage("measurement=37", "small"),
+			}
+			if tc.attachments {
+				for _, note := range []string{"first observation", "second observation"} {
+					history = append(history, &schema.Message{Role: schema.User, Content: note, Extra: map[string]any{"is_meta": true}})
+				}
+			}
+			model := &captureInputModel{}
+			terminal := Query(t.Context(), QueryParams{
+				Messages: history, QuerySource: QuerySourceSDK, ChatModel: model,
+			}, func(QueryEvent) {})
+			if terminal.Reason != TerminalCompleted || len(model.inputs) != 1 {
+				t.Fatalf("terminal=%s calls=%d", terminal.Reason, len(model.inputs))
+			}
+			if hasMessageSubtype(model.inputs[0], "compact_summary") != tc.truncated {
+				t.Fatal("expected the larger fixture alone to reach deterministic compaction")
+			}
+			var results []*schema.Message
+			var calls []schema.ToolCall
+			for _, msg := range model.inputs[0] {
+				calls = append(calls, msg.ToolCalls...)
+				if msg.Role == schema.Tool {
+					results = append(results, msg)
+				}
+			}
+			if len(calls) != 2 || len(results) != 2 || calls[0].ID != "large" || calls[1].ID != "small" ||
+				results[0].ToolCallID != "large" || results[1].ToolCallID != "small" || results[1].Content != "measurement=37" {
+				t.Fatalf("fresh tool round missing or mispaired: calls=%d results=%d", len(calls), len(results))
+			}
+			got := results[0].Content
+			if !strings.HasPrefix(got, "first-record") || !strings.HasSuffix(got, "last-record") ||
+				tc.truncated != (got != content) || len(got) > 30000 || history[3].Content != content {
+				t.Fatal("lost result boundaries, bypassed result budget, or mutated original history")
+			}
+		})
+	}
+}
+
 func TestQueryCollapseUsesPreparationModel(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
 	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")

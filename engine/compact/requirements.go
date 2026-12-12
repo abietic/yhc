@@ -25,7 +25,9 @@ func splitDeterministicContext(messages []*schema.Message, recentCount int) (dis
 		}
 		active = append(active, msg)
 	}
-	start := max(0, len(active)-max(0, recentCount))
+	// Hook and other attachments can fill the entire tail without consuming
+	// the latest tool round. Keep that round together with its attachments.
+	start := min(max(0, len(active)-max(0, recentCount)), unconsumedToolRoundStart(active))
 	for i := len(active) - 1; i >= start; i-- {
 		msg := active[i]
 		if msg.Role != schema.Tool || msg.ToolCallID == "" {

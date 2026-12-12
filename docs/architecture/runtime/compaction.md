@@ -91,7 +91,9 @@ func (diagnosticsContext) ToolResultPreviewPriority(c compact.ToolResultPreviewC
 - Deterministic automatic compaction, reactive prompt-too-long recovery, and
   stateless overflow drain retain every real user request in the active history
   with its original role, text, and order. They also retain the recent tail,
-  expanding it to include owners of retained tool results. Historical metadata
+  expanding it to include owners of retained tool results. Even when hook
+  attachments fill the tail, the latest tool round stays intact until a later
+  assistant response consumes it. Historical metadata
   is not pinned as a request, and retired history is not reloaded. Provider
   compatibility normalization may still combine adjacent user messages while
   retaining their text in order. Model-backed summaries keep their existing
@@ -107,9 +109,12 @@ func (diagnosticsContext) ToolResultPreviewPriority(c compact.ToolResultPreviewC
   threshold overrides as auto-compaction. Below that threshold, it preserves
   old tool output and reasoning rather than rewriting cached prefixes every
   round. Under pressure, its savings target is the excess over that threshold;
-  the latest unconsumed tool round and signed reasoning remain protected. The
-  separate per-result budget, idle-time clearing, and overflow recovery still
-  apply; preserving a prefix does not disable those bounds.
+  the latest unconsumed tool round and signed reasoning remain protected.
+  Staged collapse counts that round toward pressure but only replaces
+  consumed groups. Tool names and counts cannot stand in for a result the
+  model has not seen yet. The separate per-result budget, idle-time clearing,
+  and overflow recovery still apply; preserving a prefix does not disable
+  those bounds.
 - Preparation resolves the runtime model, including existing Plan selection,
   before measuring pressure. A matching committed binding supplies its context
   capacity; another selected profile uses the side-effect-free inventory.

@@ -7,6 +7,29 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+func TestCollapseDefersLatestRoundUntilConsumed(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+	window := 16384
+	call := func(id string) *schema.Message {
+		return schema.AssistantMessage("", []schema.ToolCall{{ID: id, Function: schema.FunctionCall{Name: "Read"}}})
+	}
+	history := []*schema.Message{
+		call("old"), schema.ToolMessage(strings.Repeat("a", 12000), "old"),
+		call("fresh"), schema.ToolMessage(strings.Repeat("b", 12000), "fresh"),
+	}
+	first := ApplyCollapsesForContextWindow(history, "sdk", "", nil, &window)
+	if len(first.State.Committed) != 1 || len(first.State.Staged) != 0 ||
+		len(first.Messages) != 3 || first.Messages[2].ToolCallID != "fresh" {
+		t.Fatal("only the consumed round should be eligible for collapse")
+	}
+	history = append(history, schema.AssistantMessage("Measurements compared.", nil))
+	next := ApplyCollapsesForContextWindow(history, "sdk", "", first.State, &window)
+	if len(next.State.Committed) != 2 || len(next.Messages) != 3 || next.Messages[2].Role != schema.Assistant {
+		t.Fatal("the next response should make the previous round eligible")
+	}
+}
+
 func TestRecoverFromOverflowStagesCollapsedSummary(t *testing.T) {
 	messages := []*schema.Message{
 		{Role: schema.User, Content: "old question"},
