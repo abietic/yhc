@@ -85,7 +85,12 @@ type AggregatedPromptHookResult struct {
 
 // RegisterPromptHook registers a prompt hook. Hooks fire in registration order.
 func (e *Executor) RegisterPromptHook(h PromptHook) {
-	e.promptHooks = append(e.promptHooks, h)
+	e.SubscribePromptHook(h)
+}
+
+// SubscribePromptHook registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePromptHook(h PromptHook) func() {
+	return e.promptHooks.subscribe(h)
 }
 
 // ExecutePromptHooks runs all registered prompt hooks in order, threading the
@@ -104,13 +109,14 @@ func (e *Executor) ExecutePromptHooks(
 		FinalPrompt: prompt,
 	}
 
-	if len(e.promptHooks) == 0 {
+	callbacks := e.promptHooks.snapshot()
+	if len(callbacks) == 0 {
 		return result
 	}
 
 	currentPrompt := prompt
 
-	for i, h := range e.promptHooks {
+	for i, h := range callbacks {
 		// Execute with panic recovery per hook.
 		hookResult, err := executePromptHookSafe(ctx, h, currentPrompt, metadata)
 		if err != nil {
@@ -173,5 +179,5 @@ func executePromptHookSafe(
 
 // HasPromptHooks returns true if any prompt hooks are registered.
 func (e *Executor) HasPromptHooks() bool {
-	return len(e.promptHooks) > 0
+	return e.promptHooks.active()
 }

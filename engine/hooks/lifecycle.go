@@ -92,32 +92,62 @@ type TurnEndHook func(ctx context.Context, turnNumber int, assistantMessage stri
 
 // RegisterSessionStart registers a session-start hook.
 func (e *Executor) RegisterSessionStart(h SessionStartHook) {
-	e.sessionStartHooks = append(e.sessionStartHooks, h)
+	e.SubscribeSessionStart(h)
+}
+
+// SubscribeSessionStart registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeSessionStart(h SessionStartHook) func() {
+	return e.sessionStartHooks.subscribe(h)
 }
 
 // RegisterSessionEnd registers a session-end hook.
 func (e *Executor) RegisterSessionEnd(h SessionEndHook) {
-	e.sessionEndHooks = append(e.sessionEndHooks, h)
+	e.SubscribeSessionEnd(h)
+}
+
+// SubscribeSessionEnd registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeSessionEnd(h SessionEndHook) func() {
+	return e.sessionEndHooks.subscribe(h)
 }
 
 // RegisterPreCompact registers a pre-compaction hook.
 func (e *Executor) RegisterPreCompact(h PreCompactHook) {
-	e.preCompactHooks = append(e.preCompactHooks, h)
+	e.SubscribePreCompact(h)
+}
+
+// SubscribePreCompact registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePreCompact(h PreCompactHook) func() {
+	return e.preCompactHooks.subscribe(h)
 }
 
 // RegisterPostCompact registers a post-compaction hook.
 func (e *Executor) RegisterPostCompact(h PostCompactHook) {
-	e.postCompactHooks = append(e.postCompactHooks, h)
+	e.SubscribePostCompact(h)
+}
+
+// SubscribePostCompact registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribePostCompact(h PostCompactHook) func() {
+	return e.postCompactHooks.subscribe(h)
 }
 
 // RegisterNotification registers a notification hook.
 func (e *Executor) RegisterNotification(h NotificationHook) {
-	e.notificationHooks = append(e.notificationHooks, h)
+	e.SubscribeNotification(h)
+}
+
+// SubscribeNotification registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeNotification(h NotificationHook) func() {
+	return e.notificationHooks.subscribe(h)
 }
 
 // RegisterCommand registers a command hook.
 func (e *Executor) RegisterCommand(h CommandHook) {
-	e.commandHooks = append(e.commandHooks, h)
+	e.SubscribeCommand(h)
+}
+
+// SubscribeCommand registers one callback and returns its idempotent release function.
+func (e *Executor) SubscribeCommand(h CommandHook) func() {
+	return e.commandHooks.subscribe(h)
 }
 
 // RegisterTurnStart registers a turn-start hook.
@@ -148,7 +178,7 @@ func (e *Executor) SubscribeTurnEnd(h TurnEndHook) func() {
 // ExecuteSessionStart runs all session-start hooks and returns the aggregated result.
 func (e *Executor) ExecuteSessionStart(ctx context.Context, sessionID string, isResume bool) *SessionStartHookResult {
 	result := &SessionStartHookResult{}
-	for _, h := range e.sessionStartHooks {
+	for _, h := range e.sessionStartHooks.snapshot() {
 		r := h(ctx, sessionID, isResume)
 		if r == nil {
 			continue
@@ -163,7 +193,7 @@ func (e *Executor) ExecuteSessionStart(ctx context.Context, sessionID string, is
 
 // ExecuteSessionEnd runs all session-end hooks.
 func (e *Executor) ExecuteSessionEnd(ctx context.Context, sessionID, reason string) {
-	for _, h := range e.sessionEndHooks {
+	for _, h := range e.sessionEndHooks.snapshot() {
 		h(ctx, sessionID, reason)
 	}
 }
@@ -171,7 +201,7 @@ func (e *Executor) ExecuteSessionEnd(ctx context.Context, sessionID, reason stri
 // ExecutePreCompact runs all pre-compaction hooks and returns the aggregated result.
 func (e *Executor) ExecutePreCompact(ctx context.Context, messageCount, tokenCount int) *PreCompactHookResult {
 	result := &PreCompactHookResult{}
-	for _, h := range e.preCompactHooks {
+	for _, h := range e.preCompactHooks.snapshot() {
 		r := h(ctx, messageCount, tokenCount)
 		if r == nil {
 			continue
@@ -187,7 +217,7 @@ func (e *Executor) ExecutePreCompact(ctx context.Context, messageCount, tokenCou
 // ExecutePostCompact runs all post-compaction hooks and returns the aggregated result.
 func (e *Executor) ExecutePostCompact(ctx context.Context, tokensBefore, tokensAfter int) *PostCompactHookResult {
 	result := &PostCompactHookResult{}
-	for _, h := range e.postCompactHooks {
+	for _, h := range e.postCompactHooks.snapshot() {
 		r := h(ctx, tokensBefore, tokensAfter)
 		if r == nil {
 			continue
@@ -199,7 +229,7 @@ func (e *Executor) ExecutePostCompact(ctx context.Context, tokensBefore, tokensA
 
 // ExecuteNotification runs all notification hooks.
 func (e *Executor) ExecuteNotification(ctx context.Context, level, message string, data map[string]any) {
-	for _, h := range e.notificationHooks {
+	for _, h := range e.notificationHooks.snapshot() {
 		h(ctx, level, message, data)
 	}
 }
@@ -208,7 +238,7 @@ func (e *Executor) ExecuteNotification(ctx context.Context, level, message strin
 // The first hook that sets Handled=true wins; subsequent hooks are not called.
 func (e *Executor) ExecuteCommand(ctx context.Context, command, args string) *CommandHookResult {
 	result := &CommandHookResult{}
-	for _, h := range e.commandHooks {
+	for _, h := range e.commandHooks.snapshot() {
 		r := h(ctx, command, args)
 		if r == nil {
 			continue
@@ -230,7 +260,7 @@ func (e *Executor) ExecuteTurnStart(ctx context.Context, turnNumber int, userMes
 	result := &TurnStartHookResult{}
 	for _, h := range e.turnStartHooks.snapshot() {
 		callTurnHook("TurnStart", func() {
-			if r := (*h)(ctx, turnNumber, userMessage); r != nil {
+			if r := h(ctx, turnNumber, userMessage); r != nil {
 				result.Attachments = append(result.Attachments, r.Attachments...)
 			}
 		})
@@ -241,7 +271,7 @@ func (e *Executor) ExecuteTurnStart(ctx context.Context, turnNumber int, userMes
 // ExecuteTurnEnd runs all turn-end hooks.
 func (e *Executor) ExecuteTurnEnd(ctx context.Context, turnNumber int, assistantMessage string) {
 	for _, h := range e.turnEndHooks.snapshot() {
-		callTurnHook("TurnEnd", func() { (*h)(ctx, turnNumber, assistantMessage) })
+		callTurnHook("TurnEnd", func() { h(ctx, turnNumber, assistantMessage) })
 	}
 }
 

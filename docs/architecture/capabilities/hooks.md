@@ -130,3 +130,49 @@ sequenceDiagram
 | 暂存恢复 B 后放弃 | 保留活动 A 的监听。提交 B 后注册 B 的监听，关闭会话时释放当前监听。 |
 
 [注册与分发](../../../engine/hooks/lifecycle.go) · [真实提交、撤销与跨项目测试](../../../engine/session_turn_hooks_test.go)
+
+## 怎样撤销一个原生 Hook？
+
+`Executor` 的 20 类原生回调都可用对应的 `Subscribe…` 取得独立释放函数。原有 `Register…` 保持原签名。下面的 Go 插件在当前项目记录工具名，项目切换时由作用域自动退订。
+
+```go
+func toolLog(log func(project, tool string)) plugins.RuntimeModule {
+    return plugins.RuntimeModule{
+        Name: "example.tool-log",
+        SessionRequires: []string{"engine.session", "engine.hooks"},
+        Session: func(s *plugins.ModuleScope) error {
+            h, err := plugins.SessionHooksService.Get(s)
+            if err != nil {
+                return err
+            }
+            return plugins.OnSessionProject(s, func(id plugins.SessionIdentity) (func(), error) {
+                return h.SubscribePreTool(func(_ context.Context, name, _ string, _ map[string]any) *hooks.PreToolHookResult {
+                    log(id.CWD, name)
+                    return nil
+                }), nil
+            })
+        },
+    }
+}
+```
+
+```mermaid
+sequenceDiagram
+    accTitle: 撤销对进行中的工具裁决何时生效
+    accDescr: 本次分发先取得有序快照。撤销后本次仍执行拒绝回调，下一次只运行剩余订阅，最终授权仍由宿主判断。
+    participant E as 执行器
+    participant P as 项目插件
+    participant H as 宿主
+    E->>E: 冻结本次有序回调
+    P->>E: 撤销自己的拒绝回调
+    E->>H: 本次快照仍包含拒绝
+    E->>H: 下次只聚合余下回调
+```
+
+| 事件 | 订阅入口与时机 |
+|---|---|
+| 提示与工具 | `SubscribeUserPromptSubmit`、`SubscribePreTool`、`SubscribePostTool`、`SubscribePostToolFailure`、`SubscribePermissionDenied`。依次执行并沿用各自的聚合规则。 |
+| 采样与终止 | `SubscribePostSampling` 继续异步调度。撤销不会等待已派发的工作。停止与失败回调沿用原先的执行时机。 |
+| 生命周期与 Agent | 会话、回合、压缩、通知、命令、PromptHook 和 Agent 回调沿用已有分发入口。项目文件中的 Shell Hooks 仍按配置整体切换。 |
+
+同一个函数可登记多次。每个释放函数可重复调用，也能在回调里调用。分发快照在锁外执行。[原生订阅实现](../../../engine/hooks/subscriptions.go) · [在途裁决与自撤销测试](../../../engine/hooks/subscriptions_test.go)
