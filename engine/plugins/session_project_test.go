@@ -57,6 +57,69 @@ func TestSessionProjectSwitchOrdersAndRetriesOwnedResources(t *testing.T) {
 	}
 }
 
+func TestSessionProjectRetriesBlockedDependencies(t *testing.T) {
+	var calls []string
+	var current, seen string
+	fail := errors.New("index unavailable")
+	failOnce := true
+	session := ScopeModule{Name: "engine.session", Start: func(s *ModuleScope) error {
+		return SessionIdentityService.Provide(s, func() SessionIdentity { return SessionIdentity{} })
+	}}
+	resource := func(name string, deps ...string) ScopeModule {
+		return ScopeModule{Name: name, Requires: append([]string{"engine.session"}, deps...), Start: func(s *ModuleScope) error {
+			if name == "index" {
+				if err := OnSessionProject(s, func(id SessionIdentity) (func(), error) {
+					calls = append(calls, "cache/"+id.CWD)
+					return nil, nil
+				}); err != nil {
+					return err
+				}
+			}
+			return OnSessionProject(s, func(id SessionIdentity) (func(), error) {
+				calls = append(calls, name+"/"+id.CWD)
+				switch name {
+				case "index":
+					if id.CWD == "B" && failOnce {
+						failOnce = false
+						return func() { calls = append(calls, "rollback") }, fail
+					}
+					current = id.CWD
+					return func() { current = "" }, nil
+				case "consumer":
+					seen = current
+					return func() { seen = "" }, nil
+				}
+				return nil, nil
+			})
+		}}
+	}
+	bridge := ScopeModule{Name: "bridge", Requires: []string{"index"}, Start: func(*ModuleScope) error { return nil }}
+	scope, err := OpenScope(session, resource("index"), bridge, resource("consumer", "bridge"),
+		resource("direct", "index"), resource("independent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(scope.Close)
+	publish := func(cwd string) error { return scope.PublishSessionProject(SessionIdentity{CWD: cwd}) }
+	if err := publish("A"); err != nil || seen != "A" {
+		t.Fatalf("first binding: %q, %v", seen, err)
+	}
+	calls = nil
+	if err := publish("B"); !errors.Is(err, fail) {
+		t.Fatalf("expected upstream error, got %v", err)
+	}
+	if !slices.Equal(calls, []string{"cache/B", "index/B", "rollback", "independent/B"}) || seen != "" {
+		t.Fatalf("failed project acquired dependents: %v, snapshot %q", calls, seen)
+	}
+	calls = nil
+	if err := publish("B"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(calls, []string{"index/B", "consumer/B", "direct/B"}) || seen != "B" {
+		t.Fatalf("retry: %v, snapshot %q", calls, seen)
+	}
+}
+
 func TestSessionProjectCloseDuringAcquisition(t *testing.T) {
 	entered, advance := make(chan struct{}), make(chan struct{})
 	var starts, stops int
