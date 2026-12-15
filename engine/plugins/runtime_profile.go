@@ -53,6 +53,9 @@ type RuntimeModule struct {
 	// Session starts the per-session contribution after the engine has provided
 	// its live resources. It may register cleanup through ModuleScope.
 	Session func(*ModuleScope) error
+	// SessionRevocable allows the host to revoke only Session contributions at an idle boundary.
+	// Host factories, static tools, panels and standalone MCP remain unchanged.
+	SessionRevocable bool
 	// ToolServer runs only for the standalone MCP server.
 	ToolServer         func(*ModuleScope) error
 	ToolServerRequires []string
