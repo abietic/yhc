@@ -828,42 +828,42 @@ privacy:
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 102
+      line: 117
       rule_id: private-email
       match_sha256: 97fb39eeaf641d39fbda4c75f86492b170ca0e6d092c4c2f77ce8003caddafa9
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 102
+      line: 117
       rule_id: private-url
       match_sha256: 3249dad8dd7c6d5836afb735c587df1b2db0740abbb1b3801a28c0e96b086a26
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 103
+      line: 118
       rule_id: private-url
       match_sha256: 643e71764308b4edf8d34d1ddfa26a98c6c2940284a1b374484e0ebd5a7874f9
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 104
+      line: 119
       rule_id: private-url
       match_sha256: 5faa4bf4918ff56562141cc328545ec8f7b6dd27470cbdf4a7487593b3e83738
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 105
+      line: 120
       rule_id: private-url
       match_sha256: 97fa6e17c8bfd9704cfb7486245f8bef0f97e3c3bc23c365a17ccbc9d99a7c63
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 112
+      line: 127
       rule_id: private-url
       match_sha256: 5faa4bf4918ff56562141cc328545ec8f7b6dd27470cbdf4a7487593b3e83738
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 189
+      line: 204
       rule_id: private-url
       match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
       purpose: synthetic-security-fixture
     - path: desktop/test/markdown.test.mjs
-      line: 193
+      line: 208
       rule_id: private-url
       match_sha256: 0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7
       purpose: synthetic-security-fixture
@@ -1108,12 +1108,12 @@ privacy:
       match_sha256: 8a0341f354524156522524048227193d9d769c4e3ec7de9155f80b7983dceef0
       purpose: synthetic-security-fixture
     - path: desktop/test/state.test.mjs
-      line: 309
+      line: 331
       rule_id: credential-assignment
       match_sha256: 62dcc28a97cdaaa1b958b0edda36f58e9a8ec13069e6984f07b98869ba1dda5f
       purpose: synthetic-security-fixture
     - path: desktop/test/state.test.mjs
-      line: 358
+      line: 380
       rule_id: credential-assignment
       match_sha256: 121424b243a3a2638002f30b3c649e80ac52701c5cbaef855661ca6b843deae7
       purpose: synthetic-security-fixture
@@ -4568,7 +4568,7 @@ privacy:
       match_sha256: 6da19f5057f0dd1085db2213932a52da09a1df6b9194447953db96f7e48663a7
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/app.mjs
-      line: 1821
+      line: 1880
       rule_id: credential-assignment
       match_sha256: 7be5b39a6e1069827d150a278fb65d3c2390f796795f7bb7de3965780d39150c
       purpose: runtime-loopback
@@ -4623,7 +4623,7 @@ privacy:
       match_sha256: b8171599076834fe8e3ef6b87f0bdd7ce965998c347e33d1217c3a38b0457eb0
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/index.html
-      line: 525
+      line: 552
       rule_id: private-url
       match_sha256: 53aee2ca762b9729196afeefd22bd5abdcbdf87a0f29cc0dd2f6902a22e73e4f
       purpose: documentation-example
@@ -4638,7 +4638,7 @@ privacy:
       match_sha256: 1291cff3f746c18486d68c284cffa0dfde36e68ec5ceda1f05c0b211f28fd88e
       purpose: runtime-loopback
     - path: internal/webui/assets/transport.mjs
-      line: 412
+      line: 418
       rule_id: credential-assignment
       match_sha256: 00c84d869449a83a830b1177e502e6afa6920c634bb22259c0ae1b0a70c048f7
       purpose: runtime-loopback
@@ -6521,6 +6521,2131 @@ privacy:
       rule_id: private-url
       match_sha256: 624a7d84c6bb298406824b13c19d63c483b22d59b7324a1c27975d4756b75474
       purpose: synthetic-security-fixture
+    - path: desktop/scripts/heavy_workbench_acceptance.cjs
+      line: 232
+      rule_id: private-email
+      match_sha256: e80d541c7e67e4c70560e1c4a4bd5a3d8e6d8e0e758a04960c5e5e37ddd79e6a
+      purpose: synthetic-security-fixture
+    - path: desktop/scripts/heavy_workbench_acceptance.cjs
+      line: 456
+      rule_id: credential-assignment
+      match_sha256: b8e12df38ffe4583996f7cf718703854baeaf6e39ba1804f117daafd7d7c55d7
+      purpose: synthetic-security-fixture
+    - path: desktop/test/markdown.test.mjs
+      line: 227
+      rule_id: private-url
+      match_sha256: de106e607d0e711199de3fb7eb98fe5d412ee49ac326eadd3db848ee272ad2cb
+      purpose: synthetic-security-fixture
+    - path: desktop/test/markdown.test.mjs
+      line: 240
+      rule_id: private-url
+      match_sha256: de106e607d0e711199de3fb7eb98fe5d412ee49ac326eadd3db848ee272ad2cb
+      purpose: synthetic-security-fixture
+    - path: desktop/test/markdown.test.mjs
+      line: 297
+      rule_id: private-url
+      match_sha256: 0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7
+      purpose: synthetic-security-fixture
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 7
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 15
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 23
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 31
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 39
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 47
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 55
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 63
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 71
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 79
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 87
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/FONT-LICENSE.txt
+      line: 95
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 182
+      rule_id: private-email
+      match_sha256: 1f1bbe89c53d3caf19b86d1e0dffb0b6dd707ba6f3045eeea9238783c3863a3b
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 218
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 243
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 268
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 293
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 599
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 624
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 649
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 746
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 915
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 940
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/THIRD-PARTY.md
+      line: 965
+      rule_id: private-email
+      match_sha256: 106a6c8669149a6395be25bbb8280adfc7252d58fb2de92d15a686a1e8a5f7dc
+      purpose: documentation-example
+    - path: internal/webui/assets/rich/blocks.mjs
+      line: 1
+      rule_id: private-url
+      match_sha256: e7a215539406a085241b062c7d932ffdcf75e07172a9d992c1d549eca5e2de86
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: high-entropy-token
+      match_sha256: 2db037c54eabfa2059980920f9e5b5b58937c5cf5c4d200780c87390aef40f53
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: high-entropy-token
+      match_sha256: 6e0f0faf14f41cf77c4df7f7385a1bcfd2640175eab569cb993f36f528e08204
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: high-entropy-token
+      match_sha256: 8ea353c93d6591bc4146bac1d73bee2280faec5cc7051256f193f1d49df00c90
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: high-entropy-token
+      match_sha256: a81272407fffc0e7c3c59ca5aab3609facde2dde27843e6b656f24bce2e909dc
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: high-entropy-token
+      match_sha256: dc6b41fd96fdc33ec9d9aa343aa8592464f42cbd7bb5f9c76450bc0a1d13db96
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: private-url
+      match_sha256: 312f53a84bd5fb2fda5f015d3a6aad1e4713c37e2f3920fec9a99eea1acb7d33
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: private-url
+      match_sha256: 3131f1c93add5f85d1ba9c2cd2b43f0c27d8ad188899d172d290ac244956d5da
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: private-url
+      match_sha256: 4b21f6b348b555fb75e3f48018e78c486cd865c5e8e058d723c908b29478876a
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: private-url
+      match_sha256: 7541eafc3624b14b1b9671d3c017966af21e6d7dfd24f83c3e0977717077cb58
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/diagram.mjs
+      line: 1
+      rule_id: private-url
+      match_sha256: ddd94181397d30da32004cc09959b586ce31598871f9b56b2ce6bf478504c359
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 398270f267591fbc14b96c7f0a4a8f729590b79c25d189485d8b74706fc1e0e2
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 4782f627e340f1f551eaa8ce9c76dd43b35ef94d9a6c62f6604ad48e879cb2ec
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 50de24dda0bcdee70084dcaa510a96e0fc2b48677c4828e34fbf50a07e8db84f
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 97474ddf4c7348e00e514694f5c0e4d84b407dcb511a88c2cc11c1fc72838d57
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 998424321a22fce037a6f2b12d884f4fbead7ec0ba7ef8e72203ce4926b0173d
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 9bab194b475e6f152f480a9708d529914b270424b868cc455307e234c70ae3cc
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: a14ae2c642a270748e542b7c6695f2cee47341d19c07d25d2039d52e827d86d4
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: b66ee160c0508328b4ee96d910b7d7b9e6bb9de6b1f0d3769062840894dfe9fd
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: d8fd738c073a8042a8818d2966a770cde9ea45ea8b7eb315735ad5235b43055d
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: d9a98dc1f9fd3d6bb25e5866e4c97c875307373b349835e48fe5e396003506d3
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: e1db99bd146cc7912a0ae157c40f248f0be09da05669a7ee77819eb5c48cade1
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/highlight.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: fe22150980c3aa51787824179aba8f7a048f4b0c39fe547507c1ba700039257f
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/math.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 2395bcad60c446cef3a326ba2f6b16f73f42665696d60f9b3ae155f66dc5134e
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/math.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 394607e2324db7a37d3ef40fd1e894776c2bae48d95fcab3a3498c6b8bbc3bf3
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/math.mjs
+      line: 1
+      rule_id: credential-assignment
+      match_sha256: 78f0c6da685083a7a74a8e216cf5bc108c57a3f5079cf156d8f08fcbc482b420
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 30
+      rule_id: private-url
+      match_sha256: ef750ff0632e0c6fdf774cbf80b2f932bfd7247ecfd4f1b35ee6706e9094d3a9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 31
+      rule_id: high-entropy-token
+      match_sha256: d1f5b774397f1ddf7de7c1f9da5db5c01f9c791694716e6ed47349afc26e1597
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 47
+      rule_id: private-url
+      match_sha256: 88ae93e48a0a6da09a898a2a2be0a3eb0efb81052de55edc13eeebc998b168ff
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 48
+      rule_id: high-entropy-token
+      match_sha256: cea70a7b474d7cb681f759a04bb578565ed82b44b65b8e4813c315065dd68b06
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 64
+      rule_id: private-url
+      match_sha256: 6a139bafee8ed820f650b171481eac110c06d65d725f6fdd2716a5c47eab01ef
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 65
+      rule_id: high-entropy-token
+      match_sha256: 45718948f9ae2d7f90ce0c25a7977b18e6951d235b9e330c347bd9082ce5e8b8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 81
+      rule_id: private-url
+      match_sha256: 71f4d18d77c62666f8d0125b4ac947fcb2ddf12b026183ff97be5d9a5695f228
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 82
+      rule_id: high-entropy-token
+      match_sha256: a69bb283b91f93e02347a985e8024512c8e86eb2d14f3a1b638bf143562c0786
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 98
+      rule_id: private-url
+      match_sha256: a1a93f825e249276468644a77a379f083e8a44c83d8da5579dee9d3c0b631219
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 99
+      rule_id: high-entropy-token
+      match_sha256: 8631f18c29ad08790b4a19b83aedf8bf3cbc1e571e50e760bb90559d803d3a41
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 115
+      rule_id: private-url
+      match_sha256: 9ddbbda5960d097eb842b1f5f56c8e8fd4ccd4e7275534461e47da553e4c2f73
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 116
+      rule_id: high-entropy-token
+      match_sha256: 10dde60b325558206f5383f4e7de9191aa35d7bedf3a36f5b740ec0ca820d32a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 132
+      rule_id: private-url
+      match_sha256: 3a76ebd11011e3b2d707037e0f19eaffbf800ac9904d71003ff4b16f00fa434d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 133
+      rule_id: high-entropy-token
+      match_sha256: c9c90e849db75398ab75dff54ece569dffeac9a3dd08dc659856e7d77f168b36
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 149
+      rule_id: private-url
+      match_sha256: 87d2734b1227656554977e1e06948c9c6a831ec6bae5e26aa11e574d8fa15f4a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 150
+      rule_id: high-entropy-token
+      match_sha256: bbee449233ecfcd96e7f6512e236b58431b03934ba62fb5ce5c7b62e61213383
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 166
+      rule_id: private-url
+      match_sha256: 6e2a53b82249f9120c48a2b0b01778e71ff7ab1f776d97328ab1cbc55355cd7b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 167
+      rule_id: high-entropy-token
+      match_sha256: 5ff3e57fa944ec9ee48170613c5e6e1ad5a057e9792b7b3556c6d3298d82d04f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 183
+      rule_id: private-url
+      match_sha256: 4bdc25ccffb6456dfd31192ae88b97e993f12ef36406f49a2dccb4c44ce9222b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 184
+      rule_id: high-entropy-token
+      match_sha256: f2c8641ced8d91132286f447128f1c1cd6427468a084df2676db8b9e3a81eb6b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 200
+      rule_id: private-url
+      match_sha256: f5bd899e8f525152c2c0ef2a40fe73ffc32297941d87f9556095f368b6056821
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 201
+      rule_id: high-entropy-token
+      match_sha256: faac4590f3d58cc747879fe8aba566a2df4cbfd11ea505c01c8c0c8a97009993
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 217
+      rule_id: private-url
+      match_sha256: ef603a866b9dd8c12421a08796514bb559abaef6c8d66934141ec4fafb316dc0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 218
+      rule_id: high-entropy-token
+      match_sha256: 8bed0552d18545128054144501eed186818aaab959175b012150f3b2850a1abc
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 234
+      rule_id: private-url
+      match_sha256: 3989b10c655034747cf26a8bb212c14d75a58c2d30eb1a2a051740ed5931a2e2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 235
+      rule_id: high-entropy-token
+      match_sha256: 908a827bdf6711de2fbe04773998df5f99349099651827e86314df3471701c45
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 251
+      rule_id: private-url
+      match_sha256: 85e289077724ea351db8ef21f3fdbe33ac78861d9c75cc06d658e1a8bd52f6c5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 252
+      rule_id: high-entropy-token
+      match_sha256: 9d9cfbceb973a0f55021e7658f14be3dd7bc1a4b3440ac1f366d828475ef42ce
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 268
+      rule_id: private-url
+      match_sha256: d52ce6990a25186ee2122a1ab58f953498a777aba6b14b17fbef5f29e692bd7d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 269
+      rule_id: high-entropy-token
+      match_sha256: c23b5d8b9c6e6f69e96fb60e270754ab9b8dc8ff79d3e06b01c3598de28d8f00
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 285
+      rule_id: private-url
+      match_sha256: 79e2120d982f153c83553b5edf5eb5f0da924ee3e6b3afb9a5223eacb26e28cb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 286
+      rule_id: high-entropy-token
+      match_sha256: 2f2c16825776371b64ca0b340657fed1ca47633f4a62d6c4e9fed56f82d18b5a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 302
+      rule_id: private-url
+      match_sha256: 7625c9d2ed9ce82f44cd4822b441c2351821d354571170781801f0b647460dbb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 303
+      rule_id: high-entropy-token
+      match_sha256: f4587bb161ba6e2ba25fdd6ef8112f62610aa1a9b22cf250e8ed10c4e29b1590
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 319
+      rule_id: private-url
+      match_sha256: 3b8495e39dc8b05ec36ea0d26c3c1f4f043504cc571ddf33ea75015b66713e58
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 320
+      rule_id: high-entropy-token
+      match_sha256: 6ffb10e3b41922bbe153e1397060605ace6001c6d05ba76ca1fa70c3fad498b0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 336
+      rule_id: private-url
+      match_sha256: 90eb4401381300f099479eedddd9597a90f5ded05abeb8256fa5e3ae50460185
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 337
+      rule_id: high-entropy-token
+      match_sha256: c37cbe8c6c2ba88ed3736467e60f7a024fbb18174fbf5c644e3f83f0cc579225
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 353
+      rule_id: private-url
+      match_sha256: 4e6c827fc0c2d8ce16bcb4b3424ddcec02e1a8a23eeed4a356eb3fff0280f273
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 354
+      rule_id: high-entropy-token
+      match_sha256: 678fd914f7993dc4bb4d284580c8cad84e4961b6eec1b5c75c76225ee155419d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 370
+      rule_id: private-url
+      match_sha256: db1b79460cdcbf14aa5d3fb100d76325a6f97f99dff18ef7711079a9ffb42f7a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 371
+      rule_id: high-entropy-token
+      match_sha256: 243b6c014f7c5773df821da7997276526f64380d30946a2bd30e408e18e547db
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 387
+      rule_id: private-url
+      match_sha256: 7445e09481359f61d896916806a5b0d4f1273b5de8196be14093c742d8e885b3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 388
+      rule_id: high-entropy-token
+      match_sha256: 0f7b1a9a6724c8fe344f3026edcc0852b955ee86365afe96ef3ffb9fad66be7b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 404
+      rule_id: private-url
+      match_sha256: eedfa9ae2fbab47263fabc247eab214c67acfa8caf9b754f775075fafba3b38a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 405
+      rule_id: high-entropy-token
+      match_sha256: 5be7ed133e4e70e41907f4ce7272cb8f88dbded178fa1a10c8bb8bd953ad5ea0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 421
+      rule_id: private-url
+      match_sha256: b179816478049f5f9f4bc6e37fedaf81201681bb76a61d7e5b421d3d8c96fe23
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 422
+      rule_id: high-entropy-token
+      match_sha256: ef614b6a48deecf514f5df233d64f1bf94ed2eb25864277c71ffaf7ad3ba3bf5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 438
+      rule_id: private-url
+      match_sha256: 8137cedcedb34ca93a7a69e523b82d12701b6a14cfa59846b2442147b6034c35
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 439
+      rule_id: high-entropy-token
+      match_sha256: d64aec33ff116cc83b0ad4fffb81681bd16d011440a25285b418fc10c51ea723
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 455
+      rule_id: private-url
+      match_sha256: 1df5a484135381bd92dca2765e459a2ac0649346f0a090e296e2aadc1d257167
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 456
+      rule_id: high-entropy-token
+      match_sha256: 3f3e580e7e3db1296eec5657e65b4aecda2fb30142f777559df6e9ecac4c9f32
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 472
+      rule_id: private-url
+      match_sha256: f48cc9e94567610d1a8f71840b129c586f671187fe854bec435656c249b1812c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 473
+      rule_id: high-entropy-token
+      match_sha256: a667bf7a540b286ca99fcf904babf31fa9bab52f08c527defcbc086de8b507f6
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 483
+      rule_id: private-url
+      match_sha256: a2ff2723fcada37da19a302b1220478ca6d4b2be718bf5f9b52ae4205d3e2f7b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 484
+      rule_id: high-entropy-token
+      match_sha256: ae16a834967105cd88beb29529d729b802562ac6808d57cf008f065b20e602dc
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 494
+      rule_id: private-url
+      match_sha256: 275961291dfac0827c4f3631ef366d1fbf27088ce8d0016953dac37a28c1af6b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 495
+      rule_id: high-entropy-token
+      match_sha256: 3065ec4342248f1693555df4b520ea4d6b4ad95bf8f4e68ac6fa8e4701134efe
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 504
+      rule_id: private-url
+      match_sha256: a4bf736b1af5bfdb2b439add81e17d2c29e787c0c4b1e07a0372376c0571dddf
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 505
+      rule_id: high-entropy-token
+      match_sha256: 483d9126da146444c6d5bfbe9e7da4a895bc96d2a40fb42a7b168e43675e233c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 511
+      rule_id: private-url
+      match_sha256: f5f65da42f3338c7c7e2f593d1a9b3df8848c48d45a1d264d2917efa4cf53364
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 512
+      rule_id: high-entropy-token
+      match_sha256: 3fc08b04f4dfb9ae4128cc1482e27afaefb07e1925828c0e933c73d5d9c6f97d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 522
+      rule_id: private-url
+      match_sha256: ba79efcbc26e9389ee8172def511238aa809863a343532071f4995bd2f34861f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 523
+      rule_id: high-entropy-token
+      match_sha256: 45227d84192e27b9f7a204ef46cfc1ca668fadbfc95f5fc0d66591df612b9266
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 536
+      rule_id: private-url
+      match_sha256: 1a5b74fa2edd4a0c529b0c2663188d3964ed3a9f7f7af0001f08e9ccbc794dd1
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 537
+      rule_id: high-entropy-token
+      match_sha256: e973a402593358878904509246157e6518c6d32ed842fc76f9e02f8495e22e8a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 550
+      rule_id: private-url
+      match_sha256: 8fea9ae485365162b111f6cc1a2bc97b7698b4fc79c743087a4d326650f81c4d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 551
+      rule_id: high-entropy-token
+      match_sha256: c8817a8b9593fe56e634c981ae5fd254304f0d854274db9612f2a03321ee6360
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 564
+      rule_id: private-url
+      match_sha256: 16bee2dd0028827e1a68ecc5887af1226d62d6939728b89bad8e3ef3cee937b6
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 565
+      rule_id: high-entropy-token
+      match_sha256: 09c3243d42ed33742244cff3cbabf94b0c16d7709c46d67c0df6d24ee885e2d6
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 578
+      rule_id: private-url
+      match_sha256: 80750e6535209c585281509adc267323b6c76a29ab8a70e7c0bd4a60c992577b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 579
+      rule_id: high-entropy-token
+      match_sha256: d671ec409badd607e5e1015f26d0084e183790032963a4fd32e87c5bcd016901
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 592
+      rule_id: private-url
+      match_sha256: fc837b1dc2f2ab15dcaec853b044584a739f64a74906abb53ec47d703b9c8a08
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 593
+      rule_id: high-entropy-token
+      match_sha256: 7d4d3b29a8ea43ec11bbd109bec03ae8215f185e62eb1a5adff452d5d14e4f6f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 606
+      rule_id: private-url
+      match_sha256: 2c782e200464ee73a2b70787d3f94fe4a04b4622d37ecb9ec0e0c49376789857
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 607
+      rule_id: high-entropy-token
+      match_sha256: 7d66c986cf049fcd69315c2b44cd03b8901decb82b5a12f84d5afab3aaaca1a7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 620
+      rule_id: private-url
+      match_sha256: 046ab27d51f37dd94c1228946e84b1eed8653170153d85ed2bac33ca7190c119
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 621
+      rule_id: high-entropy-token
+      match_sha256: 0030c824abc5d991a4990959f33011fe11a2dd9d7b60b0ca7507579d946697a7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 637
+      rule_id: private-url
+      match_sha256: 0ccdb35f1bc8027a5ff2228774c113bd82d59181f3c929f00579375259b61d99
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 638
+      rule_id: high-entropy-token
+      match_sha256: 26de2c3b5cf12a3532377ded77d863f973e07b3aad97f7a16bbb81006475c261
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 654
+      rule_id: private-url
+      match_sha256: 6d96a19583acd176bfdeea9489754e06ffdabe4d6f0e43a7e6ccd3bcf511ed7a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 655
+      rule_id: high-entropy-token
+      match_sha256: 474f558e833515a14ef0ed0608e510ea6f8c996c577d5b6b1f20864ba0c1cba3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 671
+      rule_id: private-url
+      match_sha256: 798e1edecf1ce259cc9998862eafeeb7ae25b04f6612f7e3f499705bbc33f7a9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 672
+      rule_id: high-entropy-token
+      match_sha256: 02c58369919c44c5a447e499418f99259cc715df8cb9aaaaba57c08d668f180b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 688
+      rule_id: private-url
+      match_sha256: ab377240a8c0145c956728e70156aa0021907979c4b7c74f66d323b2dea05193
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 689
+      rule_id: high-entropy-token
+      match_sha256: 599e4a4473bebfa0fd472a317b605c306f75b981136061a236cc2742bfb027d7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 705
+      rule_id: private-url
+      match_sha256: 0b5434c64082b0ccd1ef053b61c813836616a92832159c5bad397bf5b2281d10
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 706
+      rule_id: high-entropy-token
+      match_sha256: 666f1fe6a377d8a36adeef34d26c65e8499fea46cd320f9131fd2b5157ddb799
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 722
+      rule_id: private-url
+      match_sha256: f82286495defc347bbe66bc820168284f4a2e4e22f28aa01e361284801267364
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 723
+      rule_id: high-entropy-token
+      match_sha256: 6add0363d054e88b54b08f7aee6ad387a592ce9c1f20d12ea62ea1b644e97457
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 739
+      rule_id: private-url
+      match_sha256: 5d160fbcf0c2c50730ca9226d2d156f89f5658160c097714be2d5a11897e3c12
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 740
+      rule_id: high-entropy-token
+      match_sha256: eea1bc6a9e9cffda810a89461080ad8c442329c439fb04da6850c37c960da441
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 756
+      rule_id: private-url
+      match_sha256: cd5b24ec52f1b1197aab56725db6ac8bbfb889d8d510373ac087d2148b778972
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 757
+      rule_id: high-entropy-token
+      match_sha256: 8e3869af8bf39ac12f9287945df052bdc437d9b3ea126868270e380911316ffb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 773
+      rule_id: private-url
+      match_sha256: d1b231b506c292f00c0a41948ec797cb855ece28b8cab664486d526a43081949
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 774
+      rule_id: high-entropy-token
+      match_sha256: aabe58e9a771bc73410a7e9910c5b15844f2f58326b26c9b1bcad45f8c05a141
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 790
+      rule_id: private-url
+      match_sha256: 12219c022253ccd18c1fd45728f2e6122160c9b4e5caf8ca73b3d9ea3adb535e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 791
+      rule_id: high-entropy-token
+      match_sha256: ba5c6b7001708f927c09d91f7cdf0d6cce52b225a35f78810d1e30fdc761bc95
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 807
+      rule_id: private-url
+      match_sha256: 6cdd26893538823620e5080f055e2eecaf498ef548a48f4a04cde881b9d091ac
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 808
+      rule_id: high-entropy-token
+      match_sha256: de267c42d49441bc8aa9be9a73602d009c9349efe5c627051750b39d4a627c37
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 824
+      rule_id: private-url
+      match_sha256: 20a4740788daf544562f6469424beb02a8e0c53ee0c134e25677693b09b2b33b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 825
+      rule_id: high-entropy-token
+      match_sha256: 4346b0ff1151c31bf7850c83a631d0cffee9c2221592d96bbb3b92e7e3897e5e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 841
+      rule_id: private-url
+      match_sha256: 224444681d2a17d7f5878dcc014e8f9bdf9bd2661867ea858223cc90794d821a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 842
+      rule_id: high-entropy-token
+      match_sha256: 6f119bb24f2aed8a6cc571cb524c23c7f70acd3b51d8b3147c57001764ba32eb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 855
+      rule_id: private-url
+      match_sha256: 59fc5baf0199addf2e7e18d175372172f5325ef6b267b349e84b51451c4a03a7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 856
+      rule_id: high-entropy-token
+      match_sha256: 588faaf63220b024dcfb0d1ac6044c645e05513ac65345770ae1f192a25c359d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 869
+      rule_id: private-url
+      match_sha256: 1f4158b6f770652e449f0b8a3c929a0e8e42bb4a9127cfb8e07ddf7b6280c978
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 870
+      rule_id: high-entropy-token
+      match_sha256: f16f5cc43e3f484c36cb1b58a98ab98ce8fe9dc1869dd2dd3775de603d4efb04
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 883
+      rule_id: private-url
+      match_sha256: 87ee90879c873b7f5e492e34c8b691dd717cdc248b0df1d82ed6dff0d299aa50
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 884
+      rule_id: high-entropy-token
+      match_sha256: 19f47b9374098337a5743cd26bb1da562fec1b098f00777e3dda6e8e3250cb1a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 897
+      rule_id: private-url
+      match_sha256: f2964d764490a48ebdf3e75f0ae3464be29d0f772b7e4a64def24047ce6c40fb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 898
+      rule_id: high-entropy-token
+      match_sha256: 320d2377455b5ce5a891842bfe5a915072e43886490a8f44cfc4c2cbf0dfe7c4
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 911
+      rule_id: private-url
+      match_sha256: 6ca3e1dca6fdd610d5049cedab190e6a488936198990cf33140929325a2786d0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 912
+      rule_id: high-entropy-token
+      match_sha256: ce5d82d38da254d3a24197015d2af659dddc08e9948aaf047f8981a46ed47a20
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 925
+      rule_id: private-url
+      match_sha256: 77fa3d5ceb83d502a6cd4b5523d1658a837cd9adb65b195dd1df702c9bda6333
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 926
+      rule_id: high-entropy-token
+      match_sha256: 0f364060b9a1cc069bd5b8b4901be13336443d5b61fb3f71251385a3969a9ea8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 941
+      rule_id: private-url
+      match_sha256: 534cec02b987622964b58cde75f822b60040f3737e7244c52b73f7e3f5402ea3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 942
+      rule_id: high-entropy-token
+      match_sha256: c69054ea21d346b4fbfbbc3093bbc62ec7338f159636b47a4ad7037ecd01adad
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 955
+      rule_id: private-url
+      match_sha256: 9d125609d26c26fc067ea52e8bccd2a99bf3e364c831033feb05cf0562ca27d8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 956
+      rule_id: high-entropy-token
+      match_sha256: bc658dc2c0b5e871cbcd9f2cf49c053d432e7aee8eb9d95e365ff088e67d232a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 968
+      rule_id: private-url
+      match_sha256: 7471864465455d81a252f0e869e685803e059359ffee01ccbd1557e5594b54c8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 969
+      rule_id: high-entropy-token
+      match_sha256: d9df7ae7dbeaac9301298e183c65cae1085bc5b95912af2a0d12700d25b4d1f9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 980
+      rule_id: private-url
+      match_sha256: d204e8dfe39badb7be89698b052ea7fad1b00e8e6923d600c571ffbabf2abff0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 981
+      rule_id: high-entropy-token
+      match_sha256: 1f9c7c586cf49e8353e321cba59b7a42f59170b94d41d3410623c4bd1da1548e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 994
+      rule_id: private-url
+      match_sha256: cd400e1168967dfe84aa8e451bfa484d794ba5d5418c1aab665cceedf7510466
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 995
+      rule_id: high-entropy-token
+      match_sha256: 2ba2b2f1a3f497d01a6809ba9e31ac0e698e8f42653fa5d90dabf7e1fe15e3a0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1006
+      rule_id: private-url
+      match_sha256: 2f7a9f19d9ccd3ae7481ac7af87cd9c2014f92ba77d57b329ef2ab9927ba3095
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1007
+      rule_id: high-entropy-token
+      match_sha256: c45e486601b250d1a640c525011e4e06d590c06d82051f5b1c26210c277e477c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1019
+      rule_id: private-url
+      match_sha256: 30a16cda65158d7e5bac0fe71f7c1923037ecdb8890ac2fe7ba18c3d79ed27f0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1020
+      rule_id: high-entropy-token
+      match_sha256: 2fc01d10d2c0e19ce6f7e58ee14b4a412df9b8cf83da000dcc64b676eb9736bf
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1025
+      rule_id: private-url
+      match_sha256: 89f1c6963a5eeb7cf6ea34fbf93f9d6e3580573fe85dd6913321653a9a1f9b02
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1026
+      rule_id: high-entropy-token
+      match_sha256: 589205eeccea0688fda42f52b0257187bd977f7d70833c5651d25df7e02284b8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1041
+      rule_id: private-url
+      match_sha256: e1026945cbb37bf16abe9f22e5f278247b460d8ff5931f30a6893e6bcea32ef5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1042
+      rule_id: high-entropy-token
+      match_sha256: 7fd0adc7c0766e55c8907c7994c5818a618cd11379215ef9ae9850d8610a14ac
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1065
+      rule_id: private-url
+      match_sha256: 54c7b0c3666d22bf1a3ecb749b7c83d17b27a71a466c0dba7cc43c24948d518c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1066
+      rule_id: high-entropy-token
+      match_sha256: e73cbdd97965c38862574fc6f2b7527f1366578ca87eed4b5f7e7d6886ed917d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1082
+      rule_id: private-url
+      match_sha256: 4ef9499c409528e256e1cce4f863b0516228e96bd0845209827a85c4d3522eab
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1083
+      rule_id: high-entropy-token
+      match_sha256: df15faf2119ca587613ea82fa204d5e5f5749da35145815fa0661954c83d7f93
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1099
+      rule_id: private-url
+      match_sha256: c96cdcd09d9e97e0a9674814f0fe0086568ca1c99087cbe93a4047d1101af698
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1100
+      rule_id: high-entropy-token
+      match_sha256: 7b7c1298cc4fe5b9854256131c6518c4f817653f421f69b36b52253db78d6821
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1116
+      rule_id: private-url
+      match_sha256: 8f1b3fab96b79d7b6c95f61ec042b616140700b3149cfcc0777332b7eb78befb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1117
+      rule_id: high-entropy-token
+      match_sha256: 9b16a32ac2ad58651fc643ed4115b79d27a3f7c2643832cda1a80bdaadd78f5e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1133
+      rule_id: private-url
+      match_sha256: 0d14b4d4c5ccf983af7930c5d481fb2f7ef9be84b9897a77d42a791c2ffe1255
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1134
+      rule_id: high-entropy-token
+      match_sha256: 3f5829dc994e4171cb08513067fbc00423957be8155d92e8fd4bf935a314abb5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1150
+      rule_id: private-url
+      match_sha256: 9fc6f9848ec6e651a6745cdf5c4cb41cf1a3e104ec93fc9728dba0e7771d9462
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1151
+      rule_id: high-entropy-token
+      match_sha256: a73922ea9397a0ffc00d9a4de32d64574311ce143a0e83fbd7b0e260e0ecd358
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1170
+      rule_id: private-url
+      match_sha256: b3f9d2b8da77ee44dd51f820899dee8867133bba81f2eabbc1f5281637fd8d8b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1171
+      rule_id: high-entropy-token
+      match_sha256: 52e88f99a9e6452ec65f4c194674b90657b3c13bc0d4e75391dd6167dd666026
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1190
+      rule_id: private-url
+      match_sha256: 3727952fd6db7e58bb210cf4e146becbb2a7436df7dcdb2bdd11afca411491e0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1191
+      rule_id: high-entropy-token
+      match_sha256: 39d19b8e61f5f41f0be9e96a5c78629532614b30093706f1cf36703e079768b3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1210
+      rule_id: private-url
+      match_sha256: ec2b2ac06c8dec83ad3f15881f61b56525081a816afa0126cc0c4a77cb46fb06
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1211
+      rule_id: high-entropy-token
+      match_sha256: 9860dd1e0008fce149df48b3301843ca84505ce5c0e8be573b84cf0581c54b60
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1230
+      rule_id: private-url
+      match_sha256: 6bf8d5aff595ec71d4792d8f93d909abe6158313718a2ff795e83f7e13e36ba9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1231
+      rule_id: high-entropy-token
+      match_sha256: 077d6be18ab18c53b60feeed7967ea786617c2b2a4c4a85c4c1fb4f857bfa292
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1326
+      rule_id: private-url
+      match_sha256: 10d266947927572fbb690024fa20868bea74c5ece5ddba60b7ba3763bfff494f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1327
+      rule_id: high-entropy-token
+      match_sha256: 01792c4bdc3dbf9b57ef65fe5701d6d0d64c9f80e22d4513f22783497d08e1e2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1343
+      rule_id: private-url
+      match_sha256: daece1adc5e6dd18efa659a83bdc85057ef3b749e5beaec125f28bc156ecc1b7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1344
+      rule_id: high-entropy-token
+      match_sha256: ab9fd54c50ea51b049529231a34fc6c75c41bbcf144f64c2cc8587cb898ffed0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1360
+      rule_id: private-url
+      match_sha256: 4ad36894b26b5543ff4bb71322d19ba3fae8471cf4f68f90a76f533f3f48fe4f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1361
+      rule_id: high-entropy-token
+      match_sha256: 43b9fa761968a602a1b27f0448d549a41b8aecc8aa9d75a370b854441e1c6baf
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1375
+      rule_id: private-url
+      match_sha256: 33675fa520ffd61270d8f984d4fdaafed022f3341d31279da11d73e7a20ffd53
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1376
+      rule_id: high-entropy-token
+      match_sha256: 3363fd4ee49706d70f0381c440569344a6672d0ba4962e035fbe30dd575ffb4f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1382
+      rule_id: private-url
+      match_sha256: 930f9bad4c2614dc50779d559bdb8780a724d7e2db10de138b2747b4a5f698e2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1383
+      rule_id: high-entropy-token
+      match_sha256: e9a623fb9ce3913094d947d38dbc0a5257e43b7eadec976f0e74e0988e81f3e2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1391
+      rule_id: private-url
+      match_sha256: 02abcff93502e2242e7075724e3732ab887e4029b1eaf625ad8b55f24d3207d8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1392
+      rule_id: high-entropy-token
+      match_sha256: ba21fc9f9546ae8445153c0a3567683cb4ee3e5443156f335a2ea2a04c9fa13d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1398
+      rule_id: private-url
+      match_sha256: 76485c0c3e6590f8b22f0bf00c638608f56469897292bb3394d9e4656552cff0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1399
+      rule_id: high-entropy-token
+      match_sha256: 91dfd300bf15e713978afa75dd96eb49fa13b2c6387602af01413a895724cab9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1407
+      rule_id: private-url
+      match_sha256: def5d0e80291360a641c787f14e38b64d42f2eb82f2ddffc06682d8514862597
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1408
+      rule_id: high-entropy-token
+      match_sha256: 9ea321040ae9c1291df735423632e7b352424903f603b666a789d73e4121f905
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1417
+      rule_id: private-url
+      match_sha256: ebf7721f0f6d84b6e34ce6c339b8b77f3779758e2dbdb5449853a1579863b29d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1418
+      rule_id: high-entropy-token
+      match_sha256: da57989748b4e1f169823f1b417bbb008a624c34f9e1881833c68d5fc9a84844
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1427
+      rule_id: private-url
+      match_sha256: df518fd0857001d7d0e36d428e85efab3135aa0dd906fe04679297b2d27539e4
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1428
+      rule_id: high-entropy-token
+      match_sha256: ee1fbc6dea7e17d7d04b78105dc6ab57414c88bcab8820cef024b4824d08d8b2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1433
+      rule_id: private-url
+      match_sha256: 56c9656bc36bd86295659f3ea5851a51a7a1936da20f1517c7ff549777aea85b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1434
+      rule_id: high-entropy-token
+      match_sha256: 51cea77af10ba2500193e6016f2afaf35cca774c3f0382d333f01a08470f352d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1439
+      rule_id: private-url
+      match_sha256: 3664e4d07bb2f3bf1bdd4686a8f424ea1bd8a0ec140df1e83386da72951217a4
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1440
+      rule_id: high-entropy-token
+      match_sha256: e03ded0527eb4b455619528044d2341d5f0835094323b137f3fb0109afb133e7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1448
+      rule_id: private-url
+      match_sha256: 8a3b2ccd70b709c3a13ef9c515919d1a2710a48760fa1dfc7605fa34432c976c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1449
+      rule_id: high-entropy-token
+      match_sha256: 8f3489e2c143aa1018f42e3b286618fff207088f6e96dfef69273769dd9c1c16
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1458
+      rule_id: private-url
+      match_sha256: 6f4687d4dffa0a662abf04041c772b77899ed77193a83fa9090e550ea998064f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1459
+      rule_id: high-entropy-token
+      match_sha256: 5e2a0482be19b3e5d105214a7f3d90acd69d768f0aa0dc9c54039402bf7bfca6
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1468
+      rule_id: private-url
+      match_sha256: f90979d4df960f214fcf64ee56d5249ef3c85c655b66e2fcf3434d292088877f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1469
+      rule_id: high-entropy-token
+      match_sha256: 102be2c150df6928d34d82cf6e16a3aaee67830c7bedfb90ba8b2407d8eede92
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1478
+      rule_id: private-url
+      match_sha256: 1aec9f9970cff95e5620ad617a5f020acbb5d015f92d6c9025c14a8240dfc76a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1479
+      rule_id: high-entropy-token
+      match_sha256: 681ba9076605c7a667dfdc9abe5f5a72592f51b9b2acab0ca07550374e157cd2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1488
+      rule_id: private-url
+      match_sha256: 4f8027a351d894c92d5cb96f144ea0244ee939159822d183899a91846ed31ce4
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1489
+      rule_id: high-entropy-token
+      match_sha256: 730f8b0296eeb2a387543fd58e17c847cb6e31007d5d88a56b30154503c4e78e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1498
+      rule_id: private-url
+      match_sha256: a5e2ecba86c435cfe40deacab35c150ff481dd098bef66bebadec5e873ea44e6
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1499
+      rule_id: high-entropy-token
+      match_sha256: 4c0770b6635f2cf8ecbf06c264daaf1c1487bd9d33986a8e409ca9bab1e80642
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1507
+      rule_id: private-url
+      match_sha256: 01fc1ec2411825ac3c791198d7ca29326055f6ba8c6fae0538f611cbf93edbe3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1508
+      rule_id: high-entropy-token
+      match_sha256: 7181bdcdfba9c293f22c90b556d31f6bec6286941b2946624e3ac5f498586dbc
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1514
+      rule_id: private-url
+      match_sha256: d5c2d5f377dc118552a6e918fc408ed3e0b37f6f7f1a5102164bd77e28574ef5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1515
+      rule_id: high-entropy-token
+      match_sha256: 0729aecf088d621458443e2f45089db5b372ca23977ce8dece695156fc2da2f3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1523
+      rule_id: private-url
+      match_sha256: d7fefcec2f79eb28cd72ca317d911fecc2864b4b0c3ceb27c1f842764356bd27
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1524
+      rule_id: high-entropy-token
+      match_sha256: f6bc73d0750539c307aef0ff3c1c57759919c876e2b8f366d53c84e4cae51150
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1533
+      rule_id: private-url
+      match_sha256: 50c1a3a3db60dbdf414dac1d3e461c1d39e0659af8a347931a9ac824dace5dc5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1534
+      rule_id: high-entropy-token
+      match_sha256: 2a1236f893dff35be4f6488aa818a294ad0371e1b56837b318887b8808ce4699
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1546
+      rule_id: private-url
+      match_sha256: a9ecbbbd2ada40cec9db879673acaf1fd0f4af226e02ae30756919a4e82955dd
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1547
+      rule_id: high-entropy-token
+      match_sha256: a6db8be1c41e7f4f06d1a7443f7725b012d337d2b165384a50a9fa1dfe3cf640
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1552
+      rule_id: private-url
+      match_sha256: b7703e986472d11101536fd7846a6d82d4318c38726af46c920604d92a723d61
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1553
+      rule_id: high-entropy-token
+      match_sha256: 9307a7f28df2a0c62b204edc3bd33ae71b5b30d15c33782da8ef034447b74bbc
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1566
+      rule_id: private-url
+      match_sha256: 2e3220e14744f7786755bd7d467e182d82d3eb3021b167967b7d867d6f1d5b16
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1567
+      rule_id: high-entropy-token
+      match_sha256: add1c8c727585afe65a671807e3481510717b96b400079dd30c2c3f8e5cb728f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1578
+      rule_id: private-url
+      match_sha256: 46d93a2a2585e194c0c310b4ea2ebfa4b367c56e41e08ccad1706a4947b5f148
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1579
+      rule_id: high-entropy-token
+      match_sha256: cee94933c97595519a82c5c53c5cd3e3bdb46ecaf2dc16586145397aa77d3f80
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1620
+      rule_id: private-url
+      match_sha256: b2caafa9a386895c63b4f1077c37d36f0aaee035c2e1e78bfe3f240fa4d22aed
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1621
+      rule_id: high-entropy-token
+      match_sha256: 5d4003ad96d040603634163e74d6a178112973f91efe28bb4bc26289579f39a4
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1638
+      rule_id: private-url
+      match_sha256: dd9c799f4afd7351ba06a51f71fa33572a132ee3feb8b2645d35100e91812aaf
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1639
+      rule_id: high-entropy-token
+      match_sha256: 50dd678a85d7e516b8b3108693ea348b6d27b15e97d0f13e9e0f35fce5b9475f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1653
+      rule_id: private-url
+      match_sha256: 9b0af72c0ea7ed489b00cdff00dacbc5be88048958a62ebcf3d297280d601a0e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1654
+      rule_id: high-entropy-token
+      match_sha256: cbf6360b717b1436fa1a83ec79bf4f23e92d7cb0fdd44c34518907546fd34e82
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1660
+      rule_id: private-url
+      match_sha256: 188e3ee0f2e4a614520d440da51766f462222c22d57f8cecd2af73a3b1055bb6
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1661
+      rule_id: high-entropy-token
+      match_sha256: 5d7d091e008446f4062c425b6970757e1ca3d5018658b2360e1433b019314a3b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1678
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1683
+      rule_id: private-url
+      match_sha256: 3daafeef8964b049827ad7e34d675e74675f2553950a811dba0c683be272fe90
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1684
+      rule_id: high-entropy-token
+      match_sha256: 2939239caad560a63866da79ce467347d55006f2158088ff75ac7782cabccbf1
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1691
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1696
+      rule_id: private-url
+      match_sha256: e82ee794bd39183fd600d15332da582cb91b160fe62157cf30d462184fb14442
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1697
+      rule_id: high-entropy-token
+      match_sha256: 7ba3666448424acec8a7d73f821dbbacce792fef10ebae63c265dea197a5e1f3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1706
+      rule_id: private-url
+      match_sha256: 784de2221affb2a88cf0539820ad8fcdf4a4dbe0f9d13ecdfd5d75eda1f8a5c0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1707
+      rule_id: high-entropy-token
+      match_sha256: 93710e0c70e81320ae05925750a3d657fde230961770612b6f074f13e67adfed
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1716
+      rule_id: private-url
+      match_sha256: e75c696cc38ab627ab0c05bc103bf0d53fbf7f0f2c43d84b2c9a25b4b42f18d5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1717
+      rule_id: high-entropy-token
+      match_sha256: 8259e97d53dab539e9ae427504bb76acf38beef62e52734a90c3a294d545c66b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1719
+      rule_id: private-url
+      match_sha256: 361275a0c9f5a8ec2202c8754bbfc90d4429d3c662b4a69b55034fdfbbf7bccb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1732
+      rule_id: private-url
+      match_sha256: fdd9a735e63bf4df497de41bcb25bb2df7257438a6f1440d606218fb3e5b75f2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1733
+      rule_id: high-entropy-token
+      match_sha256: 33d23240d860732a9e244a6e8ff1559fb92aece00b310e998e3ee94882bb503e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1744
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1762
+      rule_id: private-url
+      match_sha256: 98b8444b0c288fef58a0cfb27686fbc05268b8a1a995714cfaa8eacfc111c7ea
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1763
+      rule_id: high-entropy-token
+      match_sha256: d9f5e97873626b8ed5dbdb76701a5c4da2b61f48d012cc0f72d0bac0ee980dfb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1778
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1783
+      rule_id: private-url
+      match_sha256: cf0f2558dd2e21d9585645f16d81e883f5f315f8248d7d7062ab21877ac4070b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1784
+      rule_id: high-entropy-token
+      match_sha256: 489549c27fc3d248c550fc197ae1d2d876fc67a92d64d2ad863b35e37c6bc7de
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1799
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1802
+      rule_id: high-entropy-token
+      match_sha256: 3a7b00d9fb33aec58156eee593061c7c1c5284c81ad8796bb76f4802353332ea
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1804
+      rule_id: private-url
+      match_sha256: 9c5a37000f1ecf5b3ad23434a4b468c71d78f4316704f81459bc790b2f2c2d96
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1805
+      rule_id: high-entropy-token
+      match_sha256: b064c1e116ee8638676a39555c175033487e08ea156ee6663588c467016a2319
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1820
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1825
+      rule_id: private-url
+      match_sha256: a054aabe0ef92849ccfbe20a3f92f67447c54f8f79c0057eb7c0a94e714b9b00
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1826
+      rule_id: high-entropy-token
+      match_sha256: f1e83f06c19a0ca8b78d424c29f3bd849f24a0a9890c83b81e6988b5e04a8ef7
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1841
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1846
+      rule_id: private-url
+      match_sha256: ec77360a6f9639e1ad472ae6cf42f21fca5aadeeb2884f075d696941c3c6ac41
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1847
+      rule_id: high-entropy-token
+      match_sha256: 96bc935cc51eefe3ddf53f466a83fb332a6a331c8c1064510c1ae86fefc70e51
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1862
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1867
+      rule_id: private-url
+      match_sha256: 1c9fcda3b5504a2abd5a35c12b5ee93ed00accb81cd78a13cee37c74f070ec07
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1868
+      rule_id: high-entropy-token
+      match_sha256: 0fe5c7ce23afdf59bad86af90827111b0a1bdc14de04262dbf7f2c5745006d75
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1886
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1891
+      rule_id: private-url
+      match_sha256: dd0c8b4f0269fad000d7ea7d6d4729feb836df543c5d5642b19742b8509c2ec8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1892
+      rule_id: high-entropy-token
+      match_sha256: f2797c54bb3afca2e83bcaf50506b8d439ebe86567e6aff79c28d3749ccd8eee
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1910
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1915
+      rule_id: private-url
+      match_sha256: 077736c195809fb0d44289444ab5c257640f605c7bf1f3d3a9d5e9b03ec170be
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1916
+      rule_id: high-entropy-token
+      match_sha256: 579b39ce6c124486d3fa9ab13d3639e98c868049da6fcf31236fb4f622cc2118
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1934
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1939
+      rule_id: private-url
+      match_sha256: e59a236538be85bfdc2e762e312b3526efa284541ce0f875a18a27c7ef4f4562
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1940
+      rule_id: high-entropy-token
+      match_sha256: 73f0d759afe43d9bfb90dbb488e78e98c86ac53893dc29a56d7a1567321ab8e3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1958
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1961
+      rule_id: high-entropy-token
+      match_sha256: 62c5aa2e51da13ca0025e399162399b4703d970c06f569c79a502127bcc0fe7b
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1963
+      rule_id: private-url
+      match_sha256: 974007b5d563c5b7e7a695b47c248d2244666a57e0d09db030dad1d1d02675c5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1964
+      rule_id: high-entropy-token
+      match_sha256: af729c5ebfdd99013f16a5e6513392d820bd37b520b9cf77f071a6868c33c62d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1979
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1982
+      rule_id: high-entropy-token
+      match_sha256: 25c93257dadb4b064daeda57a09b105fbad9b46d9b200df6f19057ecd09b1109
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1984
+      rule_id: private-url
+      match_sha256: 9ee02aa70bce86f782e6427fa4b8bbd4204e6916634f8c1b2c37aef255d0842c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 1985
+      rule_id: high-entropy-token
+      match_sha256: af707966d0dc08cd7fe5792686a6520cd819bf45cf6cb6a35792d79f5fe68c1a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2000
+      rule_id: private-url
+      match_sha256: dcc1b3867d0f1599c784c89a312ad1409a27068c2087c4e6ca58bf3f4d836fc2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2005
+      rule_id: private-url
+      match_sha256: fe3d1e405b93fb71f1fdff5f6e6027a856fedb45c75e1797c712d1d88cd85e5e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2006
+      rule_id: high-entropy-token
+      match_sha256: 314cc6017810a1b6b4e066270f150813c8dce71ed35cc8b435bad707d964c85e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2015
+      rule_id: private-url
+      match_sha256: 32c2017ba74c54654a9ddf62823018fa2693fa8b94a508ff48f11b348c0546ef
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2016
+      rule_id: high-entropy-token
+      match_sha256: 520dd3001e2e057b8f8f8d6eb1b03e14aa245dae62d9ea7d6acf2f747a75ad09
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2031
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2036
+      rule_id: private-url
+      match_sha256: d6a6a6d89cb7649b2229f240a7a8b870c8041b259086f13d063401d58b67185d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2037
+      rule_id: high-entropy-token
+      match_sha256: 117244400891559df23aab903d0b0cb5e15b5f80cc120643980cbf6ed79fcd78
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2045
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2056
+      rule_id: private-url
+      match_sha256: c74a8a0615f619bf29c6904aec6dfc5e28f91e545eeefbef2dced3a4996353b4
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2057
+      rule_id: high-entropy-token
+      match_sha256: 0977425b8aded716c55d904ca149e6ee94ac59d6ff32e4ff787568be60588840
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2065
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2072
+      rule_id: private-url
+      match_sha256: 81807743f5e1199c4b54dcd56b2d8c49312e564aa1afc011c9bd697090b786fd
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2073
+      rule_id: high-entropy-token
+      match_sha256: 271f8b7e34bbade2ccb8106827d2b88835264515c82061a98256bae512ed730c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2081
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2093
+      rule_id: private-url
+      match_sha256: b28c4d41957a7041d938c0dced4b2f0f87ce530d0cd1c8481885544ded62bb5a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2094
+      rule_id: high-entropy-token
+      match_sha256: 7bb507712637a4ca0d051b0b6f3ba4c762f4ef29a112098146d2ae7dab32c5ef
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2102
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2109
+      rule_id: private-url
+      match_sha256: d3fa8638b262a92bd56fb1fad555fc2f5a6ee13da7c234e84e04866fc65d5406
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2110
+      rule_id: high-entropy-token
+      match_sha256: 8db18bbb3c3a50fce0c19fe047d8446bb5f35a67cf0b2acef588313f70c4f07c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2118
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2125
+      rule_id: private-url
+      match_sha256: 35340a18a328e7a2fcd0618f9cac8a88b46069ce6da04b3a06c9d0c8a133b70f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2126
+      rule_id: high-entropy-token
+      match_sha256: 098f0d0394d04853422f64afb03a7d0fd1ffd1207a4155c0593dadc3569eae6c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2144
+      rule_id: private-url
+      match_sha256: f2327c87f7fabb4204d7d0374d09af0334287809d5d9cb0557fdcf88692f788a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2145
+      rule_id: high-entropy-token
+      match_sha256: b27314003a151c3f9c62ffaf39c84a607416f381c42f9d44d8bee5641e34bb93
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2150
+      rule_id: private-url
+      match_sha256: 170b382228631a6190870790d1a63c80b89202e63b13e8b45a34a60df89246ce
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2151
+      rule_id: high-entropy-token
+      match_sha256: 114b0c3151be2b205b6f0e89819a62a0ee2e63549d8c1c1061a95c82f463e48d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2161
+      rule_id: private-url
+      match_sha256: 1aabc8b6282461d4c675a1125b1cde2768dc18a73d02534310b5d242df53c9fa
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2162
+      rule_id: high-entropy-token
+      match_sha256: 033a84eab06fde2817daab69ff225bf16cd604105434e74887876fabcacf5ea0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2168
+      rule_id: private-url
+      match_sha256: b8323ad9ab18da4a0d436f8451b9cbf6f05e78f2337b3f32d320e23f48bdac2d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2169
+      rule_id: high-entropy-token
+      match_sha256: 306f9bc988eafbf430b78fc337b011bcb681c2fb0efede0daf2c72ed725962c5
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2181
+      rule_id: private-url
+      match_sha256: 9f36a88b2df3d0168cc03dce821060828f30d39d441d72f49686441c0fd04c9e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2182
+      rule_id: high-entropy-token
+      match_sha256: 22695e66700d9214561f2a19f41bcd76b94b437fbe5a82c86ffffe2db71e7ea0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2187
+      rule_id: private-url
+      match_sha256: 6b51830b8ef4e14fce81553b3967c520d3d9730db5ca930ab3816d67b18a776d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2191
+      rule_id: private-url
+      match_sha256: c840bff9f169ab9b63aabc0d53db12df214b40ce9eb79ae091510bf102ad7fa8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2210
+      rule_id: private-url
+      match_sha256: 65a40391eedd46c1f0fef567409a0992010a1d7c5b854a9b53a5289c3ed51b54
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2211
+      rule_id: high-entropy-token
+      match_sha256: 586ea24e739226efcf6b56482719cf006f01e61d6851c36cb9641a18402470cb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2220
+      rule_id: private-url
+      match_sha256: 8e8e22a1e1a40f9e1f80204fc1d963a3ffb5b7570e13d9d72686f66e5085cdfe
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2221
+      rule_id: high-entropy-token
+      match_sha256: e4c3ab4eac8ea9ecdbae8e3d3c678b71ce3814202dcf2149745482fbe89ceac9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2229
+      rule_id: private-url
+      match_sha256: 3382cd8a2056652289b4ccb82ab9ae6bf1d087ad0900eb62630b56e1df07b6cc
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2230
+      rule_id: high-entropy-token
+      match_sha256: 4eb67b6579bc7d460480d16e87edc0a7e91f79228c2e176cc7530751932c57be
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2241
+      rule_id: private-url
+      match_sha256: 5aa733ccfbf1a2b28725d0a1e72c09821e341b0be22980508b4e1f4f907c1f47
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2242
+      rule_id: high-entropy-token
+      match_sha256: 3b21dda51f5aa6454d4a2a41feeed9229eb6dda2134fefcd2a19d700d2fd6db0
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2250
+      rule_id: private-url
+      match_sha256: b97f9f3483130986f107d8f0cc4a23d6f52e0a99501b44267da9924182e59335
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2251
+      rule_id: high-entropy-token
+      match_sha256: 986e57a25465373947fed77cebb9dde3afbc033b210ade32acb5ee128c8c5ddd
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2259
+      rule_id: private-url
+      match_sha256: 3d785a87a8fe387b9c92697a54eccb7b1d5d65424d6f4164403dd2a6fd9b0a0d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2260
+      rule_id: high-entropy-token
+      match_sha256: 3ff73d45d6e614d6b1a5aba383005710fbb42aa65efd8e71125fa9d537f35e25
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2265
+      rule_id: private-url
+      match_sha256: 6b1d19d8ba1c829b5bf382b13c2d5d71f26c1b708ad818f0772ff07fa0ead7cd
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2266
+      rule_id: high-entropy-token
+      match_sha256: 69d6ba126574f3f5f1d4b8ea740f5265f85b12708b3710d4721e73ceccd2c68a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2311
+      rule_id: private-url
+      match_sha256: 77726ce0a3fa755dabe13a1f3aaf53c1cc9a7a1003e5d5fcf3ab9d306162f754
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2312
+      rule_id: high-entropy-token
+      match_sha256: bf5c91d7ed8b64c8187cd60e16d14e64c613c8c385be6904c73caa59a097c742
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2317
+      rule_id: private-url
+      match_sha256: c40dce7cec907515cae105787bfcf24532de010a15ddde8d141bc4779ddfd2e3
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2318
+      rule_id: high-entropy-token
+      match_sha256: 204cbbe0b58264c1130d7ad03deb463479c6c078aa92bced0eb9b16ba7d2e634
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2336
+      rule_id: private-url
+      match_sha256: 9853353542438d0507b914806f5e67cd27f783d55cd0f3104fb6542d326832ab
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2337
+      rule_id: high-entropy-token
+      match_sha256: 37d3345dda8d81a41395ccbf754a43778034d654d1d8f2e8b809b9faa1dca3bd
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2346
+      rule_id: private-url
+      match_sha256: 921773ac71bd87aae8fb8043dd86f4ef3783a99e2602148f07f83aa8df1cf238
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2347
+      rule_id: high-entropy-token
+      match_sha256: 1650ab833de6b65935e5459ac407ceb267140022b8e22dcf600f635a4d5eab2d
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2356
+      rule_id: private-url
+      match_sha256: f701f255d1207c7e83a405a8b429f4ff7bd9be4854e2a6b4cc710a1fc3a229cc
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2357
+      rule_id: high-entropy-token
+      match_sha256: 40b37dc991e7746b4ab055d464e03d04ada22fa48851315248e1a6f7d9f8e2a9
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2370
+      rule_id: private-url
+      match_sha256: 9a685e0063ef681681236501201ae9af948108cf8d6454b9ef29f18996301200
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2371
+      rule_id: high-entropy-token
+      match_sha256: 529f31d6623ac89c1dcccb38b707906a813f189d78b55afe73bfce93aadc7ee2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2377
+      rule_id: private-url
+      match_sha256: c5c2826154cd4ea9803d5ba2f6b0fc8a0613d15cf783310715cc5717989bf6e2
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2378
+      rule_id: high-entropy-token
+      match_sha256: d734d339d4add3407721860b86160d6fd1bf925b153065dcd4a7291f179e8199
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2386
+      rule_id: private-url
+      match_sha256: a902ede9ee3d2dd9c13189b9e0cb9cb4d85989e2b1f938071846f3edec6217e1
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2391
+      rule_id: private-url
+      match_sha256: 58e91972fa4b4a3d89298c0c4e54f55e0176a7037ab936514d75804c483322e8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2392
+      rule_id: high-entropy-token
+      match_sha256: f401136838833252be491d19d123d64ae91f42138917e87bb1cd7329428f60fb
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2408
+      rule_id: private-url
+      match_sha256: b2fb910ebb1c80083fcc652c41541f94daefc183c33d7ede521085b9a5333a08
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2409
+      rule_id: high-entropy-token
+      match_sha256: 2625a8a6c839f0957740d026b7febb0535cf01c6dfa8f035191c8f800971a0bd
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2418
+      rule_id: private-url
+      match_sha256: c031722b962ec9c5fa040290437def2ff69a0fc58e9a2f91a984b23265211776
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2419
+      rule_id: high-entropy-token
+      match_sha256: 79bf46fcdd3146ff8e3ba693aed2cdb3b989b53e4f239f505504d18cc3a25c3f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2432
+      rule_id: private-url
+      match_sha256: 2ad5520af51991836396e1a4de4a48588c5183aa0083e4b50ec217f95fddff6e
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2433
+      rule_id: high-entropy-token
+      match_sha256: b635f6ca2e0971644f5ebbddfba7bdbfa6d444ea8ca28498d114655129f5bc80
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2440
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2445
+      rule_id: private-url
+      match_sha256: 4e5cef159b12285a46f6a13b66e201861eb43874aaad7e8dfce769450cb69177
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2446
+      rule_id: high-entropy-token
+      match_sha256: 608fb87d9d36109eb80f9a7eb04dda305346dc10390c97c4b216b24ab831cf5a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2453
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2458
+      rule_id: private-url
+      match_sha256: d26237ef5e0929d60b6bf576e573c2b6d3a231e8f85709a7bbd2b30868f27d89
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2459
+      rule_id: high-entropy-token
+      match_sha256: 5bf7090080fc5df95c2802fdc2ffe9347517caa6462e9bb8d331edb96737305a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2466
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2471
+      rule_id: private-url
+      match_sha256: 02c4167dff98060f22bd7146dbd6ac43977ecd3ea7f324625595b49a562f418c
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2472
+      rule_id: high-entropy-token
+      match_sha256: 587ab382f380563ae865a60b58d887e72fac8f4aea85e8c8af0e412a65e12136
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2481
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2486
+      rule_id: private-url
+      match_sha256: a0d362238249761d3d94b25ea239d1e1e945764f4ed0b996d4ad58c1b89ad75a
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2487
+      rule_id: high-entropy-token
+      match_sha256: 6e1e0d446301421b6de016ee6f481f6d1e927d4edf155cb1e85b5824dc650565
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2495
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2500
+      rule_id: private-url
+      match_sha256: d04800476b8c8b66178e74abb10348b220e47ca5dcf2652f56c35b5af42a74f8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2501
+      rule_id: high-entropy-token
+      match_sha256: 05668b8123e0c0ca35ca716fbb737e8fe961dac6217a7e7d8f81f2d3a5101c7f
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2509
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2514
+      rule_id: private-url
+      match_sha256: ef74ff04444c9d9b4feda6f25dfc4a05b697661cda62c9f2819ac6ed9eee46f8
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2515
+      rule_id: high-entropy-token
+      match_sha256: cb5da7b98c4b4f1acbaa18f73fc6971cb6def429b136914679ed25c7ac0c8c80
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2523
+      rule_id: private-url
+      match_sha256: dc42f43c4ab6a4077223061f6ee48651c3e393ee28ac363272efbcee12bd2eca
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2528
+      rule_id: private-url
+      match_sha256: 36e89b34edc3cbaf880f3050206a57b68b780dfcb73f946616ff11576a1bcb93
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2529
+      rule_id: high-entropy-token
+      match_sha256: 84f4de34a255c489df585bea0277075406aafd58bf85d5328f71d209fcc8d7ff
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2603
+      rule_id: private-url
+      match_sha256: 2c263de31c3bdeeef859a4902ce39d1f051c3a061737f26072b1836a37e2a4ce
+      purpose: build-metadata
+    - path: webui/package-lock.json
+      line: 2604
+      rule_id: high-entropy-token
+      match_sha256: db94fcd96a929a3988ca3d01041e53b4bfcebfb90ce363a3e0f60340f4c08f03
+      purpose: build-metadata
+    - path: webui/public/FONT-LICENSE.txt
+      line: 7
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 15
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 23
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 31
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 39
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 47
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 55
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 63
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 71
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 79
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 87
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
+    - path: webui/public/FONT-LICENSE.txt
+      line: 95
+      rule_id: private-url
+      match_sha256: d11553a8dfa9e40f66096df3075f7ce013e00813783cec31f873f5a825489632
+      purpose: documentation-example
 dependencies:
   license_policy: quality/dependency-licenses.yaml
 rules:

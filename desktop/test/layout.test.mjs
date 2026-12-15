@@ -118,6 +118,13 @@ test('native dialogs own Escape before an open sheet', () => {
   assert.equal(shouldCloseSheetOnEscape('Escape', false, null), false);
 });
 
+test('virtual gaps cannot take the browser scroll anchor from a message', async () => {
+  const css = await readFile(new URL('../../internal/webui/assets/styles.css', import.meta.url), 'utf8');
+  const spacer = css.match(/\.timeline-spacer\s*\{([^}]*)\}/);
+  assert.ok(spacer);
+  assert.match(spacer[1], /overflow-anchor:\s*none\s*;/);
+});
+
 test('horizontal inspector scrolling leaves the tab center clear of the macOS overlay scrollbar', async () => {
   const css = await readFile(new URL('../../internal/webui/assets/styles.css', import.meta.url), 'utf8');
   const tabs = css.match(/\.inspector-tabs\s*\{([^}]*)\}/);

@@ -300,3 +300,43 @@ func TestCLIArchiveRejectsUnsafeBinaryAndLicenseSource(t *testing.T) {
 		t.Fatal("accepted missing source license")
 	}
 }
+
+func TestWorkbenchRichAssetsRequireReviewedCombinationAndAllNotices(t *testing.T) {
+	const expression = "MIT AND BSD-2-Clause AND EPL-2.0 AND OFL-1.1-RFN"
+	evidence := []string{"internal/webui/assets/rich/THIRD-PARTY.md", "webui/public/FONT-LICENSE.txt", "webui/public/SOURCE.txt"}
+	rule := PathRule{ID: "workbench-rich-assets", Decision: "include", Class: "license-compatible-third-party", License: expression, Evidence: evidence}
+	inventory := Inventory{}
+	for _, path := range evidence {
+		inventory.Files = append(inventory.Files, FileDecision{Path: path, Decision: "include"})
+	}
+	check := func(r PathRule) error {
+		return checkIncludedRuleEvidence(Config{Rules: []PathRule{r}}, inventory)
+	}
+	if err := check(rule); err != nil {
+		t.Fatal(err)
+	}
+	for _, license := range []string{"MIT", "MIT AND unknown-license"} {
+		changed := rule
+		changed.License = license
+		if check(changed) == nil {
+			t.Fatalf("accepted unreviewed license %q", license)
+		}
+	}
+	other := rule
+	other.ID = "other"
+	if check(other) == nil {
+		t.Fatal("accepted the rich bundle expression for an unrelated rule")
+	}
+	for i, path := range evidence {
+		missing := rule
+		missing.Evidence = slices.Delete(slices.Clone(evidence), i, i+1)
+		if check(missing) == nil {
+			t.Fatalf("allowed an undeclared notice %q", path)
+		}
+		inventory.Files[i].Decision = "exclude"
+		if check(rule) == nil {
+			t.Fatalf("allowed an excluded notice %q", path)
+		}
+		inventory.Files[i].Decision = "include"
+	}
+}

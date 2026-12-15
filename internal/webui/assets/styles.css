@@ -730,6 +730,8 @@ summary:focus-visible {
 
 .timeline-spacer {
   min-height: 0;
+  /* After a large jump, anchor to real content while the gap is replaced. */
+  overflow-anchor: none;
   pointer-events: none;
 }
 
