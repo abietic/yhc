@@ -1,3 +1,5 @@
+//go:build darwin
+
 package nativeuse
 
 import (
@@ -12,23 +14,7 @@ import (
 	"time"
 )
 
-var (
-	ErrHelperRejected = errors.New("native helper rejected request")
-	errUnavailable    = errors.New("native helper unavailable")
-)
-
-type helperRejectedError struct{ code string }
-
-func (e helperRejectedError) Error() string { return "native helper rejected request" }
-func (e helperRejectedError) Unwrap() error { return ErrHelperRejected }
-
-func helperCode(err error) string {
-	var rejected helperRejectedError
-	if errors.As(err, &rejected) {
-		return rejected.code
-	}
-	return ""
-}
+var errUnavailable = errors.New("native helper unavailable")
 
 // Only one request may reach the helper at a time, including preview reads.
 // A dispatched write must settle before a new observation or human takeover.

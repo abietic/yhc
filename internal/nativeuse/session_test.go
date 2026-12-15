@@ -233,3 +233,27 @@ func TestCancelledWaiterCannotReleasePauseBeforeDispatchedPredecessor(t *testing
 		t.Fatal(err)
 	}
 }
+
+func TestClosedSessionRejectsActionsAndPreview(t *testing.T) {
+	calls := 0
+	s := newSession("computer", func(context.Context, string, map[string]any, func()) (map[string]any, error) {
+		calls++
+		return map[string]any{"revision": "v1", "elements": []any{map[string]any{"ref": "button", "role": "button", "actions": []any{"press"}}}}, nil
+	})
+	ctx := context.Background()
+	observed, err := s.tool(ctx, "observe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := map[string]any{"session": s.id, "epoch": s.epoch}
+	s.close()
+	if _, err := s.tool(ctx, "press", map[string]any{"revision": observed["revision"], "ref": "button"}); err == nil {
+		t.Fatal("closed session accepted an observed action")
+	}
+	if _, err := s.control(ctx, "preview", binding); err == nil {
+		t.Fatal("closed session accepted a preview request")
+	}
+	if calls != 1 {
+		t.Fatalf("helper received %d calls, want only the initial observation", calls)
+	}
+}

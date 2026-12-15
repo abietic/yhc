@@ -21,6 +21,21 @@ const (
 	maxFrameBytes    = 1024 * 1024
 )
 
+var ErrHelperRejected = errors.New("native helper rejected request")
+
+type helperRejectedError struct{ code string }
+
+func (e helperRejectedError) Error() string { return "native helper rejected request" }
+func (e helperRejectedError) Unwrap() error { return ErrHelperRejected }
+
+func helperCode(err error) string {
+	var rejected helperRejectedError
+	if errors.As(err, &rejected) {
+		return rejected.code
+	}
+	return ""
+}
+
 // helperCall is injected by the Desktop host.  dispatched is called exactly
 // when its request has been accepted for writing to the helper stdin.
 type helperCall func(context.Context, string, map[string]any, func()) (map[string]any, error)

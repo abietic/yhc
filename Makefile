@@ -198,7 +198,7 @@ desktop-stage-windows-amd64: build/desktop/windows-amd64/yhc.exe
 	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
 	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc.exe
 
-desktop-install: license-bundle
+desktop-install: desktop-license-bundle
 	npm --prefix desktop ci --no-audit --no-fund
 	$(NODE) desktop/node_modules/electron/install.js
 
@@ -723,6 +723,13 @@ desktop-unpacked-active-turn-crash-smoke-linux-amd64: desktop-package-smoke-linu
 
 desktop-unpacked-active-turn-crash-smoke-linux-amd64-ci: desktop-package-smoke-linux-amd64
 	node desktop/scripts/unpacked_lifecycle_smoke.cjs --app desktop/dist/linux-unpacked/yhc-desktop --crash-active-turn --no-sandbox
+
+# desktop_slim omits Chroma. Prime the reviewed dependency before the
+# offline license check, including on builders with an empty module cache.
+.PHONY: desktop-license-bundle
+desktop-license-bundle:
+	GOWORK=off $(GO) mod download github.com/alecthomas/chroma/v2
+	$(MAKE) license-bundle
 
 # CLI distributions retain readable third-party material beside every executable.
 license-bundle:
