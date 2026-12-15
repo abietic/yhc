@@ -12,10 +12,19 @@ modules:
     owner_docs: [docs/architecture/runtime/query-engine.md]
     risks: [contract, concurrency, e2e]
     focused_packages: [./engine/...]
-  tool-runtime:
+  plugin-examples:
     priority: 100
     production_paths:
       - include: examples/plugins/**
+        exclude: [examples/plugins/**/*_test.go]
+    test_paths: [examples/plugins/**/*_test.go]
+    packages: [./examples/plugins/...]
+    owner_docs: [docs/architecture/capabilities/plugins.md]
+    risks: [contract, e2e]
+    focused_packages: [./examples/plugins/..., ./tools]
+  tool-runtime:
+    priority: 100
+    production_paths:
       - include: tools/**
         exclude: [tools/**/*_test.go, tools/**/testdata/**]
     test_paths: [tools/**/*_test.go, tools/**/testdata/**]
@@ -230,4 +239,6 @@ boundaries:
   forbidden_production_edges:
     - from: [engine-runtime, tool-runtime]
       to: [cli-entrypoint, tui-adapter, acp-adapter, mcp-adapter]
+    - from: [engine-runtime, tool-runtime, cli-entrypoint, tui-adapter, acp-adapter, mcp-adapter, app-server-adapter, desktop-native-use, desktop-browser-preview, webui-adapter, desktop-workbench, build-metadata, product-identity, state-foundation, publication-tooling, repository-tooling]
+      to: [plugin-examples]
   flat_package_roots: [tools]

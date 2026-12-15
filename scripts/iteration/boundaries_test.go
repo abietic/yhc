@@ -208,3 +208,27 @@ func boundaryTestPolicy() Policy {
 		},
 	}
 }
+
+func TestLinkedPluginExamplesAreTestOnlyDependencies(t *testing.T) {
+	policy, err := loadPolicy(openPolicyRoot(t, "../.."), "quality/iteration.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`package engine
+import _ "github.com/abietic/yhc/examples/plugins/project-turns"
+`)
+	source := memoryTreeSource{
+		"base": {},
+		"head": {
+			"engine/link.go":      {Data: data},
+			"engine/link_test.go": {Data: data},
+		},
+	}
+	report, err := buildBoundaryReport(t.Context(), boundaryTestPlan(), policy, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.NewTestEdges) != 1 || len(report.ForbiddenNewEdges) != 1 || report.ForbiddenNewEdges[0].TestOnly {
+		t.Fatalf("unexpected plugin example edges: %+v", report)
+	}
+}
