@@ -40,7 +40,7 @@ Desktop 通过 `/v1/sessions/{session_id}/capabilities/{capability}` 管理挂�
 
 建立连接后，应用服务从该挂载实际注册的 MCP 工具中选出 [`desktopActions`](../../server/appserver/chat_browser.go) 支持的操作名。工作台用[本地文案](../../internal/webui/assets/target_actions.mjs)展示 `supportedActions`，不把插件返回的文本当作操作说明。Chrome 的扩展授权单独显示。未连接、控制权交接中、暂停、不可用、旧宿主缺少该字段时，不显示动作列表。隔离页与 TextEdit 还要核对私有 socket 的实际状态。
 
-工具清单描述目标能提供什么。每次操作仍要检查当前观察、模型权限与控件状态，已连接不代表允许执行。隔离网页通过 `observe` 的 `elements[].actions` 给出逐控件动作，支持选区、插入和控件滚动时可按[版本化动作参数](../../desktop/browser-use/README.md#如何知道当前能执行哪些动作)调用。文本插入不读取系统剪贴板。原生窗口保留 `revision/ref` 和自己的按键、滚动方向。截图仍按模型是否支持图片单独投影。
+工具清单描述目标能提供什么。每次操作仍要检查当前观察、模型权限与控件状态，已连接不代表允许执行。隔离网页通过 `observe` 的 `elements[].actions` 给出逐控件动作，支持选区、插入和控件滚动时可按[版本化动作参数](../../desktop/browser-use/README.md)调用。文本插入不读取系统剪贴板。原生窗口保留 `revision/ref` 和自己的按键、滚动方向。截图仍按模型是否支持图片单独投影。
 
 ### 同批工具调用如何逐项授权
 
