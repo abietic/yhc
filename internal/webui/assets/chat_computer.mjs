@@ -32,6 +32,7 @@ export function createChatComputerView({ bridge, document, window, sessionID, is
   const watch = document.getElementById('chat-computer-watch');
   const control = document.getElementById('chat-computer-control');
   const disconnect = document.getElementById('chat-computer-disconnect');
+  const capabilityState = document.getElementById('chat-computer-state');
   let owner = '';
   let current = { state: 'none' };
   let busy = false;
@@ -58,6 +59,10 @@ export function createChatComputerView({ bridge, document, window, sessionID, is
   function show() {
     sync();
     root.hidden = !supported() || !owner;
+    if (capabilityState) {
+      capabilityState.textContent = root.hidden ? 'Unavailable' : connected() ? (current.state === 'paused' ? 'You control' : 'Active') : 'Ready';
+      capabilityState.dataset.active = String(!root.hidden && connected());
+    }
     if (root.hidden)
       return;
     target.textContent = current.kind === 'textedit' ? 'TextEdit document' : 'Computer use';

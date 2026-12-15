@@ -18,6 +18,7 @@ import {
   liveDescriptor,
   modelRebindSelector,
   reducer,
+  streamEventPaint,
   retainedClosedDescriptor,
   sameQueueAttempt,
   sessionMatchesQuery,
@@ -53,7 +54,8 @@ import { createTransport } from './transport.mjs';
 import { mountCommandCompletion, insertCompletionEdit } from './command_completion.mjs';
 import { createPromptSuggestion } from './prompt_suggestion.mjs';
 import { createGoalView } from './goal.mjs';
-import { createTimelineRenderer } from './timeline_view.mjs';
+import { createFrameBatch, createTimelineRenderer } from './timeline_view.mjs';
+import { createReviewDiffView } from './review_diff.mjs';
 import { canReadTaskExplorer, createTaskExplorerView } from './task_explorer.mjs';
 import { createAgentExecutionDetailView, executionDetailEligibility } from './agent_execution_detail.mjs';
 import { createAgentConversationView } from './agent_conversation.mjs';
@@ -82,7 +84,9 @@ let nativeSpeechCapabilities;
 let persistenceEnabled = false;
 let confirmationResolve = null;
 let inspectorView = 'activity';
+const streamPaint = createFrameBatch();
 let openSheetKind = null;
+let navCollapsed = false;
 let sheetTrigger = null;
 let reviewRequestID = 0;
 let taskRequestID = 0;
@@ -119,7 +123,10 @@ workbenchPanels.registerNative({
   id: 'changes', button: $('review-tab'), view: $('review-view'),
 });
 const timeline = $('timeline');
-const timelineRenderer = createTimelineRenderer(timeline, renderMessage);
+const timelineRenderer = createTimelineRenderer(timeline, renderMessage, updateMessage);
+const reviewDiffView = createReviewDiffView({
+  root: $('review-diff'), unified: $('review-unified'), split: $('review-split'),
+});
 const goalView = createGoalView({
   root: $('goal-panel'), api,
   context: () => {
@@ -241,9 +248,9 @@ const durableHistoryLoader = createDurableHistoryLoader((input) => api(
 ));
 const sessionCreation = createSessionCreationGate(createSession, () => render());
 
-function timelinePosition() {
+function timelinePosition(activeID = state.activeID) {
   return {
-    activeID: state.activeID,
+    activeID,
     height: timeline.scrollHeight,
     top: timeline.scrollTop,
     nearBottom:
@@ -252,14 +259,33 @@ function timelinePosition() {
 }
 
 function dispatch(action, scrollMode = 'preserve') {
-  const before = timelinePosition();
-  const previousLiveID = activeSession(state)?.live ? state.activeID : '';
+  const previous = activeSession(state);
+  const previousLiveID = previous?.live ? previous.id : '';
+  const previousID = state.activeID;
   state = reducer(state, action);
+  const current = activeSession(state);
+  if (action.type === 'EVENT' && scrollMode === 'preserve' && !agentConversationView.isOpen()) {
+    const paint = streamEventPaint(previous, current, action.event);
+    if (paint === 'cursor') return;
+    if (paint === 'transcript') {
+      streamPaint.queue(() => {
+        const session = activeSession(state);
+        if (timelineRenderer.updateOffscreenTail(session.id, session.messages)) return;
+        const follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80;
+        renderTimelineMessages(session);
+        if (follow) timeline.scrollTop = timeline.scrollHeight;
+      });
+      return;
+    }
+  }
+  // State reduction does not touch the DOM. Capture the pre-render viewport here.
+  const before = timelinePosition(previousID);
   if (before.activeID !== state.activeID ||
       previousLiveID !== (activeSession(state)?.live ? state.activeID : '')) {
     void refreshSharedSettings();
   }
   if (persistenceEnabled) persist();
+  streamPaint.cancel();
   render();
   if (before.activeID !== state.activeID) { void chatBrowserView?.refresh(); void chatComputerView?.refresh(); }
   if (before.activeID !== state.activeID || scrollMode === 'bottom') {
@@ -340,11 +366,13 @@ function renderSheets() {
     openSheetKind = projection.openSheetKind;
     if (!openSheetKind) sheetTrigger = null;
   }
+  const collapsed = projection.mode !== 'compact' && navCollapsed;
+  document.querySelector('.workbench').classList.toggle('navigation-collapsed', collapsed);
   projectSheetRegion(
     $('navigation'),
-    projection.navigationHidden,
+    projection.navigationHidden || collapsed,
     projection.navigationExpanded,
-    projection.navigationInert,
+    projection.navigationInert || collapsed,
   );
   projectSheetRegion(
     $('inspector'),
@@ -356,8 +384,9 @@ function renderSheets() {
   $('conversation').inert = projection.conversationInert;
   $('navigation-toggle').setAttribute(
     'aria-expanded',
-    String(projection.navigationExpanded),
+    String(projection.mode === 'compact' ? projection.navigationExpanded : !collapsed),
   );
+  $('navigation-toggle').setAttribute('aria-label', projection.mode !== 'compact' && !collapsed ? 'Hide sessions' : 'Show sessions');
   $('inspector-toggle').setAttribute(
     'aria-expanded',
     String(projection.inspectorExpanded),
@@ -516,9 +545,15 @@ function render() {
         : 'Read your saved history, then send a message to continue.',
     ));
   } else {
-    const messages = nativeSpeech?.project(current.messages, current.activity, speechCanRead) || current.messages;
-    timelineRenderer.render(current.id, messages);
+    renderTimelineMessages(current);
   }
+}
+
+function renderTimelineMessages(current) {
+  const canRead = backendAvailable(state) && !agentConversationView.isOpen() &&
+    nativeSpeechCapabilities?.read_aloud === true;
+  const messages = nativeSpeech?.project(current.messages, current.activity, canRead) || current.messages;
+  timelineRenderer.render(current.id, messages);
 }
 
 function renderQueuedPrompts(current) {
@@ -595,9 +630,11 @@ function renderExecutionControls(session) {
   const rebind = $('model-rebind');
   const execution = executionForDisplay(session);
   $('execution-controls').hidden = !session;
-  $('execution-scope').textContent = session?.active_turn_id
+  const scopeHint = $('execution-scope');
+  scopeHint.hidden = !session?.active_turn_id;
+  scopeHint.textContent = session?.active_turn_id
     ? 'Session controls unlock when the agent finishes. You can queue your next message now.'
-    : 'Applies to this session · Set defaults in Settings';
+    : '';
   const controlled = backendAvailable(state) && Boolean(session?.live) &&
     !session.active_turn_id &&
     !['running', 'stopping', 'offline', 'restoring', 'saved'].includes(session.status) &&
@@ -806,7 +843,8 @@ function renderSessionList() {
     historyExpanded,
     limit: 12,
   });
-  sessionList.replaceChildren(...projection.visible.map((session) => {
+  const groups = new Map();
+  for (const session of projection.visible) {
     const row = element(
       'div',
       `session-row ${session.id === state.activeID ? 'active' : ''}`,
@@ -819,7 +857,7 @@ function renderSessionList() {
     select.append(element(
       'small',
       '',
-      [session.workspace_label, ({idle:'Ready',saved:'Saved',running:'Working',stopping:'Stopping',restoring:'Opening'})[session.status] || session.status].filter(Boolean).join(' · ') || 'Unavailable',
+      [({idle:'Ready',saved:'Saved',running:'Working',stopping:'Stopping',restoring:'Opening'})[session.status] || session.status].filter(Boolean).join(' · ') || 'Unavailable',
     ));
     if (session.attention) {
       select.append(element('span', 'attention', 'Needs attention'));
@@ -840,11 +878,18 @@ function renderSessionList() {
       close.onclick = () => closeSession(session).catch(showError);
       row.append(close);
     }
-    return row;
+    const workspace = session.workspace_label || 'Workspace unavailable';
+    if (!groups.has(workspace)) groups.set(workspace, []);
+    groups.get(workspace).push(row);
+  }
+  sessionList.replaceChildren(...Array.from(groups, ([workspace, rows]) => {
+    const group = element('section', 'session-workspace');
+    group.append(element('h2', 'workspace-group-title', workspace), ...rows);
+    return group;
   }));
   if (!projection.visible.length) sessionList.append(element('p', 'session-list-empty', query ? 'No matching sessions.' : 'Your sessions will appear here.'));
   if (focusedSessionID) {
-    const replacement = [...sessionList.children].find((row) => row.dataset.sessionId === focusedSessionID);
+    const replacement = [...sessionList.querySelectorAll('[data-session-id]')].find((row) => row.dataset.sessionId === focusedSessionID);
     const focusTarget = replacement?.querySelector(focusedRole) ||
       replacement?.querySelector('.session-select') || $('session-filter');
     focusTarget.focus({ preventScroll: true });
@@ -904,6 +949,15 @@ function renderMessage(message) {
   return card;
 }
 
+function updateMessage(card, message) {
+  const current = card.querySelector('.message-content');
+  if (!current) return renderMessage(message);
+  const body = message.content ||
+    (message.toolCalls.length > 0 ? 'Tool call requested.' : '');
+  renderMessageContent(document, message.role, body, current);
+  return card;
+}
+
 function renderActivity(current) {
   if (!workbenchPanels.hasNative('activity')) return;
   const items = current?.activity || [];
@@ -921,7 +975,19 @@ function renderActivity(current) {
     activity.replaceChildren(empty);
     return;
   }
-  activity.replaceChildren(...entries.map(({ item, presentation }) => {
+  const groups = new Map();
+  const open = new Set(Array.from(activity.querySelectorAll('details[open]'), group => group.dataset.turnId));
+  const previous = new Set(Array.from(activity.querySelectorAll('details'), group => group.dataset.turnId));
+  for (const {item, presentation} of entries) {
+    let group = groups.get(item.turnID);
+    if (!group) {
+      group = element('details', 'activity-turn');
+      group.dataset.turnId = item.turnID;
+      group.open = open.has(item.turnID) || (!groups.size && !previous.has(item.turnID));
+      const when = new Date(item.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+      group.append(element('summary', '', 'Turn · ' + when));
+      groups.set(item.turnID, group);
+    }
     const row = element('div', 'activity-item');
     row.dataset.kind = item.kind;
     row.dataset.state = item.state;
@@ -930,8 +996,9 @@ function renderActivity(current) {
     body.append(element('span', 'activity-type', presentation.title));
     body.append(element('span', 'activity-text', presentation.detail));
     row.append(body);
-    return row;
-  }));
+    group.append(row);
+  }
+  activity.replaceChildren(...groups.values());
 }
 
 function renderReview(current) {
@@ -948,59 +1015,51 @@ function renderReview(current) {
     $('activity-count').textContent = String(review.sources?.length || 0);
   }
 
-  const diff = $('review-diff');
   if (!current) {
     $('review-status').textContent =
       'Open a live session to inspect tracked worktree changes.';
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   if (!backendAvailable(state)) {
     $('review-status').textContent = BACKEND_UNAVAILABLE_NOTICE;
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   if (inactive) {
     $('review-status').textContent =
       'Resume this saved session before inspecting its worktree.';
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   if (review.status === 'loading') {
     $('review-status').textContent = 'Reading tracked changes against HEAD…';
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   if (review.status === 'error') {
     $('review-status').textContent = review.error || 'Review failed.';
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   if (review.status !== 'ready') {
     $('review-status').textContent =
       'Inspect the current tracked worktree changes without running a shell.';
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   const sources = Array.isArray(review.sources) ? review.sources : [];
   if (sources.length === 0) {
     $('review-status').textContent =
       'No Git worktree with a committed HEAD was found for this session.';
-    diff.textContent = '';
+    reviewDiffView.clear();
     return;
   }
   const truncated = sources.some((source) => source.truncated);
   $('review-status').textContent = truncated
     ? 'Large diff: Git stopped at the output cap; the digest covers this prefix.'
     : `Tracked changes against HEAD · ${formatReviewTime(review.generatedAt)}`;
-  diff.textContent = sources.map((source) => {
-    const header = [
-      `# ${current.workspace_label || 'Workspace'}`,
-      `# ${source.base_ref || 'HEAD'} @ ${(source.head_ref || '').slice(0, 12)}`,
-      `# ${source.diff_hash || ''}`,
-    ].join('\n');
-    return `${header}\n\n${source.diff || 'No tracked changes against HEAD.'}`;
-  }).join('\n\n');
+  reviewDiffView.render(sources);
 }
 
 function renderTasks(current) {
@@ -2836,7 +2895,8 @@ $('load-more-sessions').onclick = () => {
   if (backendAvailable(state)) void catalog?.loadMore();
 };
 $('navigation-toggle').onclick = (event) => {
-  openSheet('navigation', event.currentTarget);
+  if (window.innerWidth < 760) openSheet('navigation', event.currentTarget);
+  else { navCollapsed = !navCollapsed; renderSheets(); }
 };
 $('inspector-toggle').onclick = (event) => {
   openSheet('inspector', event.currentTarget);
@@ -2926,9 +2986,64 @@ $('confirm-dialog').oncancel = (event) => {
   event.preventDefault();
   completeConfirmation(false);
 };
+function showCommands() {
+  const dialog = $('commands-dialog');
+  const search = $('command-filter');
+  const render = () => {
+    const actions = [
+      {title: 'New session', button: $('new-session')},
+      {title: 'Settings', button: $('settings-open')},
+      {title: 'Toggle inspector', button: $('inspector-toggle')},
+      ...Object.values(state.sessions).map(session => ({
+        title: [session.title || 'Untitled', session.workspace_label].filter(Boolean).join(' · '),
+        run: () => selectSession(session.id).catch(showError),
+      })),
+    ];
+    const query = search.value.trim().toLocaleLowerCase();
+    const options = actions.filter(action => !action.button?.disabled && action.title.toLocaleLowerCase().includes(query)).slice(0, 30);
+    $('command-options').replaceChildren(...options.map(action => {
+      const button = element('button', 'command-option', action.title);
+      button.type = 'button';
+      button.onclick = () => { dialog.close(); if (action.run) action.run(); else action.button.click(); };
+      return button;
+    }));
+    if (!options.length) $('command-options').append(element('p', '', 'No matching commands or sessions.'));
+  };
+  search.value = '';
+  search.oninput = render;
+  search.onkeydown = event => {
+    const first = $('command-options').querySelector('button');
+    if (event.key === 'ArrowDown' && first) { event.preventDefault(); first.focus(); }
+    if (event.key === 'Enter' && !event.isComposing && first) { event.preventDefault(); first.click(); }
+  };
+  render();
+  dialog.showModal();
+  search.focus();
+}
+$('command-search').onclick = showCommands;
+$('commands-close').onclick = () => $('commands-dialog').close();
+const separator = $('inspector-resize');
+function resizeInspector(width) {
+  const value = Math.round(Math.min(640, Math.max(300, width)));
+  document.querySelector('.workbench').style.setProperty('--inspector-width', value + 'px');
+  separator.setAttribute('aria-valuenow', String(value));
+}
+separator.onpointerdown = event => {
+  if (event.button === 0) { event.preventDefault(); separator.setPointerCapture(event.pointerId); }
+};
+separator.onpointermove = event => {
+  if (separator.hasPointerCapture(event.pointerId)) resizeInspector(window.innerWidth - event.clientX);
+};
+separator.onkeydown = event => {
+  const width = $('inspector').getBoundingClientRect().width;
+  const steps = {ArrowLeft: width + 24, ArrowRight: width - 24, Home: 300, End: 640};
+  if (Object.hasOwn(steps, event.key)) { event.preventDefault(); resizeInspector(steps[event.key]); }
+};
 document.addEventListener('keydown', (event) => {
-  const dialogOpen = $('provider-dialog').open ||
-    $('confirm-dialog').open || settingsView.isOpen();
+  const dialogOpen = !!document.querySelector('dialog[open]');
+  if (!dialogOpen && !event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault(); showCommands(); return;
+  }
   if (!dialogOpen && (event.metaKey || event.ctrlKey) && event.key === ',') {
     event.preventDefault();
     const trigger = sheetTrigger || document.activeElement;

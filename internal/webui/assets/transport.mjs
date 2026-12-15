@@ -363,6 +363,12 @@ async function exchangeBrowserPairing() {
   return response.json();
 }
 
+export function writeClipboard(text) {
+  return window.yhcDesktop
+    ? window.yhcDesktop.writeClipboard(text)
+    : navigator.clipboard.writeText(text);
+}
+
 function browserTransport() {
   let csrfToken = '';
   let eventListener = () => {};

@@ -331,6 +331,9 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     main.setDefaultTimeout(30_000);
     await app.evaluate(({ dialog }, values) => { dialog.showOpenDialog = async (_window, options) => options?.title?.includes('Chrome profile') ? { canceled: false, filePaths: [values.profileDirectory] } : { canceled: false, filePaths: [values.project] }; }, { profileDirectory, project });
     await main.locator('#new-session').click();
+    if (!await main.locator('#browser-capability').evaluate(panel => panel.open)) {
+      await main.locator('#browser-capability > summary').click();
+    }
     await main.locator('#chat-browser').waitFor();
     const sessionID = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
     await main.locator('#chat-browser-chrome').click();

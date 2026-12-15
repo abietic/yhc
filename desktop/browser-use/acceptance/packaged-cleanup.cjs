@@ -153,6 +153,9 @@ async function startPreview(app, project, port, signal) {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
   }, project);
   await main.locator('#new-session').click();
+  if (!await main.locator('#browser-capability').evaluate(panel => panel.open)) {
+    await main.locator('#browser-capability > summary').click();
+  }
   await main.locator('#chat-browser').waitFor();
   const sessionID = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
   await main.locator('#chat-browser-port').fill(String(port));

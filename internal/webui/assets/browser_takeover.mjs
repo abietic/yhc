@@ -25,6 +25,7 @@ export function createBrowserTakeoverView({ bridge, document, window, pollInterv
   const primary = document.getElementById('browser-takeover-action');
   const choose = document.getElementById('browser-takeover-select');
   const status = document.getElementById('browser-takeover-status');
+  const capabilityState = document.getElementById('browser-takeover-state');
   let current = { state: 'unconfigured' };
   let busy = false;
   let pendingAction = '';
@@ -39,6 +40,10 @@ export function createBrowserTakeoverView({ bridge, document, window, pollInterv
   function show(message = '') {
     const live = LIVE_STATES.has(current.state);
     root.hidden = !supported() || current.state === 'unsupported';
+    if (capabilityState) {
+      capabilityState.textContent = root.hidden ? 'Unavailable' : live ? (current.state === 'paused' ? 'You control' : 'Active') : 'Ready';
+      capabilityState.dataset.active = String(live);
+    }
     if (root.hidden) return;
     target.textContent = live ? `Isolated browser · ${current.origin}` : 'Isolated browser control';
     const ownership = { active: 'Agent has control', pausing: 'Waiting for agent actions to stop', paused: 'You have control' };

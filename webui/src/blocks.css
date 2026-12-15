@@ -1,0 +1,26 @@
+@import "tailwindcss/theme" layer(theme);
+@import "tailwindcss/utilities" layer(utilities) source(none);
+@source "./blocks.tsx";
+@theme { --color-code-paper: #f1f1ed; }
+yhc-code-block { display: block; margin: .75rem 0; }
+.rich-block { background: var(--canvas-subtle); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.rich-block-tools { gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border); color: var(--text-muted); font: 12px var(--mono); }
+.rich-block-tools > span { margin-right: auto; }
+.rich-block-tools output:empty { display: none; }
+.rich-block-tools button, .rich-expand { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 3px 8px; cursor: pointer; }
+.markdown-body .rich-block pre { margin: 0; border: 0; border-radius: 0; padding: 12px; background: transparent; }
+.rich-expand { margin: 4px 12px 12px; }
+.rich-diagram { overflow: auto; padding: 12px; color: var(--text); background: var(--panel); }
+.rich-diagram svg { display: block; margin: auto; font-family: var(--sans); --_line:var(--text-muted); --_arrow:var(--accent); --_node-fill:var(--accent-soft); --_node-stroke:var(--accent); --_text:var(--text); --_text-muted:var(--text-muted); --_text-faint:var(--text-muted); --_text-sec:var(--text); --_group-fill:var(--canvas-subtle); --_group-hdr:var(--accent-soft); --_key-badge:var(--accent-soft); --_inner-stroke:var(--border); }
+.rich-block .tok-d73a49 { color: var(--danger); }
+.rich-block .tok-005cc5, .rich-block .tok-032f62 { color: var(--accent); }
+.rich-block .tok-6f42c1 { color: var(--syntax-function, #744393); }
+.rich-block .tok-22863a { color: var(--success); }
+.rich-block .tok-e36209 { color: var(--warning); }
+@media (prefers-color-scheme: dark) { .rich-block { --syntax-function: #d6a5ed; } }
+
+.rich-image-card { max-width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; cursor: zoom-in; }
+.rich-image-card img { display: block; max-width: 100%; max-height: 20rem; }
+.rich-image-dialog { max-width: 90vw; max-height: 90vh; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--panel); }
+.rich-image-dialog img { display: block; max-width: 85vw; max-height: 78vh; object-fit: contain; }
+.rich-image-dialog::backdrop { background: rgb(0 0 0 / 65%); }

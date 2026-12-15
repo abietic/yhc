@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -236,7 +237,16 @@ func checkIncludedRuleEvidence(config Config, inventory Inventory) error {
 		if rule.Decision != "include" || rule.Class != "license-compatible-third-party" {
 			continue
 		}
-		if !validLicenseID(rule.License) {
+		if rule.ID == "workbench-rich-assets" {
+			if rule.License != "MIT AND BSD-2-Clause AND EPL-2.0 AND OFL-1.1-RFN" {
+				return fmt.Errorf("publication rule %q has an unreviewed license combination", rule.ID)
+			}
+			for _, path := range []string{"internal/webui/assets/rich/THIRD-PARTY.md", "webui/public/FONT-LICENSE.txt", "webui/public/SOURCE.txt"} {
+				if !slices.Contains(rule.Evidence, path) || tracked[path].Decision != "include" {
+					return fmt.Errorf("publication rule %q lacks included evidence %q", rule.ID, path)
+				}
+			}
+		} else if !validLicenseID(rule.License) {
 			return fmt.Errorf("publication rule %q has an invalid third-party license ID", rule.ID)
 		}
 		hasLicenseEvidence := false

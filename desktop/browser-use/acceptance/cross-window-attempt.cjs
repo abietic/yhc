@@ -11,6 +11,14 @@ const {
 const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fixture.cjs');
 const { runCrossWindowTurn } = require('./cross-window-turn.cjs');
 
+async function expandCapability(main, name) {
+  const panel = main.locator(`#${name}-capability`);
+  if (!await panel.evaluate(details => details.open)) {
+    await panel.locator('summary').click();
+  }
+  await main.locator(`#chat-${name}`).waitFor();
+}
+
 function ownedResources(app) {
   const pid = app.process().pid;
   const owner = {pid, identity:processIdentity(pid)};
@@ -95,13 +103,16 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, sign
       dialog.showOpenDialog = async () => ({canceled:false, filePaths:[project]});
     }, project);
     await main.locator('#new-session').click();
-    await main.locator('#chat-browser').waitFor();
+    phase('browser-panel');
+    await expandCapability(main, 'browser');
     session = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
     phase('browser');
     await main.locator('#chat-browser-port').fill(String(fixture.port));
     await main.locator('#chat-browser-preview').click();
     await ready('browserUse');
     receipt.browserReady = true;
+    phase('computer-panel');
+    await expandCapability(main, 'computer');
     phase('window');
     await main.locator('#chat-computer-computer').click();
     const helper = path.join(paths.app, 'Contents/Resources/bin/yhc-computer');
