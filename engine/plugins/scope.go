@@ -11,9 +11,10 @@ import (
 // its direct requirements have started. It may register cleanup work and
 // provide services through its ModuleScope.
 type ScopeModule struct {
-	Name     string
-	Requires []string
-	Start    func(*ModuleScope) error
+	Name      string
+	Requires  []string
+	Start     func(*ModuleScope) error
+	Revocable bool // Allow this owner to be released before the whole scope closes.
 }
 
 // Scope owns the resources started for one session. It has no process-global
@@ -22,6 +23,7 @@ type Scope struct {
 	projects  sessionProjects
 	services  map[any]scopeServiceValue
 	started   []*ModuleScope
+	revoked   map[string]struct{}
 	closeOnce sync.Once
 }
 
@@ -33,9 +35,10 @@ type scopeServiceValue struct {
 // ModuleScope is available only while its module's Start function executes.
 // Retaining it cannot extend service visibility or resource ownership.
 type ModuleScope struct {
-	scope    *Scope
-	name     string
-	requires []string
+	scope     *Scope
+	name      string
+	requires  []string
+	revocable bool
 
 	mu             sync.Mutex
 	active         bool
@@ -69,10 +72,11 @@ func OpenScope(modules ...ScopeModule) (*Scope, error) {
 	}()
 	for _, module := range ordered {
 		moduleScope := &ModuleScope{
-			scope:    scope,
-			name:     module.Name,
-			requires: slices.Clone(module.Requires),
-			active:   true,
+			scope:     scope,
+			name:      module.Name,
+			revocable: module.Revocable,
+			requires:  slices.Clone(module.Requires),
+			active:    true,
 		}
 		scope.started = append(scope.started, moduleScope)
 		if err := startScopeModule(module, moduleScope); err != nil {
@@ -206,6 +210,44 @@ func (s *ScopeService[T]) Get(scope *ModuleScope) (T, error) {
 		return zero, fmt.Errorf("scope service %q has incompatible value", s.name)
 	}
 	return value.value, nil
+}
+
+// RevokeModule releases a single explicitly revocable module. The owner must
+// have no live consumers. A repeat is a no-op. As with project publication,
+// callbacks run synchronously and must not reenter the scope lifecycle.
+func (s *Scope) RevokeModule(name string) error {
+	if s == nil {
+		return fmt.Errorf("scope is not active")
+	}
+	s.projects.mu.Lock()
+	defer s.projects.mu.Unlock()
+	if _, ok := s.revoked[name]; ok {
+		return nil
+	}
+	i := slices.IndexFunc(s.started, func(m *ModuleScope) bool { return m.name == name })
+	if i < 0 {
+		return fmt.Errorf("scope module %q is not active", name)
+	}
+	m := s.started[i]
+	if !m.revocable {
+		return fmt.Errorf("scope module %q does not permit revocation", name)
+	}
+	for _, other := range s.started {
+		if slices.Contains(other.requires, name) {
+			return fmt.Errorf("scope module %q is required by %q", name, other.name)
+		}
+	}
+	s.started = slices.Delete(s.started, i, i+1)
+	if s.revoked == nil {
+		s.revoked = make(map[string]struct{})
+	}
+	s.revoked[name] = struct{}{}
+	// Detaching first prevents a later project switch or retry from restarting
+	// the module, even when one of its disposers panics.
+	if recovered := closeModuleScope(m); recovered != nil {
+		panic(recovered)
+	}
+	return nil
 }
 
 // Close releases every module in reverse startup order. It is safe to call
