@@ -401,22 +401,22 @@ privacy:
       match_sha256: b5ffadb5100a84d9aeb8ec88e078ffe7ca582ffccb31745315b9d30b4ab8f133
       purpose: build-metadata
     - path: docs/migration/reference/reference-repositories.yaml
-      line: 66
+      line: 67
       rule_id: private-email
       match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
       purpose: build-metadata
     - path: docs/migration/reference/reference-repositories.yaml
-      line: 73
+      line: 74
       rule_id: private-email
       match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
       purpose: build-metadata
     - path: docs/migration/reference/reference-repositories.yaml
-      line: 80
+      line: 81
       rule_id: private-email
       match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
       purpose: build-metadata
     - path: docs/migration/reference/reference-repositories.yaml
-      line: 87
+      line: 89
       rule_id: private-email
       match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
       purpose: build-metadata
