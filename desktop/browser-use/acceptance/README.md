@@ -165,6 +165,20 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 
 最终包六轮的请求均含网页图片和读取说明，WebFetch 与 Bash 调用均为零。独立 OCR 精确匹配了 5/6，第 1 轮模型仍正确写入并读回。OCR 只用于这次独立核对，结果未提供给模型。三组共 18 轮均完成清理，测试进程、临时窗口目录和新增 Dock 项均为零，日常 Chrome 保留。[截图在模型与历史中的呈现](../../../docs/architecture/desktop-computer-use.md#模型和用户分别看到什么)
 
+### 如何复核固定图片和写入后恢复
+
+使用同一个未签名实包、独立测试窗口和上述权限。第一条只连本地脚本服务，后两条调用已配置的模型并计费。
+
+```sh
+npm --prefix desktop run acceptance:cross-window -- --recovery
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --fixed
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --offset
+```
+
+本地脚本的第一轮故意把第三位连字符错写成 Unicode 横线。即使同控件读回与请求一致，严格判分也必须拒绝。第二轮在成功读回后返回一次 503，恢复请求保留配对回执，工具数为零。两轮都只能改变字段一次。检查 `recoveryVerified=true`、`strictTask` 为 1/2、`passed=false`。脚本知道答案，两轮都不计入真实模型成绩。
+
+`fixed` 按原顺序跑 6 个易混编号，`offset` 将另一张图右移 300 CSS 像素，固定 1 轮。二者均走原纯图评分器，不可覆盖轮数。分别检查 `fixture`、`planned`、`pixelSHA256`、`firstWriteShape`、`writeComparison`、`pixelEvidence`、`strictTask` 和清理。`pixelSHA256` 是页面源 PNG 的摘要，不能证明模型实际收到了截图。与随机纯图成绩分开报告，保留每次失败。
+
 ### Pro 首次观察是否额外调用 Bash
 
 2026-12-10，用上面的 Pro 命令在两个干净的 macOS ARM64 打包版上各跑六轮。业务指令、单次授权和验收判据相同。严格验收同时要求模型只选用已挂载的工具、窗口只写入一次、读回字段并答对编号。

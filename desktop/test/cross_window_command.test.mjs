@@ -25,3 +25,57 @@ test('a failed mount, interrupted turn, and serial success have independent deno
   assert.deepEqual(counts.parallelApprovals, {passed:1, attempted:1});
   assert.deepEqual(counts.cleanup, {passed:3, attempted:4});
 });
+
+test('supplemental and local recovery runs cannot be mixed with formal scores or resized', () => {
+  for (const [name, count] of [['fixed', 6], ['offset', 1]]) {
+    const args = ['--live', '--' + name];
+    assert.deepEqual(parseOptions(args), { live:true, pixels:true, orders:false, suite:name, attempts:count });
+    for (const extra of [['--attempts','1'],['--orders'],['--pixels'],['--fixed'],['--offset'],['--recovery']]) {
+      assert.throws(() => parseOptions([...args, ...extra]));
+    }
+    assert.throws(() => parseOptions(args.slice(1)));
+  }
+  assert.deepEqual(parseOptions(['--recovery']), { live:false, pixels:true, orders:false, suite:'recovery', attempts:2 });
+  for (const extra of [['--live'],['--pixels'],['--recovery'],['--attempts','2']]) {
+    assert.throws(() => parseOptions(['--recovery', ...extra]));
+  }
+});
+import { pixelDocument, sampleToken } from '../browser-use/acceptance/cross-window-fixture.cjs';
+import { recoveryVerified } from '../browser-use/acceptance/cross-window-recovery.cjs';
+
+test('fixed samples stay in order and the offset changes only placement', () => {
+  const fixed = Array.from({length:6}, (_, index) => sampleToken('fixed', index + 1));
+  assert.deepEqual(fixed, ['B8B88BB8088B','000D0D00D000','EFFEFFFEFEFF','116611611661','AA444AA4A44A','5B35B8B3B55B']);
+  assert.equal(sampleToken('offset', 1), 'BA19C77E2F06');
+  assert.throws(() => sampleToken('fixed', 7));
+  assert.throws(() => sampleToken('offset', 2));
+  assert.equal(pixelDocument('fixed'), pixelDocument());
+  assert.equal(pixelDocument('offset').replace(' style="margin-left:300px"', ''), pixelDocument());
+  for (const value of [...fixed, sampleToken('offset', 1)]) assert.ok(!pixelDocument().includes(value));
+});
+
+test('scripted verdict requires the specific negative and a tool-free, single-write recovery', () => {
+  const pair = [false, true].map(correct => ({
+    bothMounted:true, cleanup:{passed:true}, failedPhase:correct ? undefined : 'model', passed:correct,
+    localScript:{steps:[{}, {inlinePNG:true}, {}, {writeAcknowledged:true}, {readbackConfirmed:true,
+      failureInjected:correct ? 503 : undefined}, ...(correct ? [{readbackConfirmed:true, tools:0}] : [])]},
+    turn:{
+      passed:correct, terminal:'completed', strictToolSelection:true, allApprovalsTrusted:true,
+      fieldChanges:1, failureCategory:correct ? undefined : 'acceptance_incomplete',
+      pixelEvidence:{writeRequests:1, pageScreenshotBeforeWrite:true, noTextReadBeforeWrite:true},
+      writeComparison:{fieldMatchesArgument:true, observationMatchesField:true, argumentMatchesExpected:correct},
+      firstWriteShape:{first:3, actualClass:'unicode-dash'}, readbackRecoveryAttempts:correct ? 1 : 0,
+    },
+  }));
+  assert.equal(recoveryVerified(pair), true);
+  for (const damage of [
+    p => p.pop(), p => p[0].turn.firstWriteShape.first++, p => p[0].turn.allApprovalsTrusted = false,
+    p => p[1].turn.fieldChanges++, p => p[1].localScript.steps[5].tools++,
+    p => p[1].localScript.steps[5].readbackConfirmed = false, p => p[0].cleanup.passed = false,
+    p => p[1].turn.pixelEvidence.writeRequests++, p => p[0].turn.passed = true,
+  ]) {
+    const copy = structuredClone(pair);
+    damage(copy);
+    assert.equal(recoveryVerified(copy), false);
+  }
+});
