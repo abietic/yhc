@@ -239,6 +239,18 @@ func TestLegacyAndCurrentDesktopMountOwnership(t *testing.T) {
 	}
 }
 
+func TestDesktopActionsBoundToKindAndDiscoveredTools(t *testing.T) {
+	var inventory []*tools.MCPToolInfo
+	for _, name := range []string{"insert_text", "press", "unknown", "observe", "screenshot", "observe", "append_text", "close"} {
+		inventory = append(inventory, &tools.MCPToolInfo{ToolName: name})
+	}
+	for kind, want := range map[string]string{"preview": "observe,insert_text", "computer": "observe,press", "textedit": "append_text", "chrome": "", "": ""} {
+		if got := strings.Join(desktopActions(kind, inventory), ","); got != want {
+			t.Errorf("%q projected %q, want %q", kind, got, want)
+		}
+	}
+}
+
 func TestSessionCapabilitiesMountIndependently(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("native mount requires Darwin")
@@ -249,6 +261,12 @@ func TestSessionCapabilitiesMountIndependently(t *testing.T) {
 	c := h.call("owned-session", "computer-use", "POST", chatBrowserRequest{Kind: "computer", Window: "10:20:30"}, 202)
 	h.wait("browser-use", "active")
 	h.wait("computer-use", "ready")
+	for _, kind := range []string{"browser-use", "computer-use"} {
+		got := h.call("owned-session", kind, "GET", nil, 200)
+		if strings.Join(got.SupportedActions, ",") != "observe" {
+			t.Fatalf("missing scoped actions for %s: %v", kind, got.SupportedActions)
+		}
+	}
 	if b.ID == c.ID || b.Directory == c.Directory {
 		t.Fatal("capabilities share binding")
 	}
@@ -275,6 +293,9 @@ func TestSessionCapabilitiesMountIndependently(t *testing.T) {
 	}
 	epoch := uint64(0)
 	h.call("owned-session", "computer-use", "PATCH", chatBrowserRequest{Action: "pause", ID: c.ID, Epoch: &epoch}, 200)
+	if len(h.call("owned-session", "computer-use", "GET", nil, 200).SupportedActions) != 0 || len(h.call("owned-session", "browser-use", "GET", nil, 200).SupportedActions) != 1 {
+		t.Fatal("pause did not isolate projected actions")
+	}
 	if err := call(chatComputerServer); err == nil {
 		t.Fatal("paused tool admitted")
 	}

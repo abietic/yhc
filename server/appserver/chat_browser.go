@@ -47,16 +47,17 @@ type chatBrowserRequest struct {
 }
 
 type chatBrowserBinding struct {
-	Session      string  `json:"session,omitempty"`
-	Epoch        *uint64 `json:"epoch,omitempty"`
-	ID           string  `json:"id,omitempty"`
-	Kind         string  `json:"kind,omitempty"`
-	State        string  `json:"state"`
-	Origin       string  `json:"origin,omitempty"`
-	Page         string  `json:"page,omitempty"`
-	ResumeOrigin string  `json:"resumeOrigin,omitempty"`
-	ResumePage   string  `json:"resumePage,omitempty"`
-	Floating     bool    `json:"floating,omitempty"`
+	SupportedActions []string `json:"supportedActions,omitempty"`
+	Session          string   `json:"session,omitempty"`
+	Epoch            *uint64  `json:"epoch,omitempty"`
+	ID               string   `json:"id,omitempty"`
+	Kind             string   `json:"kind,omitempty"`
+	State            string   `json:"state"`
+	Origin           string   `json:"origin,omitempty"`
+	Page             string   `json:"page,omitempty"`
+	ResumeOrigin     string   `json:"resumeOrigin,omitempty"`
+	ResumePage       string   `json:"resumePage,omitempty"`
+	Floating         bool     `json:"floating,omitempty"`
 	// Returned only to the trusted Desktop host for the private control socket.
 	Directory string `json:"directory,omitempty"`
 }
@@ -423,7 +424,36 @@ func browserStatus(binding *capabilityMount, manager *tools.MCPToolManager) chat
 		}
 	default:
 	}
+	if reply.State == "active" || reply.State == "ready" {
+		reply.SupportedActions = desktopActions(binding.Kind, manager.ServerTools(binding.serverName))
+	}
 	return reply
+}
+
+// Project a stable subset of the mounted provider's inventory, never arbitrary
+// tool labels, screenshot support, or an authorization to call the tools.
+func desktopActions(kind string, toolsForTarget []*tools.MCPToolInfo) []string {
+	var allowed []string
+	switch kind {
+	case "preview":
+		allowed = []string{"observe", "click", "type", "select_text", "insert_text", "drag", "scroll"}
+	case "computer":
+		allowed = []string{"observe", "press", "type_text", "scroll", "press_key"}
+	case "textedit":
+		allowed = []string{"observe_document", "append_text"}
+	default:
+		return nil
+	}
+	var actions []string
+	for _, name := range allowed {
+		for _, tool := range toolsForTarget {
+			if tool.ToolName == name {
+				actions = append(actions, name)
+				break
+			}
+		}
+	}
+	return actions
 }
 
 type chromeHandoffTarget struct {

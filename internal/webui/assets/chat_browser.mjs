@@ -1,3 +1,5 @@
+import { actionSummary, capabilityLabel, supportedActions } from './target_actions.mjs';
+
 const LIVE = new Set(['active', 'paused', 'pausing']);
 const STATES = new Set(['none', 'connecting', 'active', 'paused', 'pausing', 'ready', 'unavailable', 'unsupported']);
 const browserID = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
@@ -46,7 +48,8 @@ export function chatBrowserStatus(value) {
   }
   if (!LIVE.has(value.state)) return base;
   if (!base.kind || !base.id || typeof value.session !== 'string' || !Number.isSafeInteger(value.epoch) || value.epoch < 0) return { state: 'unavailable', ...(base.id ? { id: base.id } : {}) };
-  return { ...base, session: value.session, epoch: value.epoch };
+  const actions = supportedActions(value, { ...base, session:value.session });
+  return { ...base, session: value.session, epoch: value.epoch, ...(actions.length ? {supportedActions:actions} : {}) };
 }
 
 export function parsePreviewPort(value) {
@@ -112,7 +115,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   function show() {
     sync(); root.hidden = !visible();
     if (capabilityState) {
-      capabilityState.textContent = root.hidden ? 'Unavailable' : connected() ? (current.state === 'paused' ? 'You control' : 'Active') : 'Ready';
+      capabilityState.textContent = capabilityLabel(current.state, root.hidden);
       capabilityState.dataset.active = String(!root.hidden && connected());
     }
     if (root.hidden) return;
@@ -159,6 +162,8 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
         detail.textContent = `${ownership}${current.origin ? ` · ${current.origin}` : ''}${current.page ? ` · ${current.page}` : ''}. Preview navigation stays within its approved local origin.`;
       }
     }
+    const actions = actionSummary(current.kind, current.supportedActions);
+    if (actions) detail.textContent += ` ${actions}`;
     status.textContent = message; status.hidden = !message;
     const blocked = busy || Boolean(current.id) || connected();
     preview.disabled = blocked; chrome.disabled = blocked; textedit.hidden = !legacyTextEdit(); textedit.disabled = blocked || !legacyTextEdit(); port.disabled = blocked;

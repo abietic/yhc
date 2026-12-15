@@ -815,6 +815,9 @@ async function desktopCapability(event, route, action, sessionID, value) {
   assertTrustedFrame(event);
   const {id, kind, state, floating} = reply;
   const selected = owner && owner === floatingPreview.ownerFor(sessionID);
+  // Paused socket targets can still have a connected MCP server.
+  const actions = current => (selected && (current === 'ready' || current === 'active') &&
+    Array.isArray(reply.supportedActions)) ? {supportedActions:reply.supportedActions} : {};
   const gated = kind === 'chrome' || kind === 'computer';
   const previewReady = gated && state === 'ready' && floating === true;
   const canHandoff = gated && (state === 'ready' || state === 'pausing' || state === 'paused') &&
@@ -839,7 +842,7 @@ async function desktopCapability(event, route, action, sessionID, value) {
     }
     assertTrustedFrame(event);
     if (!owner || owner !== floatingPreview.ownerFor(sessionID)) throw new Error('The selected conversation changed.');
-    return {id, kind, state, floating, ...(canHandoff ? {session:reply.session, epoch:reply.epoch} : {}), origin:status?.origin, page:status?.page,
+    return {id, kind, state, floating, ...actions(state), ...(canHandoff ? {session:reply.session, epoch:reply.epoch} : {}), origin:status?.origin, page:status?.page,
       resumeOrigin:reply.resumeOrigin, resumePage:reply.resumePage, issue:handoffIssue};
   }
   if (selected && gated && id && state === 'unavailable' && floatingPreview.bound(id)) floatingPreview.close();
@@ -853,9 +856,9 @@ async function desktopCapability(event, route, action, sessionID, value) {
     if (selected && floating && (action === 'watch' || owner.awaiting === id || floatingPreview.bound(id) || (changeControl && !floatingPreview.watching()))) {
       await floatingPreview.open(owner, reply, status, action === 'pause' || (action === 'watch' && status.state === 'paused'));
     }
-    return {id, kind, floating, ...status};
+    return {id, kind, floating, ...status, ...actions(status.state)};
   }
-  return {id, kind, state, floating, origin:reply.origin, page:reply.page, ...(canHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
+  return {id, kind, state, floating, ...actions(state), origin:reply.origin, page:reply.page, ...(canHandoff ? {session:reply.session, epoch:reply.epoch} : {})};
 }
 
 // Operator selection belongs to the Desktop host, independently of the active chat.

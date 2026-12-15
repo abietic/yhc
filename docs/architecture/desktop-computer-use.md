@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-14
+**Last verified:** 2026-12-15
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -35,6 +35,12 @@ Desktop 通过 `/v1/sessions/{session_id}/capabilities/{capability}` 管理挂�
 | 卸载 | DELETE 提交当前 ID，可在连接中或回合中执行。服务端取消握手、撤下该命名空间并回收其私有目录。重新挂载产生新 ID。结束对话会释放两个连接。 |
 
 两个挂载均属于运行中的对话。宿主一次显示一个置顶浮窗，可在另一块面板点 **Show preview** 切换观看目标。旧版 `/chat-browser` 仍可用，旧客户端挂载 TextEdit 时沿用原工具名称。项目级 `.mcp.json` 中的 `existing-tabs` 有自己的配置生命周期。[浮窗所有权](../../desktop/floating_preview.cjs) · [Chrome 项目配置](../guides/chrome-extension-sessions.md#连接工作-profile)
+
+### 工作台如何显示当前目标的能力
+
+建立连接后，应用服务从该挂载实际注册的 MCP 工具中选出 [`desktopActions`](../../server/appserver/chat_browser.go) 支持的操作名。工作台用[本地文案](../../internal/webui/assets/target_actions.mjs)展示 `supportedActions`，不把插件返回的文本当作操作说明。Chrome 的扩展授权单独显示。未连接、控制权交接中、暂停、不可用、旧宿主缺少该字段时，不显示动作列表。隔离页与 TextEdit 还要核对私有 socket 的实际状态。
+
+工具清单描述目标能提供什么。每次操作仍要检查当前观察、模型权限与控件状态，已连接不代表允许执行。隔离网页通过 `observe` 的 `elements[].actions` 给出逐控件动作，支持选区、插入和控件滚动时可按[版本化动作参数](../../desktop/browser-use/README.md)调用。文本插入不读取系统剪贴板。原生窗口保留 `revision/ref` 和自己的按键、滚动方向。截图仍按模型是否支持图片单独投影。
 
 ### 同批工具调用如何逐项授权
 
@@ -71,6 +77,8 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 如果最终答复在输出前遇到可恢复的模型错误，且当前策略允许同路由重试和答复恢复，引擎保留已有读回结果，最多再发一次请求。该请求的工具清单为空。只有收到完整、非空的文本答复后才发布；取消、鉴权失败或恢复请求再次失败时，保留终止原因。即使模型在恢复请求里又要求写入，该调用也不会执行。[恢复入口](../../engine/model_round.go) · [取消、限流、流中断和重复写入回归](../../engine/desktop_readback_test.go) · [打包版验收](../../desktop/browser-use/acceptance/README.md#按模型能力复验截图与读回)
 
 ## 为什么浮窗不会抢键盘
+
+隔离网页接管后，[浮窗输入代理](../../desktop/floating-preview/view.js)用最后一次有效点击的窗口坐标定位输入法，发往网页的鼠标坐标另按画面比例换算。这样候选窗能靠近点击位置。代理没有远端文本排版信息，不保证键盘移动插入点后仍逐字跟随。只读观看时不聚焦代理，预编辑不外发，确认后再提交。
 
 **已登录 Chrome** 用 `--extension --background` 连接。在 macOS 上，Playwright MCP 进程加载页面钩子，以目标 5 fps 接收当前受控 HTTP(S) 页面的 JPEG 帧，并尝试叠加操作指针。切换受控页面或发生主文档导航后，旧帧失效。没有唯一可预览的页面时，浮窗清空画面。这个入口从网页取帧，无需 macOS 屏幕录制权限。[取帧和页面身份 `ChromePreview`](../../desktop/browser-use/chrome-preview.cjs) · [浮窗渲染](../../desktop/floating-preview/view.js)
 
