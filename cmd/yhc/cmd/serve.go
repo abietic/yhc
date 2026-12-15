@@ -1,3 +1,5 @@
+//go:build !desktop_slim
+
 package cmd
 
 import (
@@ -16,6 +18,8 @@ func newServeCommand() *cobra.Command {
 			return usageErrorf("serve requires a protocol: app, acp, or mcp")
 		},
 	}
+	addNativeUseCommand(command)
+	addBrowserPreviewCommand(command)
 	command.AddCommand(newServeAppCommand(), newServeACPCommand(), newServeMCPCommand())
 	return command
 }

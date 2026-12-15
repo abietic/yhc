@@ -509,6 +509,9 @@ func runCanonicalModelRound(
 				if !modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt) {
 					dispatchToolInfos = filterDesktopScreenshotTools(dispatchToolInfos)
 				}
+				if !replyOnly && forcedToolName == "" && (toolChoice == "" || toolChoice == "auto") {
+					dispatchSystemPrompt = desktopTransferPrompt(dispatchSystemPrompt, dispatchToolInfos, input.confirmedReadback)
+				}
 				dispatchCallOpts := callOpts
 				dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
 				dispatchCallOpts.Tools = dispatchToolInfos

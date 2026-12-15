@@ -1,7 +1,7 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-12
+**Last verified:** 2026-12-14
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
@@ -13,7 +13,11 @@
 npm --prefix desktop run acceptance:browser
 ```
 
+加 `-- --isolated` 可单独验证本地 CDP 浮窗、接管后输入、归还给模型与断开清理。加 `-- --signed-in` 运行已登录标签的扩展验收。两组都使用新建的测试 profile，默认命令依次执行两组。
+
 这条命令启动打包的 YHC、Chrome for Testing、微软 Playwright 扩展和本机脚本化 provider。它在新建的 Profile 中授权两张本机页面，通过模型工具切换标签，核对工作台与浮窗上的地址，再在第二页接管、手工编辑并归还。一个单独的原生编辑器会短暂成为前台应用，接收定向测试按键。最终同时检查编辑器收到的按键、页面实际收到的提交请求数和浮窗中的像素变化。
+
+macOS 上，隔离预览的[启动器](../chromium-owner.cjs)为使用临时 Profile 的 Google Chrome for Testing 单独传入 `--use-mock-keychain`。YHC 的同名启动参数不会传给独立进程。日常 Chrome、已登录标签连接和 YHC 的凭据存储保持原配置。排查钥匙串提示时，按请求应用名和 PID 核对，系统日志中的 Keychain 事件数不能当作错误次数。
 
 同一次运行还会分别断开隔离预览、终止其驱动、终止测试 Desktop，检查本次 Chromium 进程、Profile 和控制目录是否消失，并核对日常 Chrome 进程。每次运行的聚合记录写入 `build/desktop/browser-acceptance/runs/`，命令会打印实际文件名。运行需要已登录的 macOS 图形会话、Xcode 命令行工具和供测试使用的本地资产。
 
@@ -46,6 +50,8 @@ npm --prefix desktop run acceptance:browser
 node --test desktop/test/browser_proxy.test.mjs
 node --test --test-name-pattern 'a recorded answer' desktop/test/state.test.mjs
 ```
+
+授权卡异常仍按 `unexpected_permission` 失败。`attempts[].turn.permissionIssue` 单列缺失请求 ID、非挂载工具或卡片与事件不一致。纯图任务可能在同一次网页截图中收到原图和分组辅助图。判分仍逐字核对源值、执行和目标读回，辅助图不计为新的截图调用。
 
 在已解锁的 macOS 图形会话中，准备上表中的打包应用、Chrome for Testing 和 Xcode 命令行工具。打包版窗口 helper 需要辅助功能和屏幕录制权限。脚本启动独立的本机 HTTP 页与原生收件窗口，每次尝试使用新编号、工作目录和会话。此场景通过 **Open preview** 连接隔离浏览器，无需微软扩展。
 
@@ -131,6 +137,19 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 ```
 
 先看 `toolBatches` 中截图之后模型请求了哪个工具，再核对 `pixelEvidence.writeRequests` 和 `fieldChanges` 都为 1、`pixelEvidence.readBackField` 和 `answerMatches` 都为真。严格通过还要求写入前的工具文字未给出编号，且全程只选择本用例允许的共享目标工具。[判定逻辑](cross-window-turn.cjs)
+
+若写后没有读到预期编号，查看每轮的 `turn.writeComparison`。验收器在测试窗口内比较请求、独立夹具中的实际值和后续观察，报告匹配结果和首写差异的类别，不把编号、写入参数或字段值保存到回执中。诊断信息不参与判分。
+
+| 字段 | 为 false 时优先检查 |
+| --- | --- |
+| `argumentMatchesExpected` | 发出的写入参数已经偏离图片编号，检查图像范围与抄录。 |
+| `fieldMatchesArgument` | 夹具字段和请求不一致，检查写入目标和实际编辑结果。 |
+| `fieldMatchesExpected` | 夹具最终值不正确，结合前两项区分来源。 |
+| `observationMatchesField` | 写后最后一批窗口观察的可编辑字段与夹具不一致，检查读回。 |
+
+即使后来又写了一次，`turn.firstWriteShape` 仍只描述首次 `type_text` 请求。先看 `kind` 和从 1 开始的首个差异位置 `first`。两边的长度与差异区间按 Unicode 码点计算，剔除相同前后缀后区分单字符替换、相邻换位、连续重复、重复段遗漏、插入、删除和其他多处差异。类别描述文本差异，无法单独证明误读原因。没有请求时为 `no-write`，参数缺失或超过 256 个 UTF-16 代码单元时为 `unavailable`。
+
+写入次数不为 1、缺少参数、没有后续批次的观察或观察无法确定唯一字段时，相应项为 `null`。若有多次写入，可逐次查看 `toolOutcomes` 里能解析到参数的 `type_text` 对应的 `argumentMatchesExpected`。与写入同批的观察不能作为写后读回。可用 [collectTrace 回归](../../test/cross_window_turn.test.mjs) 检查判别和脱敏，用 [隔离预览回归](../test/browser-use.test.cjs) 检查 1280 × 720 视口内的文档右侧像素和浮窗坐标。超出视口的内容仍需滚动查看。
 
 2026-12-11 同机打包对照。原包第 6 轮调了两次 Bash，随后仍写对并读回。只改工具说明的版本有两轮转向 Bash，均未写入。最终版将读取说明同时放到实际图片旁边。
 

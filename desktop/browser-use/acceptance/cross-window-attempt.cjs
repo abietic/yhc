@@ -27,7 +27,7 @@ function ownedResources(app) {
         const identity = processIdentity(row.pid);
         if (identity) processes.set(row.pid, {pid:row.pid, identity});
       }
-      if (!row.command.includes('browser-use/cli.cjs')) continue;
+      if (!row.command.includes(' serve browser-preview ')) continue;
       const dir = commandArgument(row.command, '--control-dir');
       if (!dir || !isPrivateControlDirectory(dir) || directories.has(dir)) continue;
       const stat = fs.lstatSync(dir, {throwIfNoEntry:false});

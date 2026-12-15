@@ -137,19 +137,19 @@ force-desktop-build-identity:
 
 build/desktop/darwin-amd64/yhc: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 build/desktop/darwin-arm64/yhc: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 build/desktop/linux-amd64/yhc: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 build/desktop/windows-amd64/yhc.exe: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 desktop-backend-darwin-amd64: build/desktop/darwin-amd64/yhc
 

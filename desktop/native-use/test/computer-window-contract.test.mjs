@@ -30,6 +30,12 @@ test('computer-window requires a fresh observation and consumes it before mutati
   assert.ok(perform.indexOf('latest = nil') < perform.indexOf('switch action'));
 });
 
+test('readback receipts require the same element and exact UTF-8, not just canonical equivalence', async () => {
+  const swift = await readFile(source, 'utf8');
+  const observe = swift.slice(swift.indexOf('func observe()'), swift.indexOf('func perform(_ request:'));
+  assert.match(observe, /CFEqual\(element, write\.element\),\s+let observed = output\["value"\] as\? String,\s+observed\.utf8\.elementsEqual\(write\.value\.utf8\)\s*\{\s*confirmedReceipt = write\.receipt/);
+});
+
 test('computer-window picker has no stdout path on cancellation', async () => {
   const swift = await readFile(source, 'utf8');
   const start = swift.indexOf('static func pick()');

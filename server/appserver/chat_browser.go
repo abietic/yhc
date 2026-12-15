@@ -24,11 +24,10 @@ import (
 // DesktopBrowserLaunch is supplied by the host when starting its backend.
 // A renderer can select a port or a profile, never a command or environment.
 type DesktopBrowserLaunch struct {
-	Node, Preview, Npx, Chromium string
-	TextEdit, TextEditDriver     string
-	Computer, ComputerDriver     string
-	ChromePreview                string
-	FloatingPreview              bool
+	Node, Preview, Npx, Chromium     string
+	TextEdit, Computer, NativeDriver string
+	ChromePreview                    string
+	FloatingPreview                  bool
 }
 
 const (
@@ -99,7 +98,7 @@ func (host DesktopBrowserLaunch) floating(kind string) bool {
 
 func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp.ServerConfig, error) {
 	cfg := mcp.ServerConfig{Command: host.Node, Type: "stdio", CWD: dir}
-	if !filepath.IsAbs(host.Node) {
+	if req.Kind != "computer" && req.Kind != "textedit" && !filepath.IsAbs(host.Node) {
 		return cfg, errors.New("install Node.js and npm, then restart Desktop")
 	}
 	if req.Kind != "computer" && req.Window != "" {
@@ -107,13 +106,14 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 	}
 	switch req.Kind {
 	case "preview":
-		if !filepath.IsAbs(host.Preview) || req.Port < 1 || req.Port > 65535 || req.Port == 80 || req.Profile != "" || req.Document != "" || req.ID != "" {
+		if !filepath.IsAbs(host.NativeDriver) || !filepath.IsAbs(host.Preview) || req.Port < 1 || req.Port > 65535 || req.Port == 80 || req.Profile != "" || req.Document != "" || req.ID != "" {
 			return cfg, errors.New("choose an explicit local development port")
 		}
 		if runtime.GOOS == "windows" {
 			return cfg, errors.New("local preview requires macOS or Linux")
 		}
-		cfg.Args = []string{host.Preview, "serve", "--origin", "http://127.0.0.1:" + strconv.Itoa(req.Port), "--control-dir", dir, "--open-home"}
+		cfg.Command = host.NativeDriver
+		cfg.Args = []string{"serve", "browser-preview", "--node", host.Node, "--driver", host.Preview, "--origin", "http://127.0.0.1:" + strconv.Itoa(req.Port), "--control-dir", dir, "--open-home"}
 		if host.floating(req.Kind) {
 			cfg.Args = append(cfg.Args, "--floating-preview")
 		}
@@ -135,20 +135,22 @@ func (host DesktopBrowserLaunch) config(req chatBrowserRequest, dir string) (mcp
 			cfg.Env["YHC_CHROME_PREVIEW_DIR"] = ""
 		}
 	case "computer":
-		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.Computer) || !filepath.IsAbs(host.ComputerDriver) ||
+		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.Computer) || !filepath.IsAbs(host.NativeDriver) ||
 			!validWindowToken(req.Window) || req.Port != 0 || req.Profile != "" || req.Document != "" || req.ID != "" {
 			return cfg, errors.New("choose a window in the macOS window picker")
 		}
-		cfg.Args = []string{host.ComputerDriver, "--helper", host.Computer, "--window", req.Window, "--control-dir", dir}
+		cfg.Command = host.NativeDriver
+		cfg.Args = []string{"serve", "native-use", "--helper", host.Computer, "--window", req.Window, "--control-dir", dir}
 		cfg.Env = map[string]string{}
 	case "textedit":
-		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.TextEdit) || !filepath.IsAbs(host.TextEditDriver) ||
+		if runtime.GOOS != "darwin" || !filepath.IsAbs(host.TextEdit) || !filepath.IsAbs(host.NativeDriver) ||
 			!filepath.IsAbs(req.Document) || filepath.Clean(req.Document) != req.Document ||
 			!strings.EqualFold(filepath.Ext(req.Document), ".txt") || strings.ContainsAny(req.Document, "\x00\r\n") ||
 			req.Port != 0 || req.Profile != "" || req.ID != "" {
 			return cfg, errors.New("select an approved plain TextEdit document on macOS")
 		}
-		cfg.Args = []string{host.TextEditDriver, "--helper", host.TextEdit, "--document", req.Document, "--control-dir", dir}
+		cfg.Command = host.NativeDriver
+		cfg.Args = []string{"serve", "native-use", "--helper", host.TextEdit, "--document", req.Document, "--control-dir", dir}
 		cfg.Env = map[string]string{}
 	default:
 		return cfg, errors.New("unknown browser target")

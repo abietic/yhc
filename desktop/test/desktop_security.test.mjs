@@ -120,13 +120,8 @@ test('platform package resources match each staged desktop backend name', async 
 
   assert.deepEqual(build.extraResources, [
     { from: 'floating-preview', to: 'chat-browser/floating-preview', filter: ['index.html','style.css','view.js','preload.cjs'] },
-    { from: 'browser-use', to: 'chat-browser/browser-use', filter: ['cli.cjs', 'lib.cjs', 'chromium-owner.cjs', 'chrome-preview.cjs'] },
+    { from: 'browser-use', to: 'chat-browser/browser-use', filter: ['worker.cjs', 'cdp-page.cjs', 'owner-client.cjs', 'lib.cjs', 'chromium-owner.cjs', 'chrome-preview.cjs'] },
     { from: 'browser_control.cjs', to: 'chat-browser/browser_control.cjs' },
-    {
-      from: 'node_modules/playwright-core',
-      to: 'chat-browser/node_modules/playwright-core',
-      filter: ['index.js', 'package.json', 'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'browsers.json', 'lib/**/*'],
-    },
     { from: '../internal/webui/assets', to: 'webui' },
     { from: 'renderers', to: 'desktop-renderers' },
     { from: '../LICENSE', to: 'licenses/YHC.LICENSE' },
@@ -140,9 +135,6 @@ test('platform package resources match each staged desktop backend name', async 
   ]);
   assert.equal(build.afterPack, 'scripts/verify_packaged_artifact.cjs');
   assert.deepEqual(build.mac.extraResources, [
-    { from: 'native-use/textedit-server.cjs', to: 'chat-browser/native-use/textedit-server.cjs' },
-    { from: 'native-use/computer-server.cjs', to: 'chat-browser/native-use/computer-server.cjs' },
-    { from: 'native-use/sidecar.cjs', to: 'chat-browser/native-use/sidecar.cjs' },
     { from: 'resources/bin/yhc-textedit', to: 'bin/yhc-textedit' },
     { from: 'resources/bin/yhc-computer', to: 'bin/yhc-computer' },
     { from: 'resources/bin/yhc', to: 'bin/yhc' },
@@ -219,6 +211,20 @@ test('packaged artifact retains project, Marked, Electron, and Chromium license 
     fs.writeFileSync(path.join(resources, 'bin/yhc'), chromaFixtureBinary('linux'));
     assert.doesNotThrow(() => verifyPackagedNotices(linuxContext));
 
+    // A tagged CLI built under the shipping package path must pass for its
+    // target only. Common package notices remain mandatory in both variants.
+    const moduleDir = path.join(root, 'slim');
+    const cliDir = path.join(moduleDir, 'cmd', 'yhc');
+    fs.mkdirSync(cliDir, { recursive: true });
+    fs.writeFileSync(path.join(moduleDir, 'go.mod'), 'module github.com/abietic/yhc\n\ngo 1.25\n');
+    fs.writeFileSync(path.join(cliDir, 'main.go'), 'package main\nfunc main() {}\n');
+    const buildSlimFixture = arch => require('node:child_process').execFileSync('go', ['build', '-tags', 'desktop_slim', '-trimpath', '-o', path.join(resources, 'bin/yhc'), './cmd/yhc'], {
+      cwd: moduleDir, env: {...process.env, GOWORK: 'off', GOOS: 'linux', GOARCH: arch, CGO_ENABLED: '0'},
+    });
+    buildSlimFixture('arm64');
+    assert.throws(() => verifyPackagedNotices(linuxContext), /expected chroma-free/);
+    buildSlimFixture('amd64');
+    assert.doesNotThrow(() => verifyPackagedNotices(linuxContext));
     fs.writeFileSync(path.join(licenses, 'electron.LICENSE'), '');
     assert.throws(() => verifyPackagedNotices(linuxContext), /invalid: electron\.LICENSE/);
 

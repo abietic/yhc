@@ -471,4 +471,4 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
   }
 }
 
-module.exports = { runHandoff };
+module.exports = { runHandoff, call, message, outputFor, sendResponse, tool, toolName };

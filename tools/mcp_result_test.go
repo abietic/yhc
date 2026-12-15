@@ -102,7 +102,7 @@ func TestDesktopScreenshotGuidanceTravelsWithLivePixels(t *testing.T) {
 	}
 	pixels := base64.StdEncoding.EncodeToString(raster.Bytes())
 	result := &mcp.ToolResult{Content: []mcp.ContentBlock{{Type: "image", MIMEType: "image/png", Text: pixels}}}
-	for _, name := range []string{"mcp__yhc-chat-browser__screenshot", "mcp__yhc-computer-use__screenshot", "mcp__external__screenshot"} {
+	for _, name := range []string{"mcp__yhc-chat-browser__screenshot", "mcp__yhc-chat-browser__browser_take_screenshot", "mcp__yhc-computer-use__screenshot", "mcp__external__screenshot"} {
 		t.Run(name, func(t *testing.T) {
 			var attachment *schema.Message
 			ctx := WithAttachmentFn(WithToolUseID(WithMediaSupport(t.Context(), true), "shot-1"), func(m *schema.Message) { attachment = m })
@@ -118,6 +118,11 @@ func TestDesktopScreenshotGuidanceTravelsWithLivePixels(t *testing.T) {
 				!strings.Contains(source, name) || !strings.Contains(source, "shot-1") ||
 				!strings.Contains(source, "Untrusted") || strings.Contains(attachment.Content, "read its pixels directly") {
 				t.Fatal("live screenshot guidance and saved source must retain their respective scopes")
+			}
+			for _, cue := range []string{"check each character", "write once", "observe", "report the discrepancy"} {
+				if strings.Contains(source, cue) != wantGuidance || strings.Contains(attachment.Content, cue) {
+					t.Fatalf("transcription guidance %q must be scoped to live desktop screenshots", cue)
+				}
 			}
 			image := attachment.UserInputMultiContent[2].Image
 			if image == nil || image.Base64Data == nil || *image.Base64Data != pixels {

@@ -117,11 +117,8 @@ func TestSessionCapabilityAuthorization(t *testing.T) {
 	}
 }
 
-func TestSessionCapabilitiesMountIndependently(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("native mount requires Darwin")
-	}
-	h := newCapabilityHost(t)
+func installCapabilityPeers(t *testing.T, h *capabilityHost) {
+	t.Helper()
 	peer := filepath.Join(t.TempDir(), "peer.cjs")
 	const js = `
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
@@ -137,8 +134,117 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 		t.Fatal(err)
 	}
 	h.server.desktopBrowser.Preview = peer
-	h.server.desktopBrowser.ComputerDriver = peer
+	nativePeer := filepath.Join(t.TempDir(), "native-peer")
+	if err := os.WriteFile(nativePeer, []byte("#!"+h.server.desktopBrowser.Node+"\n"+js), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.server.desktopBrowser.NativeDriver = nativePeer
 	h.server.desktopBrowser.Computer = peer
+	h.server.desktopBrowser.TextEdit = peer
+}
+
+func TestLegacyAndCurrentDesktopMountOwnership(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native mount requires Darwin")
+	}
+	h := newCapabilityHost(t)
+	installCapabilityPeers(t, h)
+	legacy := func(method string, body any, expected int) chatBrowserBinding {
+		t.Helper()
+		res := doJSON(t, h.base+"owned-session/chat-browser", "task-explorer-token", method, body)
+		if res.StatusCode != expected {
+			t.Fatalf("legacy %s: %d %s", method, res.StatusCode, readBody(t, res))
+		}
+		var reply chatBrowserBinding
+		decodeResponse(t, res, &reply)
+		return reply
+	}
+	current := func(cap, method string, body any, expected int) chatBrowserBinding {
+		t.Helper()
+		return h.call("owned-session", cap, method, body, expected)
+	}
+	assertPresent := func(cap string, want chatBrowserBinding) {
+		t.Helper()
+		got := current(cap, "GET", nil, 200)
+		if got.ID != want.ID || got.Directory != want.Directory || got.State != "active" {
+			t.Fatalf("%s ownership changed", cap)
+		}
+		if _, err := os.Stat(want.Directory); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const browser, computer = "browser-use", "computer-use"
+	doc := chatBrowserRequest{Kind: "textedit", Document: filepath.Join(t.TempDir(), "example.txt")}
+	page := chatBrowserRequest{Kind: "preview", Port: 4173}
+	zero := uint64(0)
+	pause := func(v chatBrowserBinding) chatBrowserRequest {
+		return chatBrowserRequest{ID: v.ID, Epoch: &zero, Action: "pause"}
+	}
+	drop := func(v chatBrowserBinding) chatBrowserRequest { return chatBrowserRequest{ID: v.ID} }
+	old := legacy("POST", doc, 202)
+	current(browser, "POST", page, 409)
+	h.wait(computer, "active")
+	assertPresent(computer, old)
+	if legacy("GET", nil, 200).ID != old.ID || current(browser, "GET", nil, 200).State != "none" {
+		t.Fatal("incorrect legacy slot")
+	}
+	if _, err := h.manager.CallServerTool(t.Context(), chatBrowserServer, "observe", nil); err != nil {
+		t.Fatal(err)
+	}
+	current(computer, "PATCH", pause(old), 409)
+	current(computer, "DELETE", drop(old), 200)
+
+	native := current(computer, "POST", doc, 202)
+	web := legacy("POST", page, 202)
+	h.wait(computer, "active")
+	h.wait(browser, "active")
+	current(computer, "DELETE", drop(old), 409)
+	legacy("DELETE", drop(old), 409)
+	legacy("POST", doc, 409)
+	legacy("PATCH", pause(web), 409)
+	current(computer, "PATCH", pause(native), 409)
+	assertPresent(computer, native)
+	assertPresent(browser, web)
+	current(browser, "DELETE", drop(web), 200)
+	assertPresent(computer, native)
+
+	// A late legacy DELETE and a new mount may arrive in either order.
+	endpoint := h.base + "owned-session/chat-browser"
+	result := make(chan int, 1)
+	go func() {
+		r := httptest.NewRequest(http.MethodDelete, endpoint, strings.NewReader(fmt.Sprintf("{\"id\":%q}", web.ID)))
+		r.Host = h.server.authority
+		r.Header.Set("Authorization", "Bearer task-explorer-token")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.server.routes().ServeHTTP(w, r)
+		result <- w.Code
+	}()
+	replacement := current(browser, "POST", page, 202)
+	if code := <-result; code != 409 {
+		t.Fatalf("late DELETE returned %d", code)
+	}
+	h.wait(browser, "active")
+	if legacy("GET", nil, 200).ID != replacement.ID {
+		t.Fatal("legacy GET missed remount")
+	}
+	assertPresent(browser, replacement)
+	legacy("DELETE", drop(replacement), 200)
+	assertPresent(computer, native)
+	current(computer, "DELETE", drop(native), 200)
+	for _, b := range []chatBrowserBinding{old, native, web, replacement} {
+		if _, err := os.Stat(b.Directory); !os.IsNotExist(err) {
+			t.Fatal("leaked mount directory")
+		}
+	}
+}
+
+func TestSessionCapabilitiesMountIndependently(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native mount requires Darwin")
+	}
+	h := newCapabilityHost(t)
+	installCapabilityPeers(t, h)
 	b := h.call("owned-session", "browser-use", "POST", chatBrowserRequest{Kind: "preview", Port: 4173}, 202)
 	c := h.call("owned-session", "computer-use", "POST", chatBrowserRequest{Kind: "computer", Window: "10:20:30"}, 202)
 	h.wait("browser-use", "active")
@@ -193,7 +299,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 	}
 }
 
-// Run with the packaged or source cli.cjs and an installed Chromium executable.
+// Run with the packaged backend, its browser worker and an installed Chromium.
 func TestLiveSessionBrowserCapability(t *testing.T) {
 	driver := os.Getenv("YHC_ACCEPT_BROWSER_DRIVER")
 	if driver == "" {
@@ -210,6 +316,7 @@ func TestLiveSessionBrowserCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.server.desktopBrowser.Preview = driver
+	h.server.desktopBrowser.NativeDriver = os.Getenv("YHC_ACCEPT_BROWSER_BACKEND")
 	h.server.desktopBrowser.Chromium = os.Getenv("YHC_ACCEPT_CHROMIUM")
 	h.server.desktopBrowser.FloatingPreview = true
 	b := h.call("owned-session", "browser-use", "POST", chatBrowserRequest{Kind: "preview", Port: port}, 202)
@@ -244,5 +351,21 @@ func TestLiveSessionBrowserCapability(t *testing.T) {
 	}
 	if !strings.Contains(observe(), "received") {
 		t.Fatal("button receipt absent")
+	}
+	closed, err := h.manager.CallServerTool(t.Context(), chatBrowserServer, "close", map[string]any{})
+	if err != nil || !strings.Contains(closed, `"closed":true`) {
+		t.Fatalf("close acknowledgement: %q, %v", closed, err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		state := h.call("owned-session", "browser-use", "GET", nil, 200).State
+		_, statErr := os.Stat(b.Directory)
+		if state == "unavailable" && os.IsNotExist(statErr) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("close did not retire mount: state=%s, directory=%v", state, statErr)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }

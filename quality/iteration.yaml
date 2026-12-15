@@ -75,6 +75,26 @@ modules:
     owner_docs: [docs/superpowers/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md]
     risks: [contract, concurrency, e2e, desktop]
     focused_packages: [./server/appserver]
+  desktop-native-use:
+    priority: 100
+    production_paths:
+      - include: internal/nativeuse/**
+        exclude: [internal/nativeuse/**/*_test.go, internal/nativeuse/**/testdata/**]
+    test_paths: [internal/nativeuse/**/*_test.go, internal/nativeuse/**/testdata/**]
+    packages: [./internal/nativeuse]
+    owner_docs: [docs/architecture/desktop-native-use-dependency-handoff.md]
+    risks: [contract, concurrency, e2e, desktop]
+    focused_packages: [./internal/nativeuse]
+  desktop-browser-preview:
+    priority: 100
+    production_paths:
+      - include: internal/browserpreview/**
+        exclude: [internal/browserpreview/**/*_test.go, internal/browserpreview/**/testdata/**]
+    test_paths: [internal/browserpreview/**/*_test.go, internal/browserpreview/**/testdata/**]
+    packages: [./internal/browserpreview]
+    owner_docs: [docs/architecture/desktop-native-use-dependency-handoff.md]
+    risks: [contract, concurrency, e2e, desktop]
+    focused_packages: [./internal/browserpreview]
   webui-adapter:
     priority: 100
     production_paths:

@@ -103,6 +103,7 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 		speech.Diagnostic = err.Error()
 		fmt.Fprintf(cmd.ErrOrStderr(), "Desktop speech unavailable: %s\n", err)
 	}
+	nativeDriver, _ := os.Executable()
 	server, err := appserver.New(appserver.Config{
 		WorkbenchProfile: options.runtime.profile,
 		DesktopBrowser: appserver.DesktopBrowserLaunch{
@@ -111,9 +112,8 @@ func runServeApp(cmd *cobra.Command, options serveAppOptions) error {
 			Preview:         os.Getenv("YHC_DESKTOP_BROWSER_DRIVER"),
 			Chromium:        os.Getenv("YHC_DESKTOP_BROWSER_CHROMIUM"),
 			TextEdit:        os.Getenv("YHC_DESKTOP_TEXTEDIT_HELPER"),
-			TextEditDriver:  os.Getenv("YHC_DESKTOP_TEXTEDIT_DRIVER"),
+			NativeDriver:    nativeDriver,
 			Computer:        os.Getenv("YHC_DESKTOP_COMPUTER_HELPER"),
-			ComputerDriver:  os.Getenv("YHC_DESKTOP_COMPUTER_DRIVER"),
 			ChromePreview:   os.Getenv("YHC_DESKTOP_CHROME_PREVIEW"),
 			FloatingPreview: os.Getenv("YHC_DESKTOP_BROWSER_FLOATING") == "1",
 		},

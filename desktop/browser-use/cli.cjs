@@ -1,20 +1,10 @@
 'use strict';
 
-// Playwright ships the MCP server it uses in this versioned, exported bundle.
-const { Server, StdioServerTransport, CallToolRequestSchema, ListToolsRequestSchema } = require('playwright-core/lib/utilsBundle');
 const { BrowserUseSession, control } = require('./lib.cjs');
 
 function option(argv, name) {
   const index = argv.indexOf(name);
   return index < 0 ? undefined : argv[index + 1];
-}
-
-function toolError(error) {
-  return { isError: true, content: [{ type: 'text', text: error.message }] };
-}
-
-function text(value) {
-  return { content: [{ type: 'text', text: JSON.stringify(value) }] };
 }
 
 async function serve(argv) {
@@ -28,6 +18,11 @@ async function serve(argv) {
   try {
     await session.start();
     if (argv.includes('--open-home')) await session.open('/');
+    // Development-only CLI. Production starts worker.cjs through the packaged
+    // Go MCP server, so the app never needs a Node MCP implementation.
+    const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
+    const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
+    const { CallToolRequestSchema, ListToolsRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
     const server = new Server(
       { name: 'yhc-browser-use', version: '0.1.0' },
       { capabilities: { tools: {} } },
@@ -47,11 +42,11 @@ async function serve(argv) {
       try {
         const args = request.params.arguments || {};
         switch (request.params.name) {
-          case 'open': return text(await session.open(args.path, signal));
-          case 'observe': return text(await session.observe(signal));
-          case 'click': return text(await session.click(args.session, args.version, args.ref, signal));
-          case 'type': return text(await session.type(args.session, args.version, args.ref, args.text, signal));
-          case 'drag': return text(await session.drag(args.session, args.version, args.ref, args.start_x, args.start_y, args.end_x, args.end_y, signal));
+          case 'open': return { content: [{ type: 'text', text: JSON.stringify(await session.open(args.path, signal)) }] };
+          case 'observe': return { content: [{ type: 'text', text: JSON.stringify(await session.observe(signal)) }] };
+          case 'click': return { content: [{ type: 'text', text: JSON.stringify(await session.click(args.session, args.version, args.ref, signal)) }] };
+          case 'type': return { content: [{ type: 'text', text: JSON.stringify(await session.type(args.session, args.version, args.ref, args.text, signal)) }] };
+          case 'drag': return { content: [{ type: 'text', text: JSON.stringify(await session.drag(args.session, args.version, args.ref, args.start_x, args.start_y, args.end_x, args.end_y, signal)) }] };
           case 'screenshot': {
             const shot = await session.screenshot(signal);
             return { content: [
@@ -61,11 +56,11 @@ async function serve(argv) {
           }
           case 'close':
             await session.close();
-            return text({ closed: true });
+            return { content: [{ type: 'text', text: JSON.stringify({ closed: true }) }] };
           default: throw new Error('unknown tool');
         }
       } catch (error) {
-        return toolError(error);
+        return { isError: true, content: [{ type: 'text', text: error.message }] };
       }
     });
     let stopping = false;

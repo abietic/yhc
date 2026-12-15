@@ -68,7 +68,10 @@ func deliverMCPResult(ctx context.Context, name string, result *mcp.ToolResult) 
 		liveSource := source
 		if IsDesktopScreenshotTool(name) {
 			liveSource += " This is the inline screenshot of the shared target. To inspect it, read its pixels directly, including text inside images." +
-				" Use the visible details to continue the requested task. If a detail is unreadable, ask for a clearer view." +
+				" When copying text, read the source in short groups and check each character, including repeats, case and punctuation, before writing." +
+				" If a detail is unreadable, ask for a clearer view." +
+				" For a single copy-and-confirm request, write once, then use observe on the destination to report the actual field value." +
+				" If it differs, report the discrepancy instead of guessing or rewriting the field." +
 				" Do not use shell commands, filesystem searches or web requests to obtain these pixels."
 		}
 		attachment := &schema.Message{

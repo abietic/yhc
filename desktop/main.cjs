@@ -158,12 +158,10 @@ async function startBackend() {
   launchEnvironment.YHC_DESKTOP_BROWSER_NODE = launcher?.node || '';
   launchEnvironment.YHC_DESKTOP_BROWSER_NPX = launcher?.cli || '';
   launchEnvironment.YHC_DESKTOP_BROWSER_FLOATING = process.platform === 'darwin' ? '1' : '0';
-  launchEnvironment.YHC_DESKTOP_BROWSER_DRIVER = path.join(browserRuntime, 'browser-use', 'cli.cjs');
+  launchEnvironment.YHC_DESKTOP_BROWSER_DRIVER = path.join(browserRuntime, 'browser-use', 'worker.cjs');
   launchEnvironment.YHC_DESKTOP_CHROME_PREVIEW = process.platform === 'darwin' ? path.join(browserRuntime, 'browser-use', 'chrome-preview.cjs') : '';
   launchEnvironment.YHC_DESKTOP_TEXTEDIT_HELPER = textEditAvailable ? textEditHelper : '';
-  launchEnvironment.YHC_DESKTOP_TEXTEDIT_DRIVER = textEditAvailable ? path.join(browserRuntime, 'native-use', 'textedit-server.cjs') : '';
   launchEnvironment.YHC_DESKTOP_COMPUTER_HELPER = computerAvailable ? computerHelper : '';
-  launchEnvironment.YHC_DESKTOP_COMPUTER_DRIVER = computerAvailable ? path.join(browserRuntime, 'native-use', 'computer-server.cjs') : '';
   const chromium = [
     process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     ...(process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] :

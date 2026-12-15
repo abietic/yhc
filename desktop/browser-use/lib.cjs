@@ -1,12 +1,12 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { fork } = require('node:child_process');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { createLocalPage } = require('./cdp-page.cjs');
+const { startChromiumOwner } = require('./owner-client.cjs');
 const { control, validPreviewInput: validPreviewInputShape, MAX_PREVIEW_INPUT_BYTES } = require('../browser_control.cjs');
 
 const actionableSelector = [
@@ -22,10 +22,6 @@ const actionableSelector = [
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 const MAX_PREVIEW_INPUTS = 8;
 const PREVIEW_CAPTURE_TIMEOUT_MS = 3500;
-// The owner launches and closes Chromium with two separate bounded 5s waits.
-// Never kill its process group before those waits can call BrowserServer.kill.
-const OWNER_TIMEOUT_MS = 12000;
-const OWNER_KILL_GRACE_MS = 500;
 
 // Only publish document text and semantic states. Input values, link URLs,
 // iframe documents and Chromium node IDs do not belong to this read channel.
@@ -37,168 +33,44 @@ const opaqueRoles = new Set(['Iframe', 'IframePresentational', 'textbox', 'searc
   'spinbutton', 'button', 'InlineTextBox']);
 
 async function readDocumentContent(page) {
-  const client = await page.context().newCDPSession(page);
-  try {
-    const {nodes} = await client.send('Accessibility.getFullAXTree');
-    const byId = new Map(nodes.map(node => [node.nodeId, node]));
-    const stack = nodes.length ? [{node:nodes[0], depth:0}] : [];
-    const lines = [];
-    let length = 0;
-    while (stack.length) {
-      const {node, depth} = stack.pop();
-      const role = node.role?.value;
-      if (opaqueRoles.has(role)) continue;
-      const children = (node.childIds || []).map(id => byId.get(id)).filter(Boolean);
-      const text = role === 'StaticText';
-      const emit = !node.ignored && (text || documentRoles.has(role));
-      let descend = true;
-      if (emit) {
-        // Chromium supplies names for whole rows by concatenating their cells.
-        // Keep the child boundaries and never repeat a descendant control's value.
-        const onlyText = children.length === 1 && children[0].role?.value === 'StaticText';
-        const semanticName = node.name?.sources?.some(source => !source.superseded && source.value?.value && source.type !== 'contents');
-        const name = text || !children.length || semanticName ? node.name?.value : onlyText ? children[0].name?.value : '';
-        const states = (node.properties || []).filter(p => ['checked','expanded','selected','pressed'].includes(p.name))
-          .map(p => ` [${p.name}=${p.value.value}]`).join('');
-        const label = name ? ' ' + JSON.stringify(name) : '';
-        const line = '  '.repeat(Math.min(depth, 16)) + '- ' + (text ? 'text' : role) + label + states;
-        if (length + line.length + 1 > 8192) {
-          lines.push(line.slice(0, Math.max(0, 8192 - length)), '[… truncated]');
-          break;
-        }
-        lines.push(line);
-        length += line.length + 1;
-        descend = !text && !(onlyText && name === children[0].name?.value);
+  // Read through the existing private target. Observation never owns or detaches its CDP session.
+  const { nodes } = await page.send('Accessibility.getFullAXTree');
+  const byId = new Map(nodes.map(node => [node.nodeId, node]));
+  const stack = nodes.length ? [{ node: nodes[0], depth: 0 }] : [];
+  const lines = [];
+  let length = 0;
+  while (stack.length) {
+    const { node, depth } = stack.pop();
+    const role = node.role?.value;
+    // A contenteditable region can be a generic AX node with StaticText descendants.
+    if (opaqueRoles.has(role) || node.properties?.some(p => p.name === 'editable' && p.value?.value)) continue;
+    const children = (node.childIds || []).map(id => byId.get(id)).filter(Boolean);
+    const text = role === 'StaticText';
+    const emit = !node.ignored && (text || documentRoles.has(role));
+    let descend = true;
+    if (emit) {
+      // Chromium supplies names for whole rows by concatenating their cells.
+      // Keep the child boundaries and never repeat a descendant control's value.
+      const onlyText = children.length === 1 && children[0].role?.value === 'StaticText';
+      const semanticName = node.name?.sources?.some(source => !source.superseded && source.value?.value && source.type !== 'contents');
+      const name = text || !children.length || semanticName ? node.name?.value : onlyText ? children[0].name?.value : '';
+      const states = (node.properties || []).filter(p => ['checked', 'expanded', 'selected', 'pressed'].includes(p.name))
+        .map(p => ` [${p.name}=${p.value.value}]`).join('');
+      const label = name ? ' ' + JSON.stringify(name) : '';
+      const line = '  '.repeat(Math.min(depth, 16)) + '- ' + (text ? 'text' : role) + label + states;
+      if (length + line.length + 1 > 8192) {
+        lines.push(line.slice(0, Math.max(0, 8192 - length)), '[… truncated]');
+        break;
       }
-      if (descend) {
-        for (let i = children.length - 1; i >= 0; i--) stack.push({node:children[i], depth:depth + Number(emit)});
-      }
+      lines.push(line);
+      length += line.length + 1;
+      descend = !text && !(onlyText && name === children[0].name?.value);
     }
-    return lines.join('\n');
-  } finally {
-    await client.detach().catch(() => {});
-  }
-}
-
-function ownerProcessPath() {
-  return path.join(__dirname, 'chromium-owner.cjs');
-}
-
-function signalOwner(child, signal) {
-  if (!child?.pid) return;
-  if (process.platform !== 'win32') {
-    try {
-      process.kill(-child.pid, signal);
-      return;
-    } catch (_) {
-      // The child may have exited before its process group exists.
+    if (descend) {
+      for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i], depth: depth + Number(emit) });
     }
   }
-  child.kill(signal);
-}
-
-function ownerExit(child) {
-  return new Promise(resolve => child.once('exit', resolve));
-}
-
-function stopOwner(child, nonce, type = 'close') {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  const exited = ownerExit(child);
-  let killTimer;
-  const timedOut = new Promise(resolve => {
-    killTimer = setTimeout(() => {
-      signalOwner(child, 'SIGKILL');
-      killTimer = setTimeout(resolve, OWNER_KILL_GRACE_MS);
-      killTimer.unref?.();
-    }, OWNER_TIMEOUT_MS);
-    killTimer.unref?.();
-  });
-  try {
-    if (child.connected) child.send({ type, nonce }, () => {});
-    else signalOwner(child, 'SIGTERM');
-  } catch (_) {
-    signalOwner(child, 'SIGTERM');
-  }
-  return Promise.race([exited, timedOut]).finally(() => clearTimeout(killTimer));
-}
-
-function closeWithinTimeout(close) {
-  if (!close) return Promise.resolve();
-  let timer;
-  const timedOut = new Promise(resolve => {
-    timer = setTimeout(resolve, OWNER_TIMEOUT_MS);
-    timer.unref?.();
-  });
-  return Promise.race([Promise.resolve().then(close), timedOut]).finally(() => clearTimeout(timer));
-}
-
-// The optional dependencies are test-only injection for this internal helper.
-// BrowserUseSession always follows the single production path below.
-function startChromiumOwner(options, dependencies = {}) {
-  const forkProcess = dependencies.fork || fork;
-  const connect = dependencies.connect || chromium.connect.bind(chromium);
-  const child = forkProcess(dependencies.ownerPath || ownerProcessPath(), [], {
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-  });
-  const nonce = crypto.randomUUID();
-  let browser;
-  let closed;
-  let settled = false;
-  return new Promise((resolve, reject) => {
-    let timer;
-    const cleanup = () => {
-      clearTimeout(timer);
-      child.off('message', onMessage);
-      child.off('exit', onExit);
-      child.off('error', onError);
-    };
-    const fail = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      void stopOwner(child, nonce, 'kill');
-      reject(new Error('isolated browser owner failed to start'));
-    };
-    const onMessage = message => {
-      if (!message || message.nonce !== nonce) return;
-      if (message.type === 'ready' && typeof message.endpoint === 'string' && message.endpoint.startsWith('ws://127.0.0.1:')) {
-        settled = true;
-        cleanup();
-        resolve({
-          async connect() {
-            try {
-              browser = await connect(message.endpoint);
-              return browser;
-            } catch (error) {
-              await stopOwner(child, nonce, 'kill');
-              throw error;
-            }
-          },
-          close() {
-            if (!closed) {
-              closed = Promise.allSettled([closeWithinTimeout(() => browser?.close()), stopOwner(child, nonce)]).then(() => {});
-            }
-            return closed;
-          },
-        });
-      } else if (message.type === 'failed') {
-        fail();
-      }
-    };
-    const onExit = () => fail();
-    const onError = () => fail();
-    child.on('message', onMessage);
-    child.once('exit', onExit);
-    child.once('error', onError);
-    timer = setTimeout(fail, OWNER_TIMEOUT_MS);
-    timer.unref?.();
-    try {
-      child.send({ type: 'start', nonce, options });
-    } catch (_) {
-      fail();
-    }
-  });
+  return lines.join('\n');
 }
 
 // Runs in the page, both before moving the pointer and after hover handlers run.
@@ -307,6 +179,7 @@ class BrowserUseSession {
     this.controlDir = controlDir;
     this.executablePath = options.executablePath;
     this.floatingPreview = options.floatingPreview === true;
+    this.onBrowserLost = options.onBrowserLost;
     this.session = crypto.randomUUID();
     this.version = 0;
     this.epoch = 0;
@@ -329,11 +202,12 @@ class BrowserUseSession {
 
   async start() {
     try {
+      await this.prepareControlDirectory();
       this.proxy = await createLoopbackProxy(this.origin);
       this.browserOwner = await startChromiumOwner({
+        controlDir: this.controlDir,
         headless: this.floatingPreview,
         executablePath: this.executablePath,
-        chromiumSandbox: true,
         args: [
           `--proxy-server=${this.proxy.url}`,
           '--proxy-bypass-list=<-loopback>',
@@ -345,48 +219,14 @@ class BrowserUseSession {
         ],
       });
       this.browser = await this.browserOwner.connect();
-      this.context = await this.browser.newContext({
-        acceptDownloads: false,
-        serviceWorkers: 'block',
+      this.browser.on('disconnect', () => {
+        if (!this.closed) void this.close().finally(() => this.onBrowserLost?.());
       });
-      this.context.setDefaultTimeout(5000);
-      await this.context.addInitScript(() => {
-        globalThis.__yhcBrowserUseGeneration = 0;
-        addEventListener('DOMContentLoaded', () => {
-          new MutationObserver(() => {
-            globalThis.__yhcBrowserUseGeneration += 1;
-          }).observe(document, {
-            attributes: true,
-            characterData: true,
-            childList: true,
-            subtree: true,
-          });
-        }, { once: true });
-      });
-      this.page = await this.context.newPage();
-      this.context.on('download', download => download.cancel().catch(() => {}));
-      this.context.on('page', page => {
-        if (page !== this.page) page.close().catch(() => {});
-      });
-      this.page.on('popup', popup => popup.close().catch(() => {}));
-      this.page.on('framenavigated', frame => {
-        if (frame === this.page.mainFrame()) {
-          this.document++;
-          this.clearPreviewMarker();
-          this.invalidate();
-        }
-      });
-      await this.context.route('**/*', route => {
-        try {
-          const request = route.request();
-          if (new URL(request.url()).origin === this.origin && request.frame().page() === this.page) {
-            return route.continue();
-          }
-        } catch (_) {
-          // The request stays blocked.
-        }
-        return route.abort('blockedbyclient');
-      });
+      this.page = await createLocalPage(this.browser, this.origin, () => {
+        this.document++;
+        this.clearPreviewMarker();
+        this.invalidate();
+      }, { floatingPreview: this.floatingPreview });
       await this.startControl();
       return { session: this.session, version: this.version };
     } catch (error) {
@@ -395,7 +235,7 @@ class BrowserUseSession {
     }
   }
 
-  async startControl() {
+  async prepareControlDirectory() {
     if (process.platform === 'win32') {
       throw new Error('browser-use pilot does not support Windows control sockets');
     }
@@ -411,6 +251,9 @@ class BrowserUseSession {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
+  }
+
+  async startControl() {
     this.control = net.createServer({ allowHalfOpen: true }, socket => this.handleControl(socket));
     await new Promise((resolve, reject) => {
       this.control.once('error', reject);
@@ -702,13 +545,18 @@ class BrowserUseSession {
             if (inputType === 'file' || inputType === 'password') return null;
             const href = tag === 'a' ? node.getAttribute('href') : '';
             if (href && new URL(href, origin).origin !== origin) return null;
+            const labelText = element => {
+              if (!element || element.isContentEditable || element.matches('input, textarea') ||
+                  element.querySelector('textarea, [contenteditable]:not([contenteditable="false"])')) return '';
+              return element.innerText || element.textContent || '';
+            };
             const labelledBy = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/)
-              .map(id => node.getRootNode().getElementById(id)?.textContent || '').join(' ').trim();
+              .map(id => labelText(node.getRootNode().getElementById(id))).join(' ').trim();
             return {
               tag,
               role: node.getAttribute('role') || '',
-              text: (labelledBy || node.getAttribute('aria-label') || node.innerText ||
-                (node.labels && Array.from(node.labels, label => label.innerText).join(' ')) || node.getAttribute('placeholder') || '').trim().slice(0, 160),
+              text: (labelledBy || node.getAttribute('aria-label') || labelText(node) ||
+                (node.labels && Array.from(node.labels, labelText).join(' ')) || node.getAttribute('placeholder') || '').trim().slice(0, 160),
               disabled: Boolean(node.disabled),
               ...(node.hasAttribute('aria-expanded') && {expanded:node.getAttribute('aria-expanded') === 'true'}),
               inputType, editable: node.isContentEditable,
@@ -730,7 +578,8 @@ class BrowserUseSession {
           refs.set(ref, { handle, descriptor });
         }
         const status = await this.page.locator('output:visible, [role="status"]:visible').evaluateAll(
-          nodes => nodes.slice(0, 12).map(node => node.innerText.trim().slice(0, 240)));
+          nodes => nodes.filter(node => !node.isContentEditable && !node.querySelector('textarea, [contenteditable]:not([contenteditable="false"])'))
+            .slice(0, 12).map(node => node.innerText.trim().slice(0, 240)));
         const content = await readDocumentContent(this.page);
         const generation = await this.page.evaluate(() => globalThis.__yhcBrowserUseGeneration || 0);
         this.ensureLive(epoch, signal);
@@ -911,7 +760,7 @@ class BrowserUseSession {
     await this.inputTail;
     await Promise.allSettled([
       controlClosed,
-      this.browserOwner?.close() || closeWithinTimeout(() => this.browser?.close()),
+      this.browserOwner?.close(),
       serverClose(this.proxy?.server),
     ]);
   }

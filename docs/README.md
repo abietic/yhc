@@ -17,6 +17,7 @@ Product scope, reference roles, and adoption decisions are owned by
 |---|---|---|
 | Install, configure, and use the agent | [`guides/`](guides/README.md) | Task-oriented user and operator workflows |
 | Use the packaged Desktop workbench | [`guides/desktop-workbench.md`](guides/desktop-workbench.md) | Local desktop setup, session behavior, and recovery |
+| Trace Desktop computer/native-use dependencies | [`architecture/desktop-native-use-dependency-handoff.md`](architecture/desktop-native-use-dependency-handoff.md) | Current call chain and evidence-bound package-reduction conditions |
 | Understand or change current code | [`architecture/`](architecture/README.md) | Current runtime, module ownership, data flow, invariants, and code references |
 | Contribute and verify a change | [`contributing/`](contributing/README.md) | Repository workflow, documentation policy, and validation gates |
 | Audit or publish the public source tree | [`publication/`](publication/README.md) | Source clearance, provenance, privacy review, and clean-root release boundaries |
