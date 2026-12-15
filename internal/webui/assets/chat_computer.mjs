@@ -1,7 +1,8 @@
+import { actionSummary, capabilityLabel, supportedActions } from './target_actions.mjs';
+
 const LIVE = new Set(['active', 'paused', 'pausing']);
 const STATES = new Set(['none', 'connecting', 'active', 'paused', 'pausing', 'ready', 'unavailable']);
 const computerID = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
-
 function computerStatus(value) {
   if (!value || typeof value !== 'object' || !STATES.has(value.state))
     return { state: 'unavailable' };
@@ -18,7 +19,8 @@ function computerStatus(value) {
     base.session = value.session;
     base.epoch = value.epoch;
   }
-  return base;
+  const actions = supportedActions(value, base);
+  return actions.length ? {...base, supportedActions:actions} : base;
 }
 
 export function createChatComputerView({ bridge, document, window, sessionID, isCurrent, onChange = () => { }, pollInterval = 5000 }) {
@@ -60,7 +62,7 @@ export function createChatComputerView({ bridge, document, window, sessionID, is
     sync();
     root.hidden = !supported() || !owner;
     if (capabilityState) {
-      capabilityState.textContent = root.hidden ? 'Unavailable' : connected() ? (current.state === 'paused' ? 'You control' : 'Active') : 'Ready';
+      capabilityState.textContent = capabilityLabel(current.state, root.hidden);
       capabilityState.dataset.active = String(!root.hidden && connected());
     }
     if (root.hidden)
@@ -80,6 +82,8 @@ export function createChatComputerView({ bridge, document, window, sessionID, is
       detail.textContent = 'Desktop connection is ready. The agent has control.';
     else
       detail.textContent = 'Agent has control. Pause the agent to work directly in the selected window.';
+    const actions = actionSummary(current.kind, current.supportedActions);
+    if (actions) detail.textContent += ` ${actions}`;
     status.textContent = message;
     status.hidden = !message;
     const blocked = busy || Boolean(current.id) || connected();

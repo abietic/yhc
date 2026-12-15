@@ -120,11 +120,6 @@ privacy:
       match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
       purpose: synthetic-security-fixture
     - path: desktop/test/chat_browser_ui.test.mjs
-      line: 15
-      rule_id: private-url
-      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
-      purpose: synthetic-security-fixture
-    - path: desktop/test/chat_browser_ui.test.mjs
       line: 16
       rule_id: private-url
       match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
@@ -135,17 +130,22 @@ privacy:
       match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
       purpose: synthetic-security-fixture
     - path: desktop/test/chat_browser_ui.test.mjs
-      line: 24
+      line: 18
       rule_id: private-url
       match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
       purpose: synthetic-security-fixture
     - path: desktop/test/chat_browser_ui.test.mjs
-      line: 25
+      line: 40
+      rule_id: private-url
+      match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
+      purpose: synthetic-security-fixture
+    - path: desktop/test/chat_browser_ui.test.mjs
+      line: 41
       rule_id: private-url
       match_sha256: 677cdcbc3a719679e332dc475248ee69e0198100e15624cc0007b47d9bc25940
       purpose: synthetic-security-fixture
     - path: desktop/test/chat_browser_ui.test.mjs
-      line: 26
+      line: 42
       rule_id: private-url
       match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
       purpose: synthetic-security-fixture
@@ -190,7 +190,7 @@ privacy:
       match_sha256: 7ed5a52165e5df0f9007b07faf013ea74523fecf1b7ef47c2fad31a92cd012f3
       purpose: synthetic-security-fixture
     - path: desktop/test/chat_browser_ui.test.mjs
-      line: 13
+      line: 14
       rule_id: private-url
       match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
       purpose: synthetic-security-fixture
@@ -4588,12 +4588,12 @@ privacy:
       match_sha256: 7be5b39a6e1069827d150a278fb65d3c2390f796795f7bb7de3965780d39150c
       purpose: runtime-loopback
     - path: desktop/test/chat_browser_ui.test.mjs
-      line: 10
+      line: 11
       rule_id: private-url
       match_sha256: 0398673719884a6295ed087fe9520379ddb77f6a812044908fca120b687cc4b2
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser.go
-      line: 116
+      line: 117
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback

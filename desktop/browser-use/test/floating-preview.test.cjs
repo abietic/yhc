@@ -29,7 +29,7 @@ for (const [button, action] of [['control', 'resume'], ['hide', 'hide']]) {
     });
     await page.goto(pathToFileURL(path.join(__dirname,'../../floating-preview/index.html')).href);
     await page.locator('#frame.ready').waitFor();
-    await page.locator('#screen').click();
+    await clickAndCheckCompositionAnchor(page, action === 'hide');
     await page.keyboard.type('ab');
     await page.locator('#composition').evaluate(proxy => {
       proxy.dispatchEvent(new CompositionEvent('compositionstart'));
@@ -70,3 +70,16 @@ test('signed-in Chrome labels the current safe tab and clears a missing target',
   await page.evaluate(() => { window.fixture.frame = {...window.fixture.frame, document:3, origin:undefined, page:undefined}; });
   await page.waitForFunction(() => document.querySelector('#target').textContent === 'Signed-in Chrome');
 });
+
+async function clickAndCheckCompositionAnchor(page, offCenter) {
+  const screen = page.locator('#screen');
+  const frame = await screen.boundingBox();
+  const position = {
+    x: Math.floor(frame.width * (offCenter ? 0.25 : 0.5)),
+    y: Math.floor(frame.height * (offCenter ? 0.7 : 0.5)),
+  };
+  await screen.click({position});
+  const anchor = await page.locator('#composition').boundingBox();
+  assert.ok(Math.abs(anchor.x - (frame.x + position.x)) < 2);
+  assert.ok(Math.abs(anchor.y - (frame.y + position.y)) < 2);
+}

@@ -226,6 +226,10 @@
     if (!acceptingInput || current?.state !== 'paused') return;
     const at = point(event);
     if (at) {
+      // The IME belongs to this local input proxy. Anchor it at the accepted
+      // click in viewer CSS pixels, not in the remote page coordinate space.
+      composition.style.left = event.clientX + 'px';
+      composition.style.top = event.clientY + 'px';
       composition.focus({ preventScroll: true });
       enqueue({ kind: 'click', ...at });
     }

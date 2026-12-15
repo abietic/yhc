@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { actionSummary } from '../../internal/webui/assets/target_actions.mjs';
 import { createChatComputerView } from '../../internal/webui/assets/chat_computer.mjs';
 
 class Element {
-  constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.listeners = new Map(); }
+  constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.dataset = {}; this.listeners = new Map(); }
   addEventListener(k, f) { this.listeners.set(k, f); }
   click() { this.listeners.get('click')?.(); }
 }
 
 function fixture() {
-  const ids = ['chat-computer', 'chat-computer-target', 'chat-computer-detail', 'chat-computer-status', 'chat-computer-computer', 'chat-computer-textedit', 'chat-computer-refresh', 'chat-computer-watch', 'chat-computer-control', 'chat-computer-disconnect'];
+  const ids = ['chat-computer', 'chat-computer-target', 'chat-computer-detail', 'chat-computer-status', 'chat-computer-computer', 'chat-computer-textedit', 'chat-computer-refresh', 'chat-computer-watch', 'chat-computer-control', 'chat-computer-disconnect', 'chat-computer-state'];
   const nodes = new Map(ids.map(id => [id, new Element()]));
   const listeners = new Map();
   return { nodes, document: { hidden: false, getElementById: id => nodes.get(id), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() { } }, window: { addEventListener() { }, removeEventListener() { }, setTimeout: () => 1, clearTimeout() { } } };
@@ -62,4 +63,25 @@ test('computer panel remains hidden without the explicitly supported bridge', ()
   const { nodes, document, window } = fixture();
   createChatComputerView({ bridge: { chatComputer: async () => ({ state: 'none' }) }, document, window, sessionID: () => 'A', isCurrent: () => true });
   assert.equal(nodes.get('chat-computer').hidden, true);
+});
+
+test('computer capabilities use a bound whitelist and do not survive pause or stale state', async () => {
+  const { nodes, document, window } = fixture();
+  const responses = [
+    {state:'active', kind:'computer', id:'window', session:'lease', epoch:1, supportedActions:['observe', 'press', 'type_text', 'scroll', 'press_key', 'clipboard', 'press']},
+    {state:'paused', kind:'computer', id:'window', session:'lease', epoch:2, supportedActions:['observe']},
+    {state:'unavailable', kind:'computer', id:'window', supportedActions:['observe']},
+  ];
+  const view = createChatComputerView({bridge:{computerSupported:true, chatComputer:async()=>responses.shift()}, document, window, sessionID:()=> 'A', isCurrent:()=>true});
+  await view.refresh();
+  assert.match(nodes.get('chat-computer-detail').textContent, /replace text.*press Enter or Escape/);
+  assert.doesNotMatch(nodes.get('chat-computer-detail').textContent, /clipboard/);
+  assert.equal(nodes.get('chat-computer-state').textContent, 'Active');
+  await view.refresh();
+  assert.equal(nodes.get('chat-computer-state').textContent, 'You control');
+  assert.doesNotMatch(nodes.get('chat-computer-detail').textContent, /Available when observed/);
+  await view.refresh();
+  assert.equal(nodes.get('chat-computer-state').textContent, 'Unavailable');
+  assert.doesNotMatch(nodes.get('chat-computer-detail').textContent, /Available when observed/);
+  assert.match(actionSummary('textedit', ['observe_document', 'append_text']), /observe the document.*append text/);
 });
