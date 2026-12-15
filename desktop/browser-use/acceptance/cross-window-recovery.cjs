@@ -82,10 +82,16 @@ async function startRecovery(number, receipt) {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+  const {address, port} = server.address();
   return {
     provider:{PROV:'deepseek', PROV_MODEL:'deepseek-flash', PROV_API_KEY:key,
-      PROV_BASE_URL:'http://127.0.0.1:' + server.address().port, CLAUDE_MAX_TURNS:'12'},
-    close() { server.close(); server.closeAllConnections(); },
+      PROV_BASE_URL:`http://${address}:${port}`, CLAUDE_MAX_TURNS:'12'},
+    async close() {
+      const closed = once(server, 'close');
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    },
   };
 }
 

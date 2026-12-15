@@ -141,7 +141,6 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     if (Number.isInteger(error.status)) receipt.childExitCode = error.status;
     receipt.failedPhase = receipt.phase;
   } finally {
-    recovery?.close();
     const cleanup = receipt.cleanup = {};
     let ownershipChecked = true;
     try { resources?.sample(); } catch { ownershipChecked = false; }
@@ -158,7 +157,10 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
       await closeElectron(app);
       if (resources) await resources.finish(cleanup);
     } finally {
-      try { if (fixture) await fixture.close(); }
+      try {
+        try { await recovery?.close(); }
+        finally { if (fixture) await fixture.close(); }
+      }
       finally { fs.rmSync(root, {recursive:true, force:true}); }
     }
     cleanup.fixtureRemoved = !fs.existsSync(root);
