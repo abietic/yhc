@@ -365,6 +365,60 @@ func TestValidateConfigRejectsEscapingPath(t *testing.T) {
 	}
 }
 
+func TestValidateConfigRejectsOutOfRangeRepositoryFetchTimeout(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		timeout int
+	}{
+		{name: "negative", timeout: -1},
+		{name: "above maximum", timeout: 601},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := Config{
+				Version: 1,
+				Repositories: []Repository{{
+					ID:                  "opencode",
+					Path:                "opencode",
+					Remote:              "git@github.com:anomalyco/opencode.git",
+					Upstream:            "origin/dev",
+					Sync:                "enabled",
+					FetchTimeoutSeconds: tc.timeout,
+				}},
+			}
+			err := validateConfig(cfg)
+			if err == nil || !strings.Contains(err.Error(), `repository "opencode" fetch_timeout_seconds`) {
+				t.Fatalf("validateConfig() error = %v, want repository fetch timeout range error", err)
+			}
+		})
+	}
+}
+
+func TestFetchPolicyForRepositoryUsesTimeoutOverride(t *testing.T) {
+	t.Parallel()
+
+	global := FetchPolicy{
+		Retry:          RetryPolicy{Attempts: 2, BackoffSeconds: 3},
+		TimeoutSeconds: 120,
+	}
+	got := fetchPolicyForRepository(global, Repository{ID: "opencode", FetchTimeoutSeconds: 600})
+	if got.TimeoutSeconds != 600 {
+		t.Fatalf("timeout = %d, want repository override 600", got.TimeoutSeconds)
+	}
+	if got.Retry != global.Retry {
+		t.Fatalf("retry = %+v, want unchanged global retry %+v", got.Retry, global.Retry)
+	}
+
+	got = fetchPolicyForRepository(global, Repository{ID: "crush"})
+	if got != global {
+		t.Fatalf("policy without override = %+v, want unchanged global policy %+v", got, global)
+	}
+}
+
 func TestValidateConfigRequiresSupportedSummaryBackend(t *testing.T) {
 	t.Parallel()
 
@@ -465,5 +519,14 @@ func TestRenderUpdateMemoryIncludesChangeSummary(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("renderUpdateMemory() missing %q in:\n%s", want, text)
 		}
+	}
+}
+
+func TestValidateConfigRejectsGlobalFetchTimeoutAbove300(t *testing.T) {
+	t.Parallel()
+
+	err := validateConfig(Config{GitFetch: FetchPolicy{TimeoutSeconds: 301}})
+	if err == nil || !strings.Contains(err.Error(), "git_fetch.timeout_seconds must be 0..300") {
+		t.Fatalf("validateConfig() error = %v, want global fetch timeout range error", err)
 	}
 }

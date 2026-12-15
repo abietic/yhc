@@ -113,12 +113,13 @@ func validateSummaryBackend(name, backend, modelName string) error {
 }
 
 type Repository struct {
-	ID       string `yaml:"id"`
-	Path     string `yaml:"path"`
-	Remote   string `yaml:"remote"`
-	Upstream string `yaml:"upstream"`
-	Sync     string `yaml:"sync"`
-	Note     string `yaml:"note"`
+	ID                  string `yaml:"id"`
+	Path                string `yaml:"path"`
+	Remote              string `yaml:"remote"`
+	Upstream            string `yaml:"upstream"`
+	Sync                string `yaml:"sync"`
+	FetchTimeoutSeconds int    `yaml:"fetch_timeout_seconds"`
+	Note                string `yaml:"note"`
 }
 
 type syncResult struct {
@@ -303,6 +304,9 @@ func validateConfig(cfg Config) error {
 	for _, repo := range cfg.Repositories {
 		if repo.ID == "" {
 			return errors.New("repository id must not be empty")
+		}
+		if repo.FetchTimeoutSeconds < 0 || repo.FetchTimeoutSeconds > 600 {
+			return fmt.Errorf("repository %q fetch_timeout_seconds must be 0..600 (0 uses git_fetch.timeout_seconds)", repo.ID)
 		}
 		if _, ok := seen[repo.ID]; ok {
 			return fmt.Errorf("duplicate repository id %q", repo.ID)
@@ -575,6 +579,7 @@ func syncRepositoryContext(ctx context.Context, repo Repository, referenceRoot s
 	if len(fetchPolicies) > 0 {
 		fetchPolicy = fetchPolicies[0]
 	}
+	fetchPolicy = fetchPolicyForRepository(fetchPolicy, repo)
 	result.FetchAttempts, err = client.fetch(repo.Remote, result.Before, repo.Upstream, fetchPolicy)
 	if err != nil {
 		result.Status = "error"

@@ -27,8 +27,9 @@ go run ./scripts/reference_sync --config docs/migration/reference/reference-repo
 
 `git_fetch`、`model_summary`、`subagent_summary` 分别配置 `retry.attempts`
 和 `retry.backoff_seconds`。attempts 包含首次调用，默认 2 次、最多 3 次；退避
-默认 3 秒，后一次翻倍。Git 每次调用默认超时 300 秒，配置可缩短；两阶段模型
-各自使用其 `timeout_seconds`，重试仍使用同一模型和同一受限输入。
+默认 3 秒，后一次翻倍。Git 每次调用默认超时 300 秒；`git_fetch.timeout_seconds`
+设置全局值，单个 repository 可用 `fetch_timeout_seconds` 覆盖，均不能超过 600 秒。
+两阶段模型各自使用其 `timeout_seconds`，重试仍使用同一模型和同一受限输入。
 
 连接中断、HTTP/2 错误、单次超时等已识别的瞬时失败才会重试。认证、额度、配置、
 未知错误以及取消不会重试。用户取消会中止退避和已拥有的子进程。

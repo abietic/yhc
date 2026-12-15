@@ -93,6 +93,13 @@ type FetchPolicy struct {
 	TimeoutSeconds int         `yaml:"timeout_seconds"`
 }
 
+func fetchPolicyForRepository(policy FetchPolicy, repo Repository) FetchPolicy {
+	if repo.FetchTimeoutSeconds > 0 {
+		policy.TimeoutSeconds = repo.FetchTimeoutSeconds
+	}
+	return policy
+}
+
 type fetchGuardError struct{ status, detail string }
 
 func (e *fetchGuardError) Error() string { return e.status + ": " + e.detail }

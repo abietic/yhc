@@ -6,6 +6,7 @@ git_fetch:
   # Fetch only the configured upstream branch. Bounded transport retries use
   # command-only HTTP/1.1, and public
   # github.com SSH origins can use HTTPS without changing checkout config.
+  # Individual repositories may use fetch_timeout_seconds to override this.
   timeout_seconds: 120
   retry:
     attempts: 2
@@ -80,6 +81,7 @@ repositories:
     remote: git@github.com:anomalyco/opencode.git
     upstream: origin/dev
     sync: enabled
+    fetch_timeout_seconds: 600
     note: Extensibility, sessions, workspace, permissions, and product integration reference.
 
   - id: pi
