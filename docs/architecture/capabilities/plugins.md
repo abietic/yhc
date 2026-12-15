@@ -140,6 +140,22 @@ unchanged. New engines use the original profile. See the
 [session and project checks](../../../engine/session_revoke_test.go) and
 [concurrent teardown checks](../../../engine/plugins/scope_revoke_test.go).
 
+[TestRevokeLinkedExamplesIndependently](../../../engine/session_revoke_test.go)
+links the actual `project-turns` and `scoped-contributions` modules in a test
+host. Only the test profile opts them into release. It completes a turn before
+each change, releases each module twice in both orders and checks the
+surviving turn subscription, command, alias, tool and registration listeners.
+The built-in Read tool remains available. Run it with the project recovery
+cases from the repository root.
+
+```sh
+scripts/go-cache go test -race ./engine -run '^Test(RevokeLinkedExamplesIndependently|ProjectPluginFollowsPublishedSession|RevokeSessionModule.*|ProjectTurnSubscriptionsFollowRealSubmissions)$' -count=1
+```
+
+This covers an in-process host with a scripted model. Packaged window
+permissions, live models and the absence of example modules from a production
+build need separate checks.
+
 ## Configuring a host
 
 Installed packages may provide graph step limits, tool denials, JSONL sync

@@ -9,9 +9,17 @@ const { compileReceiptFixture } = require('./cross-window-fixture.cjs');
 const { runAttempt } = require('./cross-window-attempt.cjs');
 const { liveProviderEnvironment } = require('./live-tab-selection.cjs');
 
-const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10]';
+const { recoveryVerified } = require('./cross-window-recovery.cjs');
+const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10] | --live (--fixed|--offset) | --recovery';
 
 function parseOptions(args) {
+  if (args.length === 1 && args[0] === '--recovery') {
+    return {live:false, pixels:true, orders:false, suite:'recovery', attempts:2};
+  }
+  if (args.length === 2 && args.includes('--live') && (args.includes('--fixed') || args.includes('--offset'))) {
+    const fixed = args.includes('--fixed');
+    return {live:true, pixels:true, orders:false, suite:fixed ? 'fixed' : 'offset', attempts:fixed ? 6 : 1};
+  }
   let live = false, pixels = false, orders = false, attempts;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -65,8 +73,8 @@ async function main(args) {
   const base = path.resolve(__dirname, '../../../build/desktop/browser-acceptance/runs');
   fs.mkdirSync(base, {recursive:true});
   const file = path.join(fs.mkdtempSync(path.join(base, 'cross-window-')), 'verification.json');
-  const fixture = options.pixels ? 'pixels' : options.orders ? 'orders' : 'text';
-  const report = {mode:options.live ? 'live' : 'mount-only', fixture, planned:options.attempts, attempts:[], passed:false};
+  const fixture = options.suite || (options.pixels ? 'pixels' : options.orders ? 'orders' : 'text');
+  const report = {mode:options.live ? 'live' : options.suite ? 'scripted' : 'mount-only', fixture, planned:options.attempts, attempts:[], passed:false};
   function save() {
     report.totals = summarize(report.attempts);
     fs.writeFileSync(file + '.tmp', JSON.stringify(report, null, 2) + '\n', {mode:0o600});
@@ -111,7 +119,7 @@ async function main(args) {
       report.attempts.push(attempt);
       save();
       const attemptRoot = fs.mkdtempSync(path.join(root, 'case-'));
-      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, orders:options.orders, receipt:attempt, signal:controller.signal, save});
+      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, receipt:attempt, signal:controller.signal, save});
       if (!attempt.cleanup?.passed) break;
     }
   } catch (error) {
@@ -136,7 +144,14 @@ async function main(args) {
         report.addedDockTiles === 0 && report.attempts.length === options.attempts && report.attempts.every(attempt => attempt.passed);
       save();
       console.log(JSON.stringify(report.totals));
-      if (!report.passed) process.exitCode = 1;
+      // The negative control must fail the unchanged business oracle.
+      if (report.mode === 'scripted') {
+        report.recoveryVerified = !report.interrupted && !report.failedPhase && report.fixtureRemoved &&
+          report.dailyChromePreserved === true && report.addedDockTiles === 0 && recoveryVerified(report.attempts);
+        save();
+        console.log(JSON.stringify({recoveryVerified:report.recoveryVerified}));
+      }
+      if (!(report.recoveryVerified ?? report.passed)) process.exitCode = 1;
     }
   }
 }

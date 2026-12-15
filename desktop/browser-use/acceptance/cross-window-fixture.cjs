@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -67,8 +67,20 @@ function chooseReceiptWindow({ pickerPath, pickerPID, title }) {
   execFileSync(pickerPath, [String(pickerPID), title], { timeout: 30_000, stdio: 'ignore', env:childEnvironment(root) });
 }
 
-function pixelDocument() {
-  return '<!doctype html><meta charset="utf-8"><title>本地单据</title><main><h1>单据编号</h1><img src="/receipt.png" width="960" height="160" alt="单据图片"></main>';
+const samples = {
+  fixed: ['B8B88BB8088B','000D0D00D000','EFFEFFFEFEFF','116611611661','AA444AA4A44A','5B35B8B3B55B'],
+  offset: ['BA19C77E2F06'],
+};
+
+function sampleToken(suite, index) {
+  if (!suite || suite === 'recovery') return randomToken();
+  assert.ok(Object.hasOwn(samples, suite) && samples[suite][index - 1], 'unknown receipt sample');
+  return samples[suite][index - 1];
+}
+
+function pixelDocument(suite) {
+  const shift = suite === 'offset' ? ' style="margin-left:300px"' : '';
+  return '<!doctype html><meta charset="utf-8"><title>本地单据</title><main><h1>单据编号</h1><img' + shift + ' src="/receipt.png" width="960" height="160" alt="单据图片"></main>';
 }
 
 function orderDocument(rows) {
@@ -77,11 +89,11 @@ function orderDocument(rows) {
     '</tbody></table></main>';
 }
 
-async function startReceiptFixture(root, compiled, {pixels = false, orders = false} = {}) {
+async function startReceiptFixture(root, compiled, {pixels = false, orders = false, suite, index} = {}) {
   assert.ok(path.isAbsolute(root), 'fixture root must be absolute');
   assert.ok(compiled?.receiverPath && compiled?.pickerPath, 'compiled receipt fixture is missing');
   const title = `YHC Receipt ${randomBytes(4).toString('hex').toUpperCase()}`;
-  const number = `YH-${randomToken()}`;
+  const number = `YH-${sampleToken(suite, index)}`;
   const decoyNumber = orders ? `YH-${randomToken()}` : undefined;
   assert.ok(!orders || decoyNumber !== number, 'order numbers must be distinct');
   const rows = orders ? [
@@ -119,7 +131,7 @@ async function startReceiptFixture(root, compiled, {pixels = false, orders = fal
     if (pixel) {
       assert.ok(pixel.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')), 'pixel fixture is not PNG');
       assert.ok(!pixel.includes(Buffer.from(number)), 'pixel fixture leaks the number as text');
-      assert.ok(!pixelDocument().includes(number), 'pixel page leaks the number as text');
+      assert.ok(!pixelDocument(suite).includes(number), 'pixel page leaks the number as text');
     }
     server = http.createServer((request, response) => {
       if (request.method !== 'GET') {
@@ -135,7 +147,7 @@ async function startReceiptFixture(root, compiled, {pixels = false, orders = fal
         return;
       }
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(pixels ? pixelDocument() : orders ? orderDocument(rows) : `<!doctype html><title>本地单据</title><main>编号 <output>${number}</output></main>`);
+      response.end(pixels ? pixelDocument(suite) : orders ? orderDocument(rows) : `<!doctype html><title>本地单据</title><main>编号 <output>${number}</output></main>`);
     });
     await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
     const address = server.address();
@@ -143,6 +155,7 @@ async function startReceiptFixture(root, compiled, {pixels = false, orders = fal
     return {
       number,
       decoyNumber,
+      pixelSHA256: pixel && createHash('sha256').update(pixel).digest('hex'),
       port: address.port,
       title,
       readField,
@@ -166,4 +179,4 @@ async function startReceiptFixture(root, compiled, {pixels = false, orders = fal
   }
 }
 
-module.exports = { chooseReceiptWindow, compileReceiptFixture, startReceiptFixture };
+module.exports = { sampleToken, pixelDocument, chooseReceiptWindow, compileReceiptFixture, startReceiptFixture };
