@@ -149,6 +149,7 @@ export function createGoalController({ api, onChange = () => {}, onStarted = () 
 }
 
 export function createGoalView({ root, api, context, confirm = async () => true, onStarted }) {
+  const capabilityState = document.getElementById('goal-state');
   const node = (tag, name, copy) => {
     const item = document.createElement(tag);
     item.className = name;
@@ -223,6 +224,10 @@ export function createGoalView({ root, api, context, confirm = async () => true,
     const current = context(), snapshot = value.snapshot, goal = snapshot?.goal;
     const available = current.live && current.backendReady && snapshot?.available !== false;
     root.hidden = !current.live || current.parentView === false;
+    if (capabilityState) {
+      capabilityState.textContent = root.hidden ? 'Unavailable' : goal ? labels[goal.status] : 'Ready';
+      capabilityState.dataset.active = String(Boolean(goal && ['active', 'paused', 'blocked'].includes(goal.status)));
+    }
     toggle.disabled = !current.live || !current.backendReady;
     status.textContent = !current.backendReady ? '后端离线。' : value.notice ||
       (!snapshot ? '请重新读取当前 Goal。' : !snapshot.available ? (snapshot.diagnostic || 'Goal 当前不可用。') :

@@ -1,0 +1,6 @@
+The workbench bundles elkjs 0.11.1, the Eclipse Layout Kernel JavaScript
+distribution, under the Eclipse Public License 2.0. Source is available at
+https://github.com/kieler/elkjs and https://github.com/eclipse-elk/elk.
+The dependency versions and integrity hashes used to generate the bundles are
+in webui/package-lock.json. THIRD-PARTY.md contains the upstream licenses.
+KaTeX font notices and terms are in FONT-LICENSE.txt.

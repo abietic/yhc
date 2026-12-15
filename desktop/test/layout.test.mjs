@@ -118,6 +118,14 @@ test('native dialogs own Escape before an open sheet', () => {
   assert.equal(shouldCloseSheetOnEscape('Escape', false, null), false);
 });
 
+test('horizontal inspector scrolling leaves the tab center clear of the macOS overlay scrollbar', async () => {
+  const css = await readFile(new URL('../../internal/webui/assets/styles.css', import.meta.url), 'utf8');
+  const tabs = css.match(/\.inspector-tabs\s*\{([^}]*)\}/);
+  assert.ok(tabs);
+  assert.match(tabs[1], /overflow-x:\s*auto\s*;/);
+  assert.match(tabs[1], /scrollbar-width:\s*thin\s*;/);
+});
+
 test('sheet close controls do not animate inherited visibility before focus', async () => {
   const css = await readFile(new URL('../../internal/webui/assets/styles.css', import.meta.url), 'utf8');
   const rule = css.match(/\.sheet-close\s*\{([^}]*)\}/);
@@ -171,8 +179,8 @@ test('renderer shell exposes labelled panels and opt-in inspector geometry', asy
 
   assert.match(css, /--canvas:\s*#fcfbf9/);
   assert.match(css, /--canvas:\s*#181c1c/);
-  assert.match(css, /\.workbench\s*\{[^}]*grid-template-columns:\s*256px minmax\(0, 1fr\)/);
-  assert.match(css, /\.workbench\.inspector-open\s*\{[^}]*grid-template-columns:\s*256px minmax\(0, 1fr\) minmax\(300px, 26vw\)/);
+  assert.match(css, /\.workbench\s*\{[^}]*grid-template-columns:\s*240px minmax\(0, 1fr\)/);
+  assert.match(css, /\.workbench\.inspector-open\s*\{[^}]*grid-template-columns:\s*240px minmax\(0, 1fr\) var\(--inspector-width, clamp\(300px, 26vw, 640px\)\)/);
   assert.match(css, /\.inspector:not\(\.sheet-open\)\s*\{\s*display:\s*none/);
   assert.match(css, /\.inspector-toggle\s*\{\s*display:\s*inline-flex/);
   assert.match(css, /min-width:\s*760px/);

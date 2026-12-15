@@ -68,6 +68,7 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
   const watch = document.getElementById('chat-browser-watch');
   const control = document.getElementById('chat-browser-control');
   const disconnect = document.getElementById('chat-browser-disconnect');
+  const capabilityState = document.getElementById('chat-browser-state');
   let owner = '';
   let current = { state: 'none' };
   let busy = false;
@@ -109,7 +110,12 @@ export function createChatBrowserView({ bridge, document, window, sessionID, isC
     }, nextPollInterval()) ?? null;
   }
   function show() {
-    sync(); root.hidden = !visible(); if (root.hidden) return;
+    sync(); root.hidden = !visible();
+    if (capabilityState) {
+      capabilityState.textContent = root.hidden ? 'Unavailable' : connected() ? (current.state === 'paused' ? 'You control' : 'Active') : 'Ready';
+      capabilityState.dataset.active = String(!root.hidden && connected());
+    }
+    if (root.hidden) return;
     target.textContent = current.kind === 'preview' ? 'Project preview' : current.kind === 'chrome' ? 'Signed-in Chrome' : current.kind === 'textedit' ? 'TextEdit document' : 'Browser';
     if (ownershipPending) detail.textContent = 'Confirming Chrome control ownership. Pause, return control, and preview actions are unavailable until the status refresh completes.';
     else if (current.state === 'connecting') detail.textContent = current.kind === 'chrome'

@@ -6665,10 +6665,22 @@ rules:
     evidence: [docs/migration/manifest.yaml]
   - id: internal-webui
     include: [internal/webui/**]
-    exclude: [internal/webui/assets/vendor/marked.*]
+    exclude: [internal/webui/assets/vendor/marked.*, internal/webui/assets/rich/**]
     class: project-owned-original
     decision: include
     evidence: [docs/publication/README.md]
+  - id: workbench-build
+    include: [webui/**]
+    exclude: [webui/public/**]
+    class: project-owned-original
+    decision: include
+    evidence: [webui/README.md]
+  - id: workbench-rich-assets
+    include: [internal/webui/assets/rich/**, webui/public/**]
+    class: license-compatible-third-party
+    decision: include
+    license: MIT AND BSD-2-Clause AND EPL-2.0 AND OFL-1.1-RFN
+    evidence: [internal/webui/assets/rich/THIRD-PARTY.md, webui/public/FONT-LICENSE.txt, webui/public/SOURCE.txt]
   - id: marked-runtime
     include: [internal/webui/assets/vendor/marked.esm.js]
     class: license-compatible-third-party

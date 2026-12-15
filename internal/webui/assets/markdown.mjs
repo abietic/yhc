@@ -1,4 +1,23 @@
 import { marked } from './vendor/marked.esm.js';
+import { writeClipboard } from './transport.mjs';
+
+let richBlocks;
+function enhanceRichBlocks() {
+  richBlocks ??= import('./rich/blocks.mjs').then(module => module.registerCodeBlocks({writeClipboard})).catch(() => {
+    richBlocks = undefined;
+  });
+}
+
+// Parse math before Markdown interprets backslashes or emphasis inside TeX.
+marked.use({extensions: [{
+  name: 'workbenchMath', level: 'inline',
+  start(src) { return src.indexOf('$'); },
+  tokenizer(src) {
+    const display = /^\$\$([\s\S]+?)\$\$/.exec(src);
+    const match = display || /^\$(?![\s$])((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/.exec(src);
+    if (match) return {type: 'workbenchMath', raw: match[0], text: match[1], display: !!display};
+  },
+}]});
 
 export const MAX_ASSISTANT_MARKDOWN_LENGTH = 262_144;
 
@@ -46,6 +65,9 @@ function inline(tokens) {
       case 'del':
         children.push(element('del', inline(token.tokens)));
         break;
+      case 'workbenchMath':
+        children.push(element('yhc-math', [text(token.raw)], undefined, {formula:token.text, display:token.display}));
+        break;
       case 'codespan':
         children.push(element('code', [text(token.text)]));
         break;
@@ -60,7 +82,11 @@ function inline(tokens) {
         break;
       }
       case 'image':
-        children.push(element('span', [text(`Image: ${token.text || ''}`)], 'markdown-image-reference'));
+        if (/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/i.test(token.href)) {
+          children.push(element('yhc-image', [], undefined, { src: token.href, alt: token.text || 'Image' }));
+        } else {
+          children.push(element('span', [text(`Image: ${token.text || ''}`)], 'markdown-image-reference'));
+        }
         break;
       default:
         children.push(literalToken(token));
@@ -121,9 +147,14 @@ function block(tokens) {
       case 'list_item':
         children.push(listItem(token));
         break;
-      case 'code':
-        children.push(element('pre', [element('code', [text(token.text)])]));
+      case 'code': {
+        const [language = '', label = ''] = (token.lang || '').trim().split(/\s+/, 2);
+        const attrs = token.lang || /^ {0,3}(`{3,}|~{3,})/.test(token.raw)
+          ? {language: language.toLowerCase(), label: label.slice(0, 160)}
+          : undefined;
+        children.push(element('pre', [element('code', [text(token.text)])], undefined, attrs));
         break;
+      }
       case 'table': {
         const header = element('thead', [element('tr', token.header.map((cell) => tableCell(cell, 'th')))]);
         const body = element('tbody', token.rows.map((row) => element('tr', row.map((cell) => tableCell(cell, 'td')))));
@@ -141,7 +172,7 @@ export function projectAssistantMarkdown(source) {
   const input = String(source);
   if (input.length > MAX_ASSISTANT_MARKDOWN_LENGTH) return literal(input);
   try {
-    return { mode: 'markdown', children: block(marked.lexer(String(source), { gfm: true })) };
+    return { mode: 'markdown', children: block(marked.lexer(input)) };
   } catch {
     return literal(input);
   }
@@ -155,6 +186,39 @@ const DOM_TAGS = new Set([
 
 function renderNode(ownerDocument, node) {
   if (node.kind === 'text') return ownerDocument.createTextNode(node.text);
+  if (node.tag === 'yhc-image') {
+    const button = ownerDocument.createElement('button');
+    button.type = 'button';
+    button.className = 'rich-image-card';
+    button.setAttribute('aria-label', 'Preview ' + node.attrs.alt);
+    const image = ownerDocument.createElement('img');
+    image.loading = 'lazy';
+    image.alt = node.attrs.alt;
+    image.src = node.attrs.src;
+    button.append(image);
+    button.addEventListener('click', () => {
+      const dialog = ownerDocument.createElement('dialog');
+      dialog.className = 'rich-image-dialog';
+      dialog.setAttribute('aria-label', node.attrs.alt);
+      const close = ownerDocument.createElement('button');
+      close.type = 'button';
+      close.textContent = 'Close preview';
+      close.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => { dialog.remove(); button.focus(); }, {once: true});
+      dialog.append(close, image.cloneNode());
+      ownerDocument.body.append(dialog);
+      dialog.showModal();
+    });
+    return button;
+  }
+  if (node.tag === 'yhc-math') {
+    const value = ownerDocument.createElement(node.tag);
+    value.setAttribute('data-formula', node.attrs.formula);
+    if (node.attrs.display) value.setAttribute('data-display', '');
+    value.append(ownerDocument.createTextNode(node.children[0].text));
+    enhanceRichBlocks();
+    return value;
+  }
   if (!DOM_TAGS.has(node.tag)) return ownerDocument.createTextNode('');
   const value = ownerDocument.createElement(node.tag);
   if (node.className === 'markdown-table-wrap' || node.className === 'markdown-image-reference') {
@@ -175,23 +239,70 @@ function renderNode(ownerDocument, node) {
     value.checked = Boolean(node.attrs?.checked);
   }
   value.append(...node.children.map((child) => renderNode(ownerDocument, child)));
+  if (node.tag === 'pre' && node.attrs) {
+    const wrapper = ownerDocument.createElement('yhc-code-block');
+    wrapper.setAttribute('data-language', node.attrs.language);
+    if (node.attrs.label) wrapper.setAttribute('data-label', node.attrs.label);
+    wrapper.append(value);
+    enhanceRichBlocks();
+    return wrapper;
+  }
   return value;
 }
 
-export function renderMessageContent(ownerDocument, role, source) {
-  const content = ownerDocument.createElement('div');
-  content.className = 'message-content';
+const streamingBlocks = new WeakMap();
+
+// Top-level blank-line-separated paragraphs, headings and fenced code are
+// stable once a later block starts. A reference definition may change an
+// earlier link, so documents with '[' always take the full-lexer path.
+function streamProjection(input, previous) {
+  const eligible = !/[\r\[]/.test(input);
+  const reuse = eligible && previous && input.startsWith(previous.input);
+  let offset = reuse ? previous.offset : 0;
+  const frozen = reuse ? previous.frozen.slice() : [];
+  const tokens = marked.lexer(input.slice(offset));
+  const children = frozen.slice();
+  let canFreeze = eligible;
+  for (const token of tokens) {
+    const projected = block([token]);
+    children.push(...projected);
+    if (!canFreeze) continue;
+    const end = offset + token.raw.length;
+    if (token.type === 'space' || (
+      ['paragraph', 'heading', 'code'].includes(token.type) && end < input.length &&
+      /\n\n/.test(input.slice(Math.max(0, end - 1), end + 2)) &&
+      (token.type !== 'code' || /^ {0,3}(`{3,}|~{3,})/.test(token.raw))
+    )) {
+      offset = end;
+      frozen.push(...projected);
+    } else canFreeze = false;
+  }
+  return {input, offset, frozen, children};
+}
+
+export function renderMessageContent(ownerDocument, role, source, existing) {
+  const content = existing || ownerDocument.createElement('div');
   const input = String(source);
-  if (role !== 'assistant') {
-    content.textContent = input;
-    return content;
+  if (role === 'assistant' && input.length <= MAX_ASSISTANT_MARKDOWN_LENGTH) {
+    try {
+      const last = streamingBlocks.get(content);
+      const next = streamProjection(input, last);
+      let boundary = 0;
+      if (last) {
+        while (boundary < last.children.length && boundary < next.children.length &&
+          (last.children[boundary] === next.children[boundary] ||
+           JSON.stringify(last.children[boundary]) === JSON.stringify(next.children[boundary]))) boundary++;
+      }
+      content.className = 'message-content markdown-body';
+      const nodes = Array.from(content.childNodes || content.children || []);
+      for (const node of nodes.slice(boundary)) content.removeChild(node);
+      content.append(...next.children.slice(boundary).map(node => renderNode(ownerDocument, node)));
+      streamingBlocks.set(content, next);
+      return content;
+    } catch { /* Preserve the message verbatim if parsing fails. */ }
   }
-  const projection = projectAssistantMarkdown(input);
-  if (projection.mode === 'literal') {
-    content.textContent = input;
-    return content;
-  }
-  content.className = 'message-content markdown-body';
-  content.append(...projection.children.map((node) => renderNode(ownerDocument, node)));
+  streamingBlocks.delete(content);
+  content.className = 'message-content';
+  content.textContent = input;
   return content;
 }

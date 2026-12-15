@@ -19,6 +19,7 @@ import {
   liveDescriptor,
   modelRebindSelector,
   reducer,
+  streamEventPaint,
   retainedClosedDescriptor,
   sameQueueAttempt,
   sessionMatchesQuery,
@@ -86,6 +87,27 @@ test('event cursors are independent for each session', () => {
   );
   assert.equal(state.sessions.s1.cursor, 8);
   assert.equal(state.sessions.s2.cursor, 1);
+});
+
+test('live text and canonical projection advance the cursor without painting unrelated panels', () => {
+  let state = reducer(initialState(), {type: 'SESSION_UPSERT', session: {id: 's1', live: true}});
+  state = reducer(state, {type: 'SESSION_SELECT', id: 's1'});
+  const apply = (wire, paint) => {
+    const previous = activeSession(state);
+    state = reducer(state, {type: 'EVENT', event: wire});
+    const current = activeSession(state);
+    assert.equal(streamEventPaint(previous, current, wire), paint);
+    assert.equal(current.cursor, wire.id);
+  };
+  apply(event(1, 'turn.accepted'), 'full');
+  apply(event(2, 'user_message', {content: 'hello'}), 'full');
+  apply(event(3, 'assistant', {message: {content: 'a'}}), 'transcript');
+  apply(event(4, 'canonical_projection'), 'cursor');
+  apply(event(5, 'stream_event', {message: {content: 'b'}}), 'transcript');
+  apply(event(6, 'assistant', {transcript_entry_id: 'saved', message: {content: 'c'}}), 'transcript');
+  assert.equal(activeSession(state).messages.at(-1).content, 'abc');
+  assert.equal(activeSession(state).messages.at(-1).id, 'saved');
+  apply(event(7, 'terminal'), 'full');
 });
 
 test('user and assistant stream events build one ordered turn', () => {
@@ -700,6 +722,85 @@ test('transcript pages prepend idempotently and retain the next cursor', () => {
   );
   assert.equal(state.sessions.s1.transcriptNextCursor, '');
   assert.equal(state.sessions.s1.transcriptHasMore, false);
+});
+
+test('complete durable history stays chronological across an overlapping runtime replacement', () => {
+  const durable = Array.from({ length: 206 }, (_, index) => ({
+    id: `durable-${index + 1}`,
+    role: index % 2 ? 'assistant' : 'user',
+    content: `saved ${index + 1}`,
+    source: 'durable',
+    completed: true,
+  }));
+  let state = reducer(initialState(), {
+    type: 'SESSION_UPSERT',
+    session: {
+      id: 's1', workspace_label: '/tmp/project', messages: [
+        ...durable,
+        { id: 'active-tail', role: 'assistant', content: 'partial', source: 'runtime', completed: false },
+      ],
+      transcriptNextCursor: '', transcriptHasMore: false, transcriptHistoryComplete: true,
+    },
+  });
+  state = reducer(state, {
+    type: 'SESSION_TRANSCRIPT_PAGE', id: 's1', replace: true,
+    page: {
+      messages: [
+        ...durable.slice(106).map((message) => ({ ...message, content: `${message.content} refreshed` })),
+        { id: 'active-tail', role: 'assistant', content: 'settled', source: 'durable' },
+      ],
+      next_cursor: 'new-runtime-cursor', has_more: true,
+    },
+  });
+  const messages = state.sessions.s1.messages;
+  assert.deepEqual(messages.map((message) => message.id), [
+    ...durable.map((message) => message.id), 'active-tail',
+  ]);
+  assert.equal(messages[106].content, 'saved 107 refreshed');
+  assert.equal(messages.at(-1).content, 'settled');
+  assert.equal(state.sessions.s1.transcriptHasMore, false);
+  assert.equal(state.sessions.s1.transcriptNextCursor, '');
+});
+
+test('snapshot-only durable messages cannot mark older history complete', () => {
+  let state = reducer(initialState(), {
+    type: 'SESSION_SNAPSHOT', id: 's1', snapshot: {
+      session: { id: 's1' },
+      messages: [{ id: 'recent', content: 'tail', role: 'user', source: 'durable', completed: true }],
+    },
+  });
+  state = reducer(state, {
+    type: 'SESSION_TRANSCRIPT_PAGE', id: 's1', replace: true,
+    page: { messages: [{ id: 'recent', content: 'tail' }], has_more: true, next_cursor: 'older' },
+  });
+  assert.equal(state.sessions.s1.transcriptHistoryComplete, false);
+  assert.equal(state.sessions.s1.transcriptNextCursor, 'older');
+});
+
+test('unrelated replacement page keeps its existing durable paging semantics', () => {
+  const existing = Array.from({ length: 206 }, (_, index) => ({
+    id: `old-${index + 1}`, role: 'user', content: `old ${index + 1}`,
+    source: 'durable', completed: true,
+  }));
+  let state = reducer(initialState(), {
+    type: 'SESSION_UPSERT',
+    session: {
+      id: 's1', workspace_label: '/tmp/project', messages: existing,
+      transcriptNextCursor: '', transcriptHasMore: false, transcriptHistoryComplete: true,
+    },
+  });
+  state = reducer(state, {
+    type: 'SESSION_TRANSCRIPT_PAGE', id: 's1', replace: true,
+    page: {
+      messages: [{ id: 'new-1', role: 'assistant', content: 'new loader', source: 'durable' }],
+      next_cursor: 'new-runtime-cursor', has_more: true,
+    },
+  });
+  assert.deepEqual(state.sessions.s1.messages.map((message) => message.id), [
+    'new-1', ...existing.map((message) => message.id),
+  ]);
+  assert.equal(state.sessions.s1.transcriptHasMore, true);
+  assert.equal(state.sessions.s1.transcriptNextCursor, 'new-runtime-cursor');
 });
 
 test('runtime snapshot merges live messages into durable transcript history', () => {

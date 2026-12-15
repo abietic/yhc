@@ -40,10 +40,25 @@ class FakeNode {
     this.children = [];
     this.className = '';
     this.textContent = '';
+    this.parentNode = null;
   }
 
+  setAttribute(name, value) { this[name] = value; }
+
   append(...nodes) {
-    this.children.push(...nodes);
+    for (const node of nodes) {
+      if (node.parentNode) node.parentNode.removeChild(node);
+      this.children.push(node);
+      node.parentNode = this;
+    }
+  }
+
+  removeChild(node) {
+    const index = this.children.indexOf(node);
+    if (index < 0) throw new Error('missing child');
+    this.children.splice(index, 1);
+    node.parentNode = null;
+    return node;
   }
 }
 
@@ -195,6 +210,50 @@ test('fake DOM materialization applies only fixed safe properties', () => {
   assert.equal(anchor.attributes, undefined);
 });
 
+function outline(node) {
+  return {
+    tag: node.tag,
+    className: node.className,
+    text: node.tag === '#text' ? node.textContent : undefined,
+    href: node.href,
+    children: node.children.map(outline),
+  };
+}
+
+test('completed assistant markdown blocks survive a streaming tail reconciliation', () => {
+  const initial = renderMessageContent(fakeDocument, 'assistant', [
+    '[safe reference][guide]',
+    '',
+    '[guide]: https://example.com/docs',
+    '',
+    '```go',
+    'fmt.Println("done")',
+    '```',
+    '',
+    '- first',
+  ].join('\n'));
+  const paragraph = initial.children[0];
+  const fence = initial.children[1];
+  const updatedSource = [
+    '[safe reference][guide]',
+    '',
+    '[guide]: https://example.com/docs',
+    '',
+    '```go',
+    'fmt.Println("done")',
+    '```',
+    '',
+    '- first',
+    '- second',
+  ].join('\n');
+  const expectedOutline = outline(renderMessageContent(fakeDocument, 'assistant', updatedSource));
+  renderMessageContent(fakeDocument, 'assistant', updatedSource, initial);
+
+  assert.equal(initial.children[0], paragraph);
+  assert.equal(initial.children[1], fence);
+  assert.deepEqual(outline(initial), expectedOutline);
+});
+
 test('shared workbench delegates only message bodies to the safe projection', async () => {
   const [app, css] = await Promise.all([
     readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8'),
@@ -204,6 +263,9 @@ test('shared workbench delegates only message bodies to the safe projection', as
   assert.match(app, /import \{ renderMessageContent \} from '\.\/markdown\.mjs';/);
   assert.match(app, /const body = message\.content \|\|\n\s*\(message\.toolCalls\.length > 0 \? 'Tool call requested\.' : ''\);/);
   assert.match(app, /renderMessageContent\(document, message\.role, body\)/);
+  assert.match(app, /function updateMessage\(card, message\)/);
+  assert.match(app, /renderMessageContent\(document, message\.role, body, current\)/);
+  assert.match(app, /createTimelineRenderer\(timeline, renderMessage, updateMessage\)/);
   assert.doesNotMatch(app, /innerHTML|outerHTML|DOMParser|createContextualFragment/);
   assert.match(css, /\.message-content\.markdown-body\s*\{[^}]*white-space:\s*normal/s);
   assert.match(css, /\.markdown-table-wrap\s*\{[^}]*overflow-x:\s*auto/s);
@@ -211,4 +273,35 @@ test('shared workbench delegates only message bodies to the safe projection', as
   assert.match(css, /\.markdown-body code\s*\{[^}]*overflow-wrap:\s*anywhere[^}]*white-space:\s*break-spaces/s);
   assert.match(css, /\.markdown-body \.markdown-table-wrap code\s*\{[^}]*white-space:\s*nowrap/s);
   assert.match(css, /\.markdown-body pre code\s*\{[^}]*white-space:\s*inherit/s);
+});
+
+test('math uses TeX source, code and currency stay literal, inline raster images can be previewed', () => {
+  const children = projectAssistantMarkdown('$x^2$ and `$literal$` and $5 or $10.').children;
+  const expr = find(children[0], node => node.tag === 'yhc-math');
+  assert.equal(expr.attrs.formula, 'x^2');
+  assert.equal(findAll(children[0], node => node.tag === 'yhc-math').length, 1);
+  assert.match(collectText(children[0]), /\$5 or \$10/);
+  const block = projectAssistantMarkdown('$$x = y$$').children[0];
+  assert.equal(find(block, node => node.tag === 'yhc-math').attrs.display, true);
+  const src = 'data:image/png;base64,iVBORw0KGgo=';
+  const img = projectAssistantMarkdown(`![Diagram](${src})`).children[0];
+  assert.deepEqual(find(img, node => node.tag === 'yhc-image').attrs, {src, alt:'Diagram'});
+});
+
+test('streaming and full documents have equal projections through changing block boundaries', () => {
+  for (const sample of [
+    'One\n\nTwo\n\nThree',
+    'heading\n====\n\nparagraph\n\n```js\nconst n = 1;\n```\n\ntail',
+    '- item\n\n  more\n\n- second\n\nlast',
+    'One\r\n\r\nTwo\r\n\r\nThree',
+    'See [the docs][site]\n\n[site]: https://example.com/',
+  ]) {
+    let node;
+    for (let length = 1; length <= sample.length; length++) {
+      const source = sample.slice(0, length);
+      node = renderMessageContent(fakeDocument, 'assistant', source, node);
+      const full = renderMessageContent(fakeDocument, 'assistant', source);
+      assert.deepEqual(outline(node), outline(full), JSON.stringify(source));
+    }
+  }
 });
