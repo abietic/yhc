@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
     >
     <title>YHC</title>
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="rich/blocks.css">
   </head>
   <body>
     <main class="workbench" aria-label="YHC workbench">
@@ -32,6 +33,7 @@
           <span>New session</span>
         </button>
         <button id="open-web" class="quiet" type="button" hidden>Continue in browser ↗</button>
+        <button id="command-search" type="button" class="quiet command-search">Commands <kbd>⌘K</kbd></button>
         <div class="sidebar-search">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></svg>
           <input
@@ -53,17 +55,17 @@
           Load more sessions
         </button>
         <p id="session-catalog-status" role="status" aria-live="polite"></p>
-        <section id="provider-card" class="provider-card" aria-label="Model provider">
+        <div class="sidebar-controls">
+        <details id="provider-card" class="provider-card">
+          <summary class="provider-card-heading" aria-label="Model provider status">
           <span class="provider-dot" aria-hidden="true"></span>
-          <div class="provider-card-body">
-            <div class="provider-card-heading">
-              <strong id="provider-status">Not configured</strong>
-            </div>
+            <strong id="provider-status">Not configured</strong>
+          </summary>
+          <div class="provider-card-popover">
             <p id="provider-detail">Set up a provider before your first prompt.</p>
             <p id="provider-host-guidance" hidden>
               Provider credentials are managed by the Desktop App or host process.
             </p>
-          </div>
           <button
             id="provider-settings"
             class="icon-button provider-settings"
@@ -72,24 +74,14 @@
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 2.5h2.4l.4 1.7 1.5.6 1.4-1 1.7 1.7-1 1.4.6 1.5 1.7.4v2.4l-1.7.4-.6 1.5 1 1.4-1.7 1.7-1.4-1-1.5.6-.4 1.7H6.8l-.4-1.7-1.5-.6-1.4 1-1.7-1.7 1-1.4-.6-1.5-1.7-.4V8.2l1.7-.4.6-1.5-1-1.4 1.7-1.7 1.4 1 1.5-.6z"/><circle cx="8" cy="8" r="2"/></svg>
           </button>
-        </section>
-        <section id="browser-takeover" class="browser-takeover" aria-label="Isolated browser control" hidden>
-          <div class="browser-takeover-copy">
-            <strong id="browser-takeover-target">Isolated browser control</strong>
-            <p id="browser-takeover-detail"></p>
-            <p id="browser-takeover-status" role="status" aria-live="polite" hidden></p>
           </div>
-          <div class="browser-takeover-actions">
-            <button id="browser-takeover-action" class="quiet" type="button">Connect</button>
-            <button id="browser-takeover-select" class="icon-button" type="button" aria-label="Choose browser control directory" title="Choose browser control directory">…</button>
-          </div>
-        </section>
+        </details>
         <button id="settings-open" class="settings-launcher" type="button">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/><circle cx="6" cy="4" r="1.5"/><circle cx="10" cy="8" r="1.5"/><circle cx="6" cy="12" r="1.5"/></svg>
           <span>Settings</span><kbd id="settings-shortcut">⌘,</kbd>
         </button>
+        </div>
         <div class="sidebar-foot">
-          <span>Built for your workspace</span>
           <span id="build-identity" hidden></span>
         </div>
       </aside>
@@ -131,39 +123,6 @@
           <button id="workbench-notice-dismiss" class="icon-button" type="button" aria-label="Dismiss notification">×</button>
         </div>
         <div id="timeline" class="timeline" aria-live="polite"></div>
-        <section id="chat-browser" class="chat-browser" aria-label="App or browser for this conversation" hidden>
-          <div class="chat-browser-copy">
-            <strong id="chat-browser-target">Browser</strong>
-            <p id="chat-browser-detail"></p>
-            <p id="chat-browser-status" role="status" aria-live="polite" hidden></p>
-          </div>
-          <div class="chat-browser-actions">
-            <label>Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
-            <button id="chat-browser-preview" class="quiet" type="button">Open preview</button>
-            <button id="chat-browser-chrome" class="quiet" type="button">Use Chrome</button>
-            <button id="chat-browser-textedit" class="quiet" type="button" hidden>Use TextEdit</button>
-            <button id="chat-browser-refresh" class="quiet" type="button">Refresh</button>
-            <button id="chat-browser-watch" class="quiet" type="button" hidden>Show preview</button>
-            <button id="chat-browser-control" class="quiet" type="button" hidden>Take over</button>
-            <button id="chat-browser-disconnect" class="quiet" type="button" hidden>Disconnect</button>
-          </div>
-        </section>
-        <section id="chat-computer" class="chat-browser" aria-label="Desktop computer for this conversation" hidden>
-          <div class="chat-browser-copy">
-            <strong id="chat-computer-target">Desktop computer</strong>
-            <p id="chat-computer-detail"></p>
-            <p id="chat-computer-status" role="status" aria-live="polite" hidden></p>
-          </div>
-          <div class="chat-browser-actions">
-            <button id="chat-computer-computer" class="quiet" type="button">Use computer</button>
-            <button id="chat-computer-textedit" class="quiet" type="button">Use TextEdit</button>
-            <button id="chat-computer-refresh" class="quiet" type="button">Refresh</button>
-            <button id="chat-computer-watch" class="quiet" type="button" hidden>Show preview</button>
-            <button id="chat-computer-control" class="quiet" type="button" hidden>Pause agent</button>
-            <button id="chat-computer-disconnect" class="quiet" type="button" hidden>Disconnect</button>
-          </div>
-        </section>
-        <section id="goal-panel" class="goal-panel" aria-label="Goal" hidden></section>
         <section id="agent-conversation" class="agent-conversation" aria-labelledby="agent-conversation-title" hidden>
           <header class="agent-conversation-header">
             <div class="agent-conversation-toolbar">
@@ -206,6 +165,64 @@
         <form id="composer" class="composer">
           <div id="command-completion" class="command-completion" hidden></div>
           <span id="command-completion-status" class="completion-status" role="status" aria-live="polite"></span>
+          <div id="capability-bar" class="capability-bar" aria-label="Conversation capabilities">
+            <details class="capability" id="browser-capability">
+              <summary>Browser <span id="chat-browser-state" class="capability-state" aria-live="polite">Available</span></summary>
+              <section id="chat-browser" class="chat-browser" aria-label="App or browser for this conversation" hidden>
+                <div class="chat-browser-copy">
+                  <strong id="chat-browser-target">Browser</strong>
+                  <p id="chat-browser-detail"></p>
+                  <p id="chat-browser-status" role="status" aria-live="polite" hidden></p>
+                </div>
+                <div class="chat-browser-actions">
+                  <label>Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
+                  <button id="chat-browser-preview" class="quiet" type="button">Open preview</button>
+                  <button id="chat-browser-chrome" class="quiet" type="button">Use Chrome</button>
+                  <button id="chat-browser-textedit" class="quiet" type="button" hidden>Use TextEdit</button>
+                  <button id="chat-browser-refresh" class="quiet" type="button">Refresh</button>
+                  <button id="chat-browser-watch" class="quiet" type="button" hidden>Show preview</button>
+                  <button id="chat-browser-control" class="quiet" type="button" hidden>Take over</button>
+                  <button id="chat-browser-disconnect" class="quiet" type="button" hidden>Disconnect</button>
+                </div>
+              </section>
+            </details>
+            <details class="capability" id="computer-capability">
+              <summary>Computer <span id="chat-computer-state" class="capability-state" aria-live="polite">Available</span></summary>
+              <section id="chat-computer" class="chat-browser" aria-label="Desktop computer for this conversation" hidden>
+                <div class="chat-browser-copy">
+                  <strong id="chat-computer-target">Desktop computer</strong>
+                  <p id="chat-computer-detail"></p>
+                  <p id="chat-computer-status" role="status" aria-live="polite" hidden></p>
+                </div>
+                <div class="chat-browser-actions">
+                  <button id="chat-computer-computer" class="quiet" type="button">Use computer</button>
+                  <button id="chat-computer-textedit" class="quiet" type="button">Use TextEdit</button>
+                  <button id="chat-computer-refresh" class="quiet" type="button">Refresh</button>
+                  <button id="chat-computer-watch" class="quiet" type="button" hidden>Show preview</button>
+                  <button id="chat-computer-control" class="quiet" type="button" hidden>Pause agent</button>
+                  <button id="chat-computer-disconnect" class="quiet" type="button" hidden>Disconnect</button>
+                </div>
+              </section>
+            </details>
+            <details class="capability" id="goal-capability">
+              <summary>Goal <span id="goal-state" class="capability-state" aria-live="polite">Available</span></summary>
+              <section id="goal-panel" class="goal-panel" aria-label="Goal" hidden></section>
+            </details>
+            <details class="capability" id="browser-takeover-capability">
+              <summary>Browser control <span id="browser-takeover-state" class="capability-state" aria-live="polite">Available</span></summary>
+              <section id="browser-takeover" class="browser-takeover" aria-label="Isolated browser control" hidden>
+                <div class="browser-takeover-copy">
+                  <strong id="browser-takeover-target">Isolated browser control</strong>
+                  <p id="browser-takeover-detail"></p>
+                  <p id="browser-takeover-status" role="status" aria-live="polite" hidden></p>
+                </div>
+                <div class="browser-takeover-actions">
+                  <button id="browser-takeover-action" class="quiet" type="button">Connect</button>
+                  <button id="browser-takeover-select" class="icon-button" type="button" aria-label="Choose browser control directory" title="Choose browser control directory">…</button>
+                </div>
+              </section>
+            </details>
+          </div>
           <textarea
             id="prompt"
             aria-label="Message YHC"
@@ -231,6 +248,7 @@
             <p id="model-block" role="status"></p>
             <button id="model-rebind" class="quiet" type="button" hidden>Rebind current model</button>
           </div>
+          <p id="execution-scope" class="composer-hint" role="status" hidden></p>
           <div class="composer-bar">
             <div id="execution-controls" class="execution-controls" aria-label="Execution settings">
               <label class="control-chip model-chip" for="model-select">
@@ -269,11 +287,11 @@
             <span id="suggestion-note" class="composer-hint">Uses your model; may incur cost. Never sends automatically.</span>
             <span id="suggestion-status" class="composer-hint" role="status" aria-live="polite"></span>
           </div>
-          <p id="execution-scope" class="composer-hint">Changes here apply to this session. Set defaults in Settings.</p>
         </form>
       </section>
 
       <aside id="inspector" class="inspector" aria-label="Inspector panels">
+        <div id="inspector-resize" role="separator" aria-label="Inspector width" aria-controls="inspector" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="640" aria-valuenow="320" tabindex="0"></div>
         <header class="inspector-header">
           <div class="inspector-tabs" role="tablist" aria-label="Inspector">
             <button
@@ -375,12 +393,16 @@
               <input id="ignore-whitespace" type="checkbox">
               Ignore whitespace
             </label>
+            <div class="review-mode" role="group" aria-label="Diff view">
+              <button id="review-unified" class="quiet" type="button" aria-pressed="true">Unified</button>
+              <button id="review-split" class="quiet" type="button" aria-pressed="false">Split</button>
+            </div>
             <button id="refresh-review" class="quiet" type="button">Refresh</button>
           </div>
           <p id="review-status" class="review-status">
             Open a live session to inspect tracked worktree changes.
           </p>
-          <pre id="review-diff" class="review-diff"></pre>
+          <div id="review-diff" class="review-diff" tabindex="0" aria-label="Read-only tracked diff"></div>
         </section>
       </aside>
       <button
@@ -428,6 +450,11 @@
         </section>
       </section>
     </template>
+    <dialog id="commands-dialog" class="commands-dialog" aria-label="Workbench commands">
+      <input id="command-filter" type="search" aria-label="Find commands or sessions" placeholder="Find a command or session…" autocomplete="off">
+      <div id="command-options"></div>
+      <button id="commands-close" type="button" class="quiet">Close</button>
+    </dialog>
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
       <header class="settings-header">
         <div><p class="dialog-kicker">YOUR WORKBENCH</p><h2 id="settings-title">Settings</h2></div>

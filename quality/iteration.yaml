@@ -98,6 +98,7 @@ modules:
   webui-adapter:
     priority: 100
     production_paths:
+      - include: webui/**
       - include: internal/webui/**
         exclude: [internal/webui/**/*_test.go, internal/webui/**/testdata/**]
     test_paths: [internal/webui/**/*_test.go, internal/webui/**/testdata/**]

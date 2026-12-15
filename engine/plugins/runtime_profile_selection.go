@@ -98,7 +98,12 @@ func selectedScopeModules(recipes []RuntimeModule, enabled map[string]bool, tool
 		if start == nil {
 			start = func(*ModuleScope) error { return nil }
 		}
-		modules = append(modules, ScopeModule{Name: recipe.Name, Requires: slices.Concat(recipe.Requires, dependencies), Start: start})
+		modules = append(modules, ScopeModule{
+			Name:      recipe.Name,
+			Requires:  slices.Concat(recipe.Requires, dependencies),
+			Start:     start,
+			Revocable: !toolServer && recipe.Session != nil && recipe.SessionRevocable,
+		})
 	}
 	return modules
 }

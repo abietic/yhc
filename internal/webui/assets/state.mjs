@@ -277,6 +277,7 @@ function sessionDefaults(session) {
     replaying: false,
     transcriptNextCursor: '',
     transcriptHasMore: false,
+    transcriptHistoryComplete: false,
     draft: '',
     durable: false,
     resumable: false,
@@ -833,6 +834,32 @@ function mergeMessages(...groups) {
   });
 }
 
+function durableMessage(message) {
+  return message?.source === 'durable' && Boolean(message.id);
+}
+
+// A fresh runtime pager starts from the newest page. If this session already
+// has the complete durable sequence, retain only the older verified prefix and
+// refresh its overlapping suffix from that page. An ID match alone is not
+// enough: the whole old suffix must occur consecutively in the same order.
+function reconcileReplacementPage(existing, incoming) {
+  const durable = existing.filter(durableMessage);
+  const pageDurable = incoming.filter(durableMessage);
+  if (!durable.length || !pageDurable.length) return null;
+
+  const overlap = durable.findIndex((message) => message.id === pageDurable[0].id);
+  if (overlap < 0) return null;
+  const suffix = durable.slice(overlap);
+  if (suffix.length > pageDurable.length ||
+      !suffix.every((message, index) => message.id === pageDurable[index]?.id)) {
+    return null;
+  }
+
+  const prefix = durable.slice(0, overlap);
+  const activeTail = existing.filter((message) => !durableMessage(message));
+  return mergeMessages(prefix, incoming, activeTail);
+}
+
 function applyTranscriptPage(
   state,
   id,
@@ -858,7 +885,11 @@ function applyTranscriptPage(
   const existing = replace
     ? current.messages.filter(retainLiveProjection)
     : current.messages;
-  const messages = mergeMessages(incoming, existing);
+  const reconciled = replace && current.transcriptHistoryComplete
+    ? reconcileReplacementPage(existing, incoming) : null;
+  const messages = reconciled || mergeMessages(incoming, existing);
+  const hasMore = !reconciled && Boolean(page?.has_more);
+  const nextCursor = typeof page?.next_cursor === 'string' ? page.next_cursor : '';
   return {
     ...state,
     sessions: {
@@ -866,10 +897,9 @@ function applyTranscriptPage(
       [id]: sessionDefaults({
         ...current,
         messages,
-        transcriptNextCursor: typeof page?.next_cursor === 'string'
-          ? page.next_cursor
-          : '',
-        transcriptHasMore: Boolean(page?.has_more),
+        transcriptNextCursor: reconciled ? '' : nextCursor,
+        transcriptHasMore: hasMore,
+        transcriptHistoryComplete: Boolean(reconciled) || (!hasMore && !nextCursor),
         replaying: false,
       }),
     },
@@ -959,6 +989,19 @@ function applyTerminal(next, data, turnID) {
   next.notice = data.error || (waitingForInput
     ? 'Waiting for input.'
     : 'Ready');
+}
+
+// Classify the active workbench projections touched by applyEvent. A canonical
+// projection still advances the replay cursor, but has no visible row of its own.
+export function streamEventPaint(previous, current, event) {
+  if (!previous?.live || current?.id !== previous.id || event?.session_id !== current.id ||
+      previous.replaying !== current.replaying || previous.status !== 'running' ||
+      current.status !== 'running') return 'full';
+  if (event.type === 'canonical_projection') return 'cursor';
+  if ((event.type === 'assistant' || event.type === 'stream_event') && previous.messages.length) {
+    return 'transcript';
+  }
+  return 'full';
 }
 
 function applyEvent(state, event) {

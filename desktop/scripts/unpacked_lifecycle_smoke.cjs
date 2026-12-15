@@ -1622,7 +1622,7 @@ async function prepareActiveTurnCrash(
 ) {
   await poll(async () => {
     const result = await evaluate(connection, rendererSessionID, `(() => {
-      const rows = [...document.querySelectorAll('#session-list > .session-row')];
+      const rows = [...document.querySelectorAll('#session-list .session-row')];
       const active = rows.filter((row) => row.classList.contains('active'));
       const timelineText = document.querySelector('#timeline')?.textContent || '';
       return {
@@ -1721,7 +1721,7 @@ async function prepareActiveTurnCrash(
         sendDisabled: document.querySelector('#send')?.disabled === true,
         sendAction: document.querySelector('#send span')?.textContent?.trim() || '',
         busySession: Boolean(document.querySelector(
-          '#session-list > .session-row.active > .session-dot.is-busy',
+          '#session-list .session-row.active > .session-dot.is-busy',
         )),
       };
       })()`);

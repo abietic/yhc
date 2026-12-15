@@ -2,7 +2,7 @@
 
 **Status:** current
 **Wiring:** CLI hosts assemble compiled modules and explicitly installed packages from user configuration.
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-14
 
 > **Ownership:** This file owns plugin discovery, manifest capabilities, local
 > plugin management, and the actual production wiring boundary. Skill behavior,
@@ -113,6 +113,32 @@ through the failed module and its predecessors. Normal shutdown quiesces input,
 disposes extensions, drains hooks, checkpoints the session and releases owned
 transports. [Engine composition](../../../engine/session_scope.go) and
 [scope activation](../../../engine/plugins/scope.go)
+
+### Releasing one linked session module
+
+A trusted Go host can opt a module into early release by setting
+`RuntimeModule.SessionRevocable` when it assembles the profile. Between turns
+it can call [QueryEngine.RevokeSessionModule](../../../engine/session_revoke.go)
+with the module name. No model tool, command, HTTP route or renderer control
+exposes this operation. The default is disabled.
+
+The engine reserves the turn boundary for the whole operation. An active turn,
+uncommitted restore, unavailable owner, unknown name or live dependent prevents
+release. Release consumers before providers. The [scope](../../../engine/plugins/scope.go)
+detaches the owner before running its cleanup callbacks in reverse order.
+Callbacks are synchronous and must not reenter scope publication, revocation
+or shutdown. A panic propagates after the remaining callbacks run. Repeating a
+completed release in the live scope does nothing.
+
+This removes the current project's subscriptions and the session's owned
+commands, aliases, tools and listeners. Switching projects in this engine does
+not reactivate them. The host must first drain any direct registry consumers,
+including borrowers of a shared registry. Removing a tool stops future lookups
+but cannot invalidate a handler already copied by a caller. Host factories,
+static contributions, installation settings and other engines' own scopes are
+unchanged. New engines use the original profile. See the
+[session and project checks](../../../engine/session_revoke_test.go) and
+[concurrent teardown checks](../../../engine/plugins/scope_revoke_test.go).
 
 ## Configuring a host
 

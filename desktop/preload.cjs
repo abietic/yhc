@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
     ipcRenderer.invoke('app:events-start', { sessionID, after })
   ),
   stopEvents: (sessionID) => ipcRenderer.invoke('app:events-stop', sessionID),
+  writeClipboard: text => ipcRenderer.invoke('app:write-clipboard', text),
   openWeb: () => ipcRenderer.invoke('app:open-web'),
   onEventStream: (listener) => subscribe('app:event-stream', listener),
   onBackendExit: (listener) => subscribe('app:backend-exit', listener),

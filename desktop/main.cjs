@@ -938,6 +938,12 @@ ipcMain.handle('app:events-stop', (event, sessionID) => {
   assertTrustedFrame(event);
   stopEventStream(event.sender, sessionID);
 });
+ipcMain.handle('app:write-clipboard', (event, text) => {
+  assertTrustedFrame(event);
+  if (typeof text !== 'string' || text.length > 262144) throw new Error('Invalid clipboard text');
+  clipboard.writeText(text);
+});
+
 ipcMain.handle('app:open-web', async (event) => {
   assertTrustedFrame(event);
   if (!bootstrap?.webURL) return false;
