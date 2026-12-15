@@ -9,6 +9,8 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/examples/plugins/project-turns"
+	"github.com/abietic/yhc/examples/plugins/scoped-contributions"
 	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
 )
@@ -170,5 +172,89 @@ func TestRevokeSessionModuleHonorsProfileAndIsolation(t *testing.T) {
 	b.Close()
 	if disposed != 6 {
 		t.Fatalf("disposed %d, want 6", disposed)
+	}
+}
+
+func TestRevokeLinkedExamplesIndependently(t *testing.T) {
+	for _, catalogFirst := range []bool{false, true} {
+		first := "example.project-turns"
+		if catalogFirst {
+			first = "example.catalog-status"
+		}
+		t.Run(first, func(t *testing.T) {
+			var turns, probes []string
+			project := projectturns.Module("example.project-turns", func(id plugins.SessionIdentity, _ int, reply string) {
+				turns = append(turns, id.SessionID+":"+reply)
+			})
+			catalog := scopedcontributions.Module(func(action, name string) {
+				if name == "ExampleProbe" {
+					probes = append(probes, action)
+				}
+			})
+			project.SessionRevocable, catalog.SessionRevocable = true, true
+			profile, err := plugins.NewRuntimeProfile(project, catalog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry := tools.NewBuiltinRegistry()
+			config := p234aEngineConfig(t, t.TempDir(), "example-session")
+			config.RuntimeProfile, config.ToolRegistry = profile, registry
+			config.ChatModel = &fixedResponseModel{response: "done"}
+			host, err := OpenQueryEngine(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(host.Close)
+			// All direct registry calls have returned before the next release.
+			check := func(wantCatalog, wantTurns bool) {
+				t.Helper()
+				commands := host.GetCommandRegistry()
+				tool := registry.Resolve("CatalogStatus")
+				if (commands.Get("catalog-status") != nil) != wantCatalog || (commands.Get("catalog-check") != nil) != wantCatalog || tool.Registered != wantCatalog || !registry.Resolve("Read").Enabled {
+					t.Fatalf("catalog command, alias, tool or built-in Read inconsistent, want catalog=%t", wantCatalog)
+				}
+				if wantCatalog {
+					if got, err := tool.Implementation.Execute("{}"); err != nil || got != "ready" {
+						t.Fatalf("catalog result=%q err=%v", got, err)
+					}
+				}
+				probes, turns = nil, nil
+				registry.Register(tools.ToolImpl{Info: &schema.ToolInfo{Name: "ExampleProbe"}})
+				registry.Unregister("ExampleProbe")
+				events, _ := host.SubmitMessage(t.Context(), "test")
+				if !slices.ContainsFunc(drainEngineEvents(t, events), func(e QueryEvent) bool {
+					return e.TerminalInfo != nil && e.TerminalInfo.Reason == TerminalCompleted
+				}) {
+					t.Fatal("turn did not complete")
+				}
+				var wantReports, wantEvents []string
+				if wantTurns {
+					wantReports = []string{"example-session:done"}
+				}
+				if wantCatalog {
+					wantEvents = []string{"added", "removed"}
+				}
+				if !slices.Equal(turns, wantReports) || !slices.Equal(probes, wantEvents) {
+					t.Fatalf("got turns=%v events=%v, want %v and %v", turns, probes, wantReports, wantEvents)
+				}
+			}
+			revoke := func(name string) {
+				t.Helper()
+				for range 2 {
+					if err := host.RevokeSessionModule(name); err != nil {
+						t.Fatalf("release %s: %v", name, err)
+					}
+				}
+			}
+			order := []string{project.Name, catalog.Name}
+			if catalogFirst {
+				slices.Reverse(order)
+			}
+			check(true, true)
+			revoke(order[0])
+			check(!catalogFirst, catalogFirst)
+			revoke(order[1])
+			check(false, false)
+		})
 	}
 }
