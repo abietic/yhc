@@ -261,8 +261,8 @@ func loadConfig(path string) (Config, error) {
 }
 
 func validateConfig(cfg Config) error {
-	if cfg.GitFetch.TimeoutSeconds < 0 || cfg.GitFetch.TimeoutSeconds > 600 {
-		return errors.New("git_fetch.timeout_seconds must be 0..600 (0 uses default)")
+	if cfg.GitFetch.TimeoutSeconds < 0 || cfg.GitFetch.TimeoutSeconds > 300 {
+		return errors.New("git_fetch.timeout_seconds must be 0..300 (0 uses default)")
 	}
 	for name, policy := range map[string]RetryPolicy{"git_fetch": cfg.GitFetch.Retry, "model_summary": cfg.ModelSummary.Retry, "subagent_summary": cfg.SubagentSummary.Retry} {
 		if err := policy.validate(name); err != nil {

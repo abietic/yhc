@@ -521,3 +521,12 @@ func TestRenderUpdateMemoryIncludesChangeSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateConfigRejectsGlobalFetchTimeoutAbove300(t *testing.T) {
+	t.Parallel()
+
+	err := validateConfig(Config{GitFetch: FetchPolicy{TimeoutSeconds: 301}})
+	if err == nil || !strings.Contains(err.Error(), "git_fetch.timeout_seconds must be 0..300") {
+		t.Fatalf("validateConfig() error = %v, want global fetch timeout range error", err)
+	}
+}
