@@ -526,7 +526,7 @@ test('publishes the fixed MCP tools and text readback guidance with screenshots'
   const transport = new StdioClientTransport({ command: process.execPath, args: ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory], cwd: path.join(__dirname, '..'), env: { ...process.env } });
   await client.connect(transport);
   const listed = await client.listTools();
-  assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'drag', 'observe', 'open', 'screenshot', 'type']);
+  assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'drag', 'insert_text', 'observe', 'open', 'screenshot', 'scroll', 'select_text', 'type']);
   await client.callTool({ name: 'open', arguments: { path: '/' } });
   const shot = await client.callTool({ name: 'screenshot', arguments: {} });
   assert.equal(shot.content[0].type, 'image');
@@ -590,5 +590,85 @@ test('only the isolated macOS Chrome for Testing process uses a mock keychain', 
     } finally {
       await owner.close();
     }
+  }
+});
+
+test('observed actions constrain editing, selection and element scrolling to a current target', async () => {
+  await session.open('/');
+  await session.page.evaluate(() => {
+    document.body.innerHTML = `<textarea rows="2">private</textarea>
+      <input disabled><input readonly><input type="password">
+      <section role="region" style="overflow:auto;height:40px"><div style="height:300px"></div></section>`;
+  });
+  const start = await session.observe();
+  const [field, disabled, readonly, region] = start.elements;
+  assert.deepEqual(field.actions, ['click', 'type', 'select_text', 'insert_text']);
+  assert.deepEqual(disabled.actions, []);
+  assert.deepEqual(readonly.actions, ['click']);
+  assert.equal(disabled.unavailableReason, 'disabled');
+  assert.equal(readonly.unavailableReason, 'read-only');
+  assert.deepEqual(region.actions, ['scroll']);
+  assert.equal(start.elements.length, 4);
+  assert.doesNotMatch(JSON.stringify(start), /private/);
+  const args = (snap, item = field) => [snap.session, snap.version, item.ref];
+  await assert.rejects(session.insertText('other', start.version, field.ref, 'oops'), /stale/);
+  await assert.rejects(session.insertText(...args(start, readonly), 'oops'), /element/);
+  await assert.rejects(session.click(...args(start, region)), /element/);
+  await assert.rejects(session.selectText(...args(start), -1, 2), /invalid/);
+  await session.selectText(...args(start), 1, 6);
+  await assert.rejects(session.insertText(...args(start), 'oops'), /stale/);
+  const next = await session.observe();
+  await session.insertText(...args(next), '中文🙂');
+  assert.equal(await session.page.evaluate(() => document.querySelector('textarea').value), 'p中文🙂e');
+  await assert.rejects(session.selectText(...args(await session.observe()), 4, 4), /unknown/);
+  await session.type(...args(await session.observe()), '替换');
+  assert.equal(await session.page.evaluate(() => document.querySelector('textarea').value), '替换');
+  const current = await session.observe();
+  await assert.rejects(session.scroll(...args(current, region), 'diagonal'), /invalid/);
+  await session.scroll(...args(current, region), 'down');
+  assert.ok(await session.page.evaluate(() => document.querySelector('section').scrollTop > 0 && window.scrollY === 0));
+  await assert.rejects(session.scroll(...args(current, region), 'down'), /stale/);
+});
+
+test('editing refuses a covered target and a focus handler that redirects input', async t => {
+  await session.page.send('Emulation.setFocusEmulationEnabled', {enabled:true});
+  t.after(() => session.page.send('Emulation.setFocusEmulationEnabled', {enabled:false}));
+  await session.open('/');
+  await session.page.evaluate(() => {
+    document.body.innerHTML = '<input><input type="password"><div style="position:fixed;inset:0"></div>';
+    document.querySelector('input').onfocus = () => document.querySelector('input[type=password]').focus();
+  });
+  const insert = async () => {
+    const s = await session.observe();
+    await session.insertText(s.session, s.version, s.elements[0].ref, 'not delivered');
+  };
+  await assert.rejects(insert, /covered|unavailable|unknown/);
+  await session.page.evaluate(() => document.querySelector('div').remove());
+  await assert.rejects(insert, /unavailable|unknown/);
+  const latest = await session.observe();
+  await assert.rejects(session.type(latest.session, latest.version, latest.elements[0].ref, 'not delivered'), /unknown/);
+  assert.deepEqual(await session.page.evaluate(() => Array.from(document.querySelectorAll('input'), n => n.value)), ['', '']);
+});
+
+
+test('non-scrolling regions cannot exhaust the ordinary control budget', async () => {
+  await session.open('/');
+  await session.page.evaluate(() => {
+    document.body.innerHTML = '<section role="region"></section>'.repeat(257) + '<button>Keep</button>';
+  });
+  const { elements } = await session.observe();
+  assert.deepEqual(elements.map(e => e.text), ['Keep']);
+});
+
+test('a scroll at the edge reports no movement and never scrolls the outer page', async () => {
+  await session.open('/');
+  await session.page.evaluate(() => {
+    document.body.innerHTML = '<section role="region" style="overflow:auto;height:40px"><div style="height:80px"></div></section>';
+  });
+  for (const [direction, moved] of [['up', false], ['down', true], ['down', false]]) {
+    const snap = await session.observe();
+    const reply = await session.scroll(snap.session, snap.version, snap.elements[0].ref, direction);
+    assert.equal(reply.moved, moved);
+    assert.equal(await session.page.evaluate(() => window.scrollY), 0);
   }
 });

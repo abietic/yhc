@@ -32,6 +32,19 @@ export BROWSER_USE_CHROMIUM_EXECUTABLE='/Applications/Google Chrome.app/Contents
 
 画布交互使用 `drag`。先用 `observe` 获得 `canvas: true` 的引用和该控件的 `bounds`，再传画布内部的 CSS 像素 `start_x`、`start_y`、`end_x`、`end_y`。截图可帮助视觉模型确定落点，动作仍只接受相对画布的坐标。滚动、布局变动、遮盖、超出可见范围或旧观察都会被拒绝，随后应重新截图和观察。这个 driver 以有界面 Chromium 运行，验收需要可打开本机浏览器的图形桌面。
 
+### 如何知道当前能执行哪些动作
+
+`observe` 的每个控件都有 `actions`。禁用控件返回空列表，只读输入框不提供写入动作。`unavailableReason` 在禁用和只读时分别为 `disabled` 和 `read-only`。动作只适用于该次观察的 `session`、`version` 和 `ref`，不能据此跳过授权。每次动作后重新观察。被遮挡、失焦、接管或超时时先检查实际状态，不要自动重放写入。
+
+| 动作 | 适用控件及参数 |
+| --- | --- |
+| `type` | 替换可编辑控件内的文本。 |
+| `select_text` | 普通文本框或多行文本框。`start`、`end` 是从零开始的 UTF-16 偏移，前闭后开。相等时设置插入点，不允许切开代理对。 |
+| `insert_text` | 在当前插入点输入 `text` 或替换选区，限 1–4096 个 UTF-16 单元，不读写系统剪贴板。 |
+| `scroll` | 观察到的纵向滚动控件或 `role="region"`。`direction` 取 `up` 或 `down`，每次滚动一个控件可视高度，已到边界时返回 `moved: false`。候选区超过 256 个时优先保留原有控件。 |
+
+例如，在草稿中替换已知位置的文字时，先观察并选择范围，再观察、确认目标后插入新文字。观察不会返回输入框草稿或选区内容。没有可靠偏移时请用户接管。上述动作只作用于隔离网页，不会向其他窗口派发按键。
+
 ## 人工接管
 
 在 macOS 或 Linux 的 YHC Desktop 侧栏打开 **Isolated browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。
