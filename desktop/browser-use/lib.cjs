@@ -90,6 +90,42 @@ function validateCanvasDrag(node, { bounds, startX, startY, endX, endY, generati
   return '';
 }
 
+// Serialized into the isolated page. Do not return field contents or selection offsets.
+function applyElementAction(node, {generation, action, direction, start, end, text}) {
+  const valid = () => {
+    if (!node.isConnected || (globalThis.__yhcBrowserUseGeneration || 0) !== generation ||
+        node.matches(':disabled,[aria-disabled="true"]')) return false;
+    const rect = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return hit && (hit === node || node.contains(hit));
+  };
+  if (!valid()) return false;
+  if (action === 'scroll') {
+    if (node.scrollHeight <= node.clientHeight || !/^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) return false;
+    const before = node.scrollTop;
+    node.scrollBy({top:(direction === 'up' ? -1 : 1) * node.clientHeight, behavior:'instant'});
+    return {moved:node.scrollTop !== before};
+  }
+  const editable = () => !node.readOnly && node.getAttribute('aria-readonly') !== 'true' &&
+    (node instanceof HTMLTextAreaElement ||
+      (node instanceof HTMLInputElement && ['text','search','url','tel'].includes(node.type)));
+  if (!editable()) return false;
+  node.focus({preventScroll:true});
+  if (!valid() || !editable() || document.activeElement !== node) return false;
+  const boundary = i => Number.isSafeInteger(i) && i >= 0 && i <= node.value.length &&
+    !(i > 0 && /[\uD800-\uDBFF]/.test(node.value[i-1]) && /[\uDC00-\uDFFF]/.test(node.value[i]));
+  if (action === 'select_text') {
+    if (!boundary(start) || !boundary(end)) return false;
+    node.setSelectionRange(start, end);
+    return node.selectionStart === start && node.selectionEnd === end;
+  }
+  if (action !== 'insert_text' || !boundary(node.selectionStart) || !boundary(node.selectionEnd)) return false;
+  if (node.maxLength >= 0 && node.value.length - (node.selectionEnd - node.selectionStart) + text.length > node.maxLength) return false;
+  node.setRangeText(text, node.selectionStart, node.selectionEnd, 'end');
+  node.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:text}));
+  return true;
+}
+
 function exactLoopbackOrigin(value) {
   const url = new URL(value);
   if (
@@ -531,7 +567,10 @@ class BrowserUseSession {
       this.invalidate();
       const observationVersion = this.version;
       const before = await this.page.evaluate(() => globalThis.__yhcBrowserUseGeneration || 0);
-      const controls = this.page.locator(actionableSelector);
+      // Additional regions must not displace the existing control set on
+      // region-heavy pages. Keep the original bound on retained CDP handles.
+      let controls = this.page.locator(actionableSelector + ', [role="region"]');
+      if (await controls.count() > 256) controls = this.page.locator(actionableSelector);
       if (await controls.count() > 256) throw new Error('too many controls for this pilot');
       const handles = await controls.elementHandles();
       const elements = [];
@@ -542,7 +581,7 @@ class BrowserUseSession {
             if (!(node instanceof HTMLElement) || !(node.offsetWidth || node.offsetHeight)) return null;
             const tag = node.tagName.toLowerCase();
             const inputType = tag === 'input' ? (node.getAttribute('type') || 'text').toLowerCase() : '';
-            if (inputType === 'file' || inputType === 'password') return null;
+            if (tag === 'input' && (node.type === 'file' || node.type === 'password')) return null;
             const href = tag === 'a' ? node.getAttribute('href') : '';
             if (href && new URL(href, origin).origin !== origin) return null;
             const labelText = element => {
@@ -552,12 +591,27 @@ class BrowserUseSession {
             };
             const labelledBy = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/)
               .map(id => labelText(node.getRootNode().getElementById(id))).join(' ').trim();
+            const disabled = node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true';
+            const readOnly = node.readOnly || node.getAttribute('aria-readonly') === 'true';
+            const selectable = tag === 'textarea' || (tag === 'input' && ['text','search','url','tel'].includes(node.type));
+            const scrollable = node.scrollHeight > node.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY);
+            const region = node.getAttribute('role') === 'region' && !node.matches('button,input,textarea,select,a[href],canvas,[contenteditable="true"]');
+            if (region && !scrollable) return null;
+            const actions = [];
+            if (!disabled) {
+              if (!region) actions.push('click');
+              if (!readOnly && (selectable || node.isContentEditable || (tag === 'input' && ['email','number'].includes(node.type)))) actions.push('type');
+              if (!readOnly && selectable) actions.push('select_text', 'insert_text');
+              if (scrollable) actions.push('scroll');
+              if (tag === 'canvas') actions.push('drag');
+            }
             return {
-              tag,
+              tag, actions,
+              ...(disabled ? {unavailableReason:'disabled'} : readOnly ? {unavailableReason:'read-only'} : {}),
               role: node.getAttribute('role') || '',
-              text: (labelledBy || node.getAttribute('aria-label') || labelText(node) ||
+              text: (labelledBy || node.getAttribute('aria-label') || (!region && labelText(node)) ||
                 (node.labels && Array.from(node.labels, labelText).join(' ')) || node.getAttribute('placeholder') || '').trim().slice(0, 160),
-              disabled: Boolean(node.disabled),
+              disabled,
               ...(node.hasAttribute('aria-expanded') && {expanded:node.getAttribute('aria-expanded') === 'true'}),
               inputType, editable: node.isContentEditable,
               ...(tag === 'canvas' ? {
@@ -613,18 +667,8 @@ class BrowserUseSession {
       this.invalidate();
       throw new Error('stale element reference');
     }
-    if (
-      action === 'type' &&
-      !['input', 'textarea'].includes(entry.descriptor.tag) &&
-      !entry.descriptor.editable
-    ) {
-      throw new Error('element cannot receive text');
-    }
-    if (action === 'click' && entry.descriptor.disabled) {
-      throw new Error('element is disabled');
-    }
-    if (action === 'drag' && !entry.descriptor.canvas) {
-      throw new Error('element is not a canvas');
+    if (!entry.descriptor.actions.includes(action)) {
+      throw new Error('element does not support this action');
     }
     this.ensureLive(requestEpoch, signal);
     if (current !== this.observation) throw new Error('stale observation');
@@ -679,6 +723,45 @@ class BrowserUseSession {
         this.setPreviewMarker({ kind: 'type', x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
       }
       return { session: this.session, version: this.version };
+    }, signal);
+  }
+
+  async selectText(session, version, ref, start, end, signal) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+      throw new Error('invalid text range');
+    }
+    return this.elementAction(session, version, ref, 'select_text', {start, end}, signal);
+  }
+
+  async insertText(session, version, ref, text, signal) {
+    if (typeof text !== 'string' || !text || text.length > 4096) throw new Error('invalid insertion text');
+    return this.elementAction(session, version, ref, 'insert_text', {text}, signal);
+  }
+
+  async scroll(session, version, ref, direction, signal) {
+    if (direction !== 'up' && direction !== 'down') throw new Error('invalid scroll direction');
+    return this.elementAction(session, version, ref, 'scroll', {direction}, signal);
+  }
+
+  async elementAction(session, version, ref, action, args, signal) {
+    return this.enqueue(async (epoch, markDispatched) => {
+      const handle = await this.target(epoch, session, version, ref, action, signal);
+      const {generation} = this.observation;
+      this.ensureLive(epoch, signal);
+      this.invalidate(handle);
+      markDispatched();
+      try {
+        // Resolve, recheck and edit the same node in one page task. Never send
+        // unscoped keyboard input to whichever control a focus handler selects.
+        const applied = await handle.evaluate(applyElementAction, {generation, action, ...args});
+        this.assertTopLevelOrigin();
+        const result = {session:this.session, version:this.version};
+        if (action === 'scroll' && typeof applied?.moved === 'boolean') return {...result, moved:applied.moved};
+        if (applied !== true) throw new Error('element unavailable');
+        return result;
+      } finally {
+        await handle.dispose().catch(() => {});
+      }
     }, signal);
   }
 

@@ -91,6 +91,22 @@ func nodeWorker(t *testing.T, source string) (*bridge, context.Context) {
 	return worker, ctx
 }
 
+func TestObservedActionArguments(t *testing.T) {
+	for _, key := range []string{"start", "end"} {
+		for _, bad := range []any{-1.0, 1.25, 2147483648.0, true, "1", nil} {
+			if validArgument(key, bad) {
+				t.Errorf("accepted %s=%v", key, bad)
+			}
+		}
+		if !validArgument(key, 0.0) {
+			t.Errorf("rejected %s=0", key)
+		}
+	}
+	if validArgument("direction", "diagonal") || !validArgument("direction", "down") {
+		t.Fatal("invalid scroll contract")
+	}
+}
+
 func TestTextArgumentPreservesUnicodeAndEmptyInput(t *testing.T) {
 	for _, text := range []string{"", strings.Repeat("中", 4096)} {
 		if !validArgument("text", text) {
@@ -267,8 +283,11 @@ lines.on("line", line => {
 		descriptions[tool.Name] = tool.Description
 	}
 	for name, terms := range map[string][]string{
-		"observe":    {"content", "table rows", "status", "elements"},
-		"screenshot": {"image-capable", "text drawn", "canvas"},
+		"observe":     {"content", "table rows", "status", "elements", "actions"},
+		"select_text": {"UTF-16"},
+		"insert_text": {"selection"},
+		"scroll":      {"observed"},
+		"screenshot":  {"image-capable", "text drawn", "canvas"},
 	} {
 		for _, term := range terms {
 			if !strings.Contains(descriptions[name], term) {

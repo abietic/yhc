@@ -275,6 +275,11 @@ func rejected(message string) *mcp.CallToolResult {
 
 func validArgument(key string, value any) bool {
 	switch key {
+	case "direction":
+		return value == "up" || value == "down"
+	case "start", "end":
+		n, ok := value.(float64)
+		return ok && n >= 0 && n <= 2147483647 && n == float64(int64(n))
 	case "version", "start_x", "start_y", "end_x", "end_y":
 		_, ok := value.(float64)
 		return ok
@@ -312,9 +317,12 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 	server := mcp.NewServer(&mcp.Implementation{Name: "yhc-browser-preview", Version: "0.1.0"}, nil)
 	for _, definition := range []tool{
 		{"open", "Open an approved-origin path in a fresh browser.", []string{"path"}, false},
-		{"observe", "Read the shared page. content shows document text, headings, table rows and cells, and control states. status contains visible output and status messages. Use the current versioned references in elements to act.", nil, true},
+		{"observe", "Read the shared page. content shows document text, headings, table rows and cells, and control states. status contains visible output and status messages. Use only the actions listed in elements with the current session, version and ref. Observe again after each action.", nil, true},
 		{"click", "Click an element from the most recent observation.", []string{"session", "version", "ref"}, false},
 		{"type", "Replace text in an observed editable element.", []string{"session", "version", "ref", "text"}, false},
+		{"select_text", "Select [start,end) UTF-16 offsets inside an observed text field. Observe again before inserting.", []string{"session", "version", "ref", "start", "end"}, false},
+		{"insert_text", "Insert at the caret or replace the selection in the observed text field without the system clipboard.", []string{"session", "version", "ref", "text"}, false},
+		{"scroll", "Scroll one page up or down inside the observed scrollable element. moved=false means no progress.", []string{"session", "version", "ref", "direction"}, false},
 		{"drag", "Drag inside an observed canvas using CSS pixels relative to that canvas.", []string{"session", "version", "ref", "start_x", "start_y", "end_x", "end_y"}, false},
 		{"screenshot", "Capture the approved page for an image-capable model to read visual details, including text drawn in images or on a canvas. Use observe for document text and control references.", nil, true},
 		{"close", "Close this non-recoverable browser session.", nil, false},
@@ -325,7 +333,16 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 			if key == "version" || key == "start_x" || key == "start_y" || key == "end_x" || key == "end_y" {
 				kind = "number"
 			}
-			properties[key] = map[string]any{"type": kind}
+			property := map[string]any{"type": kind}
+			switch key {
+			case "start", "end":
+				property["type"] = "integer"
+				property["minimum"] = 0
+				property["maximum"] = 2147483647
+			case "direction":
+				property["enum"] = []string{"up", "down"}
+			}
+			properties[key] = property
 		}
 		schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 		if len(definition.keys) != 0 {
