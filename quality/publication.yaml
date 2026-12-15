@@ -55,12 +55,12 @@ privacy:
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
       purpose: runtime-loopback
     - path: internal/browserpreview/serve_test.go
-      line: 243
+      line: 259
       rule_id: private-url
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
       purpose: runtime-loopback
     - path: internal/browserpreview/serve_test.go
-      line: 354
+      line: 373
       rule_id: private-url
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
       purpose: runtime-loopback

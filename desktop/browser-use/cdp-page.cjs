@@ -68,11 +68,18 @@ class LocalHandle {
     }, { x: box.x + box.width / 2, y: box.y + box.height / 2 })) {
       throw new Error('element is covered or disabled');
     }
-    await this.evaluate((node) => {
+    const focused = await this.evaluate(node => {
+      const editable = () => node.isConnected && !node.matches(':disabled,[aria-disabled="true"],[aria-readonly="true"]') &&
+        !node.readOnly && (node.isContentEditable || node instanceof HTMLTextAreaElement ||
+          (node instanceof HTMLInputElement && ['text','search','url','tel','email','number'].includes(node.type)));
+      if (!editable()) return false;
       node.focus();
+      if (document.activeElement !== node || !editable()) return false;
       if (node.isContentEditable) document.execCommand('selectAll');
       else node.select?.();
+      return document.activeElement === node && editable();
     });
+    if (!focused) throw new Error('element focus changed');
     await this.page.send('Input.insertText', { text: value });
   }
 

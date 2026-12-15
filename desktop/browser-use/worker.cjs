@@ -38,6 +38,9 @@ async function dispatch(request) {
     case 'observe': return session.observe();
     case 'click': return session.click(args.session, args.version, args.ref);
     case 'type': return session.type(args.session, args.version, args.ref, args.text);
+    case 'insert_text': return session.insertText(args.session, args.version, args.ref, args.text);
+    case 'select_text': return session.selectText(args.session, args.version, args.ref, args.start, args.end);
+    case 'scroll': return session.scroll(args.session, args.version, args.ref, args.direction);
     case 'drag': return session.drag(args.session, args.version, args.ref, args.start_x, args.start_y, args.end_x, args.end_y);
     case 'screenshot': return session.screenshot();
     case 'close': await session.close(); return { closed: true };
@@ -54,6 +57,7 @@ async function stop() {
 
 function safeError(error) {
   const message = String(error?.message || '');
+  if (message.startsWith('Action outcome unknown.')) return 'outcome unknown: observe again before considering another write';
   if (/^(stale|page changed|page left|element |canvas |text must|invalid |preview |outcome unknown|session is closed|browser-use pilot)/i.test(message)) return message;
   return 'browser operation unavailable';
 }
