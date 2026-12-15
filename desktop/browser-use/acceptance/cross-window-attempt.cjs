@@ -9,6 +9,7 @@ const {
   isSameProcess, processIdentity, processTable, until,
 } = require('./packaged-cleanup.cjs');
 const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fixture.cjs');
+const { startRecovery } = require('./cross-window-recovery.cjs');
 const { runCrossWindowTurn } = require('./cross-window-turn.cjs');
 
 async function expandCapability(main, name) {
@@ -67,8 +68,8 @@ function ownedResources(app) {
   return {sample, finish};
 }
 
-async function runAttempt({root, paths, compiled, provider, pixels, orders, signal, receipt, save}) {
-  let app, main, session, resources, fixture;
+async function runAttempt({root, paths, compiled, provider, pixels, orders, suite, signal, receipt, save}) {
+  let app, main, session, resources, fixture, recovery;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
     const entry = await status(type);
@@ -87,7 +88,12 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, sign
     phase('fixture');
     const project = path.join(root, 'project');
     for (const dir of ['home','tmp','project','data']) fs.mkdirSync(path.join(root, dir), {mode:0o700});
-    fixture = await startReceiptFixture(root, compiled, {pixels, orders});
+    fixture = await startReceiptFixture(root, compiled, {pixels, orders, suite, index:receipt.index});
+    if (pixels) receipt.pixelSHA256 = fixture.pixelSHA256;
+    if (suite === 'recovery') {
+      recovery = await startRecovery(fixture.number, receipt);
+      provider = recovery.provider;
+    }
     phase('desktop');
     const env = environmentFor(root, paths.chromiumPath, fixture.port);
     if (provider) {
@@ -151,7 +157,10 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, sign
       await closeElectron(app);
       if (resources) await resources.finish(cleanup);
     } finally {
-      try { if (fixture) await fixture.close(); }
+      try {
+        try { await recovery?.close(); }
+        finally { if (fixture) await fixture.close(); }
+      }
       finally { fs.rmSync(root, {recursive:true, force:true}); }
     }
     cleanup.fixtureRemoved = !fs.existsSync(root);
