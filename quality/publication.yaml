@@ -49,6 +49,26 @@ privacy:
   test_sentinels:
     - sentinel-provider-credential
   reviewed_findings:
+    - path: desktop/native-use/test/packaged_mount.cjs
+      line: 17
+      rule_id: private-url
+      match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
+      purpose: runtime-loopback
+    - path: internal/browserpreview/serve_test.go
+      line: 243
+      rule_id: private-url
+      match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
+      purpose: runtime-loopback
+    - path: internal/browserpreview/serve_test.go
+      line: 354
+      rule_id: private-url
+      match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
+      purpose: runtime-loopback
+    - path: server/appserver/desktop_capabilities_test.go
+      line: 217
+      rule_id: bearer-token
+      match_sha256: 755534e4c4ca2e39e0314b3b80aff9e6277e2a5006214ae446ca3f26ae3f343e
+      purpose: synthetic-security-fixture
     - path: desktop/browser-use/acceptance/shipment-fixture.cjs
       line: 31
       rule_id: private-url
@@ -651,17 +671,17 @@ privacy:
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
       purpose: runtime-loopback
     - path: cmd/yhc/cmd/p29_0_composition_test.go
-      line: 72
+      line: 73
       rule_id: private-url
       match_sha256: ba0a3b218586c5a1640f902db78cab25032a29f1c7a3d3278bdeed73c9eaba18
       purpose: synthetic-security-fixture
     - path: cmd/yhc/cmd/p29_0_composition_test.go
-      line: 78
+      line: 79
       rule_id: credential-assignment
       match_sha256: 3b283e93debf035e990dfce1f21468476dc57c69313c5574f43ad1a185840277
       purpose: synthetic-security-fixture
     - path: cmd/yhc/cmd/p29_0_composition_test.go
-      line: 104
+      line: 105
       rule_id: private-url
       match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
       purpose: synthetic-security-fixture
@@ -717,11 +737,6 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: synthetic-security-fixture
-    - path: desktop/browser-use/lib.cjs
-      line: 165
-      rule_id: private-url
-      match_sha256: bac199bf60353843a6aa9850b856d0513e6525de8dba42e14425a4fb64252523
-      purpose: runtime-loopback
     - path: desktop/test/browser_model_acceptance.test.mjs
       line: 52
       rule_id: credential-assignment
@@ -4588,37 +4603,37 @@ privacy:
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 342
+      line: 344
       rule_id: private-url
       match_sha256: bcfbb74452509b0166eaa55b8f2db8e0a7583a15f782226aafddab8e131e93cf
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 342
+      line: 344
       rule_id: private-url
       match_sha256: d484cacec13b360310eea40a4e8bc76922ea7081c21b05c6d1ff2700918916e0
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 343
+      line: 345
       rule_id: private-url
       match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 346
+      line: 348
       rule_id: private-email
       match_sha256: 8d7c2a69ba47c49aa681d2375df5143bb4b19455cd58b9f3f8442ff4d616edd4
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 346
+      line: 348
       rule_id: private-url
       match_sha256: 4dcc29a838e4e9a207466ce01a0bd401538cbda5f9485d132fe535cd410bbd21
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 346
+      line: 348
       rule_id: private-url
       match_sha256: a60fdbd2b03afca32fbe311103fb429857961fc577d1d9db1fe3ec912c69e074
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_test.go
-      line: 346
+      line: 348
       rule_id: private-url
       match_sha256: b8171599076834fe8e3ef6b87f0bdd7ce965998c347e33d1217c3a38b0457eb0
       purpose: synthetic-security-fixture
@@ -6430,7 +6445,7 @@ privacy:
       match_sha256: 4f95ac017fe80a37488f3a66556b78c5ce15ee79599a5601110b9828c3df8b37
       purpose: synthetic-security-fixture
     - path: desktop/browser-use/test/browser-use.test.cjs
-      line: 399
+      line: 461
       rule_id: private-url
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
       purpose: synthetic-security-fixture
@@ -8782,9 +8797,14 @@ rules:
     class: project-owned-original
     decision: include
     evidence: [docs/superpowers/plans/2026-08-09-yhc-public-release-program.md]
+  - id: desktop-targets
+    include: [internal/browserpreview/**, internal/nativeuse/**]
+    class: project-owned-original
+    decision: include
+    evidence: [docs/architecture/desktop-native-use-dependency-handoff.md, docs/architecture/desktop-computer-use.md]
   - id: internal
     include: [internal/**]
-    exclude: [internal/buildinfo/**, internal/identity/**, internal/statemigration/**, internal/statepath/**, internal/webui/**]
+    exclude: [internal/browserpreview/**, internal/buildinfo/**, internal/identity/**, internal/nativeuse/**, internal/statemigration/**, internal/statepath/**, internal/webui/**]
     class: reference-informed-independent
     decision: include
     evidence: [docs/migration/manifest.yaml]

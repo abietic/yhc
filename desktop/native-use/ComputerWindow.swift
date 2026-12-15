@@ -279,7 +279,10 @@ private final class ComputerWindow {
                 var output: [String: Any] = ["ref": ref, "role": role, "actions": verbs]
                 if let label = bounded(axString(element, kAXTitleAttribute as CFString) ?? axString(element, kAXDescriptionAttribute as CFString)) { output["label"] = label }
                 if let value = bounded(axValue(element, kAXValueAttribute as CFString) as? String) { output["value"] = value }
-                if let write, CFEqual(element, write.element), output["value"] as? String == write.value {
+                // Swift String equality also accepts canonically equivalent spellings.
+                if let write, CFEqual(element, write.element),
+                   let observed = output["value"] as? String,
+                   observed.utf8.elementsEqual(write.value.utf8) {
                     confirmedReceipt = write.receipt
                 }
                 outputs.append(output)

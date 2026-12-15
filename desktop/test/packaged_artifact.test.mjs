@@ -34,6 +34,39 @@ test('archive entries normalize native separators before exact allowlist compari
   assert.throws(() => normalizeArchiveEntry(null), /archive entry must be text/);
 });
 
+function macFrameworkResources(resources) {
+  return path.join(resources, '..', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Resources');
+}
+
+test('only macOS filters Electron locales and retains Chinese and English', () => {
+  const { build } = require('../package.json');
+  assert.deepEqual(build.mac.electronLanguages, ['en', 'zh']);
+  assert.equal(build.electronLanguages, undefined);
+  assert.equal(build.linux.electronLanguages, undefined);
+  assert.equal(build.win.electronLanguages, undefined);
+});
+
+test('macOS packaging rejects missing fallback, empty Chinese and unexpected locales', async () => {
+  await withArtifact('darwin', ({ context, resources }) => {
+    const framework = macFrameworkResources(resources);
+    fs.mkdirSync(path.join(framework, 'en_GB_NEUTER.lproj'));
+    fs.writeFileSync(path.join(framework, 'en_GB_NEUTER.lproj', 'locale.pak'), 'variant');
+    assert.doesNotThrow(() => verifyPackagedArtifact(context));
+    for (const root of [resources, framework]) {
+      const extra = path.join(root, 'fr.lproj');
+      fs.mkdirSync(extra);
+      assert.throws(() => verifyPackagedArtifact(context), /locale/);
+      fs.rmdirSync(extra);
+    }
+    const english = path.join(framework, 'en.lproj', 'locale.pak');
+    fs.unlinkSync(english);
+    assert.throws(() => verifyPackagedArtifact(context), /locale/);
+    fs.writeFileSync(english, 'fallback');
+    fs.truncateSync(path.join(framework, 'zh_TW.lproj', 'locale.pak'));
+    assert.throws(() => verifyPackagedArtifact(context), /locale/);
+  });
+});
+
 async function createArtifactFixture(platform, arch = 1) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yhc-packaged-artifact-'));
   const repository = path.join(root, 'repository');
@@ -71,18 +104,18 @@ async function createArtifactFixture(platform, arch = 1) {
     }
   }
   if (platform === 'darwin') {
+    for (const locale of ['en', 'en_GB', 'zh_CN', 'zh_TW']) {
+      fs.mkdirSync(path.join(resources, locale + '.lproj'));
+      const directory = path.join(macFrameworkResources(resources), locale + '.lproj');
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'locale.pak'), 'locale');
+    }
     const helper = Buffer.alloc(32);
     helper.writeUInt32LE(0xfeedfacf, 0);
     helper.writeUInt32LE(arch === 3 ? 0x0100000c : 0x01000007, 4);
     for (const directory of [path.dirname(sourceBackend), path.dirname(packagedBackend)]) {
       fs.writeFileSync(path.join(directory, 'yhc-textedit'), helper, {mode:0o755});
       fs.writeFileSync(path.join(directory, 'yhc-computer'), helper, {mode:0o755});
-    }
-    for (const directory of [projectDir, path.join(resources, 'chat-browser')]) {
-      fs.mkdirSync(path.join(directory, 'native-use'), {recursive:true});
-      fs.writeFileSync(path.join(directory, 'native-use', 'textedit-server.cjs'), 'fixture');
-      fs.writeFileSync(path.join(directory, 'native-use', 'computer-server.cjs'), 'fixture');
-      fs.writeFileSync(path.join(directory, 'native-use', 'sidecar.cjs'), 'fixture');
     }
   }
   for (const filename of REQUIRED_ARCHIVE_FILES) {
@@ -160,6 +193,19 @@ for (const arch of [1, 3]) {
     }, arch);
   });
 }
+
+test('rejects a stale bundled Playwright copy in browser resources or beside the archive', async () => {
+  await withArtifact('darwin', ({ context, resources }) => {
+    for (const root of ['chat-browser/node_modules', 'app.asar.unpacked', 'node_modules']) {
+      const entry = root === 'app.asar.unpacked' ? 'node_modules/playwright-core' : 'playwright-core';
+      const location = path.join(resources, root, entry);
+      fs.mkdirSync(location, { recursive: true });
+      fs.writeFileSync(path.join(location, 'index.js'), 'stale');
+      assert.throws(() => verifyPackagedArtifact(context), /browser resources|unpacked application dependency/);
+      fs.rmSync(path.join(resources, root), { recursive: true });
+    }
+  });
+});
 
 test('missing, unknown and unsupported package architectures fail closed', async () => {
   await withArtifact('darwin', ({ context }) => {

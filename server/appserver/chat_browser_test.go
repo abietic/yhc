@@ -17,13 +17,13 @@ import (
 
 func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 	dir := t.TempDir()
-	host := DesktopBrowserLaunch{Node: filepath.Join(dir, "node"), Npx: filepath.Join(dir, "npx-cli.js"), Preview: filepath.Join(dir, "cli.cjs"), TextEdit: filepath.Join(dir, "textedit"), TextEditDriver: filepath.Join(dir, "textedit-driver.cjs"), ChromePreview: filepath.Join(dir, "chrome-preview.cjs")}
+	host := DesktopBrowserLaunch{Node: filepath.Join(dir, "node"), Npx: filepath.Join(dir, "npx-cli.js"), Preview: filepath.Join(dir, "cli.cjs"), TextEdit: filepath.Join(dir, "textedit"), NativeDriver: filepath.Join(dir, "yhc"), ChromePreview: filepath.Join(dir, "chrome-preview.cjs")}
 	cfg, err := host.config(chatBrowserRequest{Kind: "preview", Port: 4173}, dir)
 	if runtime.GOOS == "windows" {
 		if err == nil {
 			t.Fatal("Windows requires a different local control transport")
 		}
-	} else if err != nil || cfg.Command != host.Node || cfg.CWD != dir || cfg.Args[0] != host.Preview || cfg.Args[3] != "http://127.0.0.1:4173" {
+	} else if err != nil || cfg.Command != host.NativeDriver || cfg.CWD != dir || !slices.Equal(cfg.Args, []string{"serve", "browser-preview", "--node", host.Node, "--driver", host.Preview, "--origin", "http://127.0.0.1:4173", "--control-dir", dir, "--open-home"}) {
 		t.Fatalf("bad preview config: %+v, %v", cfg, err)
 	}
 	if runtime.GOOS != "windows" && (cfg.Env["TMPDIR"] != dir || cfg.Env["XDG_RUNTIME_DIR"] != dir) {
@@ -40,10 +40,12 @@ func TestChatBrowserLaunchUsesFixedHostDrivers(t *testing.T) {
 		}
 	}
 	document := filepath.Join(dir, "approved.txt")
-	cfg, err = host.config(chatBrowserRequest{Kind: "textedit", Document: document}, dir)
+	nativeHost := host
+	nativeHost.Node = ""
+	cfg, err = nativeHost.config(chatBrowserRequest{Kind: "textedit", Document: document}, dir)
 	if runtime.GOOS == "darwin" {
-		expected := []string{host.TextEditDriver, "--helper", host.TextEdit, "--document", document, "--control-dir", dir}
-		if err != nil || cfg.Command != host.Node || !slices.Equal(cfg.Args, expected) || !host.floating("textedit") {
+		expected := []string{"serve", "native-use", "--helper", host.TextEdit, "--document", document, "--control-dir", dir}
+		if err != nil || cfg.Command != host.NativeDriver || !slices.Equal(cfg.Args, expected) || !host.floating("textedit") {
 			t.Fatalf("bad TextEdit config: %+v, %v", cfg, err)
 		}
 	} else if err == nil {
@@ -111,14 +113,14 @@ readline.on('line', line => {
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\n');
 });
 `
-	if err := os.WriteFile(peer, []byte(fixture), 0o600); err != nil {
+	if err := os.WriteFile(peer, []byte("#!"+node+"\n"+fixture), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	e := &browserTestEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{}, false), manager: manager}
 	server, httpServer := newTaskExplorerServer(t, e)
 	s := server.sessions["owned-session"]
 	s.rootCtx = t.Context()
-	server.desktopBrowser = DesktopBrowserLaunch{Node: node, Preview: peer}
+	server.desktopBrowser = DesktopBrowserLaunch{Node: node, Preview: peer, NativeDriver: peer}
 	endpoint := httpServer.URL + "/v1/sessions/owned-session/chat-browser"
 	call := func(method string, body any, expected int) chatBrowserBinding {
 		t.Helper()
@@ -233,13 +235,13 @@ readline.on('line', line => {
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\n');
 });
 `
-	if err := os.WriteFile(peer, []byte(fixture), 0o600); err != nil {
+	if err := os.WriteFile(peer, []byte("#!"+node+"\n"+fixture), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	e := &browserTestEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{}, false), manager: manager}
 	server, httpServer := newTaskExplorerServer(t, e)
 	server.sessions["owned-session"].rootCtx = t.Context()
-	server.desktopBrowser = DesktopBrowserLaunch{Node: node, Preview: peer}
+	server.desktopBrowser = DesktopBrowserLaunch{Node: node, Preview: peer, NativeDriver: peer}
 	endpoint := httpServer.URL + "/v1/sessions/owned-session/chat-browser"
 	resp := doJSON(t, endpoint, "task-explorer-token", http.MethodPost, chatBrowserRequest{Kind: "preview", Port: 4173})
 	if resp.StatusCode != http.StatusAccepted {
@@ -306,7 +308,7 @@ func TestChatBrowserStartFailureReleasesPrivateDirectory(t *testing.T) {
 	e := &browserTestEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{}, false), manager: manager}
 	server, httpServer := newTaskExplorerServer(t, e)
 	server.sessions["owned-session"].rootCtx = t.Context()
-	server.desktopBrowser = DesktopBrowserLaunch{Node: filepath.Join(project, "missing-node"), Preview: filepath.Join(project, "peer.cjs")}
+	server.desktopBrowser = DesktopBrowserLaunch{Node: filepath.Join(project, "missing-node"), NativeDriver: filepath.Join(project, "missing-yhc"), Preview: filepath.Join(project, "peer.cjs")}
 	endpoint := httpServer.URL + "/v1/sessions/owned-session/chat-browser"
 	resp := doJSON(t, endpoint, "task-explorer-token", http.MethodPost, chatBrowserRequest{Kind: "preview", Port: 4173})
 	if resp.StatusCode != http.StatusAccepted {

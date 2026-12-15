@@ -1,3 +1,5 @@
+//go:build !desktop_slim
+
 package cmd
 
 import (

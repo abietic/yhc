@@ -83,6 +83,25 @@ function verifyChromaVersion(projectDir, resources, platform, arch, proof) {
   }
 }
 
+function desktopSlimBuild(resources, platform, arch) {
+  const expected = backendArchitecture(platform, arch);
+  const binary = path.join(resources, 'bin', platform === 'win32' ? 'yhc.exe' : 'yhc');
+  const stat = fs.lstatSync(binary);
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Desktop backend is unsafe');
+  const deadline = Date.now() + 30000;
+  const go = cachedBuildGo(binary, deadline);
+  const build = goJSON(go, ['version', '-m', '-json', binary], os.tmpdir(), deadline);
+  const setting = key => build.Settings?.find(value => value.Key === key)?.Value;
+  const tagged = setting('-tags')?.split(',').includes('desktop_slim') === true;
+  if (!tagged) return false;
+  if (build.Path !== 'github.com/abietic/yhc/cmd/yhc' ||
+    setting('GOOS') !== expected.goos || setting('GOARCH') !== expected.goarch ||
+    build.Deps?.some(dep => dep.Path === 'github.com/alecthomas/chroma/v2')) {
+    throw new Error('Desktop backend is not the expected chroma-free desktop_slim build');
+  }
+  return true;
+}
+
 const REQUIRED_LICENSE_FILES = Object.freeze([
   'YHC.LICENSE',
   'YHC.NOTICE',
@@ -107,8 +126,11 @@ function resourcesDirectory(context) {
 }
 
 function verifyPackagedNotices(context) {
-  const licenses = path.join(resourcesDirectory(context), 'licenses');
-  for (const filename of REQUIRED_LICENSE_FILES) {
+  const resources = resourcesDirectory(context);
+  const slim = desktopSlimBuild(resources, context.electronPlatformName, context.arch);
+  const licenses = path.join(resources, 'licenses');
+  const required = slim ? REQUIRED_LICENSE_FILES.filter(name => !name.startsWith('chroma.')) : REQUIRED_LICENSE_FILES;
+  for (const filename of required) {
     const candidate = path.join(licenses, filename);
     let info;
     try {
@@ -120,6 +142,7 @@ function verifyPackagedNotices(context) {
       throw new Error(`packaged license material is invalid: ${filename}`);
     }
   }
+  if (slim) return;
   const projectDir = context.packager?.projectDir;
   if (typeof projectDir !== 'string' || projectDir.length === 0) throw new Error('Chroma source project directory is missing');
   const source = path.resolve(projectDir, '..', 'third_party', 'notices');

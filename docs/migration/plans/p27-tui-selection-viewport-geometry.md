@@ -117,7 +117,7 @@ work runs as a Bubble Tea command and returns a typed message to `App.Update`.
 The TUI composition root already constructs
 [`TerminalOutput`](../../../internal/tui/terminal_output.go#L110) and passes it
 to Bubble Tea at
-   [`root.go`](../../../cmd/yhc/cmd/root.go#L275). P27.3 may add a narrow
+   [`root.go`](../../../cmd/yhc/cmd/root.go). P27.3 may add a narrow
 writer or clipboard-service injection from that same construction root into
 `App`; production must not construct a second terminal writer or retain a raw
 `os.Stdout` fallback. An unavailable or closed writer returns a typed terminal

@@ -119,13 +119,13 @@ test('writes once, refreshes, and preserves an auditable action boundary', async
 
 test('observe relates each order to its state and omits private fields from reading content', async () => {
   await session.open('/');
-  await session.page.setContent(`<main><h1>Orders</h1><p>Review today</p>
+  await session.page.evaluate(html => { document.body.innerHTML = html; }, `<main><h1>Orders</h1><p>Review today</p>
     <table><tr><th>Number</th><th>Status</th></tr>
     <tr><td>ORD-71</td><td>Approved</td></tr><tr><td>ORD-13</td><td>Pending</td></tr></table>
     <span id="reminder">Reminders</span><input type="checkbox" aria-labelledby="reminder" checked>
     <button aria-expanded="true" aria-label="Options">Options</button>
     <p><a href="https://example.invalid/private-destination">Read instructions</a></p>
-    <input type="password" value="secret-value"><input type="file">
+    <input type="password" value="secret-value"><input type="file"><input value="private-input">
     <p hidden>hidden-value</p><iframe srcdoc="<p>frame-value</p>"></iframe></main>`);
   const {content, elements} = await session.observe();
   assert.match(content, /heading[^\n]*Orders/);
@@ -139,7 +139,33 @@ test('observe relates each order to its state and omits private fields from read
   assert.match(content, /Read instructions/);
   assert.equal(elements.find(item => item.inputType === 'checkbox')?.text, 'Reminders');
   assert.equal(elements.find(item => item.text === 'Options')?.expanded, true);
-  assert.doesNotMatch(content, /secret-value|hidden-value|frame-value|private-destination/);
+  assert.doesNotMatch(content, /secret-value|hidden-value|frame-value|private-destination|private-input/);
+});
+
+test('observe keeps editable references without publishing draft values', async () => {
+  await session.open('/');
+  await session.page.evaluate(html => { document.body.innerHTML = html; }, `
+    <p>Compose</p><div role="status" contenteditable="true"><p>private-draft</p></div>
+    <textarea placeholder="Notes">private-notes</textarea>`);
+  const { content, elements, status } = await session.observe();
+  assert.match(content, /Compose/);
+  assert.ok(elements.find(item => item.editable)?.ref);
+  assert.equal(elements.find(item => item.tag === 'textarea')?.text, 'Notes');
+  assert.doesNotMatch(JSON.stringify({ content, elements, status }), /private-draft|private-notes/);
+});
+
+test('observe reads a document without controls and marks truncated content', async () => {
+  await session.open('/');
+  await session.page.evaluate(() => {
+    document.body.textContent = 'Notice: ' + 'x'.repeat(9000) + 'end-marker';
+  });
+  const { content, elements, status } = await session.observe();
+  assert.deepEqual(elements, []);
+  assert.deepEqual(status, []);
+  assert.match(content, /Notice: /);
+  assert.match(content, /\[… truncated\]$/);
+  assert.ok(content.length <= 8192 + '\n[… truncated]'.length);
+  assert.doesNotMatch(content, /end-marker/);
 });
 
 test('rejects stale references, cross-origin navigation, and paused use', async () => {
@@ -246,6 +272,35 @@ test('reports a redacted control status and requires a current binding for trans
   assert.equal(resumed.state, 'active');
 });
 
+test('isolated preview and model screenshot both include the right edge of a 960px document', async t => {
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-control-'));
+  const preview = new BrowserUseSession(origin, directory, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: true,
+  });
+  t.after(() => preview.close());
+  await preview.start();
+  await preview.open('/canvas');
+  await preview.page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    canvas.width = 960;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#ff0000';
+    context.fillRect(920, 20, 40, 40);
+  });
+  const shot = await preview.screenshot();
+  const frame = await previewFrame(directory, await browserControl(directory, 'status'));
+  const dimensions = await preview.page.evaluate(async data => {
+    const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type:'image/png'}));
+    const context = new OffscreenCanvas(1, 1).getContext('2d');
+    context.drawImage(image, -948, -48);
+    return {width:image.width, height:image.height, pixel:[...context.getImageData(0, 0, 1, 1).data]};
+  }, shot.data);
+  assert.deepEqual(dimensions, {width:1280, height:720, pixel:[255, 0, 0, 255]});
+  assert.deepEqual([frame.width, frame.height], [dimensions.width, dimensions.height]);
+});
+
 test('streams bounded passive frames and accepts only paused, current preview input', async (t) => {
   const previewServer = await listen((_request, response) => {
     response.setHeader('content-type', 'text/html');
@@ -285,6 +340,8 @@ test('streams bounded passive frames and accepts only paused, current preview in
   assert.equal(pausedFrame.state, 'paused');
   await previewInput(directory, paused, { kind: 'text', text: '-operator', document: pausedFrame.document });
   assert.equal(await preview.page.locator('input').inputValue(), 'agent draft-operator');
+  await previewInput(directory, paused, { kind: 'key', key: 'Backspace', document: pausedFrame.document });
+  assert.equal(await preview.page.locator('input').inputValue(), 'agent draft-operato');
   const unicode = '😀'.repeat(2048);
   await previewInput(directory, paused, { kind: 'text', text: unicode, document: pausedFrame.document });
   assert.ok((await preview.page.locator('input').inputValue()).endsWith(unicode));
@@ -342,7 +399,12 @@ test('resume closes preview input admission and drains accepted input', async (t
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     floatingPreview: true,
   });
+  let release;
+  let unblock;
   t.after(async () => {
+    // A failed assertion must not leave close() waiting on a test-owned barrier.
+    release?.();
+    unblock?.();
     await preview.close();
     await new Promise(resolve => previewServer.close(resolve));
   });
@@ -352,14 +414,15 @@ test('resume closes preview input admission and drains accepted input', async (t
   const paused = await browserControl(directory, 'pause', active);
   const frame = await previewFrame(directory, paused);
   let entered;
-  let release;
   const delayed = new Promise(resolve => { entered = resolve; });
   const hold = new Promise(resolve => { release = resolve; });
   const insertText = preview.page.keyboard.insertText.bind(preview.page.keyboard);
   t.mock.method(preview.page.keyboard, 'insertText', async value => { entered(); await hold; return insertText(value); });
   const accepted = previewInput(directory, paused, { kind: 'text', text: 'kept', document: frame.document });
-  await delayed;
+  await Promise.race([delayed, accepted]);
   const resume = browserControl(directory, 'resume', paused);
+  // The two socket connections can complete their filesystem checks out of order.
+  await t.waitFor(() => assert.equal(preview.resuming, true), { timeout: 3000 });
   await assert.rejects(
     () => previewInput(directory, paused, { kind: 'text', text: 'new', document: frame.document }),
     /rejected/i,
@@ -372,7 +435,6 @@ test('resume closes preview input admission and drains accepted input', async (t
   assert.equal(await preview.page.locator('input').inputValue(), 'kept');
 
   const again = await browserControl(directory, 'pause', resumed);
-  let unblock;
   preview.inputTail = new Promise(resolve => { unblock = resolve; });
   const pending = preview.previewInput(again, {kind:'text', text:'discard', document:frame.document});
   const rejected = assert.rejects(pending, /stale/);
@@ -503,4 +565,30 @@ test('stdio EOF closes the fresh browser session without leaving a control socke
   assert.equal(await exited, 0);
   idleClient.destroy();
   await assert.rejects(() => fsp.stat(path.join(directory, 'browser-use.sock')));
+});
+
+test('only the isolated macOS Chrome for Testing process uses a mock keychain', {skip: process.platform !== 'darwin'}, async t => {
+  const {startChromiumOwner} = require('../owner-client.cjs');
+  for (const name of ['Google Chrome for Testing', 'Google Chrome']) {
+    const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'test-owner-'));
+    t.after(() => fsp.rm(directory, {recursive:true, force:true}));
+    const executablePath = path.join(directory, name + '.app', 'Contents', 'MacOS', name);
+    await fsp.mkdir(path.dirname(executablePath), {recursive:true});
+    const file = executablePath + '.result';
+    const script = [
+      '#!/bin/sh',
+      'mock=no',
+      'for arg do if [ "$arg" = "--use-mock-keychain" ]; then mock=yes; fi; done',
+      'echo "$mock" > "$0.result"',
+      '',
+    ].join('\n');
+    await fsp.writeFile(executablePath, script, {mode:0o700});
+    const owner = await startChromiumOwner({controlDir:directory, executablePath});
+    try {
+      await t.waitFor(async () => assert.match(await fsp.readFile(file, 'utf8'), /^(yes|no)/), {timeout:5000});
+      assert.equal((await fsp.readFile(file, 'utf8')).trim(), name === 'Google Chrome' ? 'no' : 'yes');
+    } finally {
+      await owner.close();
+    }
+  }
 });

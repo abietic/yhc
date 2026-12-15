@@ -137,13 +137,19 @@ function backendName(platform) {
 
 const browserResources = [
   'floating-preview/index.html', 'floating-preview/style.css', 'floating-preview/view.js', 'floating-preview/preload.cjs',
-  'browser_control.cjs', 'browser-use/cli.cjs', 'browser-use/lib.cjs', 'browser-use/chromium-owner.cjs', 'browser-use/chrome-preview.cjs',
-  ...['index.js', 'browsers.json', 'lib/coreBundle.js', 'lib/utilsBundle.js', 'package.json',
-    'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'lib/utilsBundle.js.LICENSE', 'lib/serverRegistry.js.LICENSE',
-  ].map(file => 'node_modules/playwright-core/' + file),
+  'browser_control.cjs', 'browser-use/worker.cjs', 'browser-use/cdp-page.cjs', 'browser-use/owner-client.cjs', 'browser-use/lib.cjs', 'browser-use/chromium-owner.cjs', 'browser-use/chrome-preview.cjs',
 ];
 
 function verifyBrowserResources(resources, projectDir) {
+  const files = regularFileList(path.join(resources, 'chat-browser'), 'packaged browser resources');
+  if (!sameList(files, [...browserResources].sort())) {
+    throw new Error('packaged browser resources differ from the approved file list');
+  }
+  for (const directory of ['node_modules', 'app.asar.unpacked']) {
+    if (fs.lstatSync(path.join(resources, directory), { throwIfNoEntry: false })) {
+      throw new Error('unexpected unpacked application dependency: ' + directory);
+    }
+  }
   for (const file of browserResources) {
     const source = path.join(projectDir, file);
     const packaged = path.join(resources, 'chat-browser', file);
@@ -167,6 +173,27 @@ function verifyBackend(resources, projectDir, platform, filename = backendName(p
   }
 }
 
+function verifyMacLocales(resources) {
+  // Electron uses en.lproj for US English and ships optional grammatical variants.
+  const required = ['en', 'en_GB', 'zh_CN', 'zh_TW'];
+  const framework = path.join(resources, '..', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Resources');
+  for (const root of [resources, framework]) {
+    for (const locale of required) {
+      requireDirectory(path.join(root, locale + '.lproj'), 'required macOS locale ' + locale);
+    }
+    for (const entry of fs.readdirSync(root)) {
+      if (!entry.endsWith('.lproj')) continue;
+      const locale = path.basename(entry, '.lproj');
+      const base = root === framework ? locale.replace(/_(FEMININE|MASCULINE|NEUTER)$/, '') : locale;
+      if (!required.includes(base)) throw new Error('unexpected macOS locale: ' + entry);
+      if (root === framework) {
+        requireDirectory(path.join(root, entry), 'macOS locale ' + entry);
+        requireRegularFile(path.join(root, entry, 'locale.pak'), 'macOS locale data ' + entry);
+      }
+    }
+  }
+}
+
 function verifyPackagedArtifact(context) {
   const projectDir = context.packager?.projectDir;
   if (typeof projectDir !== 'string' || projectDir.length === 0) {
@@ -180,20 +207,13 @@ function verifyPackagedArtifact(context) {
   verifyRendererAssets(path.join(projectDir, 'renderers'), path.join(resources, 'desktop-renderers'), 'Desktop renderers');
   verifyBackend(resources, projectDir, context.electronPlatformName);
   if (context.electronPlatformName === 'darwin') {
+    verifyMacLocales(resources);
     for (const name of ['textedit', 'computer']) {
       verifyBackend(resources, projectDir, 'darwin', `yhc-${name}`);
       const native = fs.readFileSync(path.join(resources, 'bin', `yhc-${name}`));
       const cpu = {1:0x01000007, 3:0x0100000c}[context.arch];
       if (native.length < 32 || native.readUInt32LE(0) !== 0xfeedfacf || native.readUInt32LE(4) !== cpu) {
         throw new Error('Native helper architecture does not match the package');
-      }
-    }
-    for (const file of ['textedit-server.cjs', 'computer-server.cjs', 'sidecar.cjs']) {
-      const driver = `native-use/${file}`;
-      const packaged = path.join(resources, 'chat-browser', driver);
-      requireRegularFile(packaged, 'native driver');
-      if (!fs.readFileSync(path.join(projectDir, driver)).equals(fs.readFileSync(packaged))) {
-        throw new Error('Packaged native driver differs from source');
       }
     }
   }

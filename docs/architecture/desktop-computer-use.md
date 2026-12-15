@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-12
+**Last verified:** 2026-12-14
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -44,21 +44,29 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 
 ### 原生窗口能做什么
 
-`observe` 返回可读文字、控件引用、该控件支持的动作和本次观察版本。用 `press` 触发按键，`type_text` 替换可编辑文本控件的值，`scroll` 按控件声明的方向滚动，`press_key` 调用控件提供的 Enter 确认或 Escape 取消动作。`screenshot` 返回所选窗口的 JPEG 图像。这版支持可唯一识别且仍显示在屏幕上的窗口，辅助功能树最多 128 个节点。部分自绘控件只有图像可看。每次修改前校验进程实例、窗口和控件；一次观察只能提交一次修改。辅助功能树或窗口身份无法确认时，调用会返回错误。[原生工具集](../../desktop/native-use/computer-server.cjs) · [窗口绑定和动作执行](../../desktop/native-use/ComputerWindow.swift)
+`observe` 返回可读文字、控件引用、该控件支持的动作和本次观察版本。用 `press` 触发按键，`type_text` 替换可编辑文本控件的值，`scroll` 按控件声明的方向滚动，`press_key` 调用控件提供的 Enter 确认或 Escape 取消动作。`screenshot` 返回所选窗口的 JPEG 图像。这版支持可唯一识别且仍显示在屏幕上的窗口，辅助功能树最多 128 个节点。部分自绘控件只有图像可看。每次修改前校验进程实例、窗口和控件；一次观察只能提交一次修改。辅助功能树或窗口身份无法确认时，调用会返回错误。[原生工具集](../../internal/nativeuse/serve_darwin.go) · [窗口绑定和动作执行](../../desktop/native-use/ComputerWindow.swift)
 
 ### 模型和用户分别看到什么
 
 会话授权决定 Agent 能操作哪个目标，本轮模型的图像输入能力决定它能否截图。纯文本模型用隔离网页的 `observe.content` 读取正文、表格行列及控件状态，用 `status` 读取可见输出，再用窗口 `observe.elements` 读回字段。视觉模型还可以截取网页或窗口，从图片里读取编号。两种模型下，用户的浮窗都直接从共享目标取帧，观看画面不会产生模型截图调用。[工具能力判定](../../tools/registry.go) · [浮窗取帧](../../desktop/floating_preview.cjs)
 
+隔离预览由 [Go MCP 服务](../../internal/browserpreview/serve.go) 发布工具。[私有 worker](../../desktop/browser-use/worker.cjs) 通过 [BrowserUseSession.observe](../../desktop/browser-use/lib.cjs) 在同一个 [CDP 页面会话](../../desktop/browser-use/cdp-page.cjs) 中读取控件、可见输出和无障碍树。正文保留表格行列关系，超出预算会标记截断，不返回输入框的值、链接目标、子框架正文或节点 ID。读取期间若页面版本、文档或获准来源改变，整次观察失效。操作只能使用最近一次有效观察中的引用。
+
+当本次请求同时提供网页观察、窗口观察和窗口输入工具，且允许自动选择工具时，[跨窗口操作提示](../../engine/desktop_transfer.go)引导模型直接观察两端，取值后使用窗口的引用和版本写入。单次抄录取得配对回执后，提示模型报告读回值，发现差异就说明。回执只能证明写入值与读回值一致，源内容仍需独立核对。工具清单、授权和用户明确要求的后续编辑不变。
+
 引擎每次发起模型请求时都检查实际路由。优先使用该路由的图像能力元数据，缺失时查询模型能力表。切换备用模型后重新计算工具清单。工具发现、执行和授权面板使用同一轮的能力，因此纯文本模型即使猜中截图工具名也不会触发截图授权。[模型请求与路由判定](../../engine/model_round.go) · [工具搜索](../../tools/tool_search.go) · [授权后继续执行](../../engine/graph_query_kernel.go)
 
 共享页面或窗口已经绑定到当前会话。Bash 的工具说明引导模型直接观察该目标，只在任务另外需要终端结果时调用 Bash。例如，把网页编号填入窗口可以直接从两个目标读取，无需先用 `pwd` 查询工作目录。[Bash 工具说明](../../tools/tool_prompts.go)
 
-如果编号画在 PNG 或画布里，网页的 `observe` 可能只返回图片名称。视觉模型可以调用网页 `screenshot`。工具结果保留图片块的位置，引擎把通过校验的像素作为单独的图片消息交给下一次模型请求。图片旁标明来源工具和调用 ID，并提示模型直接读取像素。写入目标窗口后，模型再用窗口 `observe` 读取可编辑字段的值。保存会话历史时会省略截图像素，恢复会话后如需查看画面，应重新观察共享目标。[截图结果](../../desktop/browser-use/cli.cjs) · [图片附件组装](../../tools/mcp_result.go) · [历史中的图片处理](../../engine/messages/tool_results.go) · [Flash 纯图片验收](../../desktop/browser-use/acceptance/README.md#flash-如何读取只在图片里的编号)
+隔离浮窗的 [LocalPage.start](../../desktop/browser-use/cdp-page.cjs) 在测量页面前将无头 Chromium 的视口固定为 1280 × 720，设备缩放比为 1。模型 PNG、浮窗 JPEG 和接管输入使用同一坐标系。截图只覆盖当前视口。已登录 Chrome 使用所选标签的实际尺寸。
+
+隔离网页的截图始终先返回原图。对于浅色背景上独立、等距的一行标记，[辅助图](../../internal/browserpreview/reading_strip.go)从同一张截图复制像素，每三个标记增加一段空隙，方便核对重复字符。附图说明提醒模型在写入前对照原图核对分组边界的分隔符，抄录纯 ASCII 编号的短连字符时使用 `-`（U+002D），其他文本中明确给出的 Unicode 标点按原样保留。写入工具不转换字符。只有原图和辅助图各不超过 256 KiB 且满足尺寸与间距条件时才附加第二张图。它无需 OCR 或额外页面访问，不能用于定位操作。图形也可能满足这些条件，抄录时仍以原图为准。
+
+如果编号画在 PNG 或画布里，网页的 `observe` 可能只返回图片名称。视觉模型可以调用网页 `screenshot`。工具结果保留图片块的位置，引擎把通过校验的像素作为单独的图片消息交给下一次模型请求。图片旁标明来源工具和调用 ID，提示模型直接读图，抄录前分段核对字符、重复项、大小写和标点。对于单次抄录并确认的请求，说明要求模型只写一次，再用目标窗口的 `observe` 读取字段，遇到差异就报告。该说明只随实时截图发送，工具层仍允许用户要求的多次编辑。保存会话历史时会省略截图像素，恢复会话后如需查看画面，应重新观察共享目标。[生产截图结果](../../internal/browserpreview/serve.go) · [图片附件组装](../../tools/mcp_result.go) · [历史中的图片处理](../../engine/messages/tool_results.go) · [Flash 纯图片验收](../../desktop/browser-use/acceptance/README.md#flash-如何读取只在图片里的编号)
 
 ### 读回成功后，模型答复中断怎么办
 
-通用窗口的 `type_text` 成功后，helper 给写入操作分配一次性回执。紧接着的 `observe` 只有在**同一辅助功能控件**上读到相同的值时才返回匹配回执。引擎核对最近两次单独调用的名称、调用 ID 和两份回执。仅凭字段相同，或模型在消息里说“已经写好”，都不足以触发恢复。[原生写入和读回](../../desktop/native-use/ComputerWindow.swift) · [调用与回执配对](../../engine/desktop_readback.go)
+通用窗口的 `type_text` 成功后，helper 给写入操作分配一次性回执。紧接着的 `observe` 只有在**同一辅助功能控件**上读到与写入参数逐字节一致的 UTF-8 值时才返回匹配回执。如果应用把预组合字符改成等价的分解序列，观察结果仍返回实际字段值，但不签发匹配回执。回执只能确认写入结果，无法证明提交的文字与源图一致。引擎核对最近两次单独调用的名称、调用 ID 和两份回执。仅凭字段相同，或模型在消息里说“已经写好”，都不足以触发恢复。[原生写入和读回](../../desktop/native-use/ComputerWindow.swift) · [调用与回执配对](../../engine/desktop_readback.go)
 
 如果最终答复在输出前遇到可恢复的模型错误，且当前策略允许同路由重试和答复恢复，引擎保留已有读回结果，最多再发一次请求。该请求的工具清单为空。只有收到完整、非空的文本答复后才发布；取消、鉴权失败或恢复请求再次失败时，保留终止原因。即使模型在恢复请求里又要求写入，该调用也不会执行。[恢复入口](../../engine/model_round.go) · [取消、限流、流中断和重复写入回归](../../engine/desktop_readback_test.go) · [打包版验收](../../desktop/browser-use/acceptance/README.md#按模型能力复验截图与读回)
 
@@ -68,7 +76,7 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 
 在 macOS 上，如果 Agent 从共享标签 A 切到共享标签 B，浮窗随新画面显示 B 的来源和路径，可见的工作台面板每秒刷新一次。目标被撤销或无法唯一确定时，两处在各自下次刷新时清除旧目标。查询参数和片段不进入地址标签。其他平台的工作台显示首次选中的页面。[面板状态投影](../../internal/webui/assets/chat_browser.mjs) · [Chrome 当前页与取帧](../../desktop/browser-use/chrome-preview.cjs)
 
-**通用窗口和 TextEdit** 均需要 macOS 辅助功能与屏幕录制权限。TextEdit 专用 helper 用辅助功能定位编辑控件，按上一次读取的文本版本追加，再从编辑器读回结果。ScreenCaptureKit 按窗口 ID 和进程匹配同一个窗口，采集画面时关闭音频。窗口被替换或文件身份改变后，需要重新共享。[窗口绑定、追加与取帧 `TextEditWindow`](../../desktop/native-use/TextEditWindow.swift) · [暂停与版本检查 `TextEditSession`](../../desktop/native-use/textedit-server.cjs)
+**通用窗口和 TextEdit** 均需要 macOS 辅助功能与屏幕录制权限。TextEdit 专用 helper 用辅助功能定位编辑控件，按上一次读取的文本版本追加，再从编辑器读回结果。ScreenCaptureKit 按窗口 ID 和进程匹配同一个窗口，采集画面时关闭音频。窗口被替换或文件身份改变后，需要重新共享。[窗口绑定、追加与取帧 `TextEditWindow`](../../desktop/native-use/TextEditWindow.swift) · [暂停与版本检查](../../internal/nativeuse/session.go)
 
 macOS 上，观看中的浮窗以 `focusable: false` 创建，通过 `showInactive()` 展示。只有隔离预览在用户明确接管后才把键盘交给浮窗。关闭浮窗只隐藏画面，切换对话会收起旧浮窗；这两种操作都保留原有连接。[浮窗焦点与 IPC `createFloatingPreview`](../../desktop/floating_preview.cjs) · [隔离页面与输入 `BrowserUseSession`](../../desktop/browser-use/lib.cjs)
 
@@ -108,7 +116,7 @@ sequenceDiagram
 
 **Use Chrome 的连接和授权有不同的寿命。** 工作台 **Disconnect** 取消待完成的握手或断开当前对话的 MCP 客户端，保留日常 Chrome 及登录态。微软扩展的 **Allow** 授予客户端浏览器级访问能力，覆盖标签、登录会话和 Cookie，并可能允许之后免提示重连。选择任务标签决定本次操作范围。需要撤销后续重连能力时，按扩展的客户端管理流程处理。[扩展授权与撤销步骤](../guides/chrome-extension-sessions.md#在当前-desktop-对话连接)
 
-**Open preview 的 Chromium 由 YHC 创建并回收。** 隔离浏览器有独立守护进程，驱动退出导致 IPC 断开时，它会等待已开始的启动操作，再终止自己启动的 Chromium。Desktop 启动后端时传入 `--exit-on-stdin-close`，宿主退出关闭管道后，后端进入关停流程。MCP stdio 释放所拥有的进程树，成功关闭后触发该连接私有目录的清理。[隔离进程所有者](../../desktop/browser-use/chromium-owner.cjs) · [后端宿主生命周期 `runServeApp`](../../cmd/yhc/cmd/serve_app.go) · [传输关闭 `stdioProcessTransport.Close`](../../engine/mcp/stdio_transport.go)
+**Open preview 的 Chromium 由 YHC 创建并回收。** AppServer 启动包内的 `yhc serve browser-preview`，Go MCP 驱动 Node worker。独立的 guardian 使用匿名 CDP 管道控制带临时 profile 的 Chromium，worker 失联时负责关闭浏览器并删除 profile。Desktop 启动后端时传入 `--exit-on-stdin-close`，宿主退出关闭管道后，后端进入关停流程。MCP stdio 释放所拥有的进程树，成功关闭后触发该连接私有目录的清理。[隔离进程所有者](../../desktop/browser-use/chromium-owner.cjs) · [后端宿主生命周期 `runServeApp`](../../cmd/yhc/cmd/serve_app.go) · [传输关闭 `stdioProcessTransport.Close`](../../engine/mcp/stdio_transport.go)
 
 ## 如何验证改动
 

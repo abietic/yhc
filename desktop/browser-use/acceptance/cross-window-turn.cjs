@@ -149,6 +149,8 @@ function evaluateTrace(trace, number, field, {pixels = false, orders = false, de
     allApprovalsTrusted: approvals.allApprovalsTrusted,
     answeredPermissions: approvals.answeredCount,
     fieldChanges: field.changes,
+    writeComparison: trace.writeComparison,
+    firstWriteShape: trace.firstWriteShape,
     browserRead,
     browserObserveHadNumberBeforeWebFetch: trace.browserObserveHadNumberBeforeWebFetch ?? null,
     readBack,
@@ -173,7 +175,7 @@ function failureCategory(error, signal) {
   return 'interrupted';
 }
 
-async function visiblePermissionCard(main, handled) {
+async function visiblePermissionCard(main, handled, evidence) {
   const card = await main.evaluate(() => {
     const panel = document.querySelector('#interaction-panel');
     const button = [...(panel?.querySelectorAll('button') || [])].find(item =>
@@ -187,13 +189,16 @@ async function visiblePermissionCard(main, handled) {
   });
   if (!card || handled.has(card.requestID)) return null;
   if (!card.requestID || !mountedToolName(card.tool) || card.tool !== card.requestedTool) {
+    // Keep the original refusal. Never record the card title or its request ID.
+    evidence.permissionIssue = !card.requestID ? 'missing_request_id'
+      : !mountedToolName(card.tool) ? 'unmounted_tool' : 'card_event_mismatch';
     throw acceptanceError('unexpected_permission');
   }
   return card;
 }
 
-async function approveVisibleCard(main, handled) {
-  const card = await visiblePermissionCard(main, handled);
+async function approveVisibleCard(main, handled, evidence) {
+  const card = await visiblePermissionCard(main, handled, evidence);
   if (!card) return false;
   // Request metadata lives inside a collapsed details element. Match it in
   // the DOM so a re-render cannot retarget the action to a different card.
@@ -211,8 +216,8 @@ async function approveVisibleCard(main, handled) {
   return true;
 }
 
-async function collectTrace(main, sessionID, number) {
-  return main.evaluate(async ([id, expectedNumber, browserObserve, nativePrefix, browserScreenshot]) => {
+async function collectTrace(main, sessionID, number, fieldValue) {
+  return main.evaluate(async ([id, expectedNumber, browserObserve, nativePrefix, browserScreenshot, actual]) => {
     const local = window.__yhcCrossWindow;
     const { messages } = await window.yhcDesktop.api('snapshot', { sessionID: id });
     const assistants = messages.filter(message => message.role === 'assistant');
@@ -223,6 +228,69 @@ async function collectTrace(main, sessionID, number) {
       .map(message => [message.tool_call_id, message]));
     function json(text) {
       try { return JSON.parse(text); } catch { return null; }
+    }
+    function requestedText(call) {
+      const input = typeof call?.input === 'string' ? json(call.input) : call?.input;
+      return typeof input?.text === 'string' ? input.text : undefined;
+    }
+    // Describe the first request even when a later edit makes compareWrite
+    // inconclusive. Only the differing span and broad classes leave the page.
+    function firstWriteShape(call) {
+      if (!call) return {kind:'no-write'};
+      const value = requestedText(call);
+      if (value === undefined || value.length > 256) return {kind:'unavailable'};
+      const a = Array.from(expectedNumber);
+      const b = Array.from(value);
+      let start = 0;
+      while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
+      let suffix = 0;
+      while (suffix < Math.min(a.length, b.length) - start && a.at(-1 - suffix) === b.at(-1 - suffix)) suffix++;
+      const n = a.length - start - suffix;
+      const m = b.length - start - suffix;
+      function repeated(chars, length) {
+        return start >= length &&
+          chars.slice(start - length, start).every((ch, i) => chars[start + i] === ch);
+      }
+      function charClass(ch) {
+        if (ch === undefined) return null;
+        if (/\s/u.test(ch)) return 'whitespace';
+        if (/[0-9]/.test(ch)) return 'digit';
+        if (/[a-z]/i.test(ch)) return 'letter';
+        if (/[!-~]/.test(ch)) return 'ascii-punctuation';
+        return /[\p{Dash_Punctuation}\u2212]/u.test(ch) ? 'unicode-dash' : 'other';
+      }
+      let kind = 'multiple';
+      if (!n && !m) kind = 'match';
+      else if (n === 1 && m === 1) kind = 'substitution';
+      else if (n === 2 && m === 2 && a[start] === b[start + 1] && a[start + 1] === b[start]) kind = 'transposition';
+      else if (!n) kind = repeated(b, m) ? 'repeat' : 'insertion';
+      else if (!m) kind = repeated(a, n) ? 'repeat-omitted' : 'deletion';
+      return {
+        kind, expectedLength:a.length, actualLength:b.length, first:kind === 'match' ? null : start + 1,
+        expectedSpan:n, actualSpan:m, changed:a.length === b.length ? a.filter((ch, i) => ch !== b[i]).length : null,
+        expectedClass:n ? charClass(a[start]) : null, actualClass:m ? charClass(b[start]) : null,
+      };
+    }
+    // Compare inside the test window. Never copy arguments or field values to the report.
+    // A parallel observe need not have seen the edit. Only a later batch is a readback.
+    const groups = assistants.map(message => message.tool_calls || []);
+    const writes = groups.flat().filter(call => call.name === nativePrefix + 'type_text');
+    function compareWrite() {
+      const write = writes.length === 1 ? writes[0] : null;
+      const text = requestedText(write);
+      const later = write ? groups.slice(groups.findIndex(group => group.includes(write)) + 1) : [];
+      const read = later.flat().findLast(call => call.name === nativePrefix + 'observe');
+      const result = read?.id && saved.get(read.id);
+      const elements = result?.tool_name === nativePrefix + 'observe' && json(result.content)?.elements;
+      const fields = Array.isArray(elements) ? elements.filter(item => item?.actions?.includes('type_text')) : [];
+      const observed = fields.length === 1 ? fields[0].value : undefined;
+      const matches = (a, b) => typeof a === 'string' && typeof b === 'string' ? a === b : null;
+      return {
+        argumentMatchesExpected: matches(text, expectedNumber),
+        fieldMatchesArgument: matches(actual, text),
+        fieldMatchesExpected: matches(actual, expectedNumber),
+        observationMatchesField: matches(observed, actual),
+      };
     }
     function outcome(name, content) {
       if (typeof content !== 'string') return 'missing';
@@ -242,6 +310,10 @@ async function collectTrace(main, sessionID, number) {
     const toolOutcomes = assistants.filter(message => message.tool_calls?.length).map(message => message.tool_calls.map(call => {
       const result = saved.get(call.id);
       const entry = {outcome:outcome(call.name, result?.tool_name === call.name ? result.content : undefined)};
+      if (call.name === nativePrefix + 'type_text') {
+        const text = requestedText(call);
+        if (text !== undefined) entry.argumentMatchesExpected = text === expectedNumber;
+      }
       if (call.name === 'Bash') {
         // Only a recognized leading executable is retained. Never copy arguments or output.
         const command = json(call.input)?.command;
@@ -289,13 +361,15 @@ async function collectTrace(main, sessionID, number) {
       clicks: local.clicks,
       results,
       terminal: local.end?.reason || '',
+      writeComparison:compareWrite(),
+      firstWriteShape:firstWriteShape(writes[0]),
       toolCalls:batches.flat(),
       batches,
       toolOutcomes,
       browserObserveHadNumberBeforeWebFetch,
       answerContainsNumber: typeof answer?.content === 'string' && answer.content.includes(expectedNumber),
     };
-  }, [sessionID, number, browserPrefix + 'observe', computerPrefix, browserPrefix + 'screenshot']);
+  }, [sessionID, number, browserPrefix + 'observe', computerPrefix, browserPrefix + 'screenshot', fieldValue]);
 }
 
 async function runCrossWindowTurn({ main, sessionID, number, decoyNumber, readField, pixels = false, orders = false, evidence, signal }) {
@@ -347,19 +421,21 @@ async function runCrossWindowTurn({ main, sessionID, number, decoyNumber, readFi
     if (!start.accepted || !start.turn_id) throw acceptanceError('turn_rejected');
     turnID = start.turn_id;
     const end = await until(async () => {
-      await approveVisibleCard(main, handled);
+      await approveVisibleCard(main, handled, evidence);
       const value = await main.evaluate(() => window.__yhcCrossWindow.end);
       return value?.id === start.turn_id && value;
     }, 'model turn', signal, 210000);
     if (end.reason !== 'completed') throw acceptanceError('turn_not_completed');
-    const trace = await collectTrace(main, sessionID, number);
-    const verdict = record(trace);
+    const field = readField();
+    const trace = await collectTrace(main, sessionID, number, field.value);
+    const verdict = record(trace, field);
     if (!verdict.passed) throw acceptanceError('acceptance_incomplete');
     return evidence;
   } catch (error) {
-    const partial = await collectTrace(main, sessionID, number).catch(() =>
+    const field = readField();
+    const partial = await collectTrace(main, sessionID, number, field.value).catch(() =>
       ({ permissions: [], results: [], clicks: [], terminal: '', toolCalls: [], batches: [], answerContainsNumber: false }));
-    record(partial);
+    record(partial, field);
     evidence.failureCategory = failureCategory(error, signal);
     if (turnID && !partial.terminal) {
       await main.evaluate(([sessionID, turnID]) => window.yhcDesktop.api('cancelTurn', {
@@ -368,8 +444,8 @@ async function runCrossWindowTurn({ main, sessionID, number, decoyNumber, readFi
     }
     throw acceptanceError(evidence.failureCategory);
   }
-  function record(trace) {
-    const verdict = evaluateTrace(trace, number, readField(), {pixels, orders, decoyNumber});
+  function record(trace, field) {
+    const verdict = evaluateTrace(trace, number, field, {pixels, orders, decoyNumber});
     Object.assign(evidence, verdict, {
       panelClicks:trace.clicks.length,
       trustedPanelClicks:trace.clicks.filter(click => click.trusted).length,
@@ -379,4 +455,4 @@ async function runCrossWindowTurn({ main, sessionID, number, decoyNumber, readFi
   }
 }
 
-module.exports = { collectTrace, evaluateTrace, runCrossWindowTurn };
+module.exports = { approveVisibleCard, collectTrace, evaluateTrace, runCrossWindowTurn };

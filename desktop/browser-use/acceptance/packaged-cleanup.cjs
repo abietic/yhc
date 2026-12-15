@@ -112,16 +112,110 @@ async function closeServer(server) {
   await new Promise(resolve => server.close(resolve));
 }
 
-function fixtureServer() {
-  return http.createServer((request, response) => {
-    if (request.url === '/v1/responses' && request.method === 'POST') {
-      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      response.end('event: response.completed\ndata: {"type":"response.completed","response":{"id":"fixture","status":"completed","output":[]}}\n\n');
-      return;
+const { call, message, outputFor, sendResponse, tool, toolName } = require('./packaged-handoff.cjs');
+const manualMarker = '浮窗输入已归还';
+
+function observedPage(input, callID) {
+  let result = JSON.parse(outputFor(input, callID));
+  for (let depth = 0; depth < 3; depth++) {
+    if (Array.isArray(result.elements) && Array.isArray(result.status)) return result;
+    const blocks = Array.isArray(result) ? result : result.content;
+    const text = blocks?.find(block => ['input_text', 'text'].includes(block.type))?.text;
+    assert.equal(typeof text, 'string', 'missing browser observation in tool output');
+    result = JSON.parse(text);
+  }
+  throw new Error('invalid fixture observation');
+}
+
+function fixtureTurn(request, state) {
+  state.requests++;
+  const observe = tool(request.tools || [], 'observe');
+  const click = tool(request.tools || [], 'click');
+  state.toolsAvailable = Boolean(observe && click);
+  if (!observe || !click || state.phase !== 'returned' || state.turnStep > 2) return message('Local browser fixture.');
+  if (state.turnStep === 0) {
+    state.allowedTools = [toolName(observe), toolName(click)];
+    state.turnStep++;
+    return call(toolName(observe), 'inspect-approved-page');
+  }
+  if (state.turnStep === 1) {
+    const snapshot = observedPage(request.input, 'inspect-approved-page');
+    assert.ok(snapshot.status.includes(manualMarker), 'agent did not read the manual input after handback');
+    const button = snapshot.elements.find(element => element.text === 'Confirm handback');
+    assert.ok(button);
+    state.turnStep++;
+    return call(toolName(click), 'confirm-handback', JSON.stringify({
+      session: snapshot.session, version: snapshot.version, ref: button.ref,
+    }));
+  }
+  assert.ok(outputFor(request.input, 'confirm-handback'));
+  state.turnStep++;
+  return message('Local browser handback confirmed.');
+}
+
+function fixtureServer(state) {
+  const sequence = { value: 0 };
+  return http.createServer(async (request, response) => {
+    try {
+      if (request.method === 'POST') {
+        let body = '';
+        for await (const part of request) body += part;
+        if (request.url === '/v1/responses') return sendResponse(response, fixtureTurn(JSON.parse(body), state), sequence);
+        if (request.url === '/typed' && state.phase === 'paused') state.manual = body;
+        else if (request.url === '/click' && state.phase === 'returned') state.clicks++;
+        else return response.writeHead(409).end();
+        return response.writeHead(204).end();
+      }
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      response.end(`<!doctype html><title>YHC browser fixture</title>
+        <button onclick="fetch('/click',{method:'POST'})">Confirm handback</button><output></output>
+        <input aria-label="Manual input" style="position:fixed;left:20%;top:20%;width:60%;height:60%"
+         oninput="document.querySelector('output').textContent=this.value;fetch('/typed',{method:'POST',body:this.value})">`);
+    } catch (error) {
+      state.error = error.message;
+      response.writeHead(500).end();
     }
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    response.end('<!doctype html><title>YHC isolated cleanup fixture</title><button>Ready</button>');
   });
+}
+
+async function exercisePreview(app, main, sessionID, state, signal) {
+  const viewer = await until(() => app.windows().find(page => page.url().includes('/floating-preview/')), 'packaged floating window', signal);
+  await viewer.locator('#frame.ready').waitFor();
+  const size = await viewer.locator('#frame').evaluate(img => [img.naturalWidth, img.naturalHeight]);
+  assert.ok(size.every(n => n > 0), 'CDP JPEG did not decode');
+  await viewer.locator('#monitor.active').waitFor();
+  await viewer.locator('#control').click();
+  await viewer.locator('#monitor.paused').waitFor();
+  state.phase = 'paused';
+  await viewer.locator('#screen').click();
+  await viewer.keyboard.insertText(manualMarker);
+  await until(() => state.manual === manualMarker, 'Chinese input reached the owned origin', signal);
+  await viewer.locator('#control').click();
+  await viewer.locator('#monitor.active').waitFor();
+  state.phase = 'returned';
+  await main.evaluate(id => window.yhcDesktop.api('startTurn', {
+    sessionID: id, clientTurnID: crypto.randomUUID(), prompt: 'Read the approved local page and confirm handback.',
+  }), sessionID);
+  await until(async () => {
+    if (state.error) throw new Error(state.error);
+    if (state.allowedTools) {
+      await main.evaluate(names => {
+        const button = [...document.querySelectorAll('button')].find(node =>
+          node.textContent.trim() === 'Allow once' && node.getClientRects().length && !node.disabled);
+        if (!button) return;
+        const name = document.querySelector('#interaction-title')?.textContent.trim();
+        if (!names.includes(name)) throw new Error('unexpected fixture tool permission: ' + name);
+        button.click();
+      }, state.allowedTools);
+    }
+    if (state.turnStep !== 3 || state.clicks !== 1) return false;
+    const list = await main.evaluate(() => window.yhcDesktop.api('listSessions'));
+    return list.sessions.some(s => s.id === sessionID && s.status === 'idle' && !s.active_turn_id);
+  }, 'packaged agent observed manual text and clicked once', signal).catch(error => {
+    throw new Error(error.message + ' (provider requests=' + state.requests + ', tools=' + state.toolsAvailable +
+      ', step=' + state.turnStep + ', clicks=' + state.clicks + ')');
+  });
+  return { frame: size, manualInputReadBack: true, agentClicks: state.clicks, returned: true };
 }
 
 async function listen(server) {
@@ -162,6 +256,7 @@ async function startPreview(app, project, port, signal) {
   await main.locator('#chat-browser-preview').click();
   return until(async () => {
     const binding = await main.evaluate(id => window.yhcDesktop.chatBrowser('status', id), sessionID);
+    if (binding?.state === 'unavailable') throw new Error('packaged preview MCP failed its handshake');
     return binding?.state === 'active' ? { main, sessionID, binding } : undefined;
   }, 'isolated preview connection', signal);
 }
@@ -180,22 +275,28 @@ function observation(appRecord, backendPid, chromiumPath) {
   const backend = table.find(row => row.pid === backendPid && row.command.includes('serve app --web'));
   assert.ok(backend, 'packaged Desktop backend is missing');
   assert.equal(backend.parent, appRecord.pid, 'backend is not a direct packaged Desktop child');
-  const driver = table.find(row => row.parent === backend.pid && row.command.includes('browser-use/cli.cjs') && row.command.includes(' serve '));
+  const driver = table.find(row => row.parent === backend.pid && row.command.includes(' serve browser-preview '));
   assert.ok(driver, 'isolated preview driver is missing');
   const controlDir = privateDirectory(commandArgument(driver.command, '--control-dir'), 'browser control directory');
   assert.ok(isPrivateControlDirectory(controlDir), 'browser control directory is outside /tmp/yhc-b-*');
   const driverDescendants = descendants(table, driver.pid);
-  const guardian = driverDescendants.find(row => row.command.includes('chromium-owner.cjs'));
+  const worker = driverDescendants.find(row => row.parent === driver.pid && row.command.includes('browser-use/worker.cjs'));
+  assert.ok(worker, 'packaged browser worker is missing');
+  const guardian = driverDescendants.find(row => row.parent === worker.pid && row.command.includes('chromium-owner.cjs'));
   assert.ok(guardian, 'isolated Chromium guardian is missing');
   const guardianDescendants = descendants(table, guardian.pid);
   const browser = guardianDescendants.find(row => row.command.includes('--user-data-dir=') && row.command.includes(chromiumPath));
   assert.ok(browser, 'isolated Chromium was not observed');
+  assert.ok(browser.command.includes('--remote-debugging-pipe'));
+  assert.ok(!browser.command.includes('--remote-debugging-port'));
   const profile = privateDirectory(commandArgument(browser.command, '--user-data-dir='), 'isolated Chromium profile');
   assert.ok(profileInsideControl(profile, controlDir), 'isolated Chromium profile is outside its control directory');
   const ownedRows = [driver, ...driverDescendants];
   return {
     backend: { ...backend, identity: processIdentity(backend.pid) },
     driver: { ...driver, identity: processIdentity(driver.pid) },
+    worker: { ...worker, identity: processIdentity(worker.pid) },
+    browser: { ...browser, identity: processIdentity(browser.pid) },
     controlDir,
     profile,
     owned: recordProcesses(ownedRows),
@@ -249,7 +350,7 @@ async function disconnect(main, sessionID, binding) {
 // Runs one mode and returns only aggregate evidence. The caller owns creation
 // and removal of root, so a failed assertion can preserve its local receipts.
 async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
-  assert.ok(['disconnect', 'drop', 'crash'].includes(mode), 'mode must be disconnect, drop, or crash');
+  assert.ok(['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash'].includes(mode), 'unknown cleanup mode');
   assert.ok(path.isAbsolute(executable) && fs.existsSync(executable), 'executable must be an existing absolute path');
   assert.ok(path.isAbsolute(chromiumPath) && fs.existsSync(chromiumPath), 'chromiumPath must be an existing absolute path');
   const acceptanceRoot = privateDirectory(root, 'acceptance root');
@@ -259,7 +360,8 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
   await fsp.mkdir(data, { mode: 0o700 });
 
   const { _electron } = require('playwright-core');
-  const server = fixtureServer();
+  const state = { phase: 'active', clicks: 0, manual: '', turnStep: 0, requests: 0 };
+  const server = fixtureServer(state);
   let app;
   let observed;
   let appRecord;
@@ -278,6 +380,7 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
     appRecord = { pid: app.process().pid, identity: processIdentity(app.process().pid) };
     assert.ok(appRecord.identity, 'packaged Desktop process is missing');
     const startupWindow = await app.firstWindow();
+    await startupWindow.locator('html[data-yhc-bootstrap="ready"]').waitFor({ state: 'attached' });
     const startupInfo = await startupWindow.evaluate(() => window.yhcDesktop.getInfo());
     backendRecord = backendRecordFor(appRecord, startupInfo.pid);
     const { main, sessionID, binding } = await startPreview(app, project, port, signal);
@@ -288,11 +391,14 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
     assert.ok(fs.existsSync(observed.controlDir), 'control directory did not exist before shutdown');
     assert.ok(fs.existsSync(observed.profile), 'profile did not exist before shutdown');
 
+    let workbench;
     if (mode === 'disconnect') {
+      workbench = await exercisePreview(app, main, sessionID, state, signal);
       await disconnect(main, sessionID, binding);
-    } else if (mode === 'drop') {
-      assert.ok(isSameProcess(observed.driver), 'preview driver disappeared before drop');
-      process.kill(observed.driver.pid, 'SIGKILL');
+    } else if (['drop', 'worker-drop', 'browser-drop'].includes(mode)) {
+      const victim = { drop: observed.driver, 'worker-drop': observed.worker, 'browser-drop': observed.browser }[mode];
+      assert.ok(isSameProcess(victim), 'owned preview process disappeared before drop');
+      process.kill(victim.pid, 'SIGKILL');
       await until(async () => {
         try {
           const state = await main.evaluate(id => window.yhcDesktop.chatBrowser('status', id), sessionID);
@@ -312,7 +418,7 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
       return ownedExited && cleaned;
     }, `${mode} cleanup`, signal);
 
-    if (mode === 'disconnect' || mode === 'drop') {
+    if (mode !== 'crash') {
       assert.ok(isSameProcess(observed.backend), `${mode} terminated the Desktop backend`);
       await closeElectron(app);
       await until(() => !isSameProcess(observed.backend), 'backend shutdown after Desktop close', signal);
@@ -321,6 +427,7 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
 
     return {
       mode,
+      workbench,
       backendExited: !isSameProcess(observed.backend),
       driverExited: !isSameProcess(observed.driver),
       isolatedChromeExited: [...observed.owned.values()].every(record => !isSameProcess(record)),

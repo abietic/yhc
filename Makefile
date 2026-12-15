@@ -137,19 +137,19 @@ force-desktop-build-identity:
 
 build/desktop/darwin-amd64/yhc: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 build/desktop/darwin-arm64/yhc: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 build/desktop/linux-amd64/yhc: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 build/desktop/windows-amd64/yhc.exe: force-desktop-build-identity $(SOURCES) $(WEBUI_ASSETS) desktop/package.json go.mod go.sum
 	@mkdir -p $(dir $@)
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags desktop_slim -ldflags "$(DESKTOP_LDFLAGS)" -o $@ ./cmd/yhc/
 
 desktop-backend-darwin-amd64: build/desktop/darwin-amd64/yhc
 
@@ -198,7 +198,7 @@ desktop-stage-windows-amd64: build/desktop/windows-amd64/yhc.exe
 	rm -f $(DESKTOP_STAGE_DIR)/yhc $(DESKTOP_STAGE_DIR)/yhc.exe
 	install -m 0755 $< $(DESKTOP_STAGE_DIR)/yhc.exe
 
-desktop-install: license-bundle
+desktop-install: desktop-license-bundle
 	npm --prefix desktop ci --no-audit --no-fund
 	$(NODE) desktop/node_modules/electron/install.js
 
@@ -723,6 +723,13 @@ desktop-unpacked-active-turn-crash-smoke-linux-amd64: desktop-package-smoke-linu
 
 desktop-unpacked-active-turn-crash-smoke-linux-amd64-ci: desktop-package-smoke-linux-amd64
 	node desktop/scripts/unpacked_lifecycle_smoke.cjs --app desktop/dist/linux-unpacked/yhc-desktop --crash-active-turn --no-sandbox
+
+# desktop_slim omits Chroma. Prime the reviewed dependency before the
+# offline license check, including on builders with an empty module cache.
+.PHONY: desktop-license-bundle
+desktop-license-bundle:
+	GOWORK=off $(GO) mod download github.com/alecthomas/chroma/v2
+	$(MAKE) license-bundle
 
 # CLI distributions retain readable third-party material beside every executable.
 license-bundle:

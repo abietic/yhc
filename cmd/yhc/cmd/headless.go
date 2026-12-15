@@ -27,14 +27,6 @@ const headlessEnvelopeSchemaVersion = 1
 
 var errMaxTurnsReached = errors.New("max turns reached")
 
-type outputFormat string
-
-const (
-	outputFormatText  outputFormat = "text"
-	outputFormatJSON  outputFormat = "json"
-	outputFormatJSONL outputFormat = "jsonl"
-)
-
 type headlessOptions struct {
 	Timeout            time.Duration
 	Runtime            runtimeFlags
@@ -117,19 +109,6 @@ func newExecCommand() *cobra.Command {
 	command.Flags().StringVar(&options.Resume, "resume", "", "Resume a previous session by ID")
 	command.Flags().StringVar(&options.OutputFormat, "output-format", string(outputFormatText), "Output format (text, json, or jsonl)")
 	return command
-}
-
-func parseOutputFormat(value string) (outputFormat, error) {
-	switch outputFormat(strings.ToLower(strings.TrimSpace(value))) {
-	case outputFormatText:
-		return outputFormatText, nil
-	case outputFormatJSON:
-		return outputFormatJSON, nil
-	case outputFormatJSONL:
-		return outputFormatJSONL, nil
-	default:
-		return "", usageErrorf("unsupported output format %q (expected text, json, or jsonl)", value)
-	}
 }
 
 func runHeadless(ctx context.Context, promptArgument string, options headlessOptions) error {

@@ -17,7 +17,8 @@ const p290SecretSentinel = "p290-" + "secret-" + "sentinel-7f1834d9"
 
 func TestP290CLIRuntimeCompositionRootsStayUnified(t *testing.T) {
 	files := map[string][]string{
-		"root.go":          {"runTUI", "runPlainREPL", "buildEngineConfig", "buildEngineConfigForCWD"},
+		"root.go":          {"runTUI", "runPlainREPL"},
+		"root_runtime.go":  {"buildEngineConfig", "buildEngineConfigForCWD"},
 		"headless.go":      {"runHeadless"},
 		"headless_goal.go": {"runHeadlessGoal"},
 		"serve_app.go":     {"runServeApp"},

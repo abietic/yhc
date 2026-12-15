@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/cloudwego/eino/compose"
 
 	"github.com/abietic/yhc/engine/compact"
@@ -55,7 +54,7 @@ const (
 // the Bubble Tea model before the host starts the program.
 type TerminalApplication struct {
 	Driver    string
-	WrapModel func(tea.Model) tea.Model
+	WrapModel func(TerminalModel) TerminalModel
 }
 
 // CoreSelection contains host module IDs. Omitted roles inherit their current selection.

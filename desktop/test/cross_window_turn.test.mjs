@@ -131,6 +131,70 @@ test('matches redacted diagnostic outcomes to the requested calls, including mis
   assert.ok(!JSON.stringify(report).includes(number));
 });
 
+test('distinguishes a bad transcription, native edit and readback without reporting their contents', async () => {
+  const expected = 'YH-12AB';
+  const other = 'YH-12A8';
+  async function compare(argument, actual, observed, {sameBatch = false, extraWrite = false} = {}) {
+    const edit = {id:'edit', name:write, input:JSON.stringify({text:argument})};
+    const read = {id:'read', name:computer};
+    const messages = [
+      {role:'assistant', tool_calls:[edit, ...(sameBatch ? [read] : [])]},
+      {role:'tool', tool_call_id:'edit', tool_name:write, content:'{"performed":true}'},
+      ...(!sameBatch ? [{role:'assistant', tool_calls:[read]}] : []),
+      {role:'tool', tool_call_id:'read', tool_name:computer,
+        content:JSON.stringify({elements:[{actions:['type_text'], value:observed}]})},
+      ...(extraWrite ? [{role:'assistant', tool_calls:[{...edit, id:'again', input:{text:other}}]}] : []),
+    ];
+    const window = {yhcDesktop:{api:async () => ({messages})}, __yhcCrossWindow:{permissions:[], clicks:[], results:[]}};
+    const main = {evaluate:(fn, args) => runInNewContext(`(${fn})(args)`, {window, args})};
+    const trace = await collectTrace(main, 'fixture', expected, actual);
+    const report = evaluateTrace(trace, expected, {value:actual, changes:1}, {pixels:true});
+    assert.doesNotMatch(JSON.stringify(report), /YH-|private/);
+    if (extraWrite) {
+      const outcomes = Array.from(report.toolOutcomes.flat(), e => e.argumentMatchesExpected);
+      assert.deepEqual(outcomes, [true, undefined, false]);
+    }
+    const c = report.writeComparison;
+    return [c.argumentMatchesExpected, c.fieldMatchesArgument, c.fieldMatchesExpected, c.observationMatchesField];
+  }
+  assert.deepEqual(await compare(other, other, other), [false, true, false, true]);
+  assert.deepEqual(await compare(expected, other, other), [true, false, false, true]);
+  assert.deepEqual(await compare(expected, expected, other), [true, true, true, false]);
+  assert.deepEqual(await compare(expected, expected, expected), [true, true, true, true]);
+  assert.deepEqual(await compare(expected, expected, expected, {sameBatch:true}), [true, true, true, null]);
+  assert.deepEqual(await compare(expected, expected, expected, {extraWrite:true}), [null, null, true, null]);
+  assert.deepEqual(await compare(undefined, 'private', undefined), [null, null, false, null]);
+});
+
+test('reports the first edit shape by code point without retaining either string or rescoring', async () => {
+  const expected = '🧪Q-78AB';
+  async function sample(...inputs) {
+    const messages = inputs.map((value, i) => ({role:'assistant', tool_calls:[
+      {id:String(i), name:write, input:i ? {text:value} : JSON.stringify({text:value})},
+    ]}));
+    const window = {yhcDesktop:{api:async () => ({messages})}, __yhcCrossWindow:{permissions:[], clicks:[], results:[]}};
+    const main = {evaluate:(fn, args) => runInNewContext('(' + fn + ')(args)', {window, args})};
+    const trace = await collectTrace(main, 'fixture', expected, expected);
+    const report = evaluateTrace(trace, expected, {value:expected, changes:1}, {pixels:true});
+    assert.equal(report.passed, false);
+    assert.doesNotMatch(JSON.stringify(report), /🧪|78AB|private|‑/);
+    return report.firstWriteShape;
+  }
+  const diff = await sample('🧪Q‑78AB', expected);
+  assert.deepEqual({...diff}, {kind:'substitution', expectedLength:7, actualLength:7,
+    first:3, expectedSpan:1, actualSpan:1, changed:1, expectedClass:'ascii-punctuation', actualClass:'unicode-dash'});
+  assert.equal((await sample(expected)).kind, 'match');
+  assert.equal((await sample('🧪Q-7878AB')).kind, 'repeat');
+  assert.equal((await sample('🧪Q-78B')).kind, 'deletion');
+  assert.equal((await sample('🧪Q-87AB')).kind, 'transposition');
+  assert.equal((await sample('🧪Q-7X8AB')).kind, 'insertion');
+  assert.equal((await sample('🧪Q-78XX')).kind, 'multiple');
+  assert.equal((await sample('private'.repeat(50))).kind, 'unavailable');
+  assert.equal((await sample(undefined)).kind, 'unavailable');
+  assert.equal((await sample()).kind, 'no-write');
+});
+
+
 test('rejects mismatched or untrusted approval cards', () => {
   const trace = complete({ clicks: [
     { requestID: 'permission-browser', tool: computer, trusted: true },
@@ -257,4 +321,17 @@ test('attributes parallel approval only to requests from the actual model batch'
   assert.equal(verdict.parallelBatch, true);
   assert.equal(verdict.parallelApprovals, false);
   assert.equal(verdict.passed, true);
+});
+
+test('unexpected permission diagnostics retain the refusal without leaking card details', async () => {
+  for (const [reason, requestID, tool, requestedTool] of [
+    ['missing_request_id', '', browser, browser],
+    ['unmounted_tool', 'test-card', 'Bash', 'Bash'],
+    ['card_event_mismatch', 'test-card', computer, browser],
+  ]) {
+    const receipt = {};
+    const main = { evaluate: async () => ({requestID, tool, requestedTool}) };
+    await assert.rejects(() => turn.approveVisibleCard(main, new Set(), receipt), e => e.category === 'unexpected_permission');
+    assert.deepEqual(receipt, { permissionIssue: reason });
+  }
 });

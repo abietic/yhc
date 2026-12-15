@@ -78,10 +78,16 @@ async function digest(file) {
 async function main() {
   assert.equal(process.platform, 'darwin', 'packaged browser acceptance requires a macOS GUI session');
   const args = process.argv.slice(2);
-  const live = args.length === 1 && args[0] === '--live-selection';
-  if (args.length && !live) throw new Error('expected no arguments or --live-selection');
+  const group = args[0];
+  if (args.length > 1 || (group && !['--live-selection', '--signed-in', '--isolated'].includes(group))) {
+    throw new Error('expected --live-selection, --signed-in, --isolated, or no arguments');
+  }
+  const live = group === '--live-selection';
+  const isolatedModes = ['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash'];
+  const modes = live ? ['live-selection'] : group === '--signed-in' ? ['handoff'] :
+    group === '--isolated' ? isolatedModes : ['handoff', ...isolatedModes];
   const liveProvider = live ? require('./live-tab-selection.cjs').liveProviderEnvironment(process.env) : null;
-  const options = fixturePaths();
+  const options = group === '--isolated' ? packagedBrowserPaths() : fixturePaths();
   const reportDir = path.join(output, 'runs');
   await fsp.mkdir(reportDir, {recursive:true});
   const run = await fsp.mkdtemp(path.join(reportDir, 'run-'));
@@ -98,8 +104,8 @@ async function main() {
     report.backendSHA256 = await digest(path.join(options.app, 'Contents/Resources/bin/yhc'));
     report.extensionVersion = options.extensionVersion;
     report.platform = process.platform + '-' + process.arch;
-    const editorPath = live ? null : compileEditor(root);
-    for (const mode of live ? ['live-selection'] : ['handoff', 'disconnect', 'drop', 'crash']) {
+    const editorPath = modes.includes('handoff') ? compileEditor(root) : null;
+    for (const mode of modes) {
       interrupts.signal.throwIfAborted();
       const work = path.join(root, mode);
       await fsp.mkdir(work, {mode:0o700});

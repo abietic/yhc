@@ -54,7 +54,9 @@
         "from": "browser-use",
         "to": "chat-browser/browser-use",
         "filter": [
-          "cli.cjs",
+          "worker.cjs",
+          "cdp-page.cjs",
+          "owner-client.cjs",
           "lib.cjs",
           "chromium-owner.cjs",
           "chrome-preview.cjs"
@@ -63,19 +65,6 @@
       {
         "from": "browser_control.cjs",
         "to": "chat-browser/browser_control.cjs"
-      },
-      {
-        "from": "node_modules/playwright-core",
-        "to": "chat-browser/node_modules/playwright-core",
-        "filter": [
-          "index.js",
-          "package.json",
-          "LICENSE",
-          "NOTICE",
-          "ThirdPartyNotices.txt",
-          "browsers.json",
-          "lib/**/*"
-        ]
       },
       {
         "from": "../internal/webui/assets",
@@ -119,14 +108,12 @@
       }
     ],
     "mac": {
+      "electronLanguages": ["en", "zh"],
       "minimumSystemVersion": "13.0.0",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Record a draft for speech transcription when you select Record draft."
       },
       "extraResources": [
-        { "from": "native-use/textedit-server.cjs", "to": "chat-browser/native-use/textedit-server.cjs" },
-        { "from": "native-use/computer-server.cjs", "to": "chat-browser/native-use/computer-server.cjs" },
-        { "from": "native-use/sidecar.cjs", "to": "chat-browser/native-use/sidecar.cjs" },
         { "from": "resources/bin/yhc-textedit", "to": "bin/yhc-textedit" },
         { "from": "resources/bin/yhc-computer", "to": "bin/yhc-computer" },
         {
