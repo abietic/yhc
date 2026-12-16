@@ -92,7 +92,7 @@ for (const scale of [1, 2]) {
     await page.addInitScript(() => {
       const fixture = window.fixture = {
         next: {state:'active', session:'first', epoch:1, document:1,
-          origin:'https://fixture.test', page:'/one', width:300, height:150,
+          origin:location.href, page:'/one', width:300, height:150,
           jpeg:document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]},
         requests:0, calls:[],
         visibility(hidden) {
@@ -145,7 +145,7 @@ for (const scale of [1, 2]) {
     assert.equal(await page.evaluate(() => fixture.requests), 3);
     assert.equal(await page.locator('#frame.ready').count(), 0);
     await page.evaluate(() => fixture.visibility(false));
-    await page.waitForFunction(() => document.querySelector('#target').textContent === 'fixture.test/two');
+    await page.waitForFunction(() => document.querySelector('#target').textContent === location.host + '/two');
     await clickAndCheckCompositionAnchor(page, true);
     await page.locator('#composition').evaluate(proxy => {
       proxy.dispatchEvent(new CompositionEvent('compositionend', {data:'旧'}));
