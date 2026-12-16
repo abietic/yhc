@@ -83,3 +83,82 @@ async function clickAndCheckCompositionAnchor(page, offCenter) {
   assert.ok(Math.abs(anchor.x - (frame.x + position.x)) < 2);
   assert.ok(Math.abs(anchor.y - (frame.y + position.y)) < 2);
 }
+
+for (const scale of [1, 2]) {
+  test('hidden preview drops late frames and canceled input at ' + scale + 'x', async t => {
+    const browser = await chromium.launch({headless:true, executablePath:process.env.BROWSER_USE_CHROMIUM_EXECUTABLE});
+    t.after(() => browser.close());
+    const page = await browser.newPage({deviceScaleFactor:scale, viewport:{width:900, height:500}});
+    await page.addInitScript(() => {
+      const fixture = window.fixture = {
+        next: {state:'active', session:'first', epoch:1, document:1,
+          origin:'https://fixture.test', page:'/one', width:300, height:150,
+          jpeg:document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]},
+        requests:0, calls:[],
+        visibility(hidden) {
+          Object.defineProperty(document, 'hidden', {configurable:true, value:hidden});
+          document.dispatchEvent(new Event('visibilitychange'));
+        },
+      };
+      // Drive one poll at a time, including a response delivered after hiding.
+      const interval = window.setInterval;
+      window.setInterval = (fn, ms, ...args) => {
+        if (ms !== 250) return interval(fn, ms, ...args);
+        fixture.tick = fn;
+        return 1;
+      };
+      window.yhcPreview = {
+        frame: async () => { fixture.requests++; return fixture.next; },
+        input: async (owner, event) => { fixture.calls.push({...owner, ...event}); },
+        hide: async () => {},
+      };
+    });
+    await page.goto(pathToFileURL(path.join(__dirname,'../../floating-preview/index.html')).href);
+    await page.locator('#frame.ready').waitFor();
+    // Keep a 2:1 content area so the off-center click has a known page point.
+    await page.locator('#screen').evaluate(el => {
+      el.style.width = '800px';
+      el.style.height = '400px';
+    });
+    await page.locator('#screen').click();
+    await page.keyboard.type('x');
+    assert.deepEqual(await page.evaluate(() => fixture.calls), []);
+    await page.evaluate(() => {
+      fixture.next = {...fixture.next, state:'paused', epoch:2};
+      fixture.tick();
+    });
+    await page.locator('#monitor.paused').waitFor();
+    await clickAndCheckCompositionAnchor(page, true);
+    await page.evaluate(async () => {
+      const proxy = document.querySelector('#composition');
+      proxy.dispatchEvent(new CompositionEvent('compositionstart'));
+      const previous = fixture.next;
+      let release;
+      fixture.next = new Promise(resolve => { release = resolve; });
+      fixture.tick();
+      fixture.visibility(true);
+      release(previous);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      fixture.tick();
+      fixture.next = {...previous, session:'second', document:2, page:'/two'};
+    });
+    assert.equal(await page.evaluate(() => fixture.requests), 3);
+    assert.equal(await page.locator('#frame.ready').count(), 0);
+    await page.evaluate(() => fixture.visibility(false));
+    await page.waitForFunction(() => document.querySelector('#target').textContent === 'fixture.test/two');
+    await clickAndCheckCompositionAnchor(page, true);
+    await page.locator('#composition').evaluate(proxy => {
+      proxy.dispatchEvent(new CompositionEvent('compositionend', {data:'旧'}));
+      proxy.dispatchEvent(new InputEvent('beforeinput', {inputType:'insertText', data:'旧', cancelable:true}));
+    });
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type('a');
+    await page.locator('#hide').click();
+    const calls = await page.evaluate(() => { fixture.tick(); return fixture.calls; });
+    assert.equal(await page.evaluate(() => fixture.requests), 4);
+    assert.deepEqual(calls.map(c => [c.session,c.document,c.text ?? c.key ?? c.kind]), [
+      ['first',1,'click'], ['second',2,'click'], ['second',2,'ArrowLeft'], ['second',2,'a'],
+    ]);
+    assert.ok(Math.abs(calls[0].x - 75) < 2 && Math.abs(calls[0].y - 105) < 2);
+  });
+}
