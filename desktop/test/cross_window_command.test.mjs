@@ -88,3 +88,13 @@ test('closing the shared window viewer is an opt-in comparison with unchanged ta
     assert.throws(() => parseOptions([...args, '--close-preview']));
   }
 });
+
+test('no-preview retains the sample plan and excludes the first-frame comparison', () => {
+  for (const args of [['--recovery'], ['--live','--fixed'], ['--live','--offset'], ['--live','--orders','--attempts','6'], ['--live','--pixels'], ['--live']]) {
+    assert.deepEqual(parseOptions([...args, '--no-preview']), {...parseOptions(args), noPreview:true});
+  }
+  for (const args of [[], ['--live','--no-preview'], ['--live','--close-preview'], ['--recovery','--close-preview'], ['--fixed'], ['--live','--attempts','--no-preview','2']]) {
+    assert.throws(() => parseOptions([...args, '--no-preview']));
+  }
+  assert.throws(() => parseOptions(['--live','--attempts','--no-preview','2']));
+});

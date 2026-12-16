@@ -10,15 +10,16 @@ const { runAttempt } = require('./cross-window-attempt.cjs');
 const { liveProviderEnvironment } = require('./live-tab-selection.cjs');
 
 const { recoveryVerified } = require('./cross-window-recovery.cjs');
-const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10] | --live (--fixed|--offset) | --recovery  (add --close-preview to --live or --recovery)';
+const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10] | --live (--fixed|--offset) | --recovery  (add --close-preview or --no-preview to --live or --recovery)';
 
 function parseOptions(args) {
-  const flag = args.indexOf('--close-preview');
-  const options = taskOptions(args.filter(arg => arg !== '--close-preview'));
-  if (flag === -1) return options;
-  if (args[flag-1] === '--attempts' || flag !== args.lastIndexOf('--close-preview') ||
-      (!options.live && options.suite !== 'recovery')) throw new Error(usage);
-  return {...options, closePreview:true};
+  const previewFlag = arg => arg === '--close-preview' || arg === '--no-preview';
+  const index = args.findIndex(previewFlag);
+  if (index === -1) return taskOptions(args);
+  if (args[index - 1] === '--attempts') throw new Error(usage);
+  const options = taskOptions([...args.slice(0, index), ...args.slice(index + 1)]);
+  if (!options.live && options.suite !== 'recovery') throw new Error(usage);
+  return args[index] === '--no-preview' ? {...options, noPreview:true} : {...options, closePreview:true};
 }
 
 function taskOptions(args) {
@@ -83,7 +84,7 @@ async function main(args) {
   fs.mkdirSync(base, {recursive:true});
   const file = path.join(fs.mkdtempSync(path.join(base, 'cross-window-')), 'verification.json');
   const fixture = options.suite || (options.pixels ? 'pixels' : options.orders ? 'orders' : 'text');
-  const report = {mode:options.live ? 'live' : options.suite ? 'scripted' : 'mount-only', fixture, closePreview:!!options.closePreview, planned:options.attempts, attempts:[], passed:false};
+  const report = {mode:options.live ? 'live' : options.suite ? 'scripted' : 'mount-only', fixture, closePreview:!!options.closePreview, noPreview:!!options.noPreview, planned:options.attempts, attempts:[], passed:false};
   function save() {
     report.totals = summarize(report.attempts);
     fs.writeFileSync(file + '.tmp', JSON.stringify(report, null, 2) + '\n', {mode:0o600});
@@ -128,8 +129,8 @@ async function main(args) {
       report.attempts.push(attempt);
       save();
       const attemptRoot = fs.mkdtempSync(path.join(root, 'case-'));
-      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, closePreview:options.closePreview, receipt:attempt, signal:controller.signal, save});
-      if (!attempt.cleanup?.passed || (options.closePreview && !attempt.preview?.stayedClosed)) break;
+      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, closePreview:options.closePreview, noPreview:options.noPreview, receipt:attempt, signal:controller.signal, save});
+      if (!attempt.cleanup?.passed || ((options.closePreview || options.noPreview) && !attempt.preview?.stayedClosed)) break;
     }
   } catch (error) {
     // Playwright and provider errors may contain private data. The persisted phase locates the failure.
@@ -149,7 +150,7 @@ async function main(args) {
       if (tiles) report.addedDockTiles = dockTiles(bundles).filter(tile => !tiles.includes(tile)).length;
     } finally {
       report.interrupted = controller.signal.aborted;
-      const comparisonOK = !options.closePreview || report.attempts.every(a => a.preview?.stayedClosed === true);
+      const comparisonOK = !(options.closePreview || options.noPreview) || report.attempts.every(a => a.preview?.stayedClosed === true);
       report.passed = comparisonOK && !report.interrupted && !report.failedPhase && report.fixtureRemoved && report.dailyChromePreserved === true &&
         report.addedDockTiles === 0 && report.attempts.length === options.attempts && report.attempts.every(attempt => attempt.passed);
       save();

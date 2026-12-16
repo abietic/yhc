@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createFloatingPreview } = require('../floating_preview.cjs');
 
-function fixture() {
+function fixture(manualWindowPreview = false) {
   const windows = [];
   const handlers = new Map();
   const releases = [];
@@ -40,7 +40,7 @@ function fixture() {
   const controls = [];
   let capture = async () => ({...binding, jpeg:'fixture'});
   const main = { getBounds: () => ({x:0,y:0,width:900,height:800}) };
-  const host = createFloatingPreview({ BrowserWindow: Window, getMainWindow: () => main,
+  const host = createFloatingPreview({ manualWindowPreview, BrowserWindow: Window, getMainWindow: () => main,
     screen: () => ({getDisplayMatching: () => ({workArea:{x:0,y:0,width:1000,height:800}})}),
     assets:'/fixture/floating-preview', ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},
     browserControl: async (_dir, action) => { controls.push(action); return action === 'status' ? binding : ({...binding,epoch:1,state:'paused'}); },
@@ -172,5 +172,44 @@ test('hiding an in-flight computer preview stops reads and preserves the active 
   f.setCapture(async () => ({...f.binding, jpeg:'fresh'}));
   assert.equal((await f.call('frame', f.windows[1])).jpeg, 'fresh');
   await assert.rejects(f.call('input', f.windows[1], f.binding, {kind:'text', text:'blocked'}));
+  f.host.close();
+});
+
+test('manual window preview waits for Watch and never auto-opens on resume', async () => {
+  const f = fixture(true);
+  const owner = f.host.select('A');
+  const target = {kind:'computer', id:'window', directory:'/private/window'};
+  owner.awaiting = target.id;
+  for (const action of ['computer', 'status', 'resume']) {
+    await f.host.openPassive(owner, target, f.binding, action);
+  }
+  assert.equal(f.windows.length, 0);
+  assert.equal(owner.awaiting, undefined);
+  await f.host.openPassive(owner, target, f.binding, 'watch');
+  assert.equal(f.windows.length, 1);
+  assert.equal((await f.call('frame', f.windows[0])).jpeg, 'fixture');
+  await f.call('hide', f.windows[0]);
+  await f.host.openPassive(owner, target, f.binding, 'resume');
+  assert.equal(f.host.watching(), false);
+  owner.awaiting = 'tab';
+  await f.host.openPassive(owner, {...target, kind:'chrome', id:'tab'}, f.binding, 'status');
+  assert.ok(f.host.bound('tab'));
+  f.host.select('B');
+  await f.host.openPassive(owner, target, f.binding, 'watch');
+  assert.equal(f.host.watching(), false);
+});
+
+test('normal window preview still auto-opens on attach and resume only', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  const target = {kind:'computer', id:'window', directory:'/private/window'};
+  owner.awaiting = target.id;
+  await f.host.openPassive(owner, target, f.binding, 'status');
+  assert.ok(f.host.bound('window'));
+  await f.call('hide', f.windows[0]);
+  await f.host.openPassive(owner, target, f.binding, 'status');
+  assert.equal(f.host.watching(), false);
+  await f.host.openPassive(owner, target, f.binding, 'resume');
+  assert.ok(f.host.bound('window'));
   f.host.close();
 });
