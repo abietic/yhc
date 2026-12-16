@@ -53,7 +53,7 @@ function controlledTimers() {
 
 function hostFixture(fetch, timers = globalThis, control = async (_directory, action) => ({
   state: action === 'pause' ? 'paused' : 'active', session: 'fixture-driver', epoch: 1,
-})) {
+}), switches = []) {
   let renderer = 'workbench';
   if (typeof control === 'string') { renderer = control; control = async (_directory, action) => ({ state: action === 'pause' ? 'paused' : 'active', session: 'fixture-driver', epoch: 1 }); }
   const handlers = new Map();
@@ -76,7 +76,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
     setBounds() {}
   }
   const electron = {
-    app: { requestSingleInstanceLock: () => false, quit: () => {} },
+    app: { commandLine: {hasSwitch: name => switches.includes(name)}, requestSingleInstanceLock: () => false, quit: () => {} },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     BrowserWindow,
     screen: { getDisplayMatching: () => ({workArea:{x:0, y:0, width:1000, height:800}}) },
@@ -134,7 +134,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
       };
     },
   }, { filename: 'preload.cjs' });
-  return { bridge, handlers, sender };
+  return { bridge, handlers, sender, watching: () => vm.runInContext('floatingPreview.watching()', context) };
 }
 
 function backendReply(value) {
@@ -568,4 +568,32 @@ test('a stalled panel catalog aborts on Desktop and Web so the next refresh can 
     await assert.rejects(request, /aborted/);
     assert.equal(webClock.timers[0].cleared, true);
   });
+});
+
+test('manual window preview switch changes only automatic viewing after handback', async () => {
+  for (const manual of [false, true]) {
+    const entry = {id:'window', session:'window-session', epoch:4, kind:'computer',
+      state:'paused', floating:true, directory:'/fixture/native'};
+    const requests = [];
+    const {bridge, watching} = hostFixture(async (_url, init) => {
+      requests.push(init.method);
+      if (init.method === 'PATCH') {
+        assert.deepEqual(JSON.parse(init.body), {id:entry.session, epoch:4, action:'resume'});
+        entry.state = 'ready';
+        entry.epoch = 5;
+      }
+      return backendReply(entry);
+    }, globalThis, undefined, manual ? ['manual-window-preview'] : []);
+    await bridge.selectPreviewChat('A');
+    const result = await bridge.chatComputer('resume', 'A', {session:entry.session, epoch:4});
+    assert.equal(result.state, 'ready');
+    assert.deepEqual(requests, ['GET', 'PATCH']);
+    assert.equal(watching(), !manual);
+    await assert.rejects(bridge.chatComputer('watch', 'A', 'stale'));
+    assert.equal(watching(), !manual);
+    await bridge.chatComputer('watch', 'A', entry.id);
+    assert.equal(watching(), true);
+    await bridge.selectPreviewChat('B');
+    assert.equal(watching(), false);
+  }
 });
