@@ -1,18 +1,20 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const { spawn } = require('node:child_process');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { after, before, test } = require('node:test');
+const { after, before, describe, test } = require('node:test');
 const { BrowserUseSession, control } = require('../lib.cjs');
 const { browserControl, previewFrame, previewInput, releasePreviewInput } = require('../../browser_control.cjs');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
+const directories = [];
 let server;
 let evil;
 let origin;
@@ -23,9 +25,10 @@ let delayedDispatch;
 let session;
 let controlDir;
 
-function listen(handler) {
-  const instance = http.createServer(handler);
-  return new Promise(resolve => instance.listen(0, '127.0.0.1', () => resolve(instance)));
+async function listen(handler) {
+  const instance = http.createServer(handler).listen(0, '127.0.0.1');
+  await once(instance, 'listening');
+  return instance;
 }
 
 async function waitForSocket(directory) {
@@ -89,14 +92,15 @@ before(async () => {
       <output>${writes ? 'saved' : 'pending'}</output>`);
   });
   origin = `http://127.0.0.1:${server.address().port}`;
-  controlDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-control-'));
+  controlDir = await controlDirectory('yhc-browser-control-');
   session = new BrowserUseSession(origin, controlDir, { executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE });
   await session.start();
 });
 after(async () => {
   await session?.close();
-  await new Promise(resolve => server?.close(resolve));
-  await new Promise(resolve => evil?.close(resolve));
+  if (server) await new Promise(resolve => server.close(resolve));
+  if (evil) await new Promise(resolve => evil.close(resolve));
+  await Promise.all(directories.map(directory => fsp.rmdir(directory)));
 });
 
 test('writes once, refreshes, and preserves an auditable action boundary', async () => {
@@ -273,7 +277,7 @@ test('reports a redacted control status and requires a current binding for trans
 });
 
 test('isolated preview and model screenshot both include the right edge of a 960px document', async t => {
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-control-'));
+  const directory = await controlDirectory('yhc-preview-control-');
   const preview = new BrowserUseSession(origin, directory, {
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     floatingPreview: true,
@@ -307,7 +311,7 @@ test('streams bounded passive frames and accepts only paused, current preview in
     response.end('<input autofocus aria-label="Draft"><button>Save</button><output>waiting</output><script>addEventListener("wheel", event => document.querySelector("output").textContent = "wheel " + Math.round(event.clientX) + "," + Math.round(event.clientY))</script>');
   });
   const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-control-'));
+  const directory = await controlDirectory('yhc-preview-control-');
   const preview = new BrowserUseSession(previewOrigin, directory, {
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     floatingPreview: true,
@@ -367,7 +371,7 @@ test('does not present a frame captured before a same-origin navigation', async 
     response.end('<output>Preview fixture</output>');
   });
   const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-navigation-'));
+  const directory = await controlDirectory('yhc-preview-navigation-');
   const preview = new BrowserUseSession(previewOrigin, directory, {
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     floatingPreview: true,
@@ -394,7 +398,7 @@ test('resume closes preview input admission and drains accepted input', async (t
     response.end('<input autofocus aria-label="Draft">');
   });
   const previewOrigin = `http://127.0.0.1:${previewServer.address().port}`;
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-preview-resume-'));
+  const directory = await controlDirectory('yhc-preview-resume-');
   const preview = new BrowserUseSession(previewOrigin, directory, {
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     floatingPreview: true,
@@ -469,15 +473,12 @@ test('does not expose the floating-preview transport from a headed session', asy
 });
 
 test('paused input reports only the visible caret after a keyboard move', async t => {
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-caret-'));
+  const directory = await controlDirectory('yhc-caret-');
   const preview = new BrowserUseSession(origin, directory, {
     executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
     floatingPreview: true,
   });
-  t.after(async () => {
-    await preview.close();
-    await fsp.rmdir(directory);
-  });
+  t.after(() => preview.close());
   await preview.start();
   await preview.open('/');
   await preview.page.evaluate(() => {
@@ -600,7 +601,7 @@ test('an interrupted dispatched write requires reconciliation', async () => {
 });
 
 test('publishes the fixed MCP tools and text readback guidance with screenshots', async t => {
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-mcp-'));
+  const directory = await controlDirectory('yhc-browser-mcp-');
   const client = new Client({ name: 'fixture', version: '1' });
   t.after(() => client.close());
   const transport = new StdioClientTransport({ command: process.execPath, args: ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory], cwd: path.join(__dirname, '..'), env: { ...process.env } });
@@ -638,7 +639,7 @@ test('publishes the fixed MCP tools and text readback guidance with screenshots'
 });
 
 test('stdio EOF closes the fresh browser session without leaving a control socket', async () => {
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-browser-eof-'));
+  const directory = await controlDirectory('yhc-browser-eof-');
   const child = spawn(
     process.execPath,
     ['cli.cjs', 'serve', '--origin', origin, '--control-dir', directory],
@@ -771,3 +772,13 @@ test('a scroll at the edge reports no movement and never scrolls the outer page'
     assert.equal(await session.page.evaluate(() => window.scrollY), 0);
   }
 });
+
+// Run both groups behind the same loopback and browser setup. A second test
+// file would be an independent process even if the first before hook failed.
+describe('floating preview', () => require('./floating-preview.cjs'));
+
+async function controlDirectory(prefix) {
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+  directories.push(directory);
+  return directory;
+}
