@@ -7,7 +7,7 @@ test('live calls require explicit opt-in and sample counts are bounded', () => {
   assert.deepEqual(parseOptions(['--attempts', '3', '--live']), {live:true, pixels:false, orders:false, attempts:3});
   assert.deepEqual(parseOptions(['--live', '--pixels']), {live:true, pixels:true, orders:false, attempts:1});
   assert.deepEqual(parseOptions(['--live', '--orders']), {live:true, pixels:false, orders:true, attempts:1});
-  for (const args of [['--attempts'], ['--attempts','0'], ['--attempts','11'], ['--attempts','2.5'], ['--live','--live'], ['--pixels'], ['--orders'], ['--live','--pixels','--orders'], ['--orders','--attempts','2']]) {
+  for (const args of [['--live','--attempts','--close-preview','1'], ['--attempts'], ['--attempts','0'], ['--attempts','11'], ['--attempts','2.5'], ['--live','--live'], ['--pixels'], ['--orders'], ['--live','--pixels','--orders'], ['--orders','--attempts','2']]) {
     assert.throws(() => parseOptions(args));
   }
 });
@@ -77,5 +77,14 @@ test('scripted verdict requires the specific negative and a tool-free, single-wr
     const copy = structuredClone(pair);
     damage(copy);
     assert.equal(recoveryVerified(copy), false);
+  }
+});
+
+test('closing the shared window viewer is an opt-in comparison with unchanged tasks', () => {
+  for (const args of [['--recovery'], ['--live','--fixed'], ['--live','--offset'], ['--live','--orders','--attempts','6'], ['--live','--pixels'], ['--live']]) {
+    assert.deepEqual(parseOptions(['--close-preview', ...args]), {...parseOptions(args), closePreview:true});
+  }
+  for (const args of [[], ['--live','--close-preview'], ['--recovery','--live'], ['--fixed'], ['--attempts','2']]) {
+    assert.throws(() => parseOptions([...args, '--close-preview']));
   }
 });
