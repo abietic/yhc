@@ -81,7 +81,7 @@ function ownedResources(app) {
   return {sample, finish};
 }
 
-async function runAttempt({root, paths, compiled, provider, pixels, orders, suite, closePreview, noPreview, signal, receipt, save}) {
+async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, signal, receipt, save}) {
   let app, main, session, resources, fixture, recovery;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
@@ -101,6 +101,13 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     phase('fixture');
     const project = path.join(root, 'project');
     for (const dir of ['home','tmp','project','data']) fs.mkdirSync(path.join(root, dir), {mode:0o700});
+    if (scenario) {
+      assert.ok(!provider && !suite && noPreview && !closePreview);
+      await scenario.setup?.({root, paths, compiled, signal, receipt, phase});
+      phase('local-provider');
+      recovery = await require('./scripted-targets.cjs').startScript();
+      provider = recovery.provider;
+    }
     fixture = await startReceiptFixture(root, compiled, {pixels, orders, suite, index:receipt.index});
     if (pixels) receipt.pixelSHA256 = fixture.pixelSHA256;
     if (suite === 'recovery') {
@@ -185,12 +192,18 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
       assert.equal(kept.state, 'ready');
     }
     if (provider) {
-      phase('model');
-      receipt.turn = {};
+      phase(scenario ? 'local-scenario' : 'model');
       save();
       preview.turnAt = Date.now();
       try {
-        await runCrossWindowTurn({main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber, readField:fixture.readField, pixels, orders, evidence:receipt.turn, signal});
+        const ctx = {main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber,
+          readField:fixture.readField, pixels, orders, signal};
+        if (scenario) {
+          await scenario.exercise({...ctx, root, receipt, phase, script:recovery.script});
+        } else {
+          receipt.turn = {};
+          await runCrossWindowTurn({...ctx, evidence:receipt.turn});
+        }
       } finally {
         preview.endAt = Date.now();
         if (closePreview || noPreview) {
@@ -201,6 +214,10 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     }
     phase('disconnect');
   } catch (error) {
+    if (scenario) {
+      const at = error.stack?.match(/(native-ownership|native-desktop|scripted-targets|plugin-scenario)\.cjs:(\d+)/);
+      if (at) receipt.failureLocation = at[0];
+    }
     if (Number.isInteger(error.status)) receipt.childExitCode = error.status;
     receipt.failedPhase = receipt.phase;
   } finally {
@@ -229,7 +246,8 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     cleanup.fixtureRemoved = !fs.existsSync(root);
     cleanup.passed = ownershipChecked && cleanup.fixtureRemoved && (!session || (cleanup.browserDetached && cleanup.windowDetached)) &&
       (!receipt.bothMounted || cleanup.windowStillReady === true);
-    receipt.passed = !receipt.failedPhase && receipt.bothMounted === true && cleanup.passed;
+    receipt.passed = !receipt.failedPhase && receipt.bothMounted === true && cleanup.passed &&
+      (!scenario || receipt.turn?.passed === true);
     save();
   }
 }

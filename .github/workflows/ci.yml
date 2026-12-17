@@ -444,6 +444,9 @@ jobs:
       - name: Run Desktop checks
         run: make desktop-check
 
+      - name: Check browser startup failures without launching Chromium
+        run: node --test desktop/browser-use/test/startup.test.cjs
+
       - name: Exercise the native-window MCP protocols
         run: node --test desktop/native-use/test/textedit-server.test.cjs desktop/native-use/test/computer-server.test.cjs desktop/native-use/test/computer-window-contract.test.mjs
 

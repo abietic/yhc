@@ -79,12 +79,19 @@ print(json.dumps(tiles))`;
 
 async function main(args) {
   if (args.length === 1 && args[0] === '--help') { console.log(usage); return; }
-  const options = parseOptions(args);
+  return run(parseOptions(args));
+}
+
+function runScenario(scenario, attempts = 1) {
+  return run({scenario, attempts, noPreview:true, live:false, pixels:false, orders:false});
+}
+
+async function run(options) {
   const base = path.resolve(__dirname, '../../../build/desktop/browser-acceptance/runs');
   fs.mkdirSync(base, {recursive:true});
   const file = path.join(fs.mkdtempSync(path.join(base, 'cross-window-')), 'verification.json');
-  const fixture = options.suite || (options.pixels ? 'pixels' : options.orders ? 'orders' : 'text');
-  const report = {mode:options.live ? 'live' : options.suite ? 'scripted' : 'mount-only', fixture, closePreview:!!options.closePreview, noPreview:!!options.noPreview, planned:options.attempts, attempts:[], passed:false};
+  const fixture = options.scenario?.name || options.suite || (options.pixels ? 'pixels' : options.orders ? 'orders' : 'text');
+  const report = {mode:options.scenario ? 'local-scenario' : options.live ? 'live' : options.suite ? 'scripted' : 'mount-only', fixture, closePreview:!!options.closePreview, noPreview:!!options.noPreview, planned:options.attempts, attempts:[], passed:false};
   function save() {
     report.totals = summarize(report.attempts);
     fs.writeFileSync(file + '.tmp', JSON.stringify(report, null, 2) + '\n', {mode:0o600});
@@ -112,7 +119,9 @@ async function main(args) {
     const version = JSON.parse(execFileSync(backend, ['version','--output-format','json']));
     report.package = {commit:version.commit, modified:version.modified, arch:version.arch,
       appArchiveSHA256:await digest(path.join(resources, 'app.asar')), backendSHA256:await digest(backend),
+      nativeHelperSHA256:await digest(path.join(resources,'bin/yhc-computer')),
       browserDriverSHA256:await digest(path.join(resources, 'chat-browser/browser-use/lib.cjs'))};
+    if (options.scenario) await options.scenario.preflight?.(report.package, paths);
     if (provider) report.provider = {name:provider.PROV, model:provider.PROV_MODEL};
     const access = execFileSync(path.join(resources, 'bin/yhc-computer'), ['--access-status'], {encoding:'utf8',timeout:10000}).trim();
     assert.equal(access, 'ready', 'Accessibility and Screen Recording required');
@@ -129,7 +138,8 @@ async function main(args) {
       report.attempts.push(attempt);
       save();
       const attemptRoot = fs.mkdtempSync(path.join(root, 'case-'));
-      await runAttempt({root:attemptRoot, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, closePreview:options.closePreview, noPreview:options.noPreview, receipt:attempt, signal:controller.signal, save});
+      await runAttempt({root:attemptRoot, scenario:options.scenario, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, closePreview:options.closePreview, noPreview:options.noPreview, receipt:attempt, signal:controller.signal, save});
+      if (options.scenario && !attempt.passed) break;
       if (!attempt.cleanup?.passed || ((options.closePreview || options.noPreview) && !attempt.preview?.stayedClosed)) break;
     }
   } catch (error) {
@@ -168,4 +178,4 @@ async function main(args) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => {console.error(error.message); process.exitCode = 1;});
-module.exports = { parseOptions, summarize };
+module.exports = { parseOptions, summarize, runScenario };
