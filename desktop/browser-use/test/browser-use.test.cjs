@@ -301,82 +301,6 @@ test('isolated preview and model screenshot both include the right edge of a 960
   assert.deepEqual([frame.width, frame.height], [dimensions.width, dimensions.height]);
 });
 
-test('paused input reports only the visible caret after a keyboard move', async t => {
-  const fixture = await listen((_, response) => {
-    response.setHeader('content-type', 'text/html');
-    response.end('<style>input,textarea{position:absolute;left:100px;top:80px;padding:0;border:0;font:20px/32px monospace;width:300px;height:96px}</style><textarea>abcde\nabcdef</textarea>');
-  });
-  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-caret-'));
-  const previewOrigin = 'http://127.0.0.1:' + fixture.address().port;
-  const preview = new BrowserUseSession(previewOrigin, directory, {
-    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE, floatingPreview:true,
-  });
-  t.after(async () => {
-    await preview.close();
-    await new Promise(resolve => fixture.close(resolve));
-  });
-  await preview.start();
-  await preview.open('/');
-  const paused = await browserControl(directory, 'pause', await browserControl(directory, 'status'));
-  const frame = await previewFrame(directory, paused);
-  const press = key => previewInput(directory, paused, {kind:'key', key, document:frame.document});
-  await preview.page.evaluate(() => {
-    const el = document.querySelector('textarea');
-    el.focus();
-    el.setSelectionRange(9, 9);
-  });
-  const {caret} = await press('ArrowLeft');
-  assert.ok(caret, 'two characters into the second row');
-  assert.deepEqual(Object.keys(caret).sort(), ['x', 'y']);
-  assert.ok(Math.abs(caret.x - 124) < 2 && Math.abs(caret.y - 128) < 3);
-  const previous = await press('ArrowUp');
-  assert.ok(Math.abs(previous.caret.x - caret.x) < 2 && Math.abs(previous.caret.y - caret.y + 32) < 2);
-  await preview.page.evaluate(() => {
-    const input = document.createElement('input');
-    input.value = 'abcd';
-    document.body.replaceChildren(input);
-    input.focus();
-    input.setSelectionRange(2,2);
-  });
-  const single = await press('ArrowRight');
-  assert.ok(Math.abs(single.caret.x - 136) < 2 && Math.abs(single.caret.y - 128) < 3);
-  await preview.page.evaluate(() => { document.activeElement.type = 'password'; });
-  assert.equal((await press('ArrowLeft')).caret, undefined);
-  await preview.page.evaluate(() => { document.activeElement.type = 'text'; });
-  const outside = t.mock.method(preview.page, 'previewCaret', async () => ({x:frame.width, y:1}));
-  assert.equal((await press('ArrowRight')).caret, undefined);
-  outside.mock.mockImplementation(async () => ({x:1, y:frame.height}));
-  assert.equal((await press('ArrowLeft')).caret, undefined);
-  outside.mock.restore();
-
-  let finish;
-  const delayed = new Promise(resolve => { finish = resolve; });
-  const stalled = t.mock.method(preview.page, 'previewCaret', () => delayed);
-  try {
-    const receipt = await previewInput(directory, paused, {kind:'text', text:'Z', document:frame.document});
-    assert.equal(receipt.caret, undefined);
-    assert.equal(await preview.page.locator('input').inputValue(), 'abZcd');
-  } finally { finish({x:10, y:20}); }
-  stalled.mock.restore();
-
-  // A history navigation can change the document token while retaining a
-  // usable JS context. Do not evaluate against the new target with the old ID.
-  await preview.page.goto(previewOrigin + '/next');
-  const send = preview.page.send.bind(preview.page);
-  let navigated = false;
-  t.mock.method(preview.page, 'send', async (method, params, id) => {
-    const result = await send(method, params, id);
-    if (method === 'Page.createIsolatedWorld') {
-      await preview.page.evaluate(() => history.pushState(null, '', '/other'));
-      navigated = true;
-    }
-    return result;
-  });
-  assert.equal(await preview.page.previewCaret(), undefined);
-  assert.ok(navigated);
-  assert.equal(preview.page.caretContext, undefined);
-});
-
 test('streams bounded passive frames and accepts only paused, current preview input', async (t) => {
   const previewServer = await listen((_request, response) => {
     response.setHeader('content-type', 'text/html');
@@ -542,6 +466,86 @@ test('does not expose the floating-preview transport from a headed session', asy
     () => headed.previewInput({ session: headed.session, epoch: 0 }, { kind: 'text', text: 'x', document: 0 }),
     /paused local control/,
   );
+});
+
+test('paused input reports only the visible caret after a keyboard move', async t => {
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'yhc-caret-'));
+  const preview = new BrowserUseSession(origin, directory, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: true,
+  });
+  t.after(async () => {
+    await preview.close();
+    await fsp.rmdir(directory);
+  });
+  await preview.start();
+  await preview.open('/');
+  await preview.page.evaluate(() => {
+    const style = document.createElement('style');
+    style.textContent = 'input,textarea{position:absolute;left:100px;top:80px;padding:0;border:0;font:20px/32px monospace;width:300px;height:96px}';
+    document.head.append(style);
+    const area = document.createElement('textarea');
+    area.value = 'abcde\nabcdef';
+    document.body.replaceChildren(area);
+  });
+  const paused = await browserControl(directory, 'pause', await browserControl(directory, 'status'));
+  const frame = await previewFrame(directory, paused);
+  const press = key => previewInput(directory, paused, {kind:'key', key, document:frame.document});
+  await preview.page.evaluate(() => {
+    const el = document.querySelector('textarea');
+    el.focus();
+    el.setSelectionRange(9, 9);
+  });
+  const {caret} = await press('ArrowLeft');
+  assert.ok(caret, 'two characters into the second row');
+  assert.deepEqual(Object.keys(caret).sort(), ['x', 'y']);
+  assert.ok(Math.abs(caret.x - 124) < 2 && Math.abs(caret.y - 128) < 3);
+  const previous = await press('ArrowUp');
+  assert.ok(Math.abs(previous.caret.x - caret.x) < 2 && Math.abs(previous.caret.y - caret.y + 32) < 2);
+  await preview.page.evaluate(() => {
+    const input = document.createElement('input');
+    input.value = 'abcd';
+    document.body.replaceChildren(input);
+    input.focus();
+    input.setSelectionRange(2,2);
+  });
+  const single = await press('ArrowRight');
+  assert.ok(Math.abs(single.caret.x - 136) < 2 && Math.abs(single.caret.y - 128) < 3);
+  await preview.page.evaluate(() => { document.activeElement.type = 'password'; });
+  assert.equal((await press('ArrowLeft')).caret, undefined);
+  await preview.page.evaluate(() => { document.activeElement.type = 'text'; });
+  const outside = t.mock.method(preview.page, 'previewCaret', async () => ({x:frame.width, y:1}));
+  assert.equal((await press('ArrowRight')).caret, undefined);
+  outside.mock.mockImplementation(async () => ({x:1, y:frame.height}));
+  assert.equal((await press('ArrowLeft')).caret, undefined);
+  outside.mock.restore();
+
+  let finish;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const stalled = t.mock.method(preview.page, 'previewCaret', () => delayed);
+  try {
+    const receipt = await previewInput(directory, paused, {kind:'text', text:'Z', document:frame.document});
+    assert.equal(receipt.caret, undefined);
+    assert.equal(await preview.page.locator('input').inputValue(), 'abZcd');
+  } finally { finish({x:10, y:20}); }
+  stalled.mock.restore();
+
+  // A history navigation can change the document token while retaining a
+  // usable JS context. Do not evaluate against the new target with the old ID.
+  await preview.page.goto(origin + '/next');
+  const send = preview.page.send.bind(preview.page);
+  let navigated = false;
+  t.mock.method(preview.page, 'send', async (method, params, id) => {
+    const result = await send(method, params, id);
+    if (method === 'Page.createIsolatedWorld') {
+      await preview.page.evaluate(() => history.pushState(null, '', '/other'));
+      navigated = true;
+    }
+    return result;
+  });
+  assert.equal(await preview.page.previewCaret(), undefined);
+  assert.ok(navigated);
+  assert.equal(preview.page.caretContext, undefined);
 });
 
 test('pause revokes an in-flight queue and resume requires fresh observation', async () => {
