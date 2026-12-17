@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-15
+**Last verified:** 2026-12-17
 
 > **Ownership:** 本文说明 Desktop 对话绑定的操作目标、前台输入焦点、人工接管和进程回收。连接步骤见[已登录 Chrome 与本地预览](../guides/chrome-extension-sessions.md)。
 
@@ -78,7 +78,7 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 
 ## 为什么浮窗不会抢键盘
 
-隔离网页接管后，[浮窗输入代理](../../desktop/floating-preview/view.js)用最后一次有效点击的窗口坐标定位输入法，发往网页的鼠标坐标另按画面比例换算。这样候选窗能靠近点击位置。代理没有远端文本排版信息，不保证键盘移动插入点后仍逐字跟随。只读观看时不聚焦代理，预编辑不外发，确认后再提交。
+隔离网页接管后，[浮窗输入代理](../../desktop/floating-preview/view.js)先在点击处定位输入法。每次输入派发后，[`previewCaret`](../../desktop/browser-use/cdp-page.cjs) 在隔离环境中按浏览器实际排版查找可见插入点。它只处理水平从左到右的普通文本框和多行输入框。命中当前折叠选区时，[`previewInput`](../../desktop/browser-use/lib.cjs) 在本地回执中附加页面坐标，不附加字段值或选区偏移。浮窗按显示比例和留白换算位置，忽略过期回执。密码框、无法命中的位置或缺少浏览器支持时不更新锚点。只读观看时不聚焦代理，预编辑不外发，确认后再提交。
 
 **已登录 Chrome** 用 `--extension --background` 连接。在 macOS 上，Playwright MCP 进程加载页面钩子，以目标 5 fps 接收当前受控 HTTP(S) 页面的 JPEG 帧，并尝试叠加操作指针。切换受控页面或发生主文档导航后，旧帧失效。没有唯一可预览的页面时，浮窗清空画面。这个入口从网页取帧，无需 macOS 屏幕录制权限。[取帧和页面身份 `ChromePreview`](../../desktop/browser-use/chrome-preview.cjs) · [浮窗渲染](../../desktop/floating-preview/view.js)
 
