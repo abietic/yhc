@@ -27,23 +27,30 @@ async function serve(argv) {
       { name: 'yhc-browser-use', version: '0.1.0' },
       { capabilities: { tools: {} } },
     );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: [
-        { name: 'open', description: 'Open an approved-origin path in a fresh browser.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
-        { name: 'observe', description: 'Read the shared page. content shows document text, headings, table rows and cells, and control states. status contains visible output and status messages. Use only the actions listed in elements with the current session, version and ref. Observe again after each action.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
-        { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
-        { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
-        { name: 'select_text', description: 'Select a range [start,end) of UTF-16 offsets in an observed text field.', inputSchema: {"type": "object", "properties": {"session": {"type": "string"}, "version": {"type": "number"}, "ref": {"type": "string"}, "start": {"type": "integer"}, "end": {"type": "integer"}}, "required": ["session", "version", "ref", "start", "end"], "additionalProperties": false} },
-        { name: 'insert_text', description: 'Insert text at the current caret or replace the selection in an observed text field.', inputSchema: {"type": "object", "properties": {"session": {"type": "string"}, "version": {"type": "number"}, "ref": {"type": "string"}, "text": {"type": "string"}}, "required": ["session", "version", "ref", "text"], "additionalProperties": false} },
-        { name: 'scroll', description: 'Scroll the observed element by one page up or down.', inputSchema: {"type": "object", "properties": {"session": {"type": "string"}, "version": {"type": "number"}, "ref": {"type": "string"}, "direction": {"type": "string", "enum": ["up", "down"]}}, "required": ["session", "version", "ref", "direction"], "additionalProperties": false} },
-        { name: 'drag', description: 'Drag inside an observed canvas using CSS pixels relative to that canvas.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, start_x: { type: 'number' }, start_y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' } }, required: ['session', 'version', 'ref', 'start_x', 'start_y', 'end_x', 'end_y'], additionalProperties: false } },
-        { name: 'screenshot', description: 'Capture the approved page for an image-capable model to read visual details, including text drawn in images or on a canvas. Use observe for document text and control references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
-        { name: 'close', description: 'Close this non-recoverable browser session.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-      ],
-    }));
+    const { AjvJsonSchemaValidator } = require('@modelcontextprotocol/sdk/validation/ajv');
+    const tools = [
+      { name: 'open', description: 'Open an approved-origin path in a fresh browser.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
+      { name: 'observe', description: 'Read the shared page. content shows document text, headings, table rows and cells, and control states. status contains visible output and status messages. Use only the actions listed in elements with the current session, version and ref. Observe again after each action.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+      { name: 'click', description: 'Click an element from the most recent observation.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' } }, required: ['session', 'version', 'ref'], additionalProperties: false } },
+      { name: 'type', description: 'Replace text in an observed editable element.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['session', 'version', 'ref', 'text'], additionalProperties: false } },
+      { name: 'select_text', description: 'Select a range [start,end) of UTF-16 offsets in an observed text field.', inputSchema: {"type": "object", "properties": {"session": {"type": "string"}, "version": {"type": "number"}, "ref": {"type": "string"}, "start": {"type": "integer", "minimum": 0, "maximum": 2147483647}, "end": {"type": "integer", "minimum": 0, "maximum": 2147483647}}, "required": ["session", "version", "ref", "start", "end"], "additionalProperties": false} },
+      { name: 'insert_text', description: 'Insert text at the current caret or replace the selection in an observed text field.', inputSchema: {"type": "object", "properties": {"session": {"type": "string"}, "version": {"type": "number"}, "ref": {"type": "string"}, "text": {"type": "string"}}, "required": ["session", "version", "ref", "text"], "additionalProperties": false} },
+      { name: 'scroll', description: 'Scroll the observed element by one page up or down.', inputSchema: {"type": "object", "properties": {"session": {"type": "string"}, "version": {"type": "number"}, "ref": {"type": "string"}, "direction": {"type": "string", "enum": ["up", "down"]}}, "required": ["session", "version", "ref", "direction"], "additionalProperties": false} },
+      { name: 'drag', description: 'Drag inside an observed canvas using CSS pixels relative to that canvas.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, version: { type: 'number' }, ref: { type: 'string' }, start_x: { type: 'number' }, start_y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' } }, required: ['session', 'version', 'ref', 'start_x', 'start_y', 'end_x', 'end_y'], additionalProperties: false } },
+      { name: 'screenshot', description: 'Capture the approved page for an image-capable model to read visual details, including text drawn in images or on a canvas. Use observe for document text and control references.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+      { name: 'close', description: 'Close this non-recoverable browser session.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+    ];
+    // The low-level SDK server validates the MCP envelope. Validate each
+    // published tool schema before dispatch, as the packaged Go server does.
+    const validator = new AjvJsonSchemaValidator();
+    const validators = new Map(tools.map(tool => [tool.name, validator.getValidator(tool.inputSchema)]));
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({tools}));
     server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       try {
-        const args = request.params.arguments || {};
+        const args = request.params.arguments ?? {};
+        const validate = validators.get(request.params.name);
+        if (!validate) throw new Error('unknown tool');
+        if (!validate(args).valid) throw new Error('Invalid browser tool arguments.');
         switch (request.params.name) {
           case 'open': return { content: [{ type: 'text', text: JSON.stringify(await session.open(args.path, signal)) }] };
           case 'observe': return { content: [{ type: 'text', text: JSON.stringify(await session.observe(signal)) }] };
