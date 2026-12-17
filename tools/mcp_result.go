@@ -73,6 +73,13 @@ func deliverMCPResult(ctx context.Context, name string, result *mcp.ToolResult) 
 				" For a single copy-and-confirm request, write once, then use observe on the destination to report the actual field value." +
 				" If it differs, report the discrepancy instead of guessing or rewriting the field." +
 				" Do not use shell commands, filesystem searches or web requests to obtain these pixels."
+			if name == "mcp__yhc-chat-browser__screenshot" || name == "mcp__yhc-chat-browser__browser_take_screenshot" {
+				// The inline image can be separated from the tool result in the model request.
+				// Keep the transcription check next to the pixels, never rewrite the action.
+				liveSource += " Before sending the text argument, check its literal separators." +
+					" For a short keyboard hyphen in an ASCII identifier, use exactly '-' (U+002D), as in A-1. Do not substitute a typographic or nonbreaking dash." +
+					" Preserve explicit Unicode punctuation and follow any stated format. If the distinction matters and the source is ambiguous, ask before writing."
+			}
 		}
 		attachment := &schema.Message{
 			Role: schema.User, Content: source,

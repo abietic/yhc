@@ -124,6 +124,12 @@ func TestDesktopScreenshotGuidanceTravelsWithLivePixels(t *testing.T) {
 					t.Fatalf("transcription guidance %q must be scoped to live desktop screenshots", cue)
 				}
 			}
+			browser := name == "mcp__yhc-chat-browser__screenshot" || name == "mcp__yhc-chat-browser__browser_take_screenshot"
+			for _, cue := range []string{"ASCII identifier", "U+002D", "text argument", "Preserve explicit Unicode punctuation"} {
+				if strings.Contains(source, cue) != browser || strings.Contains(attachment.Content, cue) {
+					t.Fatalf("separator check %q must stay with the live browser image", cue)
+				}
+			}
 			image := attachment.UserInputMultiContent[2].Image
 			if image == nil || image.Base64Data == nil || *image.Base64Data != pixels {
 				t.Fatal("screenshot must retain its original pixels")
