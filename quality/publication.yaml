@@ -79,6 +79,16 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
+    - path: desktop/browser-use/acceptance/scripted-targets.cjs
+      line: 40
+      rule_id: credential-assignment
+      match_sha256: 4ad9eca7537a6ad54736450fa625dbcf8abec632e50216d9a43f5ef4d887d7d3
+      purpose: synthetic-security-fixture
+    - path: desktop/browser-use/acceptance/scripted-targets.cjs
+      line: 64
+      rule_id: private-url
+      match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
+      purpose: runtime-loopback
     - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 69
       rule_id: private-url
@@ -386,12 +396,12 @@ privacy:
       match_sha256: 29d5758ac600b25cd18aa8f23f1d8a654bd1df7c8bec505510e2c02807459e6d
       purpose: build-metadata
     - path: .github/workflows/ci.yml
-      line: 512
+      line: 515
       rule_id: private-url
       match_sha256: 6e933093d6c8f35f796a55f6f914fbbfcc96af49132289b1b4cc2443fdf0fbd6
       purpose: build-metadata
     - path: .github/workflows/ci.yml
-      line: 513
+      line: 516
       rule_id: private-url
       match_sha256: b5ffadb5100a84d9aeb8ec88e078ffe7ca582ffccb31745315b9d30b4ab8f133
       purpose: build-metadata
