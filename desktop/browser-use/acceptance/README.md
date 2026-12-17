@@ -1,9 +1,23 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-14
+**Last verified:** 2026-12-17
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
+
+## 对照实包 Go MCP 和开发 CLI
+
+在有图形会话的 Mac 上准备同版 YHC.app、Chrome for Testing 和 `desktop` 开发依赖。将 `YHC_ACCEPTANCE_APP` 设为可信的本机产物绝对路径，将 `YHC_TEST_CHROMIUM` 设为测试浏览器可执行文件的绝对路径。在仓库根目录运行
+
+```sh
+node desktop/browser-use/acceptance/mcp-parity.cjs
+```
+
+[对照程序](mcp-parity.cjs)依次运行随包 `yhc serve browser-preview` 和源码 `cli.cjs serve`。每个入口只使用本地随机端口和自己的临时目录。第一个入口失败就停止。程序不连接日常 Chrome，不调用模型，不申请系统权限。
+
+- 协议组逐项核对 10 个工具、参数结构、只读标注及 34 次调用的结果，其中 5 次应拒绝。另有 5 组畸形参数须明确拒绝。进程中断、协议错误和超时均判失败。
+- [文本对照页](compare.html)独立显示正文、UTF-16 选区、滚动位置和最大值。核对接管期间拒绝写入、归还后拒绝旧观察、旧控制轮次失效，再用新观察执行选区、中文与表情插入、整段替换和滚动。记录七个状态和到底后的再次滚动。只等待读回稳定，不重放写入。
+- 两个入口均须确认关闭、正常退出、断开后旧操作失败及控制目录清空。以上全部通过后输出 JSON 摘要。原生焦点、指针、输入法候选窗与模型首写须分别实测。
 
 ## 验收打包的 macOS Desktop
 
