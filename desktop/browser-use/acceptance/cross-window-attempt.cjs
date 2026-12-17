@@ -68,7 +68,7 @@ function ownedResources(app) {
   return {sample, finish};
 }
 
-async function runAttempt({root, paths, compiled, provider, pixels, orders, suite, signal, receipt, save}) {
+async function runAttempt({root, paths, compiled, provider, pixels, orders, suite, closePreview, signal, receipt, save}) {
   let app, main, session, resources, fixture, recovery;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
@@ -119,22 +119,55 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     receipt.browserReady = true;
     phase('computer-panel');
     await expandCapability(main, 'computer');
+    const preview = receipt.preview = {connectAt:Date.now()};
     phase('window');
     await main.locator('#chat-computer-computer').click();
     const helper = path.join(paths.app, 'Contents/Resources/bin/yhc-computer');
     phase('find-picker');
     const picker = await until(() => resources.sample().find(row => row.command === helper + ' --pick'), 'owned picker', signal);
+    preview.pickerAt = Date.now();
     phase('select-receipt');
     chooseReceiptWindow({pickerPath:compiled.pickerPath, pickerPID:picker.pid, title:fixture.title});
     phase('window-ready');
     await ready('chatComputer');
     resources.sample();
     receipt.bothMounted = true;
+    preview.readyAt = Date.now();
+    let reopened = false;
+    if (closePreview) {
+      phase('close-preview');
+      const bound = await status('chatComputer');
+      assert.ok(bound.id && bound.kind === 'computer' && bound.state === 'ready');
+      const viewer = await until(async () => {
+        const wins = app.windows().filter(w => w.url().endsWith('/floating-preview/index.html'));
+        if (wins.length !== 1) return;
+        const win = wins[0];
+        if (await win.evaluate(() => document.querySelector('#target')?.textContent === 'Shared window' &&
+            document.querySelector('#frame')?.classList.contains('ready'))) return win;
+      }, 'shared window viewer', signal, 8000);
+      preview.frameObservedAt = Date.now();
+      await viewer.locator('#hide').click({timeout:3000});
+      await until(() => viewer.isClosed(), 'viewer closed', signal, 3000);
+      preview.closedAt = Date.now();
+      app.on('window', () => { reopened = true; });
+      const kept = await status('chatComputer');
+      assert.equal(kept.id, bound.id);
+      assert.equal(kept.state, 'ready');
+    }
     if (provider) {
       phase('model');
       receipt.turn = {};
       save();
-      await runCrossWindowTurn({main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber, readField:fixture.readField, pixels, orders, evidence:receipt.turn, signal});
+      preview.turnAt = Date.now();
+      try {
+        await runCrossWindowTurn({main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber, readField:fixture.readField, pixels, orders, evidence:receipt.turn, signal});
+      } finally {
+        preview.endAt = Date.now();
+        if (closePreview) {
+          preview.stayedClosed = !reopened && !app.windows().some(w => w.url().endsWith('/floating-preview/index.html'));
+          assert.ok(preview.stayedClosed, 'preview reopened during turn');
+        }
+      }
     }
     phase('disconnect');
   } catch (error) {

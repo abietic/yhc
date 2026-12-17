@@ -247,14 +247,20 @@
     event.preventDefault();
     enqueue({ kind: 'key', key });
   });
-  composition.addEventListener('compositionstart', () => { composing = true; suppressText = ''; });
+  composition.addEventListener('compositionstart', () => {
+    composing = acceptingInput && current?.state === 'paused';
+    suppressText = '';
+  });
   composition.addEventListener('compositionend', event => {
+    // revokeInput cancels the old composition. Its end (and matching
+    // beforeinput) can arrive after a different target has taken focus.
+    const startedHere = composing;
     composing = false;
     composition.value = '';
     if (current?.state !== 'paused' || !acceptingInput || !event.data) return;
     suppressText = event.data;
     setTimeout(() => { suppressText = ''; }, 0);
-    enqueue({ kind: 'text', text: event.data });
+    if (startedHere) enqueue({ kind: 'text', text: event.data });
   });
   composition.addEventListener('beforeinput', event => {
     if (composing || event.isComposing) return;

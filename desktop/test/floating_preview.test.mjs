@@ -148,3 +148,29 @@ test('Chrome handoff closes the passive viewer and does not reopen it while paus
   await f.host.open(owner, reply, {...f.binding, state:'paused', epoch:2});
   assert.equal(f.windows.length, 1);
 });
+
+test('hiding an in-flight computer preview stops reads and preserves the active target for rewatch', async () => {
+  const f = fixture();
+  const owner = f.host.select('A');
+  const target = {kind:'computer', id:'window', directory:'/private/window'};
+  await f.host.open(owner, target, f.binding);
+  const win = f.windows[0];
+  let resolveFrame, calls = 0;
+  f.setCapture(() => { calls++; return new Promise(resolve => { resolveFrame = resolve; }); });
+  const pending = f.call('frame', win);
+  await f.call('hide', win);
+  assert.equal(f.host.watching(), false);
+  assert.ok(win.isDestroyed());
+  await assert.rejects(f.call('frame', win));
+  await f.host.open(owner, target, f.binding);
+  resolveFrame({...f.binding, jpeg:'late'});
+  await assert.rejects(pending);
+  assert.equal(calls, 1);
+  assert.equal(f.host.bound(target.id), true);
+  assert.deepEqual(f.controls, []);
+  assert.deepEqual(f.releases, []);
+  f.setCapture(async () => ({...f.binding, jpeg:'fresh'}));
+  assert.equal((await f.call('frame', f.windows[1])).jpeg, 'fresh');
+  await assert.rejects(f.call('input', f.windows[1], f.binding, {kind:'text', text:'blocked'}));
+  f.host.close();
+});

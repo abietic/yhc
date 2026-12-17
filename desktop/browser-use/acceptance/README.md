@@ -175,6 +175,10 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --offset
 ```
 
+在同一个包、同一权限状态下，先跑 `--recovery`，再跑 `--recovery --close-preview`。两次都要通过下面的恢复判据。后者在原生窗口首帧可见后点击 **Hide preview**，确认同一个挂载仍然就绪，记录回合中是否重开。`--live` 也可加 `--close-preview`，不改变模型请求、授权卡或计分。默认继续观看。
+
+`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录画面和关闭时间及 `stayedClosed`。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
+
 本地脚本的第一轮故意把第三位连字符错写成 Unicode 横线。即使同控件读回与请求一致，严格判分也必须拒绝。第二轮在成功读回后返回一次 503，恢复请求保留配对回执，工具数为零。两轮都只能改变字段一次。检查 `recoveryVerified=true`、`strictTask` 为 1/2、`passed=false`。脚本知道答案，两轮都不计入真实模型成绩。
 
 `fixed` 按原顺序跑 6 个易混编号，`offset` 将另一张图右移 300 CSS 像素，固定 1 轮。二者均走原纯图评分器，不可覆盖轮数。分别检查 `fixture`、`planned`、`pixelSHA256`、`firstWriteShape`、`writeComparison`、`pixelEvidence`、`strictTask` 和清理。`pixelSHA256` 是页面源 PNG 的摘要，不能证明模型实际收到了截图。与随机纯图成绩分开报告，保留每次失败。
