@@ -100,10 +100,11 @@ for (const scale of [1, 2]) {
     await page.addInitScript(() => {
       const frame = {state:'paused', session:'first', epoch:1, document:1, origin:location.href, page:'/one',
         width:300, height:150, jpeg:document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]};
-      window.fixture = {frame};
+      window.fixture = {frame, events:[]};
       window.yhcPreview = {
         frame: async () => frame,
         input: async (_, event) => {
+          fixture.events.push(event.text ?? event.key ?? event.kind);
           if (event.key === 'ArrowLeft') return {x:60, y:90};
           if (event.key === 'ArrowRight') return new Promise(resolve => { fixture.release = resolve; });
         },
@@ -119,8 +120,25 @@ for (const scale of [1, 2]) {
     const anchor = () => page.locator('#composition').boundingBox();
     const moved = await anchor();
     assert.ok(Math.abs(moved.x - box.x - 120) < 2 && Math.abs(moved.y - box.y - 280) < 2);
+    // An input can succeed with no usable caret. Preserve the previous
+    // anchor throughout pre-edit and the (single) acknowledged commit.
+    const proxy = page.locator('#composition');
+    await proxy.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent('compositionstart'));
+      el.dispatchEvent(new InputEvent('beforeinput', {inputType:'insertCompositionText', data:'hao', isComposing:true}));
+      el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true}));
+    });
+    assert.deepEqual(await page.evaluate(() => fixture.events), ['click','ArrowLeft']);
+    assert.deepEqual(await anchor(), moved);
+    await proxy.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent('compositionend', {data:'好'}));
+      el.dispatchEvent(new InputEvent('beforeinput', {inputType:'insertText', data:'好', cancelable:true}));
+    });
+    await page.waitForFunction(() => fixture.events.includes('好'));
+    assert.deepEqual(await anchor(), moved);
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => fixture.release);
+    assert.deepEqual(await page.evaluate(() => fixture.events), ['click','ArrowLeft','好','ArrowRight']);
     await page.evaluate(() => Object.assign(fixture.frame, {document:2, page:'/two'}));
     await page.waitForFunction(() => document.querySelector('#target').textContent.endsWith('/two'));
     await clickAndCheckCompositionAnchor(page, false);

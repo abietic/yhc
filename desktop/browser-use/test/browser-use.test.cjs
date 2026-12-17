@@ -549,6 +549,65 @@ test('paused input reports only the visible caret after a keyboard move', async 
   assert.equal(preview.page.caretContext, undefined);
 });
 
+test('paused preview omits unreliable coordinates without losing the input receipt', async t => {
+  const directory = await controlDirectory('yhc-caret-');
+  const preview = new BrowserUseSession(origin, directory, {
+    executablePath: process.env.BROWSER_USE_CHROMIUM_EXECUTABLE,
+    floatingPreview: true,
+  });
+  t.after(() => preview.close());
+  await preview.start();
+  await preview.open('/');
+  const paused = await browserControl(directory, 'pause', await browserControl(directory, 'status'));
+  const frame = await previewFrame(directory, paused);
+  for (const mode of ['rtl', 'vertical-rl', 'covered']) {
+    await t.test(mode, async () => {
+      const layout = await preview.page.evaluate(mode => {
+        const field = document.createElement('textarea');
+        field.style.cssText = 'width:300px;height:96px;font:20px/32px monospace';
+        if (mode === 'rtl') field.dir = 'rtl';
+        if (mode === 'vertical-rl') field.style.writingMode = mode;
+        field.value = 'abcd';
+        document.body.replaceChildren(field);
+        field.focus();
+        field.setSelectionRange(2, 2);
+        if (mode === 'covered') {
+          const cover = document.createElement('div');
+          cover.style.cssText = 'position:fixed;inset:0;background:white;z-index:1';
+          document.body.append(cover);
+        }
+        const style = getComputedStyle(field);
+        const box = field.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width/2, box.y + box.height/2);
+        return [style.direction, style.writingMode, hit === field];
+      }, mode);
+      assert.deepEqual(layout, [
+        mode === 'rtl' ? 'rtl' : 'ltr',
+        mode === 'vertical-rl' ? mode : 'horizontal-tb',
+        mode !== 'covered',
+      ]);
+      // Check the isolated-world result directly too. A timeout or a swallowed
+      // exception in the optional input probe must not satisfy this assertion.
+      assert.equal(await preview.page.previewCaret(), undefined);
+      const receipt = await previewInput(directory, paused, {kind:'text', text:'好', document:frame.document});
+      assert.equal(receipt.caret, undefined);
+      assert.deepEqual(await preview.page.evaluate(() => {
+        const field = document.activeElement;
+        return [field.value, field.selectionStart, field.selectionEnd];
+      }), ['ab好cd', 3, 3]);
+      const restored = await preview.page.evaluate(() => {
+        const field = document.activeElement;
+        field.dir = 'ltr';
+        field.style.writingMode = 'horizontal-tb';
+        document.querySelector('div')?.remove();
+        return field === document.activeElement;
+      });
+      assert.equal(restored, true);
+      assert.ok(await preview.page.previewCaret(), 'same insertion point is measurable after restoring the field');
+    });
+  }
+});
+
 test('pause revokes an in-flight queue and resume requires fresh observation', async () => {
   await session.open('/');
   let release;
