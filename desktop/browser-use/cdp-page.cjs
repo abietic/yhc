@@ -142,6 +142,51 @@ class LocalLocator {
   }
 }
 
+// Run in an isolated world. Ask Chromium to hit-test its actual text layout
+// (including wrapping and scrolling), without copying values or changing DOM.
+function visibleCaret() {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLTextAreaElement ||
+        (field instanceof HTMLInputElement && ['text', 'search', 'url', 'tel'].includes(field.type))) ||
+      field.readOnly || field.disabled || !document.caretPositionFromPoint) return;
+  const offset = field.selectionStart;
+  if (offset == null || field.selectionEnd !== offset) return;
+  const style = getComputedStyle(field);
+  if (style.direction !== 'ltr' || style.writingMode !== 'horizontal-tb') return;
+  const box = field.getBoundingClientRect();
+  const left = Math.max(0, Math.ceil(box.left));
+  const right = Math.min(innerWidth, Math.floor(box.right)) - 1;
+  let top = Math.max(0, Math.ceil(box.top));
+  let bottom = Math.min(innerHeight, Math.floor(box.bottom)) - 1;
+  const hit = (x, y) => {
+    const pos = document.caretPositionFromPoint(x, y);
+    return pos?.offsetNode === field ? pos : null;
+  };
+  // Only an exact offset is usable. Occlusion, complex bidi and clipped
+  // content can prevent a match; keep the operator's click in that case.
+  while (top <= bottom && left <= right) {
+    const y = (top + bottom) >> 1;
+    const start = hit(left, y), end = hit(right, y);
+    if (!start || !end) return;
+    if (offset < start.offset) { bottom = y - 1; continue; }
+    if (offset > end.offset) { top = y + 1; continue; }
+    let lo = left, hi = right;
+    while (lo <= hi) {
+      const x = (lo + hi) >> 1;
+      const pos = hit(x, y);
+      if (!pos) return;
+      if (pos.offset < offset) { lo = x + 1; continue; }
+      if (pos.offset > offset) { hi = x - 1; continue; }
+      const rect = pos.getClientRect();
+      if (!rect?.height) return;
+      const point = {x:rect.left, y:rect.top + rect.height / 2};
+      if (document.elementFromPoint(point.x, point.y) === field) return point;
+      return;
+    }
+    return;
+  }
+}
+
 class LocalPage {
   constructor(connection, approvedOrigin, changed) {
     this.connection = connection;
@@ -246,6 +291,20 @@ class LocalPage {
     });
     if (result.exceptionDetails) throw protocolError(result);
     return result.result?.value;
+  }
+
+  async previewCaret() {
+    if (!this.caretContext) {
+      const frameId = this.mainFrameID;
+      const nav = this.navigation;
+      const world = await this.send('Page.createIsolatedWorld', { frameId, worldName:'yhc-preview-caret' });
+      if (nav !== this.navigation) return;
+      this.caretContext = world.executionContextId;
+    }
+    const { result } = await this.send('Runtime.evaluate', {
+      contextId:this.caretContext, expression:'(' + visibleCaret.toString() + ')()', returnByValue:true,
+    });
+    return result?.value;
   }
 
   async refreshViewport() {
@@ -360,6 +419,7 @@ class LocalPage {
     }
     if (sessionId !== this.sessionID) return;
     if (method === 'Page.frameNavigated' && !params.frame?.parentId) {
+      this.caretContext = undefined;
       this.mainFrameID = params.frame.id;
       this.mainFrameObject.id = params.frame.id;
       this.currentURL = params.frame.url;

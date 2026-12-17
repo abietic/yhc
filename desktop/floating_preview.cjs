@@ -166,8 +166,12 @@ function createFloatingPreview({ manualWindowPreview = false, BrowserWindow, get
     if (r.kind === 'textedit' || passive(r.kind) || !r.paused || binding?.session !== r.binding.session || binding?.epoch !== r.binding.epoch) {
       throw new Error('Take over the current preview first.');
     }
-    await previewInput(r.directory, binding, input);
+    const reply = await previewInput(r.directory, binding, input);
     check(r);
+    const caret = reply?.caret;
+    if (r.paused && r.binding.epoch === binding.epoch && Number.isFinite(caret?.x) && Number.isFinite(caret.y)) {
+      return {x:caret.x, y:caret.y};
+    }
   });
   ipcMain.handle('preview:hide', async event => { sender(event); await close(); });
 

@@ -461,6 +461,22 @@ class BrowserUseSession {
     }
   }
 
+  async readPreviewCaret() {
+    // A busy renderer can outlive the input socket. Bound the optional
+    // measurement and never accumulate more probes behind a stalled one.
+    if (this.caretPending) return;
+    this.caretPending = true;
+    const probe = this.page.previewCaret().finally(() => { this.caretPending = false; });
+    let timer;
+    try {
+      return await Promise.race([probe, new Promise(resolve => { timer = setTimeout(resolve, 100); })]);
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async previewInput(binding, input) {
     if (!this.floatingPreview || this.closed || this.closing || this.inputAdmissionClosed || this.resuming ||
         !this.validControlBinding(binding) || this.controlState !== 'paused') throw new Error('preview input requires paused local control');
@@ -487,7 +503,14 @@ class BrowserUseSession {
       else if (input.kind === 'key') await this.page.keyboard.press(input.key);
       this.assertTopLevelOrigin();
       if (!this.validControlBinding(binding) || this.controlState !== 'paused') throw new Error('preview input was interrupted');
-      return this.controlStatus();
+      // The action already ran. A layout probe must never turn it into a
+      // failed acknowledgement, or carry geometry across a document change.
+      const caret = await this.readPreviewCaret();
+      const status = this.controlStatus();
+      if (caret && !this.resuming && this.validControlBinding(binding) && this.validPreviewInput(input) &&
+          Number.isFinite(caret.x) && Number.isFinite(caret.y) && caret.x >= 0 && caret.y >= 0 &&
+          this.previewPointInViewport(caret, viewport)) status.caret = {x:caret.x, y:caret.y};
+      return status;
     };
     const result = this.inputTail.then(run).finally(() => { this.inputQueued--; });
     this.inputTail = result.catch(() => {});

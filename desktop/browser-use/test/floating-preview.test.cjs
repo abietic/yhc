@@ -85,6 +85,42 @@ async function clickAndCheckCompositionAnchor(page, offCenter) {
 }
 
 for (const scale of [1, 2]) {
+  test('keyboard caret follows the scaled page, ignoring late replies at ' + scale + 'x', async t => {
+    const browser = await chromium.launch({headless:true, executablePath:process.env.BROWSER_USE_CHROMIUM_EXECUTABLE});
+    t.after(() => browser.close());
+    const page = await browser.newPage({deviceScaleFactor:scale, viewport:{width:900, height:650}});
+    await page.addInitScript(() => {
+      const frame = {state:'paused', session:'first', epoch:1, document:1, origin:location.href, page:'/one',
+        width:300, height:150, jpeg:document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]};
+      window.fixture = {frame};
+      window.yhcPreview = {
+        frame: async () => frame,
+        input: async (_, event) => {
+          if (event.key === 'ArrowLeft') return {x:60, y:90};
+          if (event.key === 'ArrowRight') return new Promise(resolve => { fixture.release = resolve; });
+        },
+      };
+    });
+    await page.goto(pathToFileURL(path.join(__dirname,'../../floating-preview/index.html')).href);
+    await page.locator('#frame.ready').waitFor();
+    const screen = page.locator('#screen');
+    await screen.evaluate(el => { el.style.width = '600px'; el.style.height = '500px'; });
+    const box = await screen.boundingBox();
+    await clickAndCheckCompositionAnchor(page, true);
+    await page.keyboard.press('ArrowLeft');
+    const anchor = () => page.locator('#composition').boundingBox();
+    const moved = await anchor();
+    assert.ok(Math.abs(moved.x - box.x - 120) < 2 && Math.abs(moved.y - box.y - 280) < 2);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => fixture.release);
+    await page.evaluate(() => Object.assign(fixture.frame, {document:2, page:'/two'}));
+    await page.waitForFunction(() => document.querySelector('#target').textContent.endsWith('/two'));
+    await clickAndCheckCompositionAnchor(page, false);
+    const next = await anchor();
+    await page.evaluate(() => fixture.release({x:20, y:40}));
+    assert.deepEqual(await anchor(), next);
+  });
+
   test('hidden preview drops late frames and canceled input at ' + scale + 'x', async t => {
     const browser = await chromium.launch({headless:true, executablePath:process.env.BROWSER_USE_CHROMIUM_EXECUTABLE});
     t.after(() => browser.close());

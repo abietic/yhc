@@ -152,8 +152,7 @@
       }
     } finally { inFlight = false; }
   }
-  function point(event) {
-    if (!current) return null;
+  function screenMapping() {
     const rect = screen.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     const scale = Math.min(rect.width / current.width, rect.height / current.height);
@@ -161,6 +160,12 @@
     const height = current.height * scale;
     const left = rect.left + (rect.width - width) / 2;
     const top = rect.top + (rect.height - height) / 2;
+    return {left, top, scale};
+  }
+  function point(event) {
+    const mapping = current && screenMapping();
+    if (!mapping) return;
+    const {left, top, scale} = mapping;
     const x = (event.clientX - left) / scale;
     const y = (event.clientY - top) / scale;
     return x >= 0 && x < current.width && y >= 0 && y < current.height ? { x, y } : null;
@@ -181,7 +186,15 @@
           current.epoch !== owner.epoch || current.document !== documentID || stopped ||
           generation !== inputGeneration) return;
       try {
-        await api.input(owner, { ...event, document: documentID });
+        const caret = await api.input(owner, { ...event, document: documentID });
+        if (generation !== inputGeneration || queued !== 1 || !acceptingInput || composing ||
+            !Number.isFinite(caret?.x) || !Number.isFinite(caret.y) ||
+            caret.x < 0 || caret.x >= current.width || caret.y < 0 || caret.y >= current.height) return;
+        const mapping = screenMapping();
+        if (mapping) {
+          composition.style.left = mapping.left + caret.x * mapping.scale + 'px';
+          composition.style.top = mapping.top + caret.y * mapping.scale + 'px';
+        }
       } catch (_) {
         if (generation === inputGeneration) {
           monitor.className = 'unavailable';
@@ -226,8 +239,7 @@
     if (!acceptingInput || current?.state !== 'paused') return;
     const at = point(event);
     if (at) {
-      // The IME belongs to this local input proxy. Anchor it at the accepted
-      // click in viewer CSS pixels, not in the remote page coordinate space.
+      // A click anchors the IME immediately, even without a measurable caret.
       composition.style.left = event.clientX + 'px';
       composition.style.top = event.clientY + 'px';
       composition.focus({ preventScroll: true });
