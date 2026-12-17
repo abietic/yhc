@@ -33,6 +33,20 @@ node desktop/browser-use/acceptance/native-desktop.cjs
 
 使用本地脚本服务，不读真实模型密钥。命令输出 JSON 回执路径，任一阶段失败立即停止。结果仅代表专用测试窗口和本次实包。
 
+## 验收会话插件和项目恢复
+
+在干净的 macOS 检出中，使用构建本机未签名目录包时的 Go 工具链和桌面依赖。沿用上述 `YHC_ACCEPTANCE_APP`、`YHC_TEST_CHROMIUM` 和已有系统授权。从仓库根目录运行
+
+```sh
+node desktop/browser-use/acceptance/plugin-packages.cjs
+```
+
+[构建脚本](plugin-packages.cjs)核对当前提交和架构。它按 `desktop_slim` 重建默认后端，要求摘要与实包一致，且依赖图不含示例插件。然后用 Go overlay 构建两个临时副本。只替换 `Contents/Resources/bin/yhc`，标记 `modified=true`，核对其他文件内容和符号链接。正常退出或测试断言失败后删除临时副本。命令输出每个副本的 JSON 回执路径。任一检查失败即停止。
+
+- 第一个副本链接 [两个示例](testdata/pluginhost/host.go)。[验收脚本](plugin-scenario.cjs)按两种顺序分别撤销，每个模块连续撤销两次。逐步核对命令、别名、工具、监听、回合计数、模型可见工具和双挂载。先做两轮只读观察，撤销完成后再用新观察执行一次严格写入和读回。
+- 第二个副本叠加[项目恢复检查](testdata/project/project.go)。保持桌面会话在线，在同一进程的独立引擎验证提交前放弃、活动依赖拒绝撤销、子代理关闭、切回与冷恢复，再走一遍双挂载任务。提交已开始时，绑定失败必须拒绝回滚，分别验证关闭和重试。
+
+检查使用本地脚本服务和真实单次批准。测试宿主只在回合之间接收固定检查指令。默认包不含该宿主，结果不代表生产模块允许热卸载，也不代替真实模型成绩。
 
 ## 验收打包的 macOS Desktop
 
