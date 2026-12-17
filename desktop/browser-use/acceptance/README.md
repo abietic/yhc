@@ -179,7 +179,7 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 
 仅在排查观看问题时做首帧对照，这两条命令都会启动原生取帧。在同一个包、同一权限状态下，先跑 `--recovery`，再跑 `--recovery --close-preview`。两次都要通过下面的恢复判据。后者在原生窗口首帧可见后点击 **Hide preview**，确认同一个挂载仍然就绪，记录回合中是否重开。`--live` 也可加 `--close-preview`，不改变模型请求、授权卡或计分。默认继续观看。
 
-`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录首帧和关闭时间。`--no-preview` 还会记录 `neverOpened`，确认原生挂载期间未打开浮窗。两种对照都记录 `stayedClosed`，两个选项互斥。开始监测后直至回合结束，检测到任何新的 Electron 窗口均判对照失败。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
+`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录首帧和关闭时间。`--no-preview` 还会记录 `neverOpened`，确认原生挂载期间未打开浮窗。两种对照都记录 `stayedClosed`，两个选项互斥。两种对照都从点击 **Hide preview** 前开始监听，直到回合结束。即使新增的 Electron 窗口立刻关闭，也判对照失败。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
 
 本地脚本的第一轮故意把第三位连字符错写成 Unicode 横线。即使同控件读回与请求一致，严格判分也必须拒绝。第二轮在成功读回后返回一次 503，恢复请求保留配对回执，工具数为零。两轮都只能改变字段一次。检查 `recoveryVerified=true`、`strictTask` 为 1/2、`passed=false`。脚本知道答案，两轮都不计入真实模型成绩。
 
