@@ -7,6 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
+// Node also runs plain .cjs files under test/ when invoked without file names.
+// Include those paths so helper code cannot silently acquire its own launcher.
+const entries = fs.readdirSync(__dirname).filter(name => name.endsWith('.cjs') && name !== path.basename(__filename));
+
 for (const [fault, reason, sessions, previews, closed] of [
   ['listen', 'injected EPERM on listen', 0, 0, 1],
   ['session', 'injected session startup failure', 1, 0, 2],
@@ -19,9 +23,9 @@ for (const [fault, reason, sessions, previews, closed] of [
       BROWSER_USE_CHROMIUM_EXECUTABLE:path.join(tmp, 'no-browser') };
     delete env.NODE_TEST_CONTEXT;
     const child = spawnSync(process.execPath, [
-      '--require', './inject-startup.cjs', '--test', '--test-reporter=tap',
+      '--require', '../test-support/inject-startup.cjs', '--test', '--test-reporter=tap',
       '--test-name-pattern=operator can finish typing|keyboard caret follows',
-      'browser-use.test.cjs',
+      ...entries,
     ], { cwd:__dirname, env, encoding:'utf8', timeout:15000 });
     assert.ifError(child.error);
     const report = child.stdout + child.stderr;

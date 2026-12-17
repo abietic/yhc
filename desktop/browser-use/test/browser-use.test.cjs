@@ -834,7 +834,7 @@ test('a scroll at the edge reports no movement and never scrolls the outer page'
 
 // Run both groups behind the same loopback and browser setup. A second test
 // file would be an independent process even if the first before hook failed.
-describe('floating preview', () => require('./floating-preview.cjs'));
+describe('floating preview', () => require('../test-support/floating-preview.cjs'));
 
 async function controlDirectory(prefix) {
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));

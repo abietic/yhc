@@ -79,22 +79,22 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
-    - path: desktop/browser-use/test/floating-preview.cjs
+    - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 69
       rule_id: private-url
       match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
       purpose: synthetic-security-fixture
-    - path: desktop/browser-use/test/floating-preview.cjs
+    - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 77
       rule_id: private-url
       match_sha256: 961e348dfc56f9b030d8439645d18b409dc5eb4e2524312d8bed8834b4016143
       purpose: synthetic-security-fixture
-    - path: desktop/browser-use/test/floating-preview.cjs
+    - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 78
       rule_id: private-url
       match_sha256: 677cdcbc3a719679e332dc475248ee69e0198100e15624cc0007b47d9bc25940
       purpose: synthetic-security-fixture
-    - path: desktop/browser-use/test/floating-preview.cjs
+    - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 79
       rule_id: private-url
       match_sha256: 4c06238ca20542746b9a0b8b5995128fb2d960b5704ba14648c5ea055a6b76c1
@@ -6454,7 +6454,7 @@ privacy:
       rule_id: private-url
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9
       purpose: synthetic-security-fixture
-    - path: desktop/browser-use/test/floating-preview.cjs
+    - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 33
       rule_id: private-url
       match_sha256: 78b686af8a22ab32b094ebca6040e2b76e61d273bc3b3dcffc1de8c604712be9

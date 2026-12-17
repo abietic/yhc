@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>YHC 本地文本对照</title>
+<style>body{font:18px system-ui;margin:32px} textarea,section{display:block;width:390px;margin:22px 0;font:20px monospace}section{height:120px;overflow:auto;border:2px solid}output{display:block}</style>
+<textarea aria-label="本地测试文本" rows="2" spellcheck="false">abcdefg</textarea>
+<output aria-live="polite"></output>
+<section aria-label="本地滚动框" role="region"><div style="height:300px">TOP</div><div style="height:60px">BOTTOM</div></section>
+<script>
+const a=document.querySelector('textarea'),b=document.querySelector('section'),o=document.querySelector('output');
+function show(){
+ const v=[a.value,a.selectionStart,a.selectionEnd,b.scrollTop,b.scrollHeight-b.clientHeight].join('|');
+ if(o.textContent!==v)o.textContent=v
+}
+for(const event of ['input','select','selectionchange','keyup','scroll','focus']) document.addEventListener(event,show,true);
+show();
+</script></html>
