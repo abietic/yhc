@@ -528,6 +528,25 @@ test('publishes the fixed MCP tools and text readback guidance with screenshots'
   const listed = await client.listTools();
   assert.deepEqual(listed.tools.map(tool => tool.name).sort(), ['click', 'close', 'drag', 'insert_text', 'observe', 'open', 'screenshot', 'scroll', 'select_text', 'type']);
   await client.callTool({ name: 'open', arguments: { path: '/' } });
+  const call = (name, args) => client.callTool({name, arguments:args});
+  assert.equal((await call('observe', {unexpected:true})).isError, true);
+  const observed = JSON.parse((await call('observe', {})).content[0].text);
+  const field = observed.elements.find(e => e.actions.includes('type'));
+  const target = {session:observed.session, version:observed.version, ref:field.ref};
+  for (const args of [{...target, text:'reject', extra:1}, {...target, text:42}, target]) {
+    const rejected = await call('type', args);
+    assert.equal(rejected.isError, true);
+    assert.equal(rejected.content[0].text, 'Invalid browser tool arguments.');
+  }
+  const offsets = listed.tools.find(t => t.name === 'select_text').inputSchema.properties;
+  for (const key of ['start','end']) {
+    assert.deepEqual(offsets[key], {type:'integer', minimum:0, maximum:2147483647});
+  }
+  for (const end of [-1, 0.5, 2147483648]) {
+    assert.equal((await call('select_text', {...target, start:0, end})).isError, true);
+  }
+  // Malformed writes must not consume the observation or change the field.
+  assert.equal((await call('type', {...target, text:'accepted'})).isError, undefined);
   const shot = await client.callTool({ name: 'screenshot', arguments: {} });
   assert.equal(shot.content[0].type, 'image');
   assert.equal(shot.content[0].mimeType, 'image/png');
