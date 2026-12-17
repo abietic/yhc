@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
+import { hideAndMonitorViewer } from '../browser-use/acceptance/cross-window-attempt.cjs';
 import { parseOptions, summarize } from '../browser-use/acceptance/run-cross-window.cjs';
 
 test('live calls require explicit opt-in and sample counts are bounded', () => {
@@ -86,5 +88,37 @@ test('closing the shared window viewer is an opt-in comparison with unchanged ta
   }
   for (const args of [[], ['--live','--close-preview'], ['--recovery','--live'], ['--fixed'], ['--attempts','2']]) {
     assert.throws(() => parseOptions([...args, '--close-preview']));
+  }
+});
+
+test('no-preview retains the sample plan and excludes the first-frame comparison', () => {
+  for (const args of [['--recovery'], ['--live','--fixed'], ['--live','--offset'], ['--live','--orders','--attempts','6'], ['--live','--pixels'], ['--live']]) {
+    assert.deepEqual(parseOptions([...args, '--no-preview']), {...parseOptions(args), noPreview:true});
+  }
+  for (const args of [[], ['--live','--no-preview'], ['--live','--close-preview'], ['--recovery','--close-preview'], ['--fixed'], ['--live','--attempts','--no-preview','2']]) {
+    assert.throws(() => parseOptions([...args, '--no-preview']));
+  }
+  assert.throws(() => parseOptions(['--live','--attempts','--no-preview','2']));
+});
+
+test('viewer monitoring catches even a transient window during Hide or after closing', async () => {
+  for (const duringHide of [true, false]) {
+    const app = new EventEmitter();
+    app.windows = () => [];
+    let closed = false;
+    const viewer = {
+      locator(selector) {
+        assert.equal(selector, '#hide');
+        return {click:async () => {
+          if (duringHide) app.emit('window');
+          closed = true;
+        }};
+      },
+      isClosed:() => closed,
+    };
+    const stayedClosed = await hideAndMonitorViewer(app, viewer);
+    assert.equal(stayedClosed(), !duringHide);
+    app.emit('window');
+    assert.equal(stayedClosed(), false);
   }
 });

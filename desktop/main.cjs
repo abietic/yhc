@@ -58,6 +58,7 @@ let windowRestoreCoordinator = null;
 let quitAllowed = false;
 let quitDecision = null;
 const floatingPreview = createFloatingPreview({
+  manualWindowPreview: app.commandLine.hasSwitch('manual-window-preview'),
   BrowserWindow, ipcMain, screen: () => screen, getMainWindow: () => mainWindow,
   assets:path.join(browserRuntime, 'floating-preview'), browserControl, previewFrame, previewInput, releasePreviewInput,
 });
@@ -834,9 +835,7 @@ async function desktopCapability(event, route, action, sessionID, value) {
     let status;
     try {
       status = await browserControl(reply.directory, 'status', undefined, kind);
-      if (selected && previewReady && (action === 'watch' || owner.awaiting === id || (action === 'resume' && !floatingPreview.watching()))) {
-        await floatingPreview.open(owner, reply, status);
-      }
+      if (selected && previewReady) await floatingPreview.openPassive(owner, reply, status, action);
     } catch {
       if (action === 'watch') throw new Error('Window preview unavailable. Refresh and try again.');
     }

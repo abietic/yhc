@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 // back issues a new owner, so a late handshake or frame cannot reopen it.
 const passive = kind => kind === 'chrome' || kind === 'computer';
 
-function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, ipcMain, browserControl, previewFrame, previewInput, releasePreviewInput }) {
+function createFloatingPreview({ manualWindowPreview = false, BrowserWindow, getMainWindow, screen, assets, ipcMain, browserControl, previewFrame, previewInput, releasePreviewInput }) {
   const file = path.join(assets, 'index.html');
   const fileURL = pathToFileURL(file).href;
   let owner = { chat: '' };
@@ -74,6 +74,19 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
       record.window.show();
       record.window.focus();
     }
+  }
+
+  async function openPassive(expected, reply, status, action) {
+    if (expected !== owner || !passive(reply.kind)) return;
+    const pending = owner.awaiting === reply.id;
+    if (action !== 'watch') {
+      if (reply.kind === 'computer' && manualWindowPreview) {
+        if (pending) owner.awaiting = undefined;
+        return;
+      }
+      if (!pending && (action !== 'resume' || current)) return;
+    }
+    await open(expected, reply, status);
   }
 
   async function open(expected, reply, status, focus = false) {
@@ -158,7 +171,7 @@ function createFloatingPreview({ BrowserWindow, getMainWindow, screen, assets, i
   });
   ipcMain.handle('preview:hide', async event => { sender(event); await close(); });
 
-  return { select, open,
+  return { select, open, openPassive,
     ownerFor: chat => owner.chat === chat ? owner : null,
     watching: () => Boolean(current),
     bound: id => Boolean(current && id === current.id),

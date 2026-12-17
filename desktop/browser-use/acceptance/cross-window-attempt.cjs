@@ -20,6 +20,19 @@ async function expandCapability(main, name) {
   await main.locator(`#chat-${name}`).waitFor();
 }
 
+function viewers(app) {
+  return app.windows().filter(w => w.url().endsWith('/floating-preview/index.html'));
+}
+
+async function hideAndMonitorViewer(app, viewer, signal) {
+  let reopened = false;
+  // A replacement can open and disappear before the Hide click resolves.
+  app.once('window', () => { reopened = true; });
+  await viewer.locator('#hide').click({timeout:3000});
+  await until(() => viewer.isClosed(), 'viewer closed', signal, 3000);
+  return () => !reopened && viewers(app).length === 0;
+}
+
 function ownedResources(app) {
   const pid = app.process().pid;
   const owner = {pid, identity:processIdentity(pid)};
@@ -68,7 +81,7 @@ function ownedResources(app) {
   return {sample, finish};
 }
 
-async function runAttempt({root, paths, compiled, provider, pixels, orders, suite, closePreview, signal, receipt, save}) {
+async function runAttempt({root, paths, compiled, provider, pixels, orders, suite, closePreview, noPreview, signal, receipt, save}) {
   let app, main, session, resources, fixture, recovery;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
@@ -101,7 +114,9 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
       delete env.PROV_MODEL;
       Object.assign(env, provider);
     }
-    app = await _electron.launch({executablePath:paths.executable, args:['--user-data-dir=' + path.join(root, 'data'), '--use-mock-keychain'], env, timeout:45000});
+    const args = ['--user-data-dir=' + path.join(root, 'data'), '--use-mock-keychain'];
+    if (noPreview) args.push('--manual-window-preview');
+    app = await _electron.launch({executablePath:paths.executable, args, env, timeout:45000});
     resources = ownedResources(app);
     main = await app.firstWindow({timeout:25000});
     main.setDefaultTimeout(20000);
@@ -119,6 +134,16 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     receipt.browserReady = true;
     phase('computer-panel');
     await expandCapability(main, 'computer');
+    let stayedClosed;
+    if (noPreview) {
+      // Finish the isolated page viewer before selecting a native window.
+      // Count any subsequent window creation, even a short-lived viewer.
+      phase('hide-page-preview');
+      const page = await until(() => viewers(app)[0], 'page viewer', signal, 8000);
+      await page.locator('#frame.ready').waitFor({timeout:8000});
+      stayedClosed = await hideAndMonitorViewer(app, page, signal);
+      assert.ok(stayedClosed(), 'unexpected window while hiding page viewer');
+    }
     const preview = receipt.preview = {connectAt:Date.now()};
     phase('window');
     await main.locator('#chat-computer-computer').click();
@@ -133,23 +158,28 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
     resources.sample();
     receipt.bothMounted = true;
     preview.readyAt = Date.now();
-    let reopened = false;
+    if (noPreview) {
+      phase('check-manual-preview');
+      const bound = await status('chatComputer');
+      assert.ok(bound.id && bound.kind === 'computer' && bound.state === 'ready' && bound.floating);
+      preview.neverOpened = stayedClosed();
+      assert.ok(preview.neverOpened, 'unexpected viewer during native mount');
+    }
     if (closePreview) {
       phase('close-preview');
       const bound = await status('chatComputer');
       assert.ok(bound.id && bound.kind === 'computer' && bound.state === 'ready');
       const viewer = await until(async () => {
-        const wins = app.windows().filter(w => w.url().endsWith('/floating-preview/index.html'));
+        const wins = viewers(app);
         if (wins.length !== 1) return;
         const win = wins[0];
         if (await win.evaluate(() => document.querySelector('#target')?.textContent === 'Shared window' &&
             document.querySelector('#frame')?.classList.contains('ready'))) return win;
       }, 'shared window viewer', signal, 8000);
       preview.frameObservedAt = Date.now();
-      await viewer.locator('#hide').click({timeout:3000});
-      await until(() => viewer.isClosed(), 'viewer closed', signal, 3000);
+      stayedClosed = await hideAndMonitorViewer(app, viewer, signal);
       preview.closedAt = Date.now();
-      app.on('window', () => { reopened = true; });
+      assert.ok(stayedClosed(), 'unexpected window while hiding shared viewer');
       const kept = await status('chatComputer');
       assert.equal(kept.id, bound.id);
       assert.equal(kept.state, 'ready');
@@ -163,8 +193,8 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
         await runCrossWindowTurn({main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber, readField:fixture.readField, pixels, orders, evidence:receipt.turn, signal});
       } finally {
         preview.endAt = Date.now();
-        if (closePreview) {
-          preview.stayedClosed = !reopened && !app.windows().some(w => w.url().endsWith('/floating-preview/index.html'));
+        if (closePreview || noPreview) {
+          preview.stayedClosed = stayedClosed();
           assert.ok(preview.stayedClosed, 'preview reopened during turn');
         }
       }
@@ -204,4 +234,4 @@ async function runAttempt({root, paths, compiled, provider, pixels, orders, suit
   }
 }
 
-module.exports = { runAttempt };
+module.exports = { hideAndMonitorViewer, runAttempt };

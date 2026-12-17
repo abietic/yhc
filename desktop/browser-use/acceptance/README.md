@@ -55,12 +55,14 @@ node --test --test-name-pattern 'a recorded answer' desktop/test/state.test.mjs
 
 在已解锁的 macOS 图形会话中，准备上表中的打包应用、Chrome for Testing 和 Xcode 命令行工具。打包版窗口 helper 需要辅助功能和屏幕录制权限。脚本启动独立的本机 HTTP 页与原生收件窗口，每次尝试使用新编号、工作目录和会话。此场景通过 **Open preview** 连接隔离浏览器，无需微软扩展。
 
+批量跑模型或故障恢复时使用 `--no-preview`。它先关闭已就绪的隔离网页浮窗，再选原生窗口。桌面通过 `--manual-window-preview` 等待明确的 **Watch**，挂载和归还时都不会自动观看。原生选窗、权限检查、逐次授权与显式截图保持原样。显式原生截图仍可能触发系统提示。仅挂载的命令不支持这个选项，会自动观看。
+
 ```sh
 # 连续三次挂载和卸载，过程中不调用模型
 npm --prefix desktop run acceptance:cross-window -- --attempts 3
 
 # 使用已配置的 PROV 和 PROV_API_KEY，可另设 PROV_MODEL、PROV_BASE_URL
-npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
+npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 3
 ```
 
 普通文本与纯图片用例只告诉模型「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认」。脚本在实际面板上为本轮网页和窗口工具逐张点 **Allow once**。遇到其他工具的授权请求时，该轮失败。完成后，脚本先断开网页，验证窗口仍可用，再卸载窗口并清理本次进程与临时目录。[授权面板的事件顺序](../../../docs/architecture/desktop-computer-use.md#同批工具调用如何逐项授权)
@@ -88,9 +90,9 @@ npm --prefix desktop run acceptance:cross-window -- --live --attempts 3
 在已配置 DeepSeek 的环境里，用同一个 macOS ARM64 打包版依次执行以下三条命令。指定非默认包时，将 `YHC_ACCEPTANCE_APP` 指向该包的 `.app`。
 
 ```sh
-PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --orders
-PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --no-preview --live --orders
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --pixels
 ```
 
 订单用例只告诉模型「把本机网页里待审核订单的编号填到授权窗口，然后读回窗口里的编号确认。」两个随机编号只出现在普通表格单元格中，行序随机。查看 `attempts[].turn.orderEvidence`，首次网页观察的回执须把两个编号分别与正确状态关联，且该观察所在批次早于写入请求。再核对 `writeRequests` 和窗口独立计数 `fieldChanges` 均为 1、写后窗口字段与最终答复均匹配待审核编号。[订单页](cross-window-fixture.cjs) · [回合判据](cross-window-turn.cjs)
@@ -111,9 +113,9 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 使用同一个 macOS ARM64 打包版，在已配置 `PROV_API_KEY` 的环境中逐条运行下列命令。每次都使用上节的原业务指令，模型自行选工具，面板逐次批准。普通网页把编号放在可观察的文本里。加上 `--pixels` 后，随机编号只出现在本机服务生成的 PNG 像素里，页面正文、图片替代文字和 URL 均不包含编号。
 
 ```sh
-PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --attempts 6
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --pixels
 ```
 
 2026-12-10 的候选包来自本地干净提交 `e5e25dcc`，三个场景使用同一个后端二进制（SHA-256 前 12 位为 `9e636aafb3e1`）。下表的截图、WebFetch 和 Bash 均按模型请求的次数统计。一次尝试可以同时截网页与窗口。
@@ -133,7 +135,7 @@ Pro 的请求清单中没有网页和窗口截图。Flash 的请求清单包含�
 在已配置 DeepSeek 凭证的 macOS 图形会话中，将 `YHC_ACCEPTANCE_APP` 指向待验收的 `.app`，从仓库根目录运行六轮。沿用原业务指令「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认。」每轮换一个只出现在网页 PNG 中的编号。
 
 ```sh
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --pixels --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --pixels --attempts 6
 ```
 
 先看 `toolBatches` 中截图之后模型请求了哪个工具，再核对 `pixelEvidence.writeRequests` 和 `fieldChanges` 都为 1、`pixelEvidence.readBackField` 和 `answerMatches` 都为真。严格通过还要求写入前的工具文字未给出编号，且全程只选择本用例允许的共享目标工具。[判定逻辑](cross-window-turn.cjs)
@@ -170,14 +172,14 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 使用同一个未签名实包、独立测试窗口和上述权限。第一条只连本地脚本服务，后两条调用已配置的模型并计费。
 
 ```sh
-npm --prefix desktop run acceptance:cross-window -- --recovery
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --fixed
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --live --offset
+npm --prefix desktop run acceptance:cross-window -- --no-preview --recovery
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --fixed
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --offset
 ```
 
-在同一个包、同一权限状态下，先跑 `--recovery`，再跑 `--recovery --close-preview`。两次都要通过下面的恢复判据。后者在原生窗口首帧可见后点击 **Hide preview**，确认同一个挂载仍然就绪，记录回合中是否重开。`--live` 也可加 `--close-preview`，不改变模型请求、授权卡或计分。默认继续观看。
+仅在排查观看问题时做首帧对照，这两条命令都会启动原生取帧。在同一个包、同一权限状态下，先跑 `--recovery`，再跑 `--recovery --close-preview`。两次都要通过下面的恢复判据。后者在原生窗口首帧可见后点击 **Hide preview**，确认同一个挂载仍然就绪，记录回合中是否重开。`--live` 也可加 `--close-preview`，不改变模型请求、授权卡或计分。默认继续观看。
 
-`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录画面和关闭时间及 `stayedClosed`。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
+`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录首帧和关闭时间。`--no-preview` 还会记录 `neverOpened`，确认原生挂载期间未打开浮窗。两种对照都记录 `stayedClosed`，两个选项互斥。两种对照都从点击 **Hide preview** 前开始监听，直到回合结束。即使新增的 Electron 窗口立刻关闭，也判对照失败。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
 
 本地脚本的第一轮故意把第三位连字符错写成 Unicode 横线。即使同控件读回与请求一致，严格判分也必须拒绝。第二轮在成功读回后返回一次 503，恢复请求保留配对回执，工具数为零。两轮都只能改变字段一次。检查 `recoveryVerified=true`、`strictTask` 为 1/2、`passed=false`。脚本知道答案，两轮都不计入真实模型成绩。
 
