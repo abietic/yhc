@@ -59,20 +59,53 @@ function liveOK({turn, pixelSHA256, localScript, native, plugins, handoff}, fixt
   return turn.browserRead === true && !turn.orderEvidence && !turn.pixelEvidence;
 }
 
+// Validate the recorded steps independently of the runner's overall verdict.
+// Ownership also selects the original editor and reconnects to it.
+function pickerProblem(pickers, count) {
+  if (!Array.isArray(pickers) || pickers.length !== count) return 'pickers';
+  const stages = ['popup','target','selection','allow'];
+  for (const [i, trace] of pickers.entries()) {
+    if (!Array.isArray(trace) || trace.length !== stages.length) return `pickers[${i}]`;
+    let elapsed = 0;
+    for (const [j, stage] of stages.entries()) {
+      const step = trace[j];
+      if (step?.stage !== stage || step.result !== 'one' ||
+          !Number.isSafeInteger(step.elapsedMs) || step.elapsedMs < elapsed) return `pickers[${i}].${stage}`;
+      elapsed = step.elapsedMs;
+    }
+  }
+}
+
 function inspect(report, planned, record) {
   if (report.mode === 'workbench') return workbenchOK(report) ? null : 'workbench';
   const {attempts,fixture} = report;
   if (!Array.isArray(attempts)) return 'missing-attempts';
   const failed = attempts.find(a=>a?.failedPhase);
-  if (['native-pick','native-reconnect','select-receipt','model'].includes(failed?.failedPhase)) {
+  if (['browser-panel','computer-panel','native-pick','native-reconnect','select-receipt','model'].includes(failed?.failedPhase)) {
     record.failedPhase = failed.failedPhase;
   }
   record.businessPassed = attempts.filter(a=>a?.turn?.passed === true).length;
   if (report.planned !== planned || attempts.length !== planned || attempts.some((a,i)=>a?.index !== i+1)) return 'rounds';
-  if (!allTrue(report,'fixtureRemoved','dailyChromePreserved') || report.addedDockTiles !== 0 ||
-      attempts.some(a => a.cleanup?.passed !== true || a.cleanup.remainingProcesses > 0 || a.cleanup.remainingControlDirectories > 0)) return 'cleanup';
+  if (!allTrue(report,'fixtureRemoved','dailyChromePreserved') || report.addedDockTiles !== 0) return 'cleanup';
   if (report.interrupted !== false || report.failedPhase || attempts.some(a=>a.bothMounted !== true)) return 'incomplete';
   if (report.noPreview !== true || report.closePreview || attempts.some(a => !allTrue(a.preview,'neverOpened','stayedClosed'))) return 'preview';
+  for (const attempt of attempts) {
+    const cleanup = attempt.cleanup;
+    const missing = ['passed','browserDetached','windowStillReady','windowDetached','fixtureRemoved']
+      .find(key => cleanup?.[key] !== true) ??
+      ['remainingProcesses','remainingControlDirectories'].find(key => cleanup[key] !== 0);
+    if (missing) {
+      record.round = attempt.index;
+      record.field = 'cleanup.' + missing;
+      return 'cleanup';
+    }
+    const problem = pickerProblem(attempt.pickers, fixture === 'ownership' ? 3 : 1);
+    if (problem) {
+      record.round = attempt.index;
+      record.field = problem;
+      return 'picker-evidence';
+    }
+  }
   if (fixture === 'recovery') {
     record.recoveryVerified = report.recoveryVerified === true && recoveryVerified(attempts);
     return record.recoveryVerified && report.passed === false && record.businessPassed === 1 ? null : 'recovery';

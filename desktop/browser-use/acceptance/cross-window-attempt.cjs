@@ -12,12 +12,29 @@ const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fix
 const { startRecovery } = require('./cross-window-recovery.cjs');
 const { runCrossWindowTurn } = require('./cross-window-turn.cjs');
 
-async function expandCapability(main, name) {
-  const panel = main.locator(`#${name}-capability`);
-  if (!await panel.evaluate(details => details.open)) {
-    await panel.locator('summary').click();
+async function expandCapability(main, name, receipt) {
+  const trace = receipt.panels ??= [];
+  async function step(stage, operation) {
+    const start = performance.now();
+    let result = 'failed';
+    try {
+      const value = await operation();
+      result = 'ok';
+      return value;
+    } finally {
+      // Only record the fixed step labels. The error and session ID stay local.
+      trace.push({panel:name, stage, result, elapsedMs:Math.round(performance.now() - start)});
+    }
   }
-  await main.locator(`#chat-${name}`).waitFor();
+
+  const panel = main.locator(`#${name}-capability`);
+  if (!await step('state', () => panel.evaluate(details => details.open))) {
+    await step('expand', () => panel.locator('summary').click());
+  }
+  await step('visible', () => main.locator(`#chat-${name}`).waitFor());
+  if (name === 'browser') {
+    return step('session', () => main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id));
+  }
 }
 
 function viewers(app) {
@@ -132,15 +149,14 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     }, project);
     await main.locator('#new-session').click();
     phase('browser-panel');
-    await expandCapability(main, 'browser');
-    session = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
+    session = await expandCapability(main, 'browser', receipt);
     phase('browser');
     await main.locator('#chat-browser-port').fill(String(fixture.port));
     await main.locator('#chat-browser-preview').click();
     await ready('browserUse');
     receipt.browserReady = true;
     phase('computer-panel');
-    await expandCapability(main, 'computer');
+    await expandCapability(main, 'computer', receipt);
     let stayedClosed;
     if (noPreview) {
       // Finish the isolated page viewer before selecting a native window.
@@ -255,4 +271,4 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   }
 }
 
-module.exports = { hideAndMonitorViewer, runAttempt };
+module.exports = { expandCapability, hideAndMonitorViewer, runAttempt };

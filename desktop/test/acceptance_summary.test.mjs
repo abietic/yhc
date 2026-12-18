@@ -6,6 +6,10 @@ const pkg = {commit:'a'.repeat(40), modified:false, arch:'arm64',
   appArchiveSHA256:'1'.repeat(64), backendSHA256:'2'.repeat(64),
   nativeHelperSHA256:'3'.repeat(64), browserDriverSHA256:'4'.repeat(64)};
 
+function selection() {
+  return ['popup','target','selection','allow'].map((stage,i)=>({stage,result:'one',elapsedMs:10*(i+1)}));
+}
+
 function live(fixture = 'text') {
   const planned = fixture === 'offset' ? 1 : 6;
   const pixels = !['text','orders'].includes(fixture);
@@ -14,7 +18,10 @@ function live(fixture = 'text') {
     provider:{name:'deepseek', model:pixels ? 'deepseek-flash' : 'deepseek-v4-pro'},
     passed:true, fixtureRemoved:true, dailyChromePreserved:true, addedDockTiles:0,
     attempts:Array.from({length:planned}, (_,i) => ({
-      index:i+1, bothMounted:true, passed:true, cleanup:{passed:true}, preview:{neverOpened:true,stayedClosed:true,pickerAt:100+i},
+      index:i+1, bothMounted:true, passed:true, pickers:[selection()],
+      cleanup:{passed:true,browserDetached:true,windowDetached:true,windowStillReady:true,
+        fixtureRemoved:true,remainingProcesses:0,remainingControlDirectories:0},
+      preview:{neverOpened:true,stayedClosed:true,pickerAt:100+i},
       pixelSHA256:pixels ? String(i+1).repeat(64) : undefined,
       turn:{trustedPanelClicks:3,panelClicks:3,answeredPermissions:3,terminal:'completed', passed:true, strictToolSelection:true, allApprovalsTrusted:true,
         businessComplete:true, answerMatches:true, readBack:true, browserRead:!pixels, fieldChanges:1,
@@ -126,4 +133,57 @@ test('mount-only and special-package evidence stay separate and do not choose th
   assert.deepEqual(summarizeEvidence([special,live()]).issues,['mixed-package:1']);
   assert.equal(result.results.ownership.status,'untested');
   assert.ok(summarizeEvidence([special]).issues.includes('no-default-package'));
+});
+
+function ownership() {
+  const r = live();
+  const attempt = r.attempts[0];
+  attempt.pickers = [selection(),selection(),selection()];
+  attempt.native = {oldAuthorizationRejected:true,pairedReadback:true,replayRejected:true,
+    originalUnavailable:true,replacementUnchanged:true,socketsRemoved:true,changes:1,foregroundCharacters:1};
+  attempt.handoff = {writeBlocked:true,staleResumeRejected:true,approvals:2,epochs:[0,1,2]};
+  return {...r,mode:'local-scenario',fixture:'ownership',planned:1,attempts:[attempt]};
+}
+
+test('every successful selection needs all four ordered picker steps, including reconnects', () => {
+  assert.equal(summarizeEvidence([ownership()]).results.ownership.status,'pass');
+  for (const edit of [
+    a=>delete a.pickers, a=>a.pickers.pop(), a=>a.pickers.push(selection()),
+    a=>a.pickers[0][3].result='pressFailed', a=>a.pickers[1][1].stage='selection',
+    a=>a.pickers[2].pop(), a=>a.pickers[1][2].elapsedMs=0,
+    a=>a.pickers[0][0].elapsedMs=-1, a=>delete a.pickers[1][3].elapsedMs,
+  ]) {
+    const r = ownership();
+    edit(r.attempts[0]);
+    const result = summarizeEvidence([r]);
+    assert.equal(result.results.ownership.status,'fail');
+    assert.equal(result.records[0].round,1);
+    assert.equal(result.records[0].reason,'picker-evidence');
+  }
+  const batch = live();
+  batch.attempts[3].pickers[0][0].result = 'empty';
+  const result = summarizeEvidence([batch]);
+  assert.equal(result.results.text.status,'fail');
+  assert.equal(result.records[0].round,4);
+  assert.equal(result.records[0].field,'pickers[0].popup');
+});
+
+test('a cleanup flag cannot stand in for detach, directory and process evidence', () => {
+  for (const [field,bad] of [
+    ['browserDetached',false], ['windowDetached',false], ['windowStillReady',false],
+    ['fixtureRemoved',false], ['remainingProcesses',1], ['remainingControlDirectories',1],
+    ['remainingProcesses',-1], ['remainingControlDirectories','0'], ['remainingProcesses',null],
+  ]) {
+    for (const value of [bad,undefined]) {
+      const r = live();
+      const cleanup = r.attempts[4].cleanup;
+      if (value === undefined) delete cleanup[field];
+      else cleanup[field] = value;
+      const result = summarizeEvidence([r]);
+      assert.equal(result.results.text.status,'fail');
+      assert.equal(result.records[0].round,5);
+      assert.equal(result.records[0].field,'cleanup.'+field);
+      assert.ok(result.issues.includes('cleanup:text'));
+    }
+  }
 });

@@ -2,7 +2,7 @@ import { summarizeEvidence } from '../browser-use/acceptance/summarize-evidence.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { hideAndMonitorViewer } from '../browser-use/acceptance/cross-window-attempt.cjs';
+import { expandCapability, hideAndMonitorViewer } from '../browser-use/acceptance/cross-window-attempt.cjs';
 import { parseOptions, summarize } from '../browser-use/acceptance/run-cross-window.cjs';
 
 test('live calls require explicit opt-in and sample counts are bounded', () => {
@@ -59,7 +59,10 @@ test('fixed samples stay in order and the offset changes only placement', () => 
 
 test('scripted verdict requires the specific negative and a tool-free, single-write recovery', () => {
   const pair = [false, true].map(correct => ({
-    bothMounted:true, cleanup:{passed:true}, failedPhase:correct ? undefined : 'model', passed:correct,
+    bothMounted:true, cleanup:{passed:true,fixtureRemoved:true,browserDetached:true,windowDetached:true,
+      windowStillReady:true,remainingProcesses:0,remainingControlDirectories:0},
+    pickers:[['popup','target','selection','allow'].map((stage,i)=>({stage,result:'one',elapsedMs:i}))],
+    failedPhase:correct ? undefined : 'model', passed:correct,
     localScript:{steps:[{}, {inlinePNG:true}, {}, {writeAcknowledged:true}, {readbackConfirmed:true,
       failureInjected:correct ? 503 : undefined}, ...(correct ? [{readbackConfirmed:true, tools:0}] : [])]},
     turn:{
@@ -81,6 +84,9 @@ test('scripted verdict requires the specific negative and a tool-free, single-wr
   const result = summarize(pair);
   assert.equal(result.results.recovery.status,'pass');
   assert.equal(result.records[0].businessPassed,1);
+  const partial = structuredClone(pair);
+  partial[1].pickers[0].pop();
+  assert.equal(summarize(partial).results.recovery.status,'fail');
   assert.equal(result.results.pixels.status,'untested');
   for (const damage of [
     p => p.pop(), p => p[0].turn.firstWriteShape.first++, p => p[0].turn.allApprovalsTrusted = false,
@@ -134,4 +140,45 @@ test('viewer monitoring catches even a transient window during Hide or after clo
     app.emit('window');
     assert.equal(stayedClosed(), false);
   }
+});
+
+test('panel diagnostics stop at the failed operation without retaining page data or errors', async () => {
+  const stages = ['state','expand','visible','session'];
+  for (const failure of [...stages, null]) {
+    const calls = [];
+    const run = (stage,value) => {
+      calls.push(stage);
+      if (failure === stage) throw Error('private-page-text');
+      return value;
+    };
+    const panel = {evaluate:()=>run('state',false),locator:()=>({click:()=>run('expand')})};
+    const main = {
+      locator:selector=>selector==='#browser-capability' ? panel : {waitFor:()=>run('visible')},
+      evaluate:()=>run('session','private-id'),
+    };
+    const receipt = {};
+    const attempt = expandCapability(main,'browser',receipt);
+    if (failure) await assert.rejects(attempt,/private-page-text/);
+    else assert.equal(await attempt,'private-id');
+    assert.deepEqual(calls, failure ? stages.slice(0,stages.indexOf(failure)+1) : stages);
+    const trace = receipt.panels;
+    assert.deepEqual(trace.map(s=>s.stage),calls);
+    for (const entry of trace) {
+      assert.deepEqual(Object.keys(entry).sort(),['elapsedMs','panel','result','stage']);
+      assert.equal(entry.panel,'browser');
+      assert.equal(entry.result,entry.stage===failure ? 'failed' : 'ok');
+      assert.ok(Number.isSafeInteger(entry.elapsedMs) && entry.elapsedMs >= 0);
+    }
+    assert.doesNotMatch(JSON.stringify(receipt),/private/);
+  }
+});
+
+test('an open computer panel does not click again or query the session', async () => {
+  const receipt = {};
+  const main = {locator:selector=>selector==='#computer-capability'
+    ? {evaluate:()=>true} : {waitFor:async()=>{}}};
+  await expandCapability(main,'computer',receipt);
+  assert.deepEqual(receipt.panels.map(s=>[s.panel,s.stage,s.result]),[
+    ['computer','state','ok'],['computer','visible','ok'],
+  ]);
 });
