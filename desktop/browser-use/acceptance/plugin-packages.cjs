@@ -112,7 +112,7 @@ async function trial(original, version, baseline, project) {
   }
 }
 
-async function main() {
+function verifyDefaultPackage() {
   assert.equal(process.platform, 'darwin');
   assert.ok(path.isAbsolute(process.env.YHC_ACCEPTANCE_APP || ''), 'set YHC_ACCEPTANCE_APP');
   const app = fs.realpathSync(process.env.YHC_ACCEPTANCE_APP);
@@ -134,10 +134,15 @@ async function main() {
   } finally {
     fs.rmSync(dir, {recursive:true, force:true});
   }
+  return {app, info, original, baseline};
+}
+
+async function main() {
+  const {app, info, original, baseline} = verifyDefaultPackage();
   await trial(app, info, baseline, false);
   if (!process.exitCode) await trial(app, info, baseline, true);
   assert.deepEqual(inventory(app), original);
 }
 
 if (require.main === module) main().catch(error => {console.error(error.message); process.exitCode = 1;});
-module.exports = { patchOnce };
+module.exports = { patchOnce, verifyDefaultPackage };

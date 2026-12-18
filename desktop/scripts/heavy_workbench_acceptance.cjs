@@ -446,8 +446,7 @@ async function loadEarlierHistory(page) {
   );
 }
 
-async function main() {
-  const input = parseArguments(process.argv.slice(2));
+async function runHeavy(input, verifyPanels) {
   const app = layout(input.app, input.cli);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yhc-heavy-workbench-'));
   fs.chmodSync(root, 0o700);
@@ -546,6 +545,10 @@ async function main() {
     assert.equal(report.reachability.last, true, 'last history row is reachable');
     assert.ok(report.frames.scrolledFrames >= report.frames.samples * .9, 'timeline must scroll during measurement');
     if (input.mode === 'virtualized') assert.ok(report.mountedMessages < MESSAGE_COUNT / 2, 'long history must be windowed');
+    if (verifyPanels) {
+      phase = 'verify installed panels';
+      Object.assign(report, await verifyPanels({page,sessionID,workspace,environment,root}));
+    }
     receipt = {
       schema: 2,
       mode: input.mode,
@@ -571,8 +574,14 @@ async function main() {
     }
   }
   if (measurementError) throw measurementError;
-  fs.writeFileSync(input.output, JSON.stringify(receipt, null, 2) + '\n');
+  if (input.output) fs.writeFileSync(input.output, JSON.stringify(receipt, null, 2) + '\n');
   if (input.require60FPS) assert.ok(receipt.frameBudget.passed, `P95 ${receipt.frames.p95} ms exceeds 16.7 ms`);
+  return receipt;
 }
 
-main().catch(error => { process.stderr.write(`heavy workbench acceptance failed: ${error.message}\n`); process.exitCode = 1; });
+async function main() {
+  await runHeavy(parseArguments(process.argv.slice(2)));
+}
+
+module.exports = {runHeavy};
+if (require.main === module) main().catch(error => { process.stderr.write(`heavy workbench acceptance failed: ${error.message}\n`); process.exitCode = 1; });

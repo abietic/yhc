@@ -89,6 +89,11 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
+    - path: desktop/browser-use/acceptance/workbench-panels.cjs
+      line: 22
+      rule_id: private-url
+      match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
+      purpose: runtime-loopback
     - path: desktop/browser-use/test-support/floating-preview.cjs
       line: 69
       rule_id: private-url
@@ -6557,7 +6562,7 @@ privacy:
       match_sha256: e80d541c7e67e4c70560e1c4a4bd5a3d8e6d8e0e758a04960c5e5e37ddd79e6a
       purpose: synthetic-security-fixture
     - path: desktop/scripts/heavy_workbench_acceptance.cjs
-      line: 456
+      line: 455
       rule_id: credential-assignment
       match_sha256: b8e12df38ffe4583996f7cf718703854baeaf6e39ba1804f117daafd7d7c55d7
       purpose: synthetic-security-fixture

@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { dailyChrome, digest, packagedBrowserPaths } = require('./run-packaged.cjs');
+const { packageIdentity } = require('./package-identity.cjs');
+const { dailyChrome, packagedBrowserPaths } = require('./run-packaged.cjs');
 const { compileReceiptFixture } = require('./cross-window-fixture.cjs');
 const { runAttempt } = require('./cross-window-attempt.cjs');
 const { liveProviderEnvironment } = require('./live-tab-selection.cjs');
@@ -115,12 +116,7 @@ async function run(options) {
     const provider = options.live ? liveProviderEnvironment(process.env) : null;
     const paths = packagedBrowserPaths();
     const resources = path.join(paths.app, 'Contents/Resources');
-    const backend = path.join(resources, 'bin/yhc');
-    const version = JSON.parse(execFileSync(backend, ['version','--output-format','json']));
-    report.package = {commit:version.commit, modified:version.modified, arch:version.arch,
-      appArchiveSHA256:await digest(path.join(resources, 'app.asar')), backendSHA256:await digest(backend),
-      nativeHelperSHA256:await digest(path.join(resources,'bin/yhc-computer')),
-      browserDriverSHA256:await digest(path.join(resources, 'chat-browser/browser-use/lib.cjs'))};
+    report.package = await packageIdentity(paths.app);
     if (options.scenario) await options.scenario.preflight?.(report.package, paths);
     if (provider) report.provider = {name:provider.PROV, model:provider.PROV_MODEL};
     const access = execFileSync(path.join(resources, 'bin/yhc-computer'), ['--access-status'], {encoding:'utf8',timeout:10000}).trim();

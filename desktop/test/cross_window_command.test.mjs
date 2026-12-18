@@ -1,3 +1,4 @@
+import { summarizeEvidence } from '../browser-use/acceptance/summarize-evidence.cjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
@@ -70,6 +71,17 @@ test('scripted verdict requires the specific negative and a tool-free, single-wr
     },
   }));
   assert.equal(recoveryVerified(pair), true);
+  const summarize = cases => summarizeEvidence([{
+    package:{commit:'b'.repeat(40),modified:false,arch:'arm64',appArchiveSHA256:'a'.repeat(64),
+      nativeHelperSHA256:'b'.repeat(64),backendSHA256:'c'.repeat(64),browserDriverSHA256:'d'.repeat(64)},
+    mode:'scripted',fixture:'recovery',planned:2,recoveryVerified:true,passed:false,interrupted:false,
+    noPreview:true,fixtureRemoved:true,dailyChromePreserved:true,addedDockTiles:0,
+    attempts:cases.map((a,i)=>({...a,index:i+1,preview:{neverOpened:true,stayedClosed:true}})),
+  }]);
+  const result = summarize(pair);
+  assert.equal(result.results.recovery.status,'pass');
+  assert.equal(result.records[0].businessPassed,1);
+  assert.equal(result.results.pixels.status,'untested');
   for (const damage of [
     p => p.pop(), p => p[0].turn.firstWriteShape.first++, p => p[0].turn.allApprovalsTrusted = false,
     p => p[1].turn.fieldChanges++, p => p[1].localScript.steps[5].tools++,
@@ -79,6 +91,7 @@ test('scripted verdict requires the specific negative and a tool-free, single-wr
     const copy = structuredClone(pair);
     damage(copy);
     assert.equal(recoveryVerified(copy), false);
+    assert.equal(summarize(copy).results.recovery.status,'fail');
   }
 });
 

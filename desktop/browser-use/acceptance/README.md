@@ -1,9 +1,15 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-17
+**Last verified:** 2026-12-18
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
+
+## 定位授权选窗失败
+
+[验收助手](PickReceiptWindow.swift)只操作本次助手的 AX 控件。每次选窗在 `attempts[].pickers` 中追加一条轨迹。下拉框、目标菜单项、选中值检查和 Allow 按钮分别记为 `popup`、`target`、`selection`、`allow`，耗时从本次选窗开始累计。等待共用 25 秒。`empty` 表示未读到菜单项，`missing` 表示没有匹配项，`multiple` 表示不唯一，另列选中值不符和点击失败。成功步骤记为 `one`。不记录窗口标题、字段值或授权凭据。
+
+选窗失败就停止该轮，保留首败、可读到的字段变化次数和清理结果。没有末步记录时只判断已完成的步骤。旧回执里的退出码 2 无法单独确定超时阶段。
 
 ## 对照实包 Go MCP 和开发 CLI
 
@@ -47,6 +53,33 @@ node desktop/browser-use/acceptance/plugin-packages.cjs
 - 第二个副本叠加[项目恢复检查](testdata/project/project.go)。保持桌面会话在线，在同一进程的独立引擎验证提交前放弃、活动依赖拒绝撤销、子代理关闭、切回与冷恢复，再走一遍双挂载任务。提交已开始时，绑定失败必须拒绝回滚，分别验证关闭和重试。
 
 检查使用本地脚本服务和真实单次批准。测试宿主只在回合之间接收固定检查指令。默认包不含该宿主，结果不代表生产模块允许热卸载，也不代替真实模型成绩。
+
+## 默认桌面与配对 Web 的面板联测
+
+在干净的 macOS 工作树中设置上述 `YHC_ACCEPTANCE_APP` 和 `YHC_TEST_CHROMIUM`。使用相同提交、架构及 Go 工具链构建目录包和完整 CLI。在仓库根目录执行
+
+```sh
+make -W go.mod "build/darwin-$(go env GOHOSTARCH)/yhc"
+node desktop/browser-use/acceptance/workbench-panels.cjs
+```
+
+[联测入口](workbench-panels.cjs)核对默认后端可复现且未链接示例，完整 CLI 只负责在临时 HOME 造数和管理插件。[桌面端](../../scripts/heavy_workbench_acceptance.cjs)复用 206 → 208 条消息、图片、展开 Diff、流式更新和跨消息选区测试。帧间隔另列。配对 Web 使用独立临时进程、一次性配对和测试浏览器，检查无桌面桥、无桌面操作区。
+
+[两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，会话、草稿、焦点及输入选区保持。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
+
+## 离线核对同包回执
+
+在仓库根目录显式传入需要对照的本地 JSON 文件。可以省略未测项目，缺项显示为 `untested`。例如
+
+```sh
+node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json ownership.json recovery.json
+```
+
+[汇总命令](summarize-evidence.cjs)只读文件，不连接应用、浏览器或模型。首份身份完整且模式匹配的默认包回执确定基准。每条记录的 `input` 对应从 1 开始的参数序号，`packageID` 由提交、修改标记、架构和四项组件摘要共同计算。请保留每次运行的原始文件，包括首败。汇总只核对给出的回执，无法证明文件未被篡改或未提供的尝试不存在。
+
+- 默认包的两端面板、原生同应用、脚本恢复、真实模型各组分列。恢复组复用原判据，只有错误首写负例失败且正确写入后 503 恢复成功才通过。`businessPassed` 仍是 1，计划轮数为 2。仅挂载和替换后端的专用包只展示原结果，真人输入另行记录。
+- 真实批次按 `--no-preview` 检查原定模型、轮数、授权、严格工具选择、首写与读回。订单和文本各 6，纯图 6，固定 6 和右移 1 单列。截图附件标记不能证明上游收到模型请求。支持当前回执中的 `deepseek-v4-pro` 和 `deepseek-flash` 标识。旧版缺少助手摘要时保留原成绩，标为 `unassigned`。
+- 文件不可读、身份不完整、混包、重复场景、缺轮、清理或任务失败等会列入 `issues` 并返回非零。重复提交同场景保留两次记录，不能用后一次成功替代首败。退出码 0 仅表示所给回执的核对没有发现问题。完整放行仍需另核真人、模型请求和发布条件。
 
 ## 验收打包的 macOS Desktop
 
