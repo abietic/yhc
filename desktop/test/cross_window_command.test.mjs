@@ -59,7 +59,10 @@ test('fixed samples stay in order and the offset changes only placement', () => 
 
 test('scripted verdict requires the specific negative and a tool-free, single-write recovery', () => {
   const pair = [false, true].map(correct => ({
-    bothMounted:true, cleanup:{passed:true}, failedPhase:correct ? undefined : 'model', passed:correct,
+    bothMounted:true, cleanup:{passed:true,fixtureRemoved:true,browserDetached:true,windowDetached:true,
+      windowStillReady:true,remainingProcesses:0,remainingControlDirectories:0},
+    pickers:[['popup','target','selection','allow'].map((stage,i)=>({stage,result:'one',elapsedMs:i}))],
+    failedPhase:correct ? undefined : 'model', passed:correct,
     localScript:{steps:[{}, {inlinePNG:true}, {}, {writeAcknowledged:true}, {readbackConfirmed:true,
       failureInjected:correct ? 503 : undefined}, ...(correct ? [{readbackConfirmed:true, tools:0}] : [])]},
     turn:{
@@ -81,6 +84,9 @@ test('scripted verdict requires the specific negative and a tool-free, single-wr
   const result = summarize(pair);
   assert.equal(result.results.recovery.status,'pass');
   assert.equal(result.records[0].businessPassed,1);
+  const partial = structuredClone(pair);
+  partial[1].pickers[0].pop();
+  assert.equal(summarize(partial).results.recovery.status,'fail');
   assert.equal(result.results.pixels.status,'untested');
   for (const damage of [
     p => p.pop(), p => p[0].turn.firstWriteShape.first++, p => p[0].turn.allApprovalsTrusted = false,
