@@ -5,7 +5,11 @@
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
-## 定位授权选窗失败
+## 区分面板中断和授权选窗失败
+
+[跨窗口运行器](cross-window-attempt.cjs)先展开网页能力面板，再连接网页、展开原生能力面板和选窗。`failedPhase` 为 `browser-panel` 或 `computer-panel` 时，看 `attempts[].panels` 的 `panel`、`stage`、`result` 和单步 `elapsedMs`。`state` 读取面板状态，未展开时才执行 `expand`，`visible` 等待内容可见，网页面板还执行 `session` 查询会话。失败停在出错步骤，不保存页面文本、异常详情或会话 ID。历史文件只有粗粒度阶段时无法推断具体原因。
+
+### 定位授权选窗失败
 
 [验收助手](PickReceiptWindow.swift)只操作本次助手的 AX 控件。每次选窗在 `attempts[].pickers` 中追加一条轨迹。下拉框、目标菜单项、选中值检查和 Allow 按钮分别记为 `popup`、`target`、`selection`、`allow`，耗时从本次选窗开始累计。等待共用 25 秒。`empty` 表示未读到菜单项，`missing` 表示没有匹配项，`multiple` 表示不唯一，另列选中值不符和点击失败。成功步骤记为 `one`。不记录窗口标题、字段值或授权凭据。
 

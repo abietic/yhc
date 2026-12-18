@@ -81,7 +81,7 @@ function inspect(report, planned, record) {
   const {attempts,fixture} = report;
   if (!Array.isArray(attempts)) return 'missing-attempts';
   const failed = attempts.find(a=>a?.failedPhase);
-  if (['native-pick','native-reconnect','select-receipt','model'].includes(failed?.failedPhase)) {
+  if (['browser-panel','computer-panel','native-pick','native-reconnect','select-receipt','model'].includes(failed?.failedPhase)) {
     record.failedPhase = failed.failedPhase;
   }
   record.businessPassed = attempts.filter(a=>a?.turn?.passed === true).length;
