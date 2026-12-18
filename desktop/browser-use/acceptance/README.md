@@ -67,6 +67,20 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，会话、草稿、焦点及输入选区保持。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
+## 离线核对同包回执
+
+在仓库根目录显式传入需要对照的本地 JSON 文件。可以省略未测项目，缺项显示为 `untested`。例如
+
+```sh
+node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json ownership.json recovery.json
+```
+
+[汇总命令](summarize-evidence.cjs)只读文件，不连接应用、浏览器或模型。首份身份完整且模式匹配的默认包回执确定基准。每条记录的 `input` 对应从 1 开始的参数序号，`packageID` 由提交、修改标记、架构和四项组件摘要共同计算。请保留每次运行的原始文件，包括首败。汇总只核对给出的回执，无法证明文件未被篡改或未提供的尝试不存在。
+
+- 默认包的两端面板、原生同应用、脚本恢复、真实模型各组分列。恢复组复用原判据，只有错误首写负例失败且正确写入后 503 恢复成功才通过。`businessPassed` 仍是 1，计划轮数为 2。仅挂载和替换后端的专用包只展示原结果，真人输入另行记录。
+- 真实批次按 `--no-preview` 检查原定模型、轮数、授权、严格工具选择、首写与读回。订单和文本各 6，纯图 6，固定 6 和右移 1 单列。截图附件标记不能证明上游收到模型请求。支持当前回执中的 `deepseek-v4-pro` 和 `deepseek-flash` 标识。旧版缺少助手摘要时保留原成绩，标为 `unassigned`。
+- 文件不可读、身份不完整、混包、重复场景、缺轮、清理或任务失败等会列入 `issues` 并返回非零。重复提交同场景保留两次记录，不能用后一次成功替代首败。退出码 0 仅表示所给回执的核对没有发现问题。完整放行仍需另核真人、模型请求和发布条件。
+
 ## 验收打包的 macOS Desktop
 
 在已构建 Desktop 的 Mac 上，从仓库根目录运行：
