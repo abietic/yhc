@@ -54,6 +54,19 @@ node desktop/browser-use/acceptance/plugin-packages.cjs
 
 检查使用本地脚本服务和真实单次批准。测试宿主只在回合之间接收固定检查指令。默认包不含该宿主，结果不代表生产模块允许热卸载，也不代替真实模型成绩。
 
+## 默认桌面与配对 Web 的面板联测
+
+在干净的 macOS 工作树中设置上述 `YHC_ACCEPTANCE_APP` 和 `YHC_TEST_CHROMIUM`。使用相同提交、架构及 Go 工具链构建目录包和完整 CLI。在仓库根目录执行
+
+```sh
+make -W go.mod "build/darwin-$(go env GOHOSTARCH)/yhc"
+node desktop/browser-use/acceptance/workbench-panels.cjs
+```
+
+[联测入口](workbench-panels.cjs)核对默认后端可复现且未链接示例，完整 CLI 只负责在临时 HOME 造数和管理插件。[桌面端](../../scripts/heavy_workbench_acceptance.cjs)复用 206 → 208 条消息、图片、展开 Diff、流式更新和跨消息选区测试。帧间隔另列。配对 Web 使用独立临时进程、一次性配对和测试浏览器，检查无桌面桥、无桌面操作区。
+
+[两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，会话、草稿、焦点及输入选区保持。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
+
 ## 验收打包的 macOS Desktop
 
 在已构建 Desktop 的 Mac 上，从仓库根目录运行：
