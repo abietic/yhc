@@ -1,9 +1,15 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-17
+**Last verified:** 2026-12-18
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
+
+## 定位授权选窗失败
+
+[验收助手](PickReceiptWindow.swift)只操作本次助手的 AX 控件。每次选窗在 `attempts[].pickers` 中追加一条轨迹。下拉框、目标菜单项、选中值检查和 Allow 按钮分别记为 `popup`、`target`、`selection`、`allow`，耗时从本次选窗开始累计。等待共用 25 秒。`empty` 表示未读到菜单项，`missing` 表示没有匹配项，`multiple` 表示不唯一，另列选中值不符和点击失败。成功步骤记为 `one`。不记录窗口标题、字段值或授权凭据。
+
+选窗失败就停止该轮，保留首败、可读到的字段变化次数和清理结果。没有末步记录时只判断已完成的步骤。旧回执里的退出码 2 无法单独确定超时阶段。
 
 ## 对照实包 Go MCP 和开发 CLI
 

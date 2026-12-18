@@ -13,13 +13,13 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fixture.cjs');
 const { until } = require('./packaged-cleanup.cjs');
 
-async function pick(helper, env, pickerPath, title) {
+async function pick(helper, env, pickerPath, title, receipt) {
   const picker = spawn(helper, ['--pick'], { env, stdio:['ignore','pipe','ignore'], timeout:35000 });
   const exit = once(picker, 'close');
   let id = '';
   picker.stdout.on('data', chunk => { id += chunk; });
   try {
-    chooseReceiptWindow({ pickerPath, pickerPID:picker.pid, title });
+    chooseReceiptWindow({ pickerPath, pickerPID:picker.pid, title, receipt });
     assert.equal((await exit)[0], 0);
     assert.match(id.trim(), /^\d+:\d+:\d+$/);
     return id.trim();
@@ -87,7 +87,12 @@ async function exerciseNative({root, paths, compiled, signal, receipt, phase}) {
   }
   const bind = async () => {
     signal.throwIfAborted();
-    return pick(path.join(bin,'yhc-computer'), env, compiled.pickerPath, fixture.title);
+    try {
+      return await pick(path.join(bin,'yhc-computer'), env, compiled.pickerPath, fixture.title, receipt);
+    } catch (error) {
+      report.changesAtPickFailure = fixture.readField().changes;
+      throw error;
+    }
   };
   try {
     phase('native-pick');

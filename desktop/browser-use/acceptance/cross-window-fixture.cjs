@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -29,7 +29,7 @@ function compileReceiptFixture(root, {pixels = false} = {}) {
   const cache = path.join(root, 'swift-cache');
   fs.mkdirSync(cache, { recursive:true, mode:0o700 });
   execFileSync('xcrun', ['swiftc', source('ReceiptWindow.swift'), '-o', receiverPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
-  execFileSync('xcrun', ['swiftc', source('PickReceiptWindow.swift'), '-o', pickerPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
+  execFileSync('xcrun', ['swiftc', source('PickerSteps.swift'), source('PickReceiptWindow.swift'), '-o', pickerPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
   if (pixels) execFileSync('xcrun', ['swiftc', source('PixelReceipt.swift'), '-o', pixelPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
   return { receiverPath, pickerPath, pixelPath };
 }
@@ -59,12 +59,27 @@ async function stopChild(child) {
   }
 }
 
-function chooseReceiptWindow({ pickerPath, pickerPID, title }) {
+function chooseReceiptWindow({ pickerPath, pickerPID, title, receipt }) {
   assert.ok(path.isAbsolute(pickerPath), 'picker path must be absolute');
   assert.ok(Number.isSafeInteger(pickerPID) && pickerPID > 0, 'picker pid is invalid');
   assert.match(title, /^YHC Receipt [A-F0-9]{8}$/);
   const root = path.dirname(pickerPath);
-  execFileSync(pickerPath, [String(pickerPID), title], { timeout: 30_000, stdio: 'ignore', env:childEnvironment(root) });
+  const child = spawnSync(pickerPath, [String(pickerPID), title], {
+    timeout:30_000, encoding:'utf8', maxBuffer:4096, stdio:['ignore','pipe','ignore'], env:childEnvironment(root),
+  });
+  // Whitelist the diagnostic protocol. Never persist stdout, argv or AX labels.
+  const trace = [];
+  (receipt.pickers ??= []).push(trace);
+  const stages = ['popup','target','selection','allow'];
+  for (const line of (child.stdout || '').split('\n')) {
+    const m = /^(popup|target|selection|allow) (one|empty|missing|multiple|pressFailed|mismatch) (\d{1,5})$/.exec(line);
+    if (!m || m[1] !== stages[trace.length]) break;
+    trace.push({stage:m[1], result:m[2], elapsedMs:Number(m[3])});
+    if (m[2] !== 'one') break;
+  }
+  if (child.error || child.status !== 0 || trace.length !== stages.length || trace.at(-1).result !== 'one') {
+    throw Object.assign(new Error('receipt window selection failed'), {status:child.status});
+  }
 }
 
 const samples = {

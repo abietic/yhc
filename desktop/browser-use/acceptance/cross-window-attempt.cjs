@@ -159,7 +159,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     const picker = await until(() => resources.sample().find(row => row.command === helper + ' --pick'), 'owned picker', signal);
     preview.pickerAt = Date.now();
     phase('select-receipt');
-    chooseReceiptWindow({pickerPath:compiled.pickerPath, pickerPID:picker.pid, title:fixture.title});
+    chooseReceiptWindow({pickerPath:compiled.pickerPath, pickerPID:picker.pid, title:fixture.title, receipt});
     phase('window-ready');
     await ready('chatComputer');
     resources.sample();
@@ -217,6 +217,9 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     if (scenario) {
       const at = error.stack?.match(/(native-ownership|native-desktop|scripted-targets|plugin-scenario)\.cjs:(\d+)/);
       if (at) receipt.failureLocation = at[0];
+    }
+    if (receipt.phase === 'select-receipt') {
+      try { receipt.changesAtPickFailure = fixture.readField().changes; } catch { /* unavailable */ }
     }
     if (Number.isInteger(error.status)) receipt.childExitCode = error.status;
     receipt.failedPhase = receipt.phase;
