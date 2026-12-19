@@ -5,6 +5,13 @@
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
+## 插件专用包独立复算
+
+从仓库根目录运行 `node desktop/browser-use/acceptance/verify-plugin-evidence.cjs ownership.json plugins.json project.json`，参数依次为同源默认包回执、双插件和项目恢复专用包回执的实际路径。只读本地 JSON，不启动应用。缺项标为 `untested`，任一缺项、重复、混包、步骤或清理不符都以非零状态退出。
+
+[复算器](verify-plugin-evidence.cjs)检查默认包身份、无链接示例和仅替换后端的记录，再按实际撤销顺序核对四步探针、工具可见性、授权、写入和读回。项目包还需在前后两次检查中证明子代理退出、重试和冷恢复。结果保留自报通过值及失败轮次和字段。通用汇总仍将专用包单列。文件复算无法代替构建时的实际重编译和目录比对。
+
+
 ## 多会话预览、断开与替换
 
 在已授权的 macOS 桌面，准备未修改的默认包和 Chrome for Testing。按下文设置 `YHC_ACCEPTANCE_APP` 和 `YHC_TEST_CHROMIUM` 后，在仓库根目录逐个执行。
