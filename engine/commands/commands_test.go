@@ -134,7 +134,7 @@ func TestThemeRemainsAvailableWhileColorAndTagAreUnavailable(t *testing.T) {
 		t.Fatalf("dispatch /theme catalog: %v", err)
 	}
 	for _, want := range []string{
-		"polar-night (default)", "daybreak", "dark-ansi", "light-ansi",
+		"daybreak (default)", "polar-night", "dark-ansi", "light-ansi",
 		"snowy", "aubergine", "dark, light",
 	} {
 		if !strings.Contains(themes.Output, want) {

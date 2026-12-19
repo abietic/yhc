@@ -211,7 +211,7 @@ const settingsView = createSettingsView({
   onSaved: (snapshot) => {
     settingsProjectionRequest++;
     sharedSettings = snapshot;
-    applyAppearance(snapshot);
+    applyWorkbenchAppearance(snapshot);
     render();
   },
   manageCredentials: () => openProviderDialog(),
@@ -326,6 +326,17 @@ function api(operation, payload) {
   return transport.api(operation, payload);
 }
 
+function applyWorkbenchAppearance(snapshot) {
+  applyAppearance(snapshot);
+  // The floating viewer and native controls only need the resolved polarity.
+  if (surface === 'desktop' && window.yhcDesktop?.setColorScheme) {
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    void window.yhcDesktop.setColorScheme(scheme).catch(() => {
+      // An older host can still render the chosen workbench palette.
+    });
+  }
+}
+
 async function refreshSharedSettings() {
   if (!transport) return;
   const request = ++settingsProjectionRequest;
@@ -334,7 +345,7 @@ async function refreshSharedSettings() {
     const snapshot = await api('getSettings', { scope: 'user', sessionID });
     if (request !== settingsProjectionRequest) return;
     sharedSettings = snapshot;
-    applyAppearance(snapshot);
+    applyWorkbenchAppearance(snapshot);
     renderProviderSetup();
     if (!activeSession(state)) renderEmptyState();
   } catch { /* Do not interrupt conversation when preferences are unavailable. */ }
@@ -516,12 +527,13 @@ function render() {
   $('session-path').textContent = current.workspace_label || 'Workspace unavailable';
   $('status').textContent = backendReady ? (current.status || 'idle') : 'Offline';
   $('status').className = `status ${busy ? 'busy' : ''}`;
-  $('turn-state').textContent = (!backendReady ? BACKEND_UNAVAILABLE_NOTICE : current.notice) ||
+  const notice = !backendReady ? BACKEND_UNAVAILABLE_NOTICE : current.notice;
+  $('turn-state').textContent = (notice === 'Session state synchronized.' ? '' : notice) ||
     (!current.live
       ? (current.resumable
         ? 'Send a message to continue this saved session.'
         : 'This catalog entry cannot be resumed in Desktop.')
-      : (busy ? 'Agent is working.' : 'Ready'));
+      : (busy ? 'Agent is working.' : ''));
   if ($('prompt').value !== (current.draft || '')) {
     $('prompt').value = current.draft || '';
   }
@@ -2823,10 +2835,9 @@ async function bootstrapApp() {
     void mountNativeSpeech();
   }
   $('settings-shortcut').textContent = primaryModifier + ',';
-  $('send').querySelector('kbd').textContent = primaryModifier + '⏎';
   try {
     sharedSettings = await api('getSettings', { scope: 'user' });
-    applyAppearance(sharedSettings);
+    applyWorkbenchAppearance(sharedSettings);
   } catch { /* Settings can be retried from their panel. */ }
   const buildIdentity = buildIdentityViewModel(info);
   const buildIdentityNode = $('build-identity');
@@ -2905,6 +2916,27 @@ $('inspector-toggle').onclick = (event) => {
 $('navigation-close').onclick = () => closeSheet();
 $('inspector-close').onclick = () => closeSheet();
 $('sheet-backdrop').onclick = () => closeSheet();
+// Keep the mounted controls and their drafts. Active targets remain visible
+// even when the user hides the menu of available tools.
+const toolsToggle = $('tools-toggle');
+const capabilities = $('capability-bar');
+function showTools(expanded) {
+  toolsToggle.setAttribute('aria-expanded', String(expanded));
+  if (expanded) {
+    capabilities.querySelector('summary').focus();
+  } else {
+    for (const panel of capabilities.querySelectorAll('details.capability')) panel.open = false;
+    toolsToggle.focus();
+  }
+}
+toolsToggle.onclick = () => showTools(toolsToggle.getAttribute('aria-expanded') !== 'true');
+capabilities.onkeydown = event => {
+  if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+    event.preventDefault();
+    event.stopPropagation();
+    showTools(false);
+  }
+};
 $('composer').onsubmit = (event) => send(event).catch(showError);
 $('cancel').onclick = () => cancel().catch(showError);
 $('load-earlier').onclick = () => {

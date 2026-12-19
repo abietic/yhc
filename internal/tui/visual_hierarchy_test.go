@@ -37,3 +37,23 @@ func TestVisualHierarchyKeepsBrandAndSecondarySurfacesDistinct(t *testing.T) {
 		})
 	}
 }
+
+func TestDraftHintsAndRoundedComposer(t *testing.T) {
+	app := newTestApp(100, 28)
+	idle := stripANSIForTest(app.renderStatus())
+	if !strings.Contains(idle, "/ cmd") || !strings.Contains(idle, "! shell") {
+		t.Fatalf("empty draft missed discovery hints: %q", idle)
+	}
+	app.textarea.SetValue("总结改动")
+	status := stripANSIForTest(app.renderStatus())
+	if !strings.Contains(status, "enter send") || !strings.Contains(status, "ctrl+j newline") ||
+		strings.Contains(status, "! shell") || strings.Contains(status, "/ cmd") {
+		t.Fatalf("draft hints = %q", status)
+	}
+	editor := stripANSIForTest(app.renderEditor())
+	for _, token := range []string{"╭", "╮", "╰", "╯", "总结改动"} {
+		if !strings.Contains(editor, token) {
+			t.Fatalf("missing %q in editor: %q", token, editor)
+		}
+	}
+}

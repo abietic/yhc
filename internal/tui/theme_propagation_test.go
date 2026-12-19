@@ -146,7 +146,7 @@ func TestChatSetStylesInvalidatesFrozenRenderCache(t *testing.T) {
 func TestApplyThemeRestylesRenderedOutput(t *testing.T) {
 	t.Setenv("EINO_THEME", "")
 	caps := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
-	app := New(Config{Resumed: true, TerminalCaps: &caps})
+	app := New(Config{Theme: "polar-night", Resumed: true, TerminalCaps: &caps})
 	app.width = 80
 	app.height = 24
 	app.updateLayout()
@@ -216,8 +216,8 @@ func TestResolveThemeForCapabilitiesIgnoresInvalidStartupValues(t *testing.T) {
 	if got := ResolveThemeForCapabilities("light", caps); got != ThemeLight {
 		t.Fatalf("invalid env fallback = %q, want config theme %q", got, ThemeLight)
 	}
-	if got := ResolveThemeForCapabilities("also-invalid", caps); got != ThemeDark {
-		t.Fatalf("invalid startup fallback = %q, want auto theme %q", got, ThemeDark)
+	if got := ResolveThemeForCapabilities("also-invalid", caps); got != ThemeDaybreak {
+		t.Fatalf("invalid startup fallback = %q, want auto theme %q", got, ThemeDaybreak)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestP401StartupDiagnosticsPreservePrecedenceWithoutPrefixInference(t *testi
 
 	t.Setenv("EINO_THEME", "")
 	resolution = resolveStartupThemeForCapabilities("light-made-up", caps)
-	if resolution.theme != ThemePolarNight ||
+	if resolution.theme != ThemeDaybreak ||
 		resolution.source != startupThemeSourceTerminal {
 		t.Fatalf("prefix-like unknown theme = %#v, want terminal fallback", resolution)
 	}
@@ -331,8 +331,8 @@ func TestP401AppInitDeliversSafeStartupThemeDiagnosticsOnce(t *testing.T) {
 		NotificationNow:   clock.time,
 		NotificationAfter: clock.after,
 	})
-	if app.styles.theme != ThemePolarNight {
-		t.Fatalf("fallback theme = %q, want %q", app.styles.theme, ThemePolarNight)
+	if app.styles.theme != ThemeDaybreak {
+		t.Fatalf("fallback theme = %q, want %q", app.styles.theme, ThemeDaybreak)
 	}
 
 	initCmd := app.Init()
@@ -356,7 +356,7 @@ func TestP401AppInitDeliversSafeStartupThemeDiagnosticsOnce(t *testing.T) {
 		t.Fatalf("startup notifications = %#v", active)
 	}
 	joined := active[0].Message + "\n" + active[1].Message
-	for _, want := range []string{"EINO_THEME", "config theme", "polar-night"} {
+	for _, want := range []string{"EINO_THEME", "config theme", "daybreak"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("startup diagnostics missing %q: %q", want, joined)
 		}

@@ -48,7 +48,7 @@ let failNextSettingsRead = false;
 let failNextSettingsWrite = false;
 let conflictNext = false;
 let revision = 1;
-const stored = { theme: 'daybreak', provider: 'openai' };
+const stored = { provider: 'openai' };
 const projectStored = {};
 const settingsWrites = [];
 let unsafeIntegerSnapshot = false;
@@ -85,7 +85,7 @@ const definitions = {
   api_base_url: { label: 'API endpoint', type: 'string', group: 'model', description: 'Optional HTTP(S) provider endpoint, without credentials, query parameters, or fragment.', default: '' },
   max_turns: { label: 'Maximum turns', type: 'integer', group: 'execution', description: 'Maximum agent turns per interaction; zero means unlimited.', default: 0 },
   permission_mode: { label: 'Permission mode', type: 'string', group: 'execution', description: 'Default permission mode for new sessions. Bypass is available only through explicitly confirmed execution controls.', choice_only: true, options: ['default', 'plan', 'acceptEdits', 'dontAsk', 'auto'], default: 'default' },
-  theme: { label: 'Theme', type: 'string', group: 'appearance', description: 'Shared theme preference for the next application or terminal session.', choice_only: true, options: ['polar-night', 'daybreak', 'dark-ansi', 'light-ansi', 'snowy', 'aubergine', 'dark', 'light'], aliases: { dark: 'polar-night', light: 'daybreak' }, default: 'dark' },
+  theme: { label: 'Theme', type: 'string', group: 'appearance', description: 'Shared theme preference for the next application or terminal session.', choice_only: true, options: ['polar-night', 'daybreak', 'dark-ansi', 'light-ansi', 'snowy', 'aubergine', 'dark', 'light'], aliases: { dark: 'polar-night', light: 'daybreak' }, default: 'daybreak' },
   reduced_motion: { label: 'Reduced motion', type: 'boolean', group: 'appearance', description: 'Disable non-essential animation.', default: false },
   prompt_suggestions: { label: 'Prompt suggestions', type: 'boolean', group: 'appearance', description: 'Enable model-backed next-prompt suggestions in supported clients.', default: true },
 };
@@ -547,6 +547,8 @@ async function main() {
       await screenshot(desktop, 'home');
     });
     await check('Workbench artwork, header and sidebar stay usable across appearance changes', async () => {
+      assert.equal(settings().fields.theme.source, 'default');
+      assert.equal(await desktop.locator('html').getAttribute('data-theme'), 'daybreak');
       const appearance = await desktop.evaluate(async () => {
         const root = document.documentElement;
         const mark = document.querySelector('.mark');
@@ -909,8 +911,26 @@ async function main() {
       const goalAction = op => goalPage.locator('[data-goal-operation="' + op + '"]');
       const objective = goalPage.getByRole('textbox', { name: 'Goal 目标', exact: true });
       const budget = goalPage.getByRole('textbox', { name: 'Goal 令牌预算', exact: true });
-      await check(surface + ' Goal create is explicit, exact-budget and honest about not-started admission', async () => {
+      const tools = goalPage.locator('#tools-toggle');
+      await check(surface + ' composer keeps idle tools out of the draft and restores keyboard focus', async () => {
         await goalPage.locator('.session-row').first().click();
+        await tools.waitFor();
+        assert.equal(await goalPage.locator('.capability:visible').count(), 0);
+        assert.equal(await goalPage.locator('#cancel').isVisible(), false);
+        const prompt = goalPage.locator('#prompt');
+        await prompt.fill('保留草稿');
+        await tools.press('Enter');
+        assert.equal(await tools.getAttribute('aria-expanded'), 'true');
+        assert.equal(await goalPage.locator('.capability:visible').count(), 4);
+        assert.equal(await goalPage.locator('#browser-capability > summary:focus').count(), 1);
+        await goalPage.keyboard.press('Escape');
+        assert.equal(await tools.evaluate(el => document.activeElement === el), true);
+        assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+        assert.equal(await prompt.inputValue(), '保留草稿');
+        await prompt.fill('');
+      });
+      await check(surface + ' Goal create is explicit, exact-budget and honest about not-started admission', async () => {
+        await tools.click();
         await goalPage.locator('#goal-capability > summary').click();
         await goalPage.locator('.goal-toggle').click();
         await goalPage.waitForFunction(() => document.querySelector('.goal-status').textContent.includes('尚未创建'));
@@ -942,6 +962,10 @@ async function main() {
         await goalPage.waitForFunction(() => !document.querySelector('[data-goal-operation="resume"]').hidden);
         await goalAction('resume').click();
         await goalPage.waitForFunction(() => !document.querySelector('[data-goal-operation="continue"]').hidden);
+        await tools.click();
+        assert.equal(await goalPage.locator('#goal-capability > summary').isVisible(), true);
+        assert.equal(await goalPage.locator('#computer-capability').isVisible(), false);
+        await goalPage.locator('#goal-capability > summary').click();
         await objective.fill('保留冲突草稿');
         conflictNextGoal = true;
         await goalAction('edit').click();

@@ -357,13 +357,13 @@ func TestG11D1SelectedProfilePreservesMixedTableLifecycle(t *testing.T) {
 	stream := &StreamingMarkdown{}
 
 	incomplete := stream.renderWithEnvironment(table, 72, env)
-	if plain := xansi.Strip(incomplete); strings.Contains(plain, "┌") ||
+	if plain := xansi.Strip(incomplete); strings.Contains(plain, "╭") ||
 		!strings.Contains(plain, "| `eino-agent` |") {
 		t.Fatalf("incomplete table lifecycle changed: %q", plain)
 	}
 	source := table + "\n\nfollowing sibling"
 	promoted := stream.renderWithEnvironment(source, 72, env)
-	if plain := xansi.Strip(promoted); !strings.Contains(plain, "┌") {
+	if plain := xansi.Strip(promoted); !strings.Contains(plain, "╭") {
 		t.Fatalf("stable table was not promoted: %q", plain)
 	}
 	if stream.stableCacheIdentity.displayCellProfileID != env.profile.Identity() {

@@ -1,7 +1,7 @@
 /* Shared Desktop/Web workbench. The conversation owns the canvas; supporting
    details are opened on demand. Colors follow the shared TUI theme preference. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --canvas: light-dark(#f9fafc, #101626);
   --sidebar: light-dark(#f0f3f8, #0d1220);
   --panel: light-dark(#ffffff, #171f33);
@@ -31,9 +31,9 @@
   --backdrop: light-dark(rgb(18 30 55 / 35%), rgb(3 7 17 / 60%));
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --radius-s: 8px;
-  --radius-m: 12px;
-  --radius-l: 16px;
+  --radius-s: 11px;
+  --radius-m: 16px;
+  --radius-l: 21px;
 }
 
 * {
@@ -1018,10 +1018,13 @@ summary:focus-visible {
 }
 
 .composer {
-  margin-bottom: 16px;
-  padding: 12px 12px 8px;
+  position: relative;
+  flex-shrink: 0;
+  container-type: inline-size;
+  margin-bottom: 24px;
+  padding: 14px 14px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-l);
+  border-radius: 24px;
   background: var(--panel);
   box-shadow: var(--composer-shadow);
 }
@@ -1031,7 +1034,6 @@ summary:focus-visible {
   box-shadow: var(--composer-shadow), 0 0 0 3px var(--accent-soft);
 }
 
-.composer { position: relative; }
 .command-completion {
   position: absolute;
   z-index: 20;
@@ -1060,20 +1062,24 @@ summary:focus-visible {
 .completion-hint { margin: 5px 10px 8px; color: var(--text-muted); font-size: 11px; }
 .completion-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.composer textarea {
+#prompt {
+  display: block;
   width: 100%;
-  min-height: 64px;
-  max-height: 32vh;
-  padding: 2px 6px 10px;
+  min-height: 58px;
+  max-height: 28vh;
+  field-sizing: content;
+  padding: 3px 6px 9px;
   border: 0;
-  resize: vertical;
+  resize: none;
   color: var(--text);
+  caret-color: var(--accent);
   background: transparent;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
-.composer textarea:focus-visible {
+#prompt:focus-visible {
   outline: none;
 }
 
@@ -1124,34 +1130,46 @@ summary:focus-visible {
 
 .composer-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
+  align-items: flex-end;
+  gap: 8px;
 }
 
 .execution-controls {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   min-width: 0;
-  gap: 6px;
+  gap: 4px;
 }
 
+#tools-toggle,
 .control-chip {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  min-height: 28px;
+  min-height: 32px;
   gap: 5px;
-  padding: 2px 8px;
-  border: 1px solid var(--border-subtle);
+  padding: 3px 8px;
+  border: 1px solid transparent;
   border-radius: 999px;
   color: var(--text-muted);
   background: transparent;
   cursor: pointer;
 }
-
+#tools-toggle {
+  background: var(--canvas-subtle);
+  border-color: var(--border-subtle);
+  padding-inline: 9px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+#tools-toggle[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+#tools-toggle[aria-expanded="true"] svg { transform: rotate(45deg); }
+#tools-toggle:hover,
 .control-chip:hover {
   border-color: var(--border);
   background: var(--control);
@@ -1169,7 +1187,8 @@ summary:focus-visible {
 }
 
 .control-chip select {
-  max-width: 180px;
+  field-sizing: content;
+  max-width: 190px;
   min-width: 0;
   height: 22px;
   padding: 0;
@@ -1185,7 +1204,7 @@ summary:focus-visible {
 }
 
 .model-chip select {
-  max-width: 240px;
+  max-width: min(225px, 38cqi);
 }
 
 .control-chip select:focus-visible {
@@ -1252,31 +1271,29 @@ summary:focus-visible {
 }
 
 #turn-state {
-  overflow: hidden;
-  max-width: 300px;
-  color: var(--text-faint);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 0 6px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
+#turn-state:empty, #cancel:disabled { display: none; }
 
 .send-button {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
-  gap: 7px;
-  padding: 6px 13px;
+  justify-content: center;
+  min-height: 34px;
+  gap: 6px;
+  padding: 6px 12px 6px 16px;
   border-radius: 999px;
 }
 
-.send-button kbd {
-  padding: 1px 5px;
-  border-radius: 5px;
-  color: inherit;
-  background: color-mix(in srgb, var(--on-accent) 22%, transparent);
-  font-family: var(--mono);
-  font-size: 10px;
-  opacity: 0.85;
+@container (max-width: 640px) {
+  .composer-bar { flex-wrap: wrap; align-items: center; }
+  .execution-controls { display: contents; }
+  .control-chip { padding-inline: 5px; }
+  .composer-actions { gap: 4px; }
+  .model-chip select { max-width: min(190px, 50cqi); }
 }
 
 /* ---------- Inspector ---------- */
@@ -1570,12 +1587,12 @@ summary:focus-visible {
 }
 
 .review-diff-row.add {
-  color: #166534;
+  color: light-dark(#166534, #86efac);
   background: color-mix(in srgb, #86efac 24%, transparent);
 }
 
 .review-diff-row.remove {
-  color: #b42318;
+  color: light-dark(#b42318, #fca5a5);
   background: color-mix(in srgb, #fca5a5 26%, transparent);
 }
 
@@ -1597,10 +1614,6 @@ summary:focus-visible {
 .review-diff-row.change .after,
 .review-diff-row.add .after { background: color-mix(in srgb, #86efac 24%, transparent); }
 
-@media (prefers-color-scheme: dark) {
-  .review-diff-row.add { color: #86efac; }
-  .review-diff-row.remove { color: #fca5a5; }
-}
 }
 
 /* ---------- Typed interactions ---------- */
@@ -2087,24 +2100,6 @@ summary:focus-visible {
     margin-bottom: 12px;
   }
 
-  .composer-bar {
-    align-items: flex-end;
-  }
-
-  .execution-controls {
-    flex: 1 1 100%;
-    order: 2;
-  }
-
-  .composer-actions {
-    flex: 1 1 auto;
-    order: 1;
-  }
-
-  #turn-state {
-    max-width: 40vw;
-  }
-
   .provider-fields {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2210,7 +2205,6 @@ summary:focus-visible {
   @keyframes reveal { from { opacity: .45; transform: translateY(4px); } }
   .home-heading .primary:active:not(:disabled) { transform: translateY(1px); }
 }
-.composer { margin-bottom: 24px; border-radius: 18px; padding: 15px 16px 10px; flex-shrink: 0; }
 .composer-hint { color: var(--text-muted); font-size: 10px; margin: 10px 4px 0; }
 .prompt-suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .prompt-suggestion[hidden] { display: none; }
@@ -2223,12 +2217,25 @@ summary:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 10px;
+  max-height: min(34vh, 300px);
+  overflow: auto;
+  align-items: flex-start;
+  scrollbar-width: thin;
 }
+.composer:has(#tools-toggle[aria-expanded="false"]) .capability:not([open], :has([data-active="true"])) {
+  display: none;
+}
+.capability-bar:has([open], [data-active="true"]),
+.composer:has(#tools-toggle[aria-expanded="true"]) .capability-bar {
+  padding: 3px;
+  margin-bottom: 8px;
+}
+.capability[open] { flex-basis: 100%; }
+.capability:has([data-active="true"]) { border-color: var(--accent); }
 .capability {
   min-width: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  border-radius: 15px;
   background: var(--canvas-subtle);
 }
 .capability > summary {
@@ -2280,9 +2287,7 @@ summary:focus-visible {
 .capability > .goal-panel { padding: 0; }
 .capability > .goal-panel .goal-toggle { padding: 8px 10px; }
 .capability > .goal-panel .goal-body { padding: 0 10px 10px; }
-.composer-bar { min-height: 28px; }
-.composer-bar .quiet,
-.send-button { min-height: 28px; }
+.composer-bar .quiet { min-height: 32px; border-radius: 999px; }
 .prompt-suggestion { margin-top: 6px; }
 .prompt-suggestion .quiet { min-height: 28px; padding: 4px 8px; }
 
@@ -2428,6 +2433,7 @@ summary:focus-visible {
   .sheet-backdrop,
   button,
   .session-row,
+  #tools-toggle svg,
   .control-chip,
   .composer {
     transition:

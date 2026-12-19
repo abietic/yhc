@@ -260,7 +260,7 @@ func TestP272SemanticTableExcludesBordersAndPadding(t *testing.T) {
 			t.Fatalf("table extraction lost %q: %q", semantic, extracted)
 		}
 	}
-	if strings.ContainsAny(extracted, "┌┬┐├┼┤│└┴┘─") {
+	if strings.ContainsAny(extracted, "┌┐└┘╭┬╮├┼┤│╰┴╯─") {
 		t.Fatalf("table extraction included border glyphs: %q", extracted)
 	}
 }

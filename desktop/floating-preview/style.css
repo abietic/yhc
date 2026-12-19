@@ -1,48 +1,53 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
+  --surface: light-dark(#fff, #151d31);
+  --line: light-dark(#d4dce8, #36435f);
+  --muted: light-dark(#50607a, #a8b6d1);
+  --accent: light-dark(#087660, #4fe3c1);
+  --action: light-dark(#09689a, #7cd4f7);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   background: transparent;
-  color: #edf1fa;
+  color: light-dark(#172136, #edf1fa);
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 300px; min-height: 230px; overflow: hidden; background: transparent; }
 #monitor {
   display: grid; grid-template-rows: 38px minmax(0, 1fr) 44px; height: 100vh;
-  overflow: hidden; border: 1px solid rgba(255,255,255,.15); border-radius: 14px;
-  background: #101626; box-shadow: 0 16px 42px rgba(0,0,0,.36);
+  overflow: hidden; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--surface); box-shadow: 0 16px 42px rgba(0,0,0,.36);
 }
-header { -webkit-app-region: drag; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: linear-gradient(100deg,#1c2e48,#151d31); border-bottom: 1px solid rgba(255,255,255,.08); }
+header { -webkit-app-region: drag; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .identity { min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: .01em; }
-.identity strong { color: #f9fbff; font-weight: 720; }
-.pulse { width: 7px; height: 7px; border-radius: 50%; background: #4fe3c1; box-shadow: 0 0 0 3px rgba(84,214,157,.13); }
+.identity strong { color: inherit; font-weight: 720; }
+.pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(84,214,157,.13); }
 .divider { color: #65708b; }
-#target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c6cede; }
+#target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 button { -webkit-app-region: no-drag; appearance: none; border: 0; font: inherit; cursor: pointer; }
-#hide { width: 25px; height: 25px; border-radius: 7px; color: #b8c0d1; background: transparent; font-size: 20px; line-height: 20px; }
-#hide:hover { color: white; background: rgba(255,255,255,.1); }
-#screen { position: relative; min-height: 0; overflow: hidden; background: #0a0d13; }
+#hide { width: 25px; height: 25px; border-radius: 999px; color: var(--muted); background: transparent; font-size: 20px; line-height: 20px; }
+#hide:hover { background: light-dark(#e7ecf4,#253048); }
+#screen { position: relative; min-height: 0; overflow: hidden; background: light-dark(#f0f3f8, #0a0d13); }
 #composition { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; resize: none; }
 #frame { position: absolute; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .14s ease; }
 #frame.ready { opacity: 1; }
-#empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; color: #8290aa; font-size: 12px; pointer-events: none; }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; color: var(--muted); font-size: 12px; pointer-events: none; }
 #empty[hidden] { display: none; }
 #empty p { margin: 0; }
-.empty-orb { justify-self: center; display: block; width: 28px; height: 28px; border: 3px solid #2a3448; border-top-color: #7cd4f7; border-radius: 50%; animation: spin 1.3s linear infinite; }
+.empty-orb { justify-self: center; display: block; width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--action); border-radius: 50%; animation: spin 1.3s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #marker { position: absolute; z-index: 2; width: 24px; height: 24px; margin: -12px 0 0 -12px; border: 2px solid #ffd569; border-radius: 50%; opacity: 0; pointer-events: none; box-shadow: 0 0 0 5px rgba(255,213,105,.18), 0 0 18px rgba(255,213,105,.6); transition: opacity .12s ease; }
 #marker.visible { opacity: 1; animation: marker .5s ease-out; }
 #marker i { position: absolute; inset: 5px; border-radius: 50%; background: #ffe7a2; }
 @keyframes marker { from { transform: scale(.5); } to { transform: scale(1.15); } }
-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 0 12px; background: #151d31; border-top: 1px solid rgba(255,255,255,.08); }
-.status { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #b7c0d1; white-space: nowrap; overflow: hidden; }
+footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 0 12px; background: var(--surface); border-top: 1px solid var(--line); }
+.status { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; }
 #status-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: #74819c; }
-.active #status-dot { background: #4fe3c1; }.paused #status-dot { background: #f2bd56; }.unavailable #status-dot { background: #e27b8c; }
-#action { overflow: hidden; text-overflow: ellipsis; color: #a8b6d1; }
-#control { flex: 0 0 auto; min-width: 90px; height: 28px; border-radius: 7px; padding: 0 10px; color: #101626; background: #7cd4f7; font-size: 11px; font-weight: 650; }
-#control:hover:not(:disabled) { background: #a3e8ff; }
+.active #status-dot { background: var(--accent); }.paused #status-dot { background: #f2bd56; }.unavailable #status-dot { background: #e27b8c; }
+#action { overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+#control { flex: 0 0 auto; min-width: 90px; height: 28px; border-radius: 999px; padding: 0 10px; color: light-dark(#fff, #101626); background: var(--action); font-size: 11px; font-weight: 650; }
+#control:hover:not(:disabled) { filter: brightness(1.08); }
 #control:disabled { cursor: default; opacity: .45; }
-.paused #control { background: #4fe3c1; }
-button:focus-visible { outline: 2px solid #7cd4f7; outline-offset: 2px; }
+.paused #control { background: var(--accent); }
+button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   #frame, #marker, #marker.visible, .empty-orb { animation: none; transition: none; }
 }

@@ -59,9 +59,11 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
   const handlers = new Map();
   const sender = { mainFrame: { url: pathToFileURL(fileURLToPath(rendererPath)).href } };
   class BrowserWindow extends EventEmitter {
-    constructor() {
+    constructor(options) {
       super();
+      this.options = options;
       this.webContents = new EventEmitter();
+      this.webContents.session = { setPermissionCheckHandler() {}, setPermissionRequestHandler() {} };
       this.webContents.mainFrame = { url: 'file:///fixture/floating-preview/index.html' };
       this.webContents.setWindowOpenHandler = () => {};
     }
@@ -76,6 +78,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
     setBounds() {}
   }
   const electron = {
+    nativeTheme: {},
     app: { commandLine: {hasSwitch: name => switches.includes(name)}, requestSingleInstanceLock: () => false, quit: () => {} },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     BrowserWindow,
@@ -134,7 +137,12 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
       };
     },
   }, { filename: 'preload.cjs' });
-  return { bridge, handlers, sender, watching: () => vm.runInContext('floatingPreview.watching()', context) };
+  return { bridge, handlers, sender, nativeTheme: electron.nativeTheme,
+    createWindow: renderer => {
+      context.rendererToOpen = renderer;
+      return vm.runInContext('bootstrap = rendererToOpen ? { desktopRenderer: rendererToOpen } : null; createWindow().options', context);
+    },
+    watching: () => vm.runInContext('floatingPreview.watching()', context) };
 }
 
 function backendReply(value) {
@@ -179,6 +187,26 @@ function failureResponse(code = 'settings_conflict', status = 409) {
   };
 }
 
+test('macOS reserves one inset title area before startup and when reopening either renderer', () => {
+  for (const renderer of [null, 'sessions', 'workbench']) {
+    const { createWindow } = hostFixture();
+    const options = createWindow(renderer);
+    assert.equal(options.titleBarStyle, 'hiddenInset');
+    assert.deepEqual({ ...options.trafficLightPosition }, { x: 16, y: 22 });
+  }
+});
+
+test('only the mounted workbench can set a light or dark native appearance', async () => {
+  const { bridge, handlers, sender, nativeTheme } = hostFixture();
+  for (const scheme of ['dark', 'light']) {
+    await bridge.setColorScheme(scheme);
+    assert.equal(nativeTheme.themeSource, scheme);
+  }
+  await assert.rejects(bridge.setColorScheme('system'), /Invalid color scheme/);
+  assert.throws(() => handlers.get('app:color-scheme')({ sender, senderFrame: {} }, 'dark'), /Untrusted/);
+  assert.equal(nativeTheme.themeSource, 'light');
+});
+
 test('only the mounted sessions frame may read the saved-session catalog', async () => {
   const requests = [];
   const { bridge, handlers, sender } = hostFixture(async (url, options) => {
@@ -187,6 +215,7 @@ test('only the mounted sessions frame may read the saved-session catalog', async
   }, globalThis, 'sessions');
   assert.deepEqual(await bridge.api('listDurableSessions', { limit: 50 }), { sessions: [] });
   assert.deepEqual(requests, [['/v1/durable-sessions', 'GET']]);
+  await assert.rejects(bridge.setColorScheme('dark'), /unavailable in this Desktop renderer/);
   await assert.rejects(bridge.api('createSession'), /unavailable in this Desktop renderer/);
   await assert.rejects(bridge.api('listWorkbenchPanels'), /unavailable in this Desktop renderer/);
   await assert.rejects(bridge.apiResult('updateSettings'), /unavailable in this Desktop renderer/);

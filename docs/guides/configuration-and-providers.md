@@ -36,7 +36,7 @@ These fields are consumed by at least one CLI or ACP composition path:
   "max_turns": 0,
   "custom_system_prompt": "Follow the repository instructions.",
   "permission_mode": "default",
-  "theme": "dark",
+  "theme": "daybreak",
   "reduced_motion": false,
   "prompt_suggestions": true,
   "goal": {
@@ -45,8 +45,13 @@ These fields are consumed by at least one CLI or ACP composition path:
 }
 ```
 
-`theme` and `reduced_motion` are TUI presentation settings; the ACP server does
-not consume them. Provider, model, base URL, max-turn, prompt, and permission
+Desktop/Web and the TUI use `daybreak` by default. Choose `polar-night` for
+a dark palette. Existing settings and the `dark` and `light` aliases still work.
+In the TUI, `EINO_THEME` overrides startup settings and `/theme` switches the
+current palette. The terminal controls its own background. The ACP server
+ignores `theme` and `reduced_motion`.
+
+Provider, model, base URL, max-turn, prompt, and permission
 fields are resolved by the composition roots described below.
 
 `prompt_suggestions` defaults to `true`. The root TUI may predict the next prompt

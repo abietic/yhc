@@ -9,6 +9,8 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
+	chromastyles "github.com/alecthomas/chroma/v2/styles"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 	"github.com/yuin/goldmark"
@@ -50,7 +52,7 @@ var (
 func markdownThemeForName(name ThemeName) markdownTheme {
 	name = canonicalThemeName(name)
 	if !isSupportedTheme(name) {
-		name = ThemePolarNight
+		name = ThemeDaybreak
 	}
 	palette := getPalette(name)
 	return markdownTheme{
@@ -66,6 +68,48 @@ func markdownThemeForName(name ThemeName) markdownTheme {
 		success:      tuiColorString(palette.green),
 		error:        tuiColorString(palette.red),
 		warning:      tuiColorString(palette.warning),
+	}
+}
+
+func (t markdownTheme) codeStyleName() string {
+	if t.ansi {
+		// Chroma always emits terminal256 escapes. Use plain code on ANSI-16.
+		return ""
+	}
+	return "yhc-" + string(t.name)
+}
+
+// Glamour registers inline Chroma rules under one process-wide name. Give
+// each palette its own immutable style before any concurrent rendering.
+func init() {
+	for _, name := range []ThemeName{ThemeDaybreak, ThemePolarNight, ThemeSnowy, ThemeAubergine} {
+		t := markdownThemeForName(name)
+		chromastyles.Register(chroma.MustNewStyle(t.codeStyleName(), chroma.StyleEntries{
+			chroma.Error:               "bg:" + t.error,
+			chroma.Comment:             t.subtle,
+			chroma.CommentPreproc:      t.subtle,
+			chroma.Keyword:             t.violet,
+			chroma.KeywordReserved:     t.violet,
+			chroma.KeywordNamespace:    t.violet,
+			chroma.KeywordType:         t.sky,
+			chroma.Operator:            t.brand,
+			chroma.Punctuation:         t.inactive,
+			chroma.NameBuiltin:         t.warning,
+			chroma.NameTag:             t.violet,
+			chroma.NameAttribute:       t.sky,
+			chroma.NameClass:           t.brand + " bold underline",
+			chroma.NameDecorator:       t.warning,
+			chroma.NameFunction:        t.brand,
+			chroma.LiteralNumber:       t.sky,
+			chroma.LiteralString:       t.success,
+			chroma.LiteralStringEscape: t.sky,
+			chroma.GenericDeleted:      t.error,
+			chroma.GenericEmph:         "italic",
+			chroma.GenericInserted:     t.success,
+			chroma.GenericStrong:       "bold",
+			chroma.GenericSubheading:   t.subtle,
+			chroma.Background:          "bg:" + t.element,
+		}))
 	}
 }
 
@@ -130,12 +174,6 @@ func getRendererWithEnvironmentMode(
 		style := markdownStyle(theme)
 		if selection {
 			style = markdownSelectionStyle(style)
-		}
-		// Glamour's custom Chroma formatter always emits a terminal256 stream and
-		// registers one process-global theme. ANSI themes use the plain code-block
-		// fallback so their complete Markdown output remains ANSI-16-only.
-		if theme.ansi {
-			style.CodeBlock.Chroma = nil
 		}
 		return glamour.NewTermRenderer(
 			glamour.WithStyles(style),
@@ -333,34 +371,7 @@ func markdownStyle(theme markdownTheme) ansi.StyleConfig {
 				},
 				Margin: uintPtr(2),
 			},
-			Chroma: &ansi.Chroma{
-				Text:                ansi.StylePrimitive{},
-				Error:               ansi.StylePrimitive{BackgroundColor: colorPtr(theme.error)},
-				Comment:             ansi.StylePrimitive{Color: colorPtr(theme.subtle)},
-				CommentPreproc:      ansi.StylePrimitive{Color: colorPtr(theme.subtle)},
-				Keyword:             ansi.StylePrimitive{Color: colorPtr(theme.violet)},
-				KeywordReserved:     ansi.StylePrimitive{Color: colorPtr(theme.violet)},
-				KeywordNamespace:    ansi.StylePrimitive{Color: colorPtr(theme.violet)},
-				KeywordType:         ansi.StylePrimitive{Color: colorPtr(theme.sky)},
-				Operator:            ansi.StylePrimitive{Color: colorPtr(theme.brand)},
-				Punctuation:         ansi.StylePrimitive{Color: colorPtr(theme.inactive)},
-				Name:                ansi.StylePrimitive{},
-				NameBuiltin:         ansi.StylePrimitive{Color: colorPtr(theme.warning)},
-				NameTag:             ansi.StylePrimitive{Color: colorPtr(theme.violet)},
-				NameAttribute:       ansi.StylePrimitive{Color: colorPtr(theme.sky)},
-				NameClass:           ansi.StylePrimitive{Color: colorPtr(theme.brand), Underline: boolPtr(true), Bold: boolPtr(true)},
-				NameDecorator:       ansi.StylePrimitive{Color: colorPtr(theme.warning)},
-				NameFunction:        ansi.StylePrimitive{Color: colorPtr(theme.brand)},
-				LiteralNumber:       ansi.StylePrimitive{Color: colorPtr(theme.sky)},
-				LiteralString:       ansi.StylePrimitive{Color: colorPtr(theme.success)},
-				LiteralStringEscape: ansi.StylePrimitive{Color: colorPtr(theme.sky)},
-				GenericDeleted:      ansi.StylePrimitive{Color: colorPtr(theme.error)},
-				GenericEmph:         ansi.StylePrimitive{Italic: boolPtr(true)},
-				GenericInserted:     ansi.StylePrimitive{Color: colorPtr(theme.success)},
-				GenericStrong:       ansi.StylePrimitive{Bold: boolPtr(true)},
-				GenericSubheading:   ansi.StylePrimitive{Color: colorPtr(theme.subtle)},
-				Background:          ansi.StylePrimitive{BackgroundColor: colorPtr(theme.element)},
-			},
+			Theme: theme.codeStyleName(),
 		},
 		Table: ansi.StyleTable{
 			StyleBlock: ansi.StyleBlock{

@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { once } = require('node:events');
-const { sendResponse, message } = require('./packaged-handoff.cjs');
+const { sendResponse, message, openCapability } = require('./packaged-handoff.cjs');
 const { packagedBrowserPaths, dailyChrome } = require('./run-packaged.cjs');
 const {
   until,
@@ -109,7 +109,7 @@ async function main(receipt) {
     );
     await window.locator('#new-session').click();
     if (!(await window.locator('#browser-capability').evaluate((panel) => panel.open)))
-      await window.locator('#browser-capability > summary').click();
+      await openCapability(window, window.locator('#browser-capability'));
     await window.locator('#chat-browser').waitFor();
     const sessionID = await window.evaluate(
       async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id

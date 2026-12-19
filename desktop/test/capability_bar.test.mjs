@@ -17,6 +17,8 @@ test('composer capability bar keeps mounted conversation controls reachable', as
     readFile(asset('browser_takeover.mjs'), 'utf8'),
   ]);
 
+  assert.match(html, /id="tools-toggle"[^>]+aria-controls="capability-bar"[^>]+aria-expanded="false"/);
+  assert.match(css, /:root\s*\{\s*color-scheme:\s*light;/);
   const bar = html.indexOf('id="capability-bar"');
   const composer = html.indexOf('<form id="composer"');
   assert.ok(bar > composer, 'capabilities belong to the composer, not the reading canvas');

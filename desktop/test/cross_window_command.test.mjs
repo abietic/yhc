@@ -151,7 +151,7 @@ test('panel diagnostics stop at the failed operation without retaining page data
       if (failure === stage) throw Error('private-page-text');
       return value;
     };
-    const panel = {evaluate:()=>run('state',false),locator:()=>({click:()=>run('expand')})};
+    const panel = {evaluate:()=>run('state',false),isVisible:()=>true,locator:()=>({click:()=>run('expand')})};
     const main = {
       locator:selector=>selector==='#browser-capability' ? panel : {waitFor:()=>run('visible')},
       evaluate:()=>run('session','private-id'),

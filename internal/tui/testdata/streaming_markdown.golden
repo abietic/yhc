@@ -75,11 +75,11 @@ https://example.com.
 • first item
 • second item
 
-┌───────┬───────┐
+╭───────┬───────╮
 │ Name  │ State │
 ├───────┼───────┤
 │ alpha │ ready │
-└───────┴───────┘
+╰───────┴───────╯
 == fence-body ==
 Streaming title
 ══════════════════════════════════════
@@ -90,11 +90,11 @@ https://example.com.
 • first item
 • second item
 
-┌───────┬───────┐
+╭───────┬───────╮
 │ Name  │ State │
 ├───────┼───────┤
 │ alpha │ ready │
-└───────┴───────┘
+╰───────┴───────╯
 
   fmt.Println("ok")
 == fence-close ==
@@ -107,11 +107,11 @@ https://example.com.
 • first item
 • second item
 
-┌───────┬───────┐
+╭───────┬───────╮
 │ Name  │ State │
 ├───────┼───────┤
 │ alpha │ ready │
-└───────┴───────┘
+╰───────┴───────╯
 
   fmt.Println("ok")
 == final-tail ==
@@ -124,11 +124,11 @@ https://example.com.
 • first item
 • second item
 
-┌───────┬───────┐
+╭───────┬───────╮
 │ Name  │ State │
 ├───────┼───────┤
 │ alpha │ ready │
-└───────┴───────┘
+╰───────┴───────╯
 
   fmt.Println("ok")
 

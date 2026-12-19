@@ -3325,10 +3325,23 @@ func (a *App) renderStatus() string {
 			submit := keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatSubmit, "enter"), "send")
 			newline := keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatNewline, "ctrl+j"), "newline")
 			mode := keyHint(a.shortcut(keybindings.ContextChat, keybindings.ActionChatCycleMode, "shift+tab"), "mode")
-			if strings.Contains(a.textarea.Value(), "\n") {
-				parts = append(parts, joinKeyHints(submit, newline, mode))
-			} else {
-				parts = append(parts, joinKeyHints("/ cmd", "! shell", newline, mode))
+			hints := []string{submit, newline, mode}
+			if a.textarea.Value() == "" {
+				hints = []string{"/ cmd", "! shell", newline, mode}
+			}
+			// Never truncate a shortcut or displace the current thread and mode.
+			profile := a.renderEnvironment.normalized().profile
+			space := a.layout.width - profile.width("   "+strings.Join(parts, " · ")+" · ()")
+			var visible string
+			for _, hint := range hints {
+				next := joinKeyHints(visible, hint)
+				if profile.width(next) > space {
+					break
+				}
+				visible = next
+			}
+			if visible != "" {
+				parts = append(parts, a.styles.Dim.Faint(false).Render("("+visible+")"))
 			}
 		}
 	}

@@ -229,8 +229,8 @@
             aria-label="Message YHC"
             aria-controls="command-completion-list"
             aria-describedby="command-completion-status"
-            rows="3"
-            placeholder="Ask YHC to help with your code… Type / for commands"
+            rows="2"
+            placeholder="Ask YHC anything, or type / for commands…"
           ></textarea>
           <div
             id="queued-prompts"
@@ -250,10 +250,17 @@
             <button id="model-rebind" class="quiet" type="button" hidden>Rebind current model</button>
           </div>
           <p id="execution-scope" class="composer-hint" role="status" hidden></p>
+          <p id="turn-state" role="status"></p>
           <div class="composer-bar">
             <div id="execution-controls" class="execution-controls" aria-label="Execution settings">
+              <button id="tools-toggle" type="button" aria-controls="capability-bar" aria-expanded="false" title="Browser, Computer, Goal and browser control">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                  <path d="M3 8h10M8 3v10"/>
+                </svg>
+                Tools
+              </button>
               <label class="control-chip model-chip" for="model-select">
-                <select id="model-select" disabled></select>
+                <select id="model-select" aria-label="Model" disabled></select>
                 <span class="chip-caret" aria-hidden="true"></span>
               </label>
               <label class="control-chip" for="reasoning-select">
@@ -262,17 +269,21 @@
                 <span class="chip-caret" aria-hidden="true"></span>
               </label>
               <label class="control-chip" for="permission-mode-select">
-                <span class="chip-caption">Access</span>
-                <select id="permission-mode-select" disabled></select>
+                <svg class="access-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
+                  <path d="M8 1.5 14 4v3.5Q14 12 8 15 2 12 2 7.5V4Z"/>
+                  <path d="m5.5 8 1.6 1.6 3.5-3.5"/>
+                </svg>
+                <select id="permission-mode-select" aria-label="Access" disabled></select>
                 <span class="chip-caret" aria-hidden="true"></span>
               </label>
             </div>
             <div class="composer-actions">
-              <span id="turn-state">Ready</span>
               <button id="cancel" type="button" class="quiet" disabled>Cancel</button>
               <button id="send" class="primary send-button" type="submit" title="Send (⌘⏎)">
                 <span>Send</span>
-                <kbd aria-hidden="true">⌘⏎</kbd>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 13V3m-4.5 4.5L8 3l4.5 4.5"/>
+                </svg>
               </button>
             </div>
           </div>

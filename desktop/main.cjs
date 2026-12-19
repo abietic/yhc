@@ -327,8 +327,10 @@ function createWindow() {
     minWidth: 700,
     minHeight: 560,
     show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? '#101626' : '#f9fafc',
-    ...(process.platform === 'darwin' && bootstrap?.desktopRenderer !== 'sessions'
+    backgroundColor: '#f9fafc',
+    // The window is created before bootstrap selects a renderer. Both the
+    // workbench and the sessions catalog reserve the same macOS title area.
+    ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 22 } }
       : {}),
     webPreferences: {
@@ -943,6 +945,11 @@ ipcMain.handle('app:events-stop', (event, sessionID) => {
   assertTrustedFrame(event);
   stopEventStream(event.sender, sessionID);
 });
+ipcMain.handle('app:color-scheme', (event, scheme) => {
+  assertTrustedFrame(event);
+  if (scheme !== 'light' && scheme !== 'dark') throw new Error('Invalid color scheme');
+  nativeTheme.themeSource = scheme;
+});
 ipcMain.handle('app:write-clipboard', (event, text) => {
   assertTrustedFrame(event);
   if (typeof text !== 'string' || text.length > 262144) throw new Error('Invalid clipboard text');
@@ -972,6 +979,7 @@ if (!hasSingleInstanceLock) {
   app.on('second-instance', () => {
     void restoreMainWindow().catch(() => {});
   });
+  nativeTheme.themeSource = 'light';
   app.whenReady().then(() => startDesktopHost({
     prepareWindow: createWindow,
     startBackend,

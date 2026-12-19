@@ -10,10 +10,11 @@ body { margin: 0; }
 main {
   max-width: 900px;
   margin: 0 auto;
-  padding: 48px 28px;
+  padding: 60px 28px 48px;
 }
 
 header {
+  -webkit-app-region: drag;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -25,9 +26,10 @@ header {
 h1 { margin: 0; font-size: 2rem; }
 
 button {
+  -webkit-app-region: no-drag;
   background: light-dark(#087660, #4fe3c1);
   border: 0;
-  border-radius: 7px;
+  border-radius: 999px;
   color: light-dark(#fff, #0c2028);
   cursor: pointer;
   font: inherit;

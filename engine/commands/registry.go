@@ -2266,7 +2266,7 @@ Use quoted rule arguments so parsing is deterministic:
 		legacyExecute: func(ctx *CommandContext, args string) (*CommandResult, error) {
 			if args == "" {
 				return &CommandResult{
-					Output: "Available themes: polar-night (default), daybreak, dark-ansi, light-ansi, snowy, aubergine\nLegacy aliases for one release: dark, light\nUsage: /theme <name>",
+					Output: "Available themes: daybreak (default), polar-night, dark-ansi, light-ansi, snowy, aubergine\nLegacy aliases for one release: dark, light\nUsage: /theme <name>",
 				}, nil
 			}
 			return &CommandResult{

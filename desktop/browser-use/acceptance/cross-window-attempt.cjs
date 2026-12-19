@@ -8,6 +8,7 @@ const {
   closeElectron, commandArgument, descendants, environmentFor, isPrivateControlDirectory,
   isSameProcess, processIdentity, processTable, until,
 } = require('./packaged-cleanup.cjs');
+const { openCapability } = require('./packaged-handoff.cjs');
 const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fixture.cjs');
 const { startRecovery } = require('./cross-window-recovery.cjs');
 const { runCrossWindowTurn } = require('./cross-window-turn.cjs');
@@ -29,7 +30,7 @@ async function expandCapability(main, name, receipt) {
 
   const panel = main.locator(`#${name}-capability`);
   if (!await step('state', () => panel.evaluate(details => details.open))) {
-    await step('expand', () => panel.locator('summary').click());
+    await step('expand', () => openCapability(main, panel));
   }
   await step('visible', () => main.locator(`#chat-${name}`).waitFor());
   if (name === 'browser') {

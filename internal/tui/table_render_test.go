@@ -81,14 +81,14 @@ func TestRenderTableProportionalWidths(t *testing.T) {
 	}
 
 	// First line should be top border with box-drawing chars
-	if !strings.HasPrefix(lines[0], "┌") {
-		t.Errorf("expected top border to start with ┌, got %q", lines[0])
+	if !strings.HasPrefix(lines[0], "╭") {
+		t.Errorf("expected top border to start with ╭, got %q", lines[0])
 	}
 
 	// Last line should be bottom border
 	lastLine := lines[len(lines)-1]
-	if !strings.HasPrefix(lastLine, "└") {
-		t.Errorf("expected bottom border to start with └, got %q", lastLine)
+	if !strings.HasPrefix(lastLine, "╰") {
+		t.Errorf("expected bottom border to start with ╰, got %q", lastLine)
 	}
 
 	// Column widths should NOT be uniform — Description column should be wider
@@ -134,7 +134,7 @@ func TestRenderTableVerticalFallback(t *testing.T) {
 		t.Errorf("expected vertical format with bold labels, got:\n%s", result)
 	}
 	// Should NOT have box-drawing borders
-	if strings.Contains(result, "┌") {
+	if strings.Contains(result, "╭") {
 		t.Errorf("expected vertical format (no box borders), got:\n%s", result)
 	}
 }
@@ -230,7 +230,7 @@ And more text.`
 		t.Errorf("spliced output still has placeholder:\n%s", spliced)
 	}
 	// Should contain box-drawing characters from rendered table
-	if !strings.Contains(spliced, "┌") {
+	if !strings.Contains(spliced, "╭") {
 		t.Errorf("spliced output missing rendered table:\n%s", spliced)
 	}
 	// Should preserve surrounding text

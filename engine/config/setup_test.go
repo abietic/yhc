@@ -23,6 +23,10 @@ func TestGenerateDefaultConfig_ValidJSON(t *testing.T) {
 	}
 
 	// Verify expected defaults.
+	if cfg.Theme != "daybreak" || DefaultConfig().Theme != "daybreak" ||
+		!containsStr(GenerateDefaultConfigWithComments(), `"theme": "daybreak"`) {
+		t.Error("runtime, setup and commented settings must start with Daybreak")
+	}
 	if cfg.Model == "" {
 		t.Error("expected non-empty model in default config")
 	}

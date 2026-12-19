@@ -168,12 +168,12 @@ func TestG11ATableLifecycleAndResizeCharacterization(t *testing.T) {
 	const table = "| `eino-agent` | **Codebase** | Mixed |\n| --- | --- | --- |\n| 🏷 | क्ष | plain **bold** `code` suffix |"
 	stream := &StreamingMarkdown{}
 	incomplete := stream.Render(table, 72, ThemePolarNight)
-	if plain := xansi.Strip(incomplete); strings.Contains(plain, "┌") || !strings.Contains(plain, "| `eino-agent` |") {
+	if plain := xansi.Strip(incomplete); strings.Contains(plain, "╭") || !strings.Contains(plain, "| `eino-agent` |") {
 		t.Fatalf("cluster=table method/profile=streaming-incomplete expected=literal actual=%q layout-mode=standard terminal-width=72 row=active", plain)
 	}
 	semanticSource := table + "\n\nfollowing sibling"
 	promoted := stream.Render(semanticSource, 72, ThemePolarNight)
-	if plain := xansi.Strip(promoted); !strings.Contains(plain, "┌") {
+	if plain := xansi.Strip(promoted); !strings.Contains(plain, "╭") {
 		t.Fatalf("cluster=table method/profile=stable-prefix expected=semantic actual=%q layout-mode=standard terminal-width=72 row=promoted", plain)
 	}
 	stream.Finalize(semanticSource)

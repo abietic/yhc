@@ -10,6 +10,11 @@ const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+async function openCapability(main, panel) {
+  if (!await panel.isVisible()) await main.locator('#tools-toggle').click();
+  await panel.locator('summary').click();
+}
+
 const marker = 'YHC-HANDOFF-MARKER';
 
 function sleep(milliseconds) {
@@ -332,7 +337,7 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     await app.evaluate(({ dialog }, values) => { dialog.showOpenDialog = async (_window, options) => options?.title?.includes('Chrome profile') ? { canceled: false, filePaths: [values.profileDirectory] } : { canceled: false, filePaths: [values.project] }; }, { profileDirectory, project });
     await main.locator('#new-session').click();
     if (!await main.locator('#browser-capability').evaluate(panel => panel.open)) {
-      await main.locator('#browser-capability > summary').click();
+      await openCapability(main, main.locator('#browser-capability'));
     }
     await main.locator('#chat-browser').waitFor();
     const sessionID = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
@@ -485,4 +490,4 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
   }
 }
 
-module.exports = { runHandoff, call, message, outputFor, sendResponse, tool, toolName };
+module.exports = { openCapability, runHandoff, call, message, outputFor, sendResponse, tool, toolName };
