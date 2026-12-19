@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {validateTrace, errors} from '../browser-use/acceptance/cross-session.cjs';
+
+function example(automatic) {
+  const windows = ['preview','computer',...(automatic ? ['computer'] : []),'textedit','textedit','preview','preview'];
+  const firstB = automatic ? 3 : 2;
+  return {
+    windows: windows.map((kind,index) => ({
+      kind, owner:index < firstB ? 'A' : 'B',
+      generation: automatic && index === 2 ? 2 : index + 1,
+      action: !automatic && index === 1 ? 'watch' : 'status',
+      created:10, shown:12, requested:1, replies:1, renderReady:13, closed:20, lastRequest:12, late:0,
+    })),
+    denials:['stale-window','browser_changed','browser_changed','browser_busy',...Array(4).fill('browser_changed')].map(reason=>({reason})),
+  };
+}
+
+test('both watching modes distinguish current mounts from stale or unowned previews', () => {
+  for (const automatic of [false,true]) {
+    validateTrace(example(automatic),automatic);
+    for (const mutate of [
+      trace => trace.windows.at(-1).owner = 'A',
+      trace => trace.windows.at(-1).generation = trace.windows.at(-2).generation,
+      trace => trace.windows[1].late++,
+      trace => trace.windows[1].replies = 0,
+      trace => trace.windows[1].lastRequest = 21,
+      trace => trace.windows.push({...trace.windows[1]}),
+      trace => trace.unattributedRequest = true,
+      trace => trace.denials[0].reason = 'unexpected',
+      trace => trace.denials.pop(),
+    ]) {
+      const trace = example(automatic);
+      mutate(trace);
+      assert.throws(()=>validateTrace(trace,automatic));
+    }
+  }
+});
+
+test('timeout and IPC failures cannot impersonate a stale grant or namespace conflict', () => {
+  for (const reason of Object.values(errors)) {
+    assert.doesNotMatch('Error invoking remote method: request timed out',reason);
+    assert.doesNotMatch('IPC disconnected',reason);
+  }
+});

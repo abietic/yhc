@@ -99,6 +99,8 @@ function ownedResources(app) {
 }
 
 async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, signal, receipt, save}) {
+  const tracing = scenario?.name === 'cross-session';
+  const manual = noPreview || (tracing && !scenario.automatic);
   let app, main, session, resources, fixture, recovery;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
@@ -119,7 +121,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     const project = path.join(root, 'project');
     for (const dir of ['home','tmp','project','data']) fs.mkdirSync(path.join(root, dir), {mode:0o700});
     if (scenario) {
-      assert.ok(!provider && !suite && noPreview && !closePreview);
+      assert.ok(!provider && !suite && (tracing ? !noPreview : noPreview) && !closePreview);
       await scenario.setup?.({root, paths, compiled, signal, receipt, phase});
       phase('local-provider');
       recovery = await require('./scripted-targets.cjs').startScript();
@@ -139,11 +141,12 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
       Object.assign(env, provider);
     }
     const args = ['--user-data-dir=' + path.join(root, 'data'), '--use-mock-keychain'];
-    if (noPreview) args.push('--manual-window-preview');
+    if (manual) args.push('--manual-window-preview');
     app = await _electron.launch({executablePath:paths.executable, args, env, timeout:45000});
     resources = ownedResources(app);
     main = await app.firstWindow({timeout:25000});
     main.setDefaultTimeout(20000);
+    if (tracing) await require('./preview-observer.cjs').observePreviews(app);
     await app.evaluate(({dialog}, project) => {
       dialog.showOpenDialog = async () => ({canceled:false, filePaths:[project]});
     }, project);
@@ -158,7 +161,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     phase('computer-panel');
     await expandCapability(main, 'computer', receipt);
     let stayedClosed;
-    if (noPreview) {
+    if (noPreview || tracing) {
       // Finish the isolated page viewer before selecting a native window.
       // Count any subsequent window creation, even a short-lived viewer.
       phase('hide-page-preview');
@@ -181,7 +184,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     resources.sample();
     receipt.bothMounted = true;
     preview.readyAt = Date.now();
-    if (noPreview) {
+    if (manual) {
       phase('check-manual-preview');
       const bound = await status('chatComputer');
       assert.ok(bound.id && bound.kind === 'computer' && bound.state === 'ready' && bound.floating);
@@ -215,7 +218,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
         const ctx = {main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber,
           readField:fixture.readField, pixels, orders, signal};
         if (scenario) {
-          await scenario.exercise({...ctx, root, receipt, phase, script:recovery.script});
+          await scenario.exercise({...ctx, root, receipt, phase, app, port:fixture.port, script:recovery.script});
         } else {
           receipt.turn = {};
           await runCrossWindowTurn({...ctx, evidence:receipt.turn});
@@ -231,7 +234,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     phase('disconnect');
   } catch (error) {
     if (scenario) {
-      const at = error.stack?.match(/(native-ownership|native-desktop|scripted-targets|plugin-scenario)\.cjs:(\d+)/);
+      const at = error.stack?.match(/(native-ownership|native-desktop|scripted-targets|plugin-scenario|cross-session|preview-observer)\.cjs:(\d+)/);
       if (at) receipt.failureLocation = at[0];
     }
     if (receipt.phase === 'select-receipt') {
