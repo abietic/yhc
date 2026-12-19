@@ -3154,11 +3154,12 @@ func (a *App) applyExpandHighlight(rendered string) string {
 
 func (a *App) renderHeader() string {
 	// Single-line condensed header: title · model · mode · cwd
-	title := a.styles.Header.Render(identity.ProductName)
+	title := renderWelcomeWordmark(a.styles, a.terminalCaps.Color == terminalcap.ColorTrueColor)
+	secondary := a.styles.Dim.Faint(false)
 
 	var parts []string
 	parts = append(parts, title)
-	parts = append(parts, a.styles.Dim.Render(a.activeThreadDisplayLabel()))
+	parts = append(parts, a.styles.AuroraSky.Render(a.activeThreadDisplayLabel()))
 
 	if a.model != "" {
 		modelStr := a.model
@@ -3166,7 +3167,7 @@ func (a *App) renderHeader() string {
 		if effortSuffix != "" {
 			modelStr += " " + effortSuffix
 		}
-		parts = append(parts, a.styles.Dim.Render(modelStr))
+		parts = append(parts, secondary.Render(modelStr))
 	}
 
 	// Mode indicator
@@ -3191,10 +3192,10 @@ func (a *App) renderHeader() string {
 		if profile.width(dir) > maxW && maxW > 5 {
 			dir = modalTailEllipsize(profile, dir, maxW, 0, "...")
 		}
-		parts = append(parts, a.styles.Dim.Render(dir))
+		parts = append(parts, secondary.Render(dir))
 	}
 
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, a.styles.Subtle.Render(" · "))
 }
 
 func (a *App) renderEditor() string {
@@ -3280,7 +3281,7 @@ func (a *App) renderStatus() string {
 			parts = append(parts, a.styles.Subtle.Render("●")+" default")
 		}
 	}
-	parts = append(parts, a.styles.Subtle.Render(a.activeThreadDisplayLabel()))
+	parts = append(parts, a.styles.AuroraSky.Render(a.activeThreadDisplayLabel()))
 	if goal := a.goalStatusProjection(); goal != "" {
 		parts = append(parts, a.styles.AssistantPrefix.Render(goal))
 	}
@@ -3292,7 +3293,7 @@ func (a *App) renderStatus() string {
 	if !a.chat.Following() && len(a.chat.items) > 0 {
 		scrollInfo := a.chatScrollInfo()
 		if scrollInfo != "" {
-			parts = append(parts, a.styles.Subtle.Render(scrollInfo))
+			parts = append(parts, a.styles.Dim.Faint(false).Render(scrollInfo))
 		}
 	}
 
@@ -3344,11 +3345,9 @@ func (a *App) renderStatus() string {
 		if home != "" && strings.HasPrefix(dir, home) {
 			dir = "~" + dir[len(home):]
 		}
-		// Truncate long paths
-		if len(dir) > 25 {
-			dir = "..." + dir[len(dir)-22:]
-		}
-		right += " · " + a.styles.Dim.Render(dir)
+		// Keep CJK and composed characters intact at the right edge.
+		dir = modalTailEllipsize(a.renderEnvironment.normalized().profile, dir, 25, 0, "...")
+		right += " · " + a.styles.Dim.Faint(false).Render(dir)
 	}
 	// Append engine-owned cumulative active time for the selected thread.
 	// Human wait, pause, idle, and UI-only work do not advance this clock.
@@ -3366,7 +3365,7 @@ func (a *App) renderStatus() string {
 		if toolCount == 1 {
 			label = "1 tool"
 		}
-		right += " · " + a.styles.Subtle.Render(label)
+		right += " · " + a.styles.Dim.Faint(false).Render(label)
 	}
 	// Append background task count
 	if count := a.backgroundTaskCount(); count > 0 {
@@ -3374,7 +3373,7 @@ func (a *App) renderStatus() string {
 		if count == 1 {
 			label = "1 task"
 		}
-		right += " · " + a.styles.Subtle.Render(label)
+		right += " · " + a.styles.Dim.Faint(false).Render(label)
 	}
 	// Append context usage indicator
 	if a.engine != nil {
