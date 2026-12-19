@@ -10,7 +10,7 @@ function example(automatic) {
       kind, owner:index < firstB ? 'A' : 'B',
       generation: automatic && index === 2 ? 2 : index + 1,
       action: !automatic && index === 1 ? 'watch' : 'status',
-      created:10, shown:12, requested:1, replies:1, renderReady:13, closed:20, lastRequest:12, late:0,
+      focused:false, replyAfterClose:0, created:10, shown:12, requested:1, replies:1, renderReady:13, closed:20, lastRequest:12, late:0,
     })),
     denials:['stale-window','browser_changed','browser_changed','browser_busy',...Array(4).fill('browser_changed')].map(reason=>({reason})),
   };
@@ -23,6 +23,9 @@ test('both watching modes distinguish current mounts from stale or unowned previ
       trace => trace.windows.at(-1).owner = 'A',
       trace => trace.windows.at(-1).generation = trace.windows.at(-2).generation,
       trace => trace.windows[1].late++,
+      trace => trace.windows[1].replyAfterClose++,
+      trace => trace.windows[1].focused = true,
+      trace => trace.windows[1].renderReady = 21,
       trace => trace.windows[1].replies = 0,
       trace => trace.windows[1].lastRequest = 21,
       trace => trace.windows.push({...trace.windows[1]}),

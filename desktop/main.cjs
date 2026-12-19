@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, screen } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, safeStorage, shell, screen } = require('electron');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
@@ -327,7 +327,10 @@ function createWindow() {
     minWidth: 700,
     minHeight: 560,
     show: false,
-    backgroundColor: '#11131a',
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? '#101626' : '#f9fafc',
+    ...(process.platform === 'darwin' && bootstrap?.desktopRenderer !== 'sessions'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 22 } }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       additionalArguments: [...(textEditAvailable ? ['--yhc-textedit'] : []), ...(computerAvailable ? ['--yhc-computer'] : [])],

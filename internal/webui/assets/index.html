@@ -8,6 +8,7 @@
       content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
     >
     <title>YHC</title>
+    <link rel="icon" href="yhc.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="rich/blocks.css">
   </head>
@@ -16,7 +17,7 @@
       <aside id="navigation" class="sidebar" aria-label="Session navigation">
         <header class="sidebar-header">
           <button id="workbench-home" class="brand" type="button" aria-label="Go to workbench" title="Go to workbench">
-            <span class="mark" aria-hidden="true">Y</span>
+            <img class="mark" src="yhc.svg" width="34" height="34" alt="">
             <span class="brand-name">YHC</span>
           </button>
           <button
@@ -32,8 +33,8 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
           <span>New session</span>
         </button>
-        <button id="open-web" class="quiet" type="button" hidden>Continue in browser ↗</button>
-        <button id="command-search" type="button" class="quiet command-search">Commands <kbd>⌘K</kbd></button>
+        <button id="open-web" class="quiet" type="button" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3H3v10h10V8M7 9l6-6m-4 0h4v4"/></svg>Continue in browser</button>
+        <button id="command-search" type="button" class="quiet command-search"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6H4a2 2 0 1 1 2-2v8a2 2 0 1 1-2-2h8a2 2 0 1 1-2 2V4a2 2 0 1 1 2 2Z"/></svg>Commands</span> <kbd>⌘K</kbd></button>
         <div class="sidebar-search">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></svg>
           <input
@@ -56,30 +57,30 @@
         </button>
         <p id="session-catalog-status" role="status" aria-live="polite"></p>
         <div class="sidebar-controls">
-        <details id="provider-card" class="provider-card">
-          <summary class="provider-card-heading" aria-label="Model provider status">
-          <span class="provider-dot" aria-hidden="true"></span>
-            <strong id="provider-status">Not configured</strong>
-          </summary>
-          <div class="provider-card-popover">
-            <p id="provider-detail">Set up a provider before your first prompt.</p>
-            <p id="provider-host-guidance" hidden>
-              Provider credentials are managed by the Desktop App or host process.
-            </p>
+          <details id="provider-card" class="provider-card">
+            <summary class="provider-card-heading" aria-label="Model provider status">
+              <span class="provider-dot" aria-hidden="true"></span>
+              <strong id="provider-status">Not configured</strong>
+            </summary>
+            <div class="provider-card-popover">
+              <p id="provider-detail">Set up a provider before your first prompt.</p>
+              <p id="provider-host-guidance" hidden>
+                Provider credentials are managed by the Desktop App or host process.
+              </p>
+            </div>
+          </details>
           <button
             id="provider-settings"
             class="icon-button provider-settings"
             type="button"
             aria-label="Configure provider"
           >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 2.5h2.4l.4 1.7 1.5.6 1.4-1 1.7 1.7-1 1.4.6 1.5 1.7.4v2.4l-1.7.4-.6 1.5 1 1.4-1.7 1.7-1.4-1-1.5.6-.4 1.7H6.8l-.4-1.7-1.5-.6-1.4 1-1.7-1.7 1-1.4-.6-1.5-1.7-.4V8.2l1.7-.4.6-1.5-1-1.4 1.7-1.7 1.4 1 1.5-.6z"/><circle cx="8" cy="8" r="2"/></svg>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h8m2 0h2M2 12h2m2 0h8"/><circle cx="11" cy="4" r="2"/><circle cx="5" cy="12" r="2"/></svg>
           </button>
-          </div>
-        </details>
-        <button id="settings-open" class="settings-launcher" type="button">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/><circle cx="6" cy="4" r="1.5"/><circle cx="10" cy="8" r="1.5"/><circle cx="6" cy="12" r="1.5"/></svg>
-          <span>Settings</span><kbd id="settings-shortcut">⌘,</kbd>
-        </button>
+          <button id="settings-open" class="settings-launcher" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2 7 1h2l1 1 .4 1.4 1.5.8 1.5-.1 1.3 2.4L14 8l.7 1.5-1.3 2.4-1.5-.1-1.5.8L10 14l-1 1H7l-1-1-.4-1.4-1.5-.8-1.5.1-1.3-2.4L2 8l-.7-1.5 1.3-2.4 1.5.1 1.5-.8Z"/><circle cx="8" cy="8" r="2.5"/></svg>
+            <span>Settings</span><kbd id="settings-shortcut">⌘,</kbd>
+          </button>
         </div>
         <div class="sidebar-foot">
           <span id="build-identity" hidden></span>
@@ -97,7 +98,7 @@
               aria-expanded="false"
               aria-label="Show sessions"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12"/></svg>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v11H2ZM6 3v10"/></svg>
             </button>
             <div class="session-heading">
               <p id="session-path">Choose a workspace</p>
@@ -112,7 +113,7 @@
               type="button"
               aria-controls="inspector"
               aria-expanded="false"
-              aria-label="Show inspector"
+              aria-label="Show activity, tasks and changes"
             >
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h11v11h-11z"/><path d="M9.5 2.5v11"/></svg>
             </button>
@@ -419,29 +420,22 @@
       <section class="empty workbench-home" aria-labelledby="empty-title">
         <header class="home-heading">
           <h2 id="empty-title">Your workbench</h2>
-          <p id="empty-copy">Continue a session or open a workspace. Browsing saved history does not start the agent.</p>
+          <p id="empty-copy">Open a local folder or pick up a recent session.</p>
+          <button data-empty-action="workspace" class="primary" type="button">Open workspace</button>
+          <button data-home-action="browse" class="primary" type="button" hidden>Browse sessions</button>
         </header>
-        <div class="home-setup">
-          <section class="home-card" aria-labelledby="home-model-title">
+        <section class="home-card" aria-labelledby="home-model-title">
+          <div>
             <p class="home-kicker">Model &amp; configuration</p>
             <h3 id="home-model-title">Checking configuration…</h3>
-            <dl id="home-model-selection" class="home-model-selection"></dl>
-            <p id="home-model-detail"></p>
-            <div class="home-card-actions">
-              <button data-home-action="settings" class="quiet" type="button">Review shared defaults</button>
-              <button data-empty-action="provider" class="quiet" type="button">Manage credentials</button>
-            </div>
-          </section>
-          <section class="home-card" aria-labelledby="home-start-title">
-            <p class="home-kicker">Start a task</p>
-            <h3 id="home-start-title">Open your project</h3>
-            <p id="home-start-detail">Choose a local folder. Its configuration is resolved by the runtime before the session opens.</p>
-            <div class="home-card-actions">
-              <button data-empty-action="workspace" class="primary" type="button">Open workspace</button>
-              <button data-home-action="browse" class="primary" type="button" hidden>Browse sessions</button>
-            </div>
-          </section>
-        </div>
+          </div>
+          <div class="home-card-actions">
+            <button data-home-action="settings" class="quiet" type="button">Review shared defaults</button>
+            <button data-empty-action="provider" class="quiet" type="button">Manage credentials</button>
+          </div>
+          <dl id="home-model-selection" class="home-model-selection"></dl>
+          <p id="home-model-detail"></p>
+        </section>
         <section class="home-recent" aria-labelledby="home-recent-title">
           <header><h3 id="home-recent-title">Recent sessions</h3><button data-home-action="all-sessions" class="quiet" type="button">Browse all</button></header>
           <p id="home-session-status" class="home-session-status" role="status"></p>

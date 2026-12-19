@@ -1,7 +1,27 @@
-<!-- YHC project-owned icon. Generated here; no upstream logo is reused. -->
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
-  <title>YHC</title>
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5b5ce2"/><stop offset="1" stop-color="#2f80ed"/></linearGradient></defs>
-  <rect width="512" height="512" rx="112" fill="url(#g)"/>
-  <path fill="#fff" d="M117 130h54v92h74v-92h54v252h-54v-106h-74v106h-54V130zm206 0h57l45 88 45-88h57l-75 140v112h-54V270l-75-140z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">YHC</title>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2=".68" y2="1">
+      <stop stop-color="#344473"/><stop offset=".52" stop-color="#192745"/><stop offset="1" stop-color="#0c142c"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".15" y2="1">
+      <stop stop-color="#788ab6"/><stop offset=".55" stop-color="#33486d"/><stop offset="1" stop-color="#070e22"/>
+    </linearGradient>
+    <linearGradient id="mint" x2=".75" y2="1">
+      <stop stop-color="#b3fff1"/><stop offset=".45" stop-color="#4fe3c1"/><stop offset="1" stop-color="#17afb0"/>
+    </linearGradient>
+    <linearGradient id="sky" x1=".1" y1="1" x2=".9" y2="0">
+      <stop stop-color="#74ffe1"/><stop offset=".48" stop-color="#7cd4f7"/><stop offset="1" stop-color="#ac91ff"/>
+    </linearGradient>
+    <linearGradient id="fold" x2="0" y2="1">
+      <stop stop-color="#32418e"/><stop offset="1" stop-color="#6276cb"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#night)" stroke="url(#rim)" stroke-width="3" d="M197 46h118q83 0 117 34t34 117v118q0 83-34 117t-117 34H197q-83 0-117-34T46 315V197q0-83 34-117t117-34Z"/>
+  <path fill="#080f28" opacity=".45" d="M105 145h100l51 85 51-85h100L298 322v68l-84 25v-93Z"/>
+  <path fill="url(#mint)" d="M102 130h81q18 0 28 16l88 144-85 15Z"/>
+  <path fill="url(#fold)" d="m214 305 42-85 43 70Z"/>
+  <path fill="url(#sky)" d="M214 302q0-16 10-32l77-124q10-16 28-16h81L298 305v54q0 15-14 20l-70 24Z"/>
+  <path fill="#fff" opacity=".28" d="M214 302q0-16 10-32l77-124q10-16 28-16h81l-3 5h-76q-17 0-26 15l-77 124q-9 14-14 28Z"/>
+  <path fill="#fff" opacity=".32" d="M102 130h81q18 0 28 16l45 74-3 4-46-75q-9-14-25-14h-77Z"/>
 </svg>

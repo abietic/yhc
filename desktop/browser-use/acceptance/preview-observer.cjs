@@ -70,11 +70,17 @@ async function observePreviews(app) {
         requested: 0,
         replies: 0,
         late: 0,
+        focused: win.isFocused(),
+        replyAfterClose: 0,
       };
       trace.windows.push(row);
       call?.windows.push(row);
       windows.set(win.webContents, row);
+      win.on('focus', () => {
+        row.focused = true;
+      });
       win.once('show', () => {
+        row.focused ||= win.isFocused();
         row.shown = now();
       });
       win.once('closed', () => {
@@ -110,6 +116,7 @@ async function observePreviews(app) {
       const result = await frame.apply(this, [event, ...args]);
       if (row) {
         row.replies++;
+        if (row.closed !== undefined) row.replyAfterClose++;
         row.firstReply ??= now();
       }
       return result;

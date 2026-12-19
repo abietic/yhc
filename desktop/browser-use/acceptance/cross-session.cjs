@@ -37,6 +37,9 @@ function validateTrace(trace, automatic) {
     assert.equal(row.owner, index < a ? 'A' : 'B');
     assert.ok(Number.isSafeInteger(row.generation));
     assert.equal(row.late, 0);
+    assert.equal(row.focused, false);
+    assert.equal(row.replyAfterClose, 0);
+    if (row.renderReady !== undefined) assert.ok(row.renderReady <= row.closed);
     assert.ok(row.closed >= row.created);
     if (row.requested) assert.ok(row.lastRequest <= row.closed);
   }

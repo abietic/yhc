@@ -391,6 +391,8 @@ function renderSheets() {
     'aria-expanded',
     String(projection.inspectorExpanded),
   );
+  $('inspector-toggle').setAttribute('aria-label',
+    projection.inspectorExpanded ? 'Hide activity, tasks and changes' : 'Show activity, tasks and changes');
   $('sheet-backdrop').hidden = !projection.backdropVisible;
   document.body.classList.toggle('sheet-open', projection.backdropVisible);
   document.querySelector('.workbench').classList.toggle('inspector-open', projection.inspectorExpanded);
@@ -489,10 +491,10 @@ function render() {
       timeline.replaceChildren($('empty-state').content.cloneNode(true));
     }
     renderEmptyState();
-    $('session-title').textContent = 'Your workspace';
-    $('session-path').textContent = surface === 'web' ? 'Browser companion' : 'YHC';
+    $('session-title').textContent = 'Home';
+    $('session-path').textContent = surface === 'web' ? 'Browser companion' : '';
     $('status').textContent = !surface ? 'Connecting' : backendReady ? 'Connected' : 'Offline';
-    $('status').className = 'status';
+    $('status').className = surface && backendReady ? 'status connected' : 'status';
     $('turn-state').textContent = backendReady
       ? (surface === 'web' ? 'Choose a session from the sidebar.' : 'Open a workspace to begin.')
       : BACKEND_UNAVAILABLE_NOTICE;
@@ -767,7 +769,9 @@ function renderEmptyState() {
     : 'Open workspace';
   workspaceButton.className = 'primary';
   copy.textContent = !backendReady ? BACKEND_UNAVAILABLE_NOTICE
-    : 'Continue a session or open a workspace. Browsing saved history does not start the agent.';
+    : surface === 'web'
+      ? 'Browse sessions on this host. Open new folders in the Desktop App.'
+      : 'Open a local folder or pick up a recent session.';
   providerButton.onclick = () => openProviderDialog();
   workspaceButton.onclick = () => beginSessionCreation();
 
@@ -784,10 +788,6 @@ function renderEmptyState() {
   const defaults = timeline.querySelector('[data-home-action="settings"]');
   defaults.disabled = !backendReady || providerSetupBusy || sessionCreation.busy();
   defaults.onclick = () => void settingsView.open(defaults);
-  $('home-start-title').textContent = surface === 'web' ? 'Continue on this host' : 'Open your project';
-  $('home-start-detail').textContent = surface === 'web'
-    ? 'Folders can only be opened in the Desktop App. Choose a session to read its history or send your next request.'
-    : 'Choose a local folder. The runtime resolves its project overrides and credentials before opening the session.';
   const browse = trigger => {
     if (window.innerWidth < 760) openSheet('navigation', trigger);
     else $('session-filter').focus();
@@ -800,7 +800,7 @@ function renderEmptyState() {
   const catalogState = catalog?.snapshot();
   const recent = recentWorkbenchSessions(Object.values(state.sessions));
   $('home-session-status').textContent = catalogState?.error ||
-    (catalogState?.loading ? 'Loading saved sessions…' : recent.length ? '' : 'No sessions yet. Open a workspace to begin, or browse sessions on the host.');
+    (catalogState?.loading ? 'Loading saved sessions…' : recent.length ? '' : 'No saved sessions yet. Your recent work will appear here.');
   const focused = document.activeElement?.dataset.homeSessionId;
   $('home-sessions').replaceChildren(...recent.map(session => {
     const row = element('button', 'home-session');
@@ -2791,6 +2791,7 @@ async function bootstrapApp() {
     throw new Error('Backend protocol mismatch');
   }
   surface = info.surface;
+  document.documentElement.classList.toggle('native-mac', surface === 'desktop' && navigator.platform.startsWith('Mac'));
   if (surface === 'desktop' && typeof window.yhcDesktop?.browserControl === 'function') {
     const { createBrowserTakeoverView } = await import('./browser_takeover.mjs');
     const view = createBrowserTakeoverView({ bridge: window.yhcDesktop, document, window });

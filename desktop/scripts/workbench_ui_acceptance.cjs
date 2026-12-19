@@ -442,7 +442,7 @@ async function main() {
       if (mapped) { reply(res, operation(mapped, { sessionID: url.pathname.split('/').at(-2) })); return; }
       if (url.pathname === '/favicon.ico') { res.writeHead(204).end(); return; }
       const file = path.join(root, url.pathname === '/' ? 'index.html' : url.pathname);
-      res.setHeader('Content-Type', /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html');
+      res.setHeader('Content-Type', /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html');
       res.end(await fs.readFile(file));
     } catch (error) { res.writeHead(500).end(String(error.message)); }
   });
@@ -545,6 +545,36 @@ async function main() {
       assert.equal(await desktop.locator('#composer').isVisible(), false);
       assert.equal(await desktop.locator('#new-session').isVisible(), true);
       await screenshot(desktop, 'home');
+    });
+    await check('Workbench artwork, header and sidebar stay usable across appearance changes', async () => {
+      const appearance = await desktop.evaluate(async () => {
+        const root = document.documentElement;
+        const mark = document.querySelector('.mark');
+        await mark.decode();
+        for (const asset of ['aurora.svg', 'folder.svg']) {
+          const image = new Image();
+          image.src = asset;
+          await image.decode();
+        }
+        const theme = root.dataset.theme;
+        const colors = [];
+        for (const value of ['daybreak', 'polar-night', 'snowy', 'aubergine', 'light-ansi', 'dark-ansi']) {
+          root.dataset.theme = value;
+          colors.push(getComputedStyle(document.body).backgroundColor);
+        }
+        if (theme === undefined) delete root.dataset.theme;
+        else root.dataset.theme = theme;
+        return colors;
+      });
+      assert.deepEqual(appearance, ['rgb(249, 250, 252)', 'rgb(16, 22, 38)', 'rgb(255, 255, 255)',
+        'rgb(33, 27, 40)', 'rgb(249, 250, 252)', 'rgb(16, 22, 38)']);
+      await desktop.locator('#navigation-toggle').click();
+      assert.equal(await desktop.locator('#navigation').isVisible(), false);
+      if (await desktop.locator('html.native-mac').count()) {
+        assert.ok((await desktop.locator('#navigation-toggle').boundingBox()).x >= 88);
+      }
+      await desktop.locator('#navigation-toggle').click();
+      assert.equal(await desktop.locator('#provider-settings').isVisible(), true);
     });
     await check('Wide inspector toggles without modal ownership or blocked conversation', async () => {
       assert.equal(await desktop.locator('#inspector').isVisible(), false);
@@ -881,6 +911,7 @@ async function main() {
       const budget = goalPage.getByRole('textbox', { name: 'Goal 令牌预算', exact: true });
       await check(surface + ' Goal create is explicit, exact-budget and honest about not-started admission', async () => {
         await goalPage.locator('.session-row').first().click();
+        await goalPage.locator('#goal-capability > summary').click();
         await goalPage.locator('.goal-toggle').click();
         await goalPage.waitForFunction(() => document.querySelector('.goal-status').textContent.includes('尚未创建'));
         assert.equal(await goalAction('create').isDisabled(), true);
