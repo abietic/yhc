@@ -19,7 +19,7 @@ yhc exec --tools Read,Grep,Glob --permission-mode plan \
 
 - `--tools` 限定模型能看到哪些内置工具。外部 MCP 工具独立管理。
 - 规则和模式决定一次具体调用是否允许。`plan` 可用于只读探索，规划文件有单独的写入例外。
-- `--sandbox` 限制模型发起的 Bash 进程。配置的 shell hooks 和 stdio MCP 有各自的执行环境。
+- `--sandbox` 限制模型发起的 Bash 进程。shell hooks 和配置的 stdio MCP 直接在宿主环境中运行，不受这个 Bash 沙箱限制。
 
 ```mermaid
 flowchart TD
@@ -34,52 +34,45 @@ flowchart TD
     Guard -->|"不满足"| Stop
 ```
 
-这是需要人工确认的分支。明确拒绝的操作不会弹窗等待用户覆盖规则。确定性允许的操作也可以直接进入下一步检查。
+这是需要人工确认的分支。明确拒绝的操作不会弹窗等待用户覆盖规则。即使已获授权，如果参数被改写成需要重新确认的关键命令，或宿主无法启用指定的 Bash 沙箱，这次请求仍会失败。
 
 ## 选择模式
 
-Set the initial mode with `--permission-mode`, `permission_mode`, or `-y`;
-change it during a conversation with `/permissions mode MODE` or `/plan`.
+启动时用 `--permission-mode` 或配置项 `permission_mode` 选模式。对话中可用 `/permissions mode MODE` 或 `/plan` 切换。想知道哪些操作还会要求确认，先看下表，再检查命中的规则。
 
-| External mode | Unmatched tool behavior |
+| 模式 | 未命中明确规则时怎样处理 |
 |---|---|
-| `default` | Apply deterministic safe paths, including proof-bound ordinary Bash; ask for the remainder |
-| `plan` | Deny state-changing tools; allow read-only exploration and the plan-file path |
-| `acceptEdits` | Auto-allow bounded Write/Edit paths; Bash still requires the ordinary interactive or fail-closed decision |
-| `bypassPermissions` | Auto-allow unmatched uses; explicit deny rules and narrow critical Bash live confirmation still win |
-| `dontAsk` | Deny unmatched uses and convert asks to denies |
-| `auto` | Apply exact user authority and typed bounded fast paths; incomplete shell, Agent/child, network, MCP/app/dynamic, and direct-interaction actions require a person; remaining complete built-ins may reach the primary model classifier |
+| `default` | 自动放行符合条件的操作，包括满足下文隔离条件的普通 Bash 命令。其余操作询问用户 |
+| `plan` | 允许只读探索和写入指定规划文件，拒绝其他会改变状态的工具 |
+| `acceptEdits` | 放行限定范围内的 Write 和 Edit。Bash 仍需按策略确认，无法确认时拒绝 |
+| `bypassPermissions` | 通常直接放行。明确的拒绝规则和少数高风险 Bash 命令的单次确认仍生效 |
+| `dontAsk` | 拒绝未获授权的操作，遇到需要询问的情形也直接拒绝 |
+| `auto` | 先检查精确授权和内置规则。部分操作必须由人确认，其余信息完整的内置工具调用可交给对话模型分类 |
 
-`-y`/`--yolo` selects `bypassPermissions`. It is suitable only for an already
-isolated, trusted workspace.
-
-普通模式和 Auto 可在满足特定 Darwin 隔离条件时放行普通 Bash 调用。Linux 的隔离证明不触发这项自动放行。Auto 还区分精确的用户授权与普通项目规则。Auto 的主分类器复用对话模型，独立 reviewer 仅用于[观察和复核](#evaluate-the-separate-reviewer-shadow)。
+`-y` 和 `--yolo` 选择 `bypassPermissions`。仅在已隔离、可信的工作区使用。`auto` 复用对话模型来分类，独立评审模型仅用于[观察和复核](#观察独立评审模型的判断)。
 
 一小类按字面识别的关键 `rm` 或 `rmdir` 请求需要新的单次确认 `AllowOnce`，包括在 `bypassPermissions` 模式下。`dontAsk` 会拒绝。这个识别器覆盖有限，不能据此判定其他 shell 文本都安全。
 
 ## 核对 Bash 能影响的范围
 
-On Darwin amd64/arm64, model-issued Bash defaults to the real Seatbelt
-`workspace-write` profile. On Linux amd64/arm64 it uses the fixed
-`/usr/bin/bwrap` adapter when the binary and its real capability probe are
-available. Both profiles expose only declared filesystem roots, deny network
-and unapproved Unix sockets, bind the canonical workspace identity, and keep
-shell hooks plus configured stdio MCP ambient and separately reported.
+先确认平台是否支持 `workspace-write`。下表适用于模型调用的 Bash，覆盖 amd64 和 arm64。
 
-The Linux profile protects only control-plane paths that already exist when
-the immutable policy is built. A workspace-local denied path that crosses a
-symlink fails closed, but an absent protected path is not reserved against
-later creation. Therefore Linux Guest Bash remains prompt-approved only: its
-proof does not activate Default/Auto's automatic Bash admission. Darwin is the
-only platform currently admitted by that shortcut.
+| 系统 | 默认隔离机制 | `default` 和 `auto` 能否据此放行普通 Bash 命令 |
+|---|---|---|
+| macOS | Seatbelt，使用 `/usr/bin/sandbox-exec` | 仅当本次调用的隔离条件全部满足时可以 |
+| Linux | 固定使用 `/usr/bin/bwrap`，启动前实测能力 | 不能仅凭隔离结果自动放行，仍需授权 |
 
-Select the profile explicitly for one invocation:
+两者都绑定当前工作区，只开放声明的文件系统根目录，禁止联网和未经许可的 Unix 套接字。shell hooks 和配置的 stdio MCP 仍在宿主环境中执行，程序会单独报告它们的状态。
+
+Linux 只保护创建策略时已存在的控制文件和目录。如果工作区内受保护的路径经过符号链接，系统会拒绝执行。但当时不存在的路径仍可能在之后被创建，因此 Linux 的隔离结果不足以触发自动放行。
+
+只为本次启动指定隔离方式，可运行
 
 ```bash
 yhc --sandbox workspace-write
 ```
 
-Or set user-owned configuration:
+要长期使用，可在用户设置中写入以下配置。请把示例路径换成实际需要的只读目录。
 
 ```json
 {
@@ -90,46 +83,29 @@ Or set user-owned configuration:
 }
 ```
 
-The CLI overrides user configuration. Project and project-local `sandbox`
-fields are discarded with a bounded diagnostic, so checked-in content cannot
-select ambient execution or add roots. Extra roots must be absolute, existing,
-canonical directories and cannot be a broad system or home ancestor.
+命令行优先于用户设置。项目和项目本地配置里的 `sandbox` 字段会被忽略并触发提示。项目不能自行切回宿主环境或追加目录。额外目录必须已存在，使用规范的绝对路径，不得包含符号链接，也不能覆盖范围过大的系统或用户目录。
 
-`danger-full-access` is an explicit ambient rollback and prints a warning. On
-an unsupported platform, missing fixed platform executable
-(`/usr/bin/sandbox-exec` or `/usr/bin/bwrap`), failed real probe, or changed
-workspace identity, the default Guest binding is unavailable: the app
-continues running, but Bash fails before spawn and never retries ambient.
+平台不支持、缺少上表中的程序、能力探测失败或工作区身份变化时，YHC 仍可运行，但会在创建 Bash 进程前拒绝请求。它不会自动改用宿主环境重试。显式选择 `danger-full-access` 才会切回宿主环境，并显示警告。
 
-The contained Guest still inherits `os.Environ()` byte-for-byte and has no hard
-memory, file-descriptor, or process-count limit. Its aggregate state is
-therefore `degraded`, not fully contained. Bash admission checks the exact granular
-proof instead of treating this aggregate label as authority.
+**启动前仍需检查环境变量。** 隔离进程原样继承 `os.Environ()`，也没有内存、文件描述符或进程数的硬上限。因此总状态显示 `degraded`。判断某次调用能否执行时，系统逐项检查实际满足的隔离条件。
 
-Runtime bypass has a separate confirmation boundary:
+### 在会话中切换到绕过模式
+
+需要明确确认时使用完整命令
 
 ```text
 /permissions bypass confirm
 ```
 
-`/mode`, top-level `/bypass`, and `/yolo` are not runtime aliases. ACP protocol
-mode selection cannot request bypass because it carries no equivalent explicit
-confirmation. The TUI confirmation dialog and the exact slash command use the
-same engine-owned transition.
+`/mode`、顶层 `/bypass` 和 `/yolo` 都不能代替这条命令。ACP 的模式选择没有对应的确认步骤，因此不能请求绕过。TUI 的确认框和这条命令都由引擎处理。
 
-In the TUI, Shift+Tab cycles Default → Plan → bypass confirmation → Bypass →
-Default. Canceling the confirmation leaves Plan active. A running turn or a
-pending Plan approval blocks the transition even after confirmation.
+在 TUI 按 Shift+Tab 依次切换 Default → Plan → 确认绕过 → Bypass → Default。取消确认会留在 Plan。若当前回合仍在运行或计划正在等待审批，即使确认也无法切换。
 
 ## 用一条明确的规则验证结果
 
-Rules from local, project, and user settings are aggregated. The loader reads
-local rules first, and local settings are the default destination for
-`/permissions rules add`, but a local allow does not override a matching deny from
-another file because action priority is `deny` > `ask` > `allow`. In Auto,
-every source may deny or ask, but only an exact non-wildcard local/user allow
-can supply unattended authority; a checked-in project allow or a broad rule
-still falls through to the remaining policy.
+本地、项目和用户规则会合并。系统先读取本地规则，`/permissions rules add` 默认也写到本地。多条规则命中同一个动作时，优先级是 `deny` > `ask` > `allow`。例如下面的 `Read` 允许一般读取，但 `Read(/etc/*)` 仍会拒绝读取相应路径。
+
+在 `auto` 下，任何来源都能要求确认或拒绝。只有本地或用户设置中精确匹配、不带通配符的允许规则，才能直接授权无人值守操作。项目提交的允许规则或宽泛的匹配规则仍需经过后续判断。
 
 ```json
 {
@@ -151,15 +127,9 @@ still falls through to the remaining policy.
 }
 ```
 
-Rule values use `Tool` or `Tool(pattern)`. `*` is a wildcard. For Bash the
-pattern matches `command`; for file tools it matches the path. A rule such as
-`mcp__github` covers every dynamically registered `mcp__github__TOOL` tool.
-Across matching rules, priority is `deny` > `ask` > `allow`.
+用 `Tool` 匹配工具，用 `Tool(pattern)` 限定参数，`*` 表示通配符。Bash 匹配 `command`，文件工具匹配路径。`mcp__github` 会覆盖动态注册的所有 `mcp__github__TOOL`。旧版 `permission_rules` 数组仍接受 `Tool(pattern):action` 字符串，新配置建议使用上面的结构化格式，便于逐条审查。
 
-The legacy `permission_rules` array with `Tool(pattern):action` strings is also
-accepted, but structured rules are easier to audit.
-
-Manage rules without hand-editing JSON:
+也可以在会话中列出、添加和移除规则。下例的拒绝规则会写入项目设置，执行前先确认共享范围。
 
 ```text
 /permissions
@@ -171,64 +141,40 @@ Manage rules without hand-editing JSON:
 
 ## 哪些请求可能直接放行
 
-Before prompting, the engine can allow:
+先检查明确的 `deny` 和 `ask` 规则。它们优先于按路径放行的默认规则，也能覆盖 `TodoWrite` 的默认许可。随后根据模式和动作检查以下条件。
 
-- explicit allow rules outside Auto, or an exact local/user allow for the
-  canonical current action in Auto;
-- ordinary canonical built-in Bash in Default or Auto when its exact Darwin
-  Guest proof is complete;
-- `TodoWrite` under its default permission path, subject to explicit rules;
-- an exact session-scoped command/path/input approval, or a contained
-  Read/Grep/Glob root approval;
-- `Read`, `Grep`, and `Glob` inside the current and added working directories;
-- approved persistent-memory paths when memory is enabled;
-- the bounded `acceptEdits` and plan-file cases described above.
+- 匹配允许规则。`auto` 只接受上文所述的精确授权。
+- 本次调用与当前根会话中批准的命令、路径或输入完全一致，或属于已批准的 Read、Grep、Glob 目录范围。
+- Read、Grep、Glob 的目标位于当前或已添加的工作目录中，或操作符合已启用的持久记忆路径规则。
+- 使用 `TodoWrite` 的默认权限、`acceptEdits` 下限定范围的编辑，或符合规划文件例外。
+- `default` 或 `auto` 下，普通内置 Bash 调用符合 macOS 的所有隔离条件。这条路径不适用于 `acceptEdits`，也不能仅凭命令名触发。
 
-Explicit `deny` and `ask` rules are evaluated before these path-based defaults.
-They also override TodoWrite's default allow behavior.
-
-Proof-bound ordinary Bash is a deterministic Default/Auto path, not an
-`acceptEdits` path or a command-name allowlist. Explicit deny rules remain
-useful defense in depth, but they are not a shell parser or an external
-execution sandbox. Agent/child, network, MCP/app/dynamic, and
-direct-interaction capabilities follow the same human-required rule in Auto
-unless the user supplied exact authority for that action. Default never invokes
-the Auto classifier.
+没有精确授权时，`auto` 对隔离条件不完整的 shell 操作、Agent 和子任务、网络、MCP、应用、动态工具及直接交互要求人工确认。`default` 不调用自动分类器。拒绝规则可以额外限制命令，但无法解析所有 shell 语义，也无法隔离外部进程。
 
 ## 一次授权能用多久
 
-The TUI offers one-call and session-scoped approval in its normal dialog. Plain
-mode prompts with `once`, `session`, `always`, and `deny`; `always` writes an
-allow rule to `.claude/settings.local.json`. Session approvals are scoped to the
-current root session and are not a substitute for a reviewed durable rule.
-Both session and always decisions are derived from the final post-rewrite
-action.
+| 选项 | 生效范围 |
+|---|---|
+| `once` | 仅用于这次调用 |
+| `session` | 当前根会话内，限最终批准的动作或读取范围 |
+| `always` | 写入 `.claude/settings.local.json`，以后仍可能匹配 |
+| `deny` | 拒绝这次请求 |
 
-A critical Bash request is different: every Core adapter exposes only
-`AllowOnce` and denial, and the engine rejects a forged persistent response.
-An ordinary request rewritten by an adapter into a critical command is denied
-without execution or grant persistence; submit the changed command again to
-receive its own live `AllowOnce` request.
+逐行模式提供以上四个选项。TUI 普通对话框可选择单次或会话内授权。保存会话授权或长期规则时，以参数重写后的最终动作为准。
 
-Always persistence encodes an exact command, exact resolved path, or
-canonical JSON input with rule metacharacters escaped; if that identity cannot
-round-trip, persistence fails instead of widening to a wildcard. Concurrent
-always decisions in one running process serialize the settings read-merge-write
-cycle, so distinct exact rules are retained. Separate processes still require
-operator-level coordination when editing the same settings file.
+需要单次确认的关键 Bash 请求只有 `AllowOnce` 和拒绝两个选项。引擎会拒绝异常的持久授权响应。如果适配器把普通请求改写成关键命令，引擎会拒绝执行，也不保存授权。请核对改写后的命令，重新提交并单独确认。
 
-The engine can load `<project>/.yhc/approvals.json` for compatibility,
-but the normal interactive “always” path persists a settings rule, not that
-file.
+`always` 保存精确命令、解析后的完整路径或规范化的 JSON 输入，并转义规则元字符。若无法无损还原动作，保存会失败，授权范围不会扩大。同一进程内的并发保存会依次读取、合并和写回。多个进程同时编辑同一设置文件时，需要自行协调。
+
+引擎兼容读取 `<project>/.yhc/approvals.json`。交互式 `always` 写入本地设置文件。
 
 ## 无人值守任务遇到拒绝
 
 `exec` 没有交互式确认回调。命令需要询问时，先在交互环境核对实际工具名、重写后的参数和匹配规则。单纯把 Bash 加进 `--tools` 不能批准它。需要长期放行时，只为已经审查的具体动作设置规则，并用一个应被拒绝的相邻动作验证范围。
 
-## Evaluate the separate reviewer shadow
+## 观察独立评审模型的判断
 
-The separate reviewer is off by default. To observe a separately routed model
-without changing permission outcomes:
+独立评审默认关闭。下面的配置会向指定服务发送评审请求，可能计费。评审结果只供比较，实际的授权、提示和执行仍沿用原流程。
 
 ```bash
 go run ./cmd/yhc \
@@ -240,101 +186,52 @@ go run ./cmd/yhc \
   --permission-review-audit
 ```
 
-Supply the selected provider's normal provider-specific credential environment
-or pass `--permission-review-api-key`; add
-`--permission-review-base-url` only for an intentional compatible endpoint.
-Provider and model are mandatory when the shadow is enabled. Generic actor
-`PROV_*` values do not select or credential the reviewer route.
+启用时必须明确提供服务和模型。使用该服务专用的凭据环境变量，或通过 `--permission-review-api-key` 指定。仅在确定要使用兼容端点时添加 `--permission-review-base-url`。主模型通用的 `PROV_*` 配置不会自动选定评审服务或提供凭据。
 
-Startup prints one safe diagnostic naming the provider, model, data-boundary
-version, and timeout. When audit is enabled it prints a second diagnostic that
-does not reveal the storage path. TUI, plain, headless, and ACP then expose
-bounded `checking`, `completed`, or `unavailable` status for eligible actions.
+启动时会显示服务、模型、数据边界版本和超时时间。启用审计后还有一条不含路径的提示。TUI、逐行模式、无人值守命令和 ACP 会显示 `checking`、`completed` 或 `unavailable`。
 
-This is measurement scaffolding, not approval:
+- 只有主 Agent 发起且信息完整、符合条件的内置工具调用会参与评审。Bash、Agent 和子任务、网络、MCP、应用、动态工具、ProjectGraph 探测和独立 MCP 服务都不参与。
+- 评审模型不能允许或拒绝动作、隐藏提示、创建授权或规则，也不能改变拒绝计数。现有策略、主模型分类器、人工确认和工具分派仍按原顺序生效。
+- 审计记录不保存评审请求、随机数、动作摘要、原始输入、绝对路径、判断理由、凭据、对话记录、会话或 Agent 身份和策略原文。
 
-- deterministic permission policy, the legacy actor-model classifier, prompt
-  fallback, and dispatch remain authoritative;
-- the reviewer cannot approve, deny, suppress a prompt, create a grant/rule, or
-  change denial accounting;
-- only eligible complete main-agent built-ins are observed; Bash, Agent/child,
-  network, MCP/app/dynamic, ProjectGraph-probe, and standalone MCP paths are
-  excluded; and
-- reviewer requests, nonces, action digests, raw input, absolute paths,
-  rationale, credentials, transcript/session/Agent identity, and policy bytes
-  are never written to the measurement journal.
+### 检查或删除审计记录
 
-### Inspect or delete retained measurements
+同时启用 `--permission-review-shadow` 和 `--permission-review-audit` 才能采集数据。只传 `--permission-review-audit-dir DIR` 会报错。默认目录是 `~/.yhc/permission-review-audit/v1`，可通过该参数或 `YHC_PERMISSION_REVIEW_AUDIT_DIR` 改写。
 
-Audit collection requires both `--permission-review-shadow` and
-`--permission-review-audit`; setting only
-`--permission-review-audit-dir DIR` is rejected. The default directory is
-`~/.yhc/permission-review-audit/v1`. Override it for runtime collection
-with `--permission-review-audit-dir DIR` or
-`YHC_PERMISSION_REVIEW_AUDIT_DIR`.
+目录权限为 `0700`，JSONL 分段和锁文件为 `0600`。每次操作都固定已验证的目录和普通文件句柄，防止并发替换路径或符号链接将读写重定向到目录之外。系统文件锁串行处理独占创建的标记文件和超过 30 秒的过期恢复。
 
-The directory is mode `0700`; owned JSONL segments and lock coordination files
-are mode `0600`. Each operation pins the validated directory and regular-file
-handles, so a concurrent path or symlink replacement cannot redirect journal
-I/O outside that directory. An OS file lock serializes the bounded O_EXCL
-sentinel and its 30-second stale recovery.
+最多保留一个 1 MiB 的活动分段和七个旧分段。保留窗口取决于大小，不能据此推算天数。再次追加前会截掉活动分段末尾不完整的记录，并写入恢复事件。完整但格式错误的记录（包括 `null`）会跳过并计数。
 
-The store retains one active 1 MiB
-segment plus at most seven rotated segments. This is a size window, not an
-age-retention promise. A partial active tail is truncated before the next
-append and represented by a typed recovery record. Malformed complete records,
-including any `null`, are skipped and counted.
-
-Generate a deterministic local aggregate without starting a provider:
+以下命令只统计本地数据，不启动模型服务。
 
 ```bash
 go run ./cmd/yhc permission-review-audit report
 go run ./cmd/yhc permission-review-audit report --output-format json
 ```
 
-Use `--dir DIR` on the administration command to inspect an explicit store.
-Reports never print that path. They distinguish `no_data`, `retained_window`,
-and `partial`; an absent human or corpus denominator is `unavailable`, not a
-zero-disagreement claim. Metrics include eligible actions, reviewer attempts,
-completed/unavailable/escalated outcomes, nearest-rank p50/p95 latency, and
-separate legacy-classifier, direct-human, and versioned-corpus denominators.
-Every retained false allow lists only its fresh opaque event ID, comparison
-source, canonical tool, and action class.
+管理命令可用 `--dir DIR` 指定目录，报告不显示该路径。先看结果是 `no_data`（无数据）、`retained_window`（保留窗口）还是 `partial`（部分可用）。没有可用的人工或语料对照时，结果为 `unavailable`，不能据此断言分歧为零。
 
-The human denominator accepts only a direct structured adapter decision for
-the exact unchanged settled action. Coalesced grants, context timeout/cancel,
-invalid adapter output, fail-closed rewrites, and changed input are excluded.
-Production runtime does not invent corpus truth; corpus status remains
-`unavailable` unless an explicit typed `versioned_corpus` record is supplied
-by an offline fixture or evaluator.
+报告列出符合条件的动作、评审尝试次数、完成、不可用和升级处理的次数，以及按最近秩法计算的 p50、p95 延迟。原分类器、人工决策和版本化语料各自统计样本量。每个误放行样本只列出新生成的不透明事件 ID、对照来源、规范工具名和动作类别。
 
-Deletion is explicit and removes only the eight owned segment names. Unknown
-neighboring files and the directory remain:
+人工样本必须是适配器对同一个未变更动作直接返回的结构化决定。合并授权、超时、取消、无效输出、拒绝执行的改写和输入变更都不计入。语料对照需要离线评测或测试数据提供明确的 `versioned_corpus` 记录，线上运行不会生成这类标准答案。
+
+下列命令会删除八个指定名称下的审计分段，保留目录及其中的其他文件。
 
 ```bash
 go run ./cmd/yhc permission-review-audit delete --confirm
 ```
 
-Journal write errors and panics are contained and never alter classifier,
-prompt, grant, denial-accounting, or dispatch outcomes. The retained window is
-evaluation evidence only; it does not enable reviewer enforcement.
+审计写入失败或发生 panic 时，原有分类、确认、授权、拒绝计数和工具执行结果都保持不变。
 
 ## 独立的 MCP 工具服务
 
-`serve mcp` defaults to `MCP_PERMISSION_MODE=open`. The exact lowercase value
-`strict` blocks non-read-only tools; any other non-empty value rejects server
-startup. Set it explicitly for read-only exposure:
+`serve mcp` 默认使用 `MCP_PERMISSION_MODE=open`。若只允许只读工具，请显式设置小写的 `strict`。除 `open` 和 `strict` 外，其他非空值会使启动失败。
 
 ```bash
 MCP_PERMISSION_MODE=strict go run ./cmd/yhc serve mcp
 ```
 
-Standalone MCP exposes only TaskCreate/Get/List/Update/Stop/Output, the
-combined Task adapter, and TodoWrite. Each `Serve` owns fresh ephemeral
-Task/Todo state; it has no Session, durable WorkBoard, Agent, Goal, Team, or
-plan authority. TodoWrite and mutating Task actions remain non-read-only, so
-strict mode blocks them even though QueryEngine does not prompt for TodoWrite
-by default.
+独立 MCP 只提供 TaskCreate、TaskGet、TaskList、TaskUpdate、TaskStop、TaskOutput、组合工具 Task 和 TodoWrite。每次 `Serve` 都创建新的临时 Task 和 Todo 状态，不能控制会话、持久 WorkBoard、Agent、Goal、Team 或计划。`strict` 会阻止修改状态的 Task 操作和 TodoWrite，即使 QueryEngine 默认允许 TodoWrite。
 
 ## 实现依据
 

@@ -56,7 +56,7 @@ flowchart TD
 | 脚本拿到半条回答 | 检查[退出码和 JSONL 终态](automation.md)，再核对已发生的工具写入 |
 | 提示超限或用量未知 | 区分[调用次数、token、预留](invocation-limits.md)与[跨进程计量](invocation-usage-checkpoints.md) |
 | 会话列表为空 | 回原项目执行 `yhc sessions list`，核对当前后端、目录索引和[旧记录导入](sessions-and-transcripts.md) |
-| 清空对话后文件仍变了 | `/clear` 只改变上下文。用 `git diff` 查看磁盘，用 `/changes` 核对[可恢复的记录](terminal-context.md#guarded-file-restore) |
+| 清空对话后文件仍变了 | `/clear` 只改变上下文。用 `git diff` 查看磁盘，用 `/changes` 核对[可恢复的记录](terminal-context.md#预览并恢复文件) |
 | 终端布局或鼠标异常 | 在 TUI 用 `/terminal` 检查能力。试 `yhc --mouse=false` 或 `yhc --plain` |
 | 工作台断开 | 先核对已保存历史和活动状态，再按[工作台恢复流程](desktop-workbench.md)操作，避免重复发送 |
 

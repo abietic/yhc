@@ -40,17 +40,22 @@ yhc version --output-format json
 
 之后的指南都用 `yhc` 表示这个二进制。会话文件和项目级配置与启动目录有关。只在可信项目启动，检查已有的 hooks 和 MCP 配置。
 
-## 3. 确认请求将发往哪里
+## 3. 发送前核对端点和凭据
 
 示例选择 OpenAI。通过现有密钥管理方式向当前 shell 注入 `OPENAI_API_KEY`，避免在命令行或项目文件里写入密钥。其他模型见[提供方与优先级](configuration-and-providers.md)。
 
 ```sh
 export PROV=openai
-yhc config show
+yhc config show --output-format json
 yhc doctor
 ```
 
-检查 `provider`、`model`、`endpoint` 的值与来源，确认 `credential_configured` 为真。如果配置过通用的 `PROV_API_KEY`，它的优先级高于提供方专用变量。发现端点出乎预期时，先[排查配置来源](troubleshooting.md)再发送内容。
+这两条检查都不发送模型请求。发出真实代码前，确认以下两项。
+
+- 核对 `result.provider`、`result.model` 和 `result.endpoint` 的 `value` 与 `source`，确认模型与端点符合预期。
+- 确认 `result.credential_configured.value` 是 `true`，并查看同一对象的 `source`。如果设置过 `PROV_API_KEY`，它会优先于服务专用的密钥变量。此时 `doctor` 中的 `provider.route` 和 `provider.credential` 都应通过。
+
+有一项不符，先[排查配置来源](troubleshooting.md)。本地检查通过后，仍需一次实际请求才能确认服务可用。
 
 ## 4. 用可以自己检查的问题试一次
 

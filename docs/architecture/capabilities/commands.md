@@ -316,7 +316,7 @@ the locked persistence boundary; cancelled or stale writes do not publish.
 It does not alter the current execution model, credentials, or permission
 bypass, and is not admitted by Plain, headless, ACP, administration slash,
 or standalone MCP discovery. See the
-[configuration guide](../../guides/configuration-and-providers.md#edit-persistent-defaults).
+[configuration guide](../../guides/configuration-and-providers.md#编辑持久默认值).
 
 ## Execution And Safety Controls
 

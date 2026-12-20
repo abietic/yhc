@@ -78,4 +78,4 @@ P19.0.0-P19.3.0 remain the safe owners for live theme propagation, palette
 values, mascot, glyph, spinner, and Markdown identity.
 
 Current rendering ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#rendering-and-layout).
+[`architecture/tui/README.md`](../../../architecture/tui/README.md#渲染与布局).

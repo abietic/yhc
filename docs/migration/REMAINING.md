@@ -12,7 +12,7 @@
 
 | ID | 会遇到什么 | 已覆盖的范围 | 状态 |
 |---|---|---|---|
-| G2 | `/rewind` 无法回滚整个工作区 | [`/changes`](../guides/terminal-context.md#guarded-file-restore) 能预览并有条件地恢复已捕获的修改。[P39 的契约](plans/p39-workspace-recovery-contract.md)与[验证结果](history/runtime/p39-0-workspace-recovery-contract.md)没有交付通用回滚命令。另见[命令注册](../architecture/capabilities/commands.md) | 尚未采纳下一步 |
+| G2 | `/rewind` 无法回滚整个工作区 | [`/changes`](../guides/terminal-context.md#预览并恢复文件) 能预览并有条件地恢复已捕获的修改。[P39 的契约](plans/p39-workspace-recovery-contract.md)与[验证结果](history/runtime/p39-0-workspace-recovery-contract.md)没有交付通用回滚命令。另见[命令注册](../architecture/capabilities/commands.md) | 尚未采纳下一步 |
 | G14 | 分离的审核器只能提供建议，不能直接放行工具 | [权限决策](../architecture/capabilities/permissions.md)仍保留原有分类与授权路径。缺少有代表性的非零工作负载、延迟、人工对照与版本化样本，见[启用评估](verification/p22-enforcement-promotion-readiness.md) | P44 暂缓 |
 | G28 | 一种子进程受限，不能据此推断所有宿主进程都受限 | [进程类别与约束](../architecture/platform/runtime-services.md)按 Guest Bash、shell hooks 和 stdio MCP 分开。下方列出复查环境 | 尚未采纳下一步 |
 

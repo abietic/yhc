@@ -13,11 +13,11 @@ go run ./cmd/yhc version --output-format json
 go run ./cmd/yhc doctor
 ```
 
-第一条输出构建信息。第二条检查本地配置。第一次使用时，先看 `provider.route` 和 `provider.credential`，再按[模型配置指南](docs/guides/configuration-and-providers.md)设置凭据。`doctor` 会跳过网络探测。
+第一条输出构建信息，第二条检查本地配置并跳过网络探测。尚未配置模型时，即使 `doctor` 返回 0，`provider.route` 也可能显示 `fail`，`provider.credential` 显示 `skipped`。先按[模型配置指南](docs/guides/configuration-and-providers.md)设置凭据。
 
 ## 让它读一段真实代码
 
-下面以已设置 `OPENAI_API_KEY` 为例。这一步会向模型服务发送请求，可能产生费用。先在可信项目里试，用内置的 `Read` 工具读取指定文件。
+下面以已设置 `OPENAI_API_KEY` 为例。先运行 `PROV=openai go run ./cmd/yhc config show`，核对模型和服务端点。确认无误后，在可信项目里运行下面的命令。提示和读取到的代码可能发送给所选模型服务并产生费用。
 
 ```sh
 go run ./cmd/yhc exec --provider openai --tools Read \

@@ -19,7 +19,7 @@
 | `sessions`、`config show`、`doctor` | 管理或检查后退出 | 无需向模型提问，部分管理命令会写入本地状态 |
 | `serve mcp` | 直接调度允许提供的工具 | 独立工具服务，没有对话循环 |
 
-[入口与传输](platform/entrypoints-and-transports.md)给出进程级差异。直接调用 [`engine.Query`](../../engine/query.go) 也会进入同一套生产遍历，不必先启动 CLI。
+[入口与传输](platform/entrypoints-and-transports.md)给出进程级差异。直接调用 [`engine.Query`](../../engine/query.go) 也走同一条 ProjectGraph 执行路径，无需启动 CLI。
 
 ## 读文件的请求怎样到达磁盘
 
@@ -42,15 +42,19 @@ sequenceDiagram
     else 策略拒绝
         T-->>G: 拒绝结果
     end
+    opt 允许继续请求模型
+        G->>M: 携带工具结果继续请求
+        M-->>G: 生成回答
+    end
     G-->>Q: 事件与本轮结果
     Q-->>U: 展示进度或终态
 ```
 
-图中省略了重试、并行调用和可能的后续模型请求。日志里出现 `Read` 只说明模型提过请求。要证明读到了哪个文件，还要查[工具结果](runtime/model-and-tool-execution.md)和[权限决定](capabilities/permissions.md)。
+图中只展示一次工具调用，省略了重试、并行工具和更多轮交互。日志里出现 `Read` 只说明模型提过请求。要证明读到了哪个文件，还要查[工具结果](runtime/model-and-tool-execution.md)和[权限决定](capabilities/permissions.md)。
 
 1. **准备请求。** [上下文装配](runtime/context-assembly.md)选择本轮材料。[压缩](runtime/compaction.md)与[预算](runtime/budgets-and-limits.md)分别处理内容和额度，不能靠截断界面预览控制实际请求大小。
-2. **提交工具。** 执行层验证参数，检查规划模式与重复调用，运行前置 hook 后按最终输入判权。执行成功与失败走各自的后置路径。[工具注册表](capabilities/tool-registry.md)和[hooks](capabilities/hooks.md)解释模型看见的工具与实际调度的差别。
-3. **呈现与恢复。** 引擎先把事件交给状态归并器，再发布给消费者。运行中快照服务于界面，[会话记录](state/transcripts.md)负责跨进程恢复。兼容性检查拒绝继续时，仍可能可以查看或导出历史。
+2. **提交工具。** 执行层验证参数，检查规划模式与重复调用，再运行前置 hook。如果 hook 改写了参数，权限检查以改写后的最终输入为准。执行成功与失败走各自的后置路径。[工具注册表](capabilities/tool-registry.md)和[hooks](capabilities/hooks.md)解释模型看见的工具与实际调度的差别。
+3. **呈现与恢复。** 引擎先把事件交给状态归并器，再发布给消费者。运行中快照服务于界面，[会话记录](state/transcripts.md)负责跨进程恢复。即使会话因兼容性检查失败而不能续跑，历史记录仍可能允许查看或导出。
 
 ## 按现象找负责的模块
 

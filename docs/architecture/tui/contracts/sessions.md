@@ -14,7 +14,7 @@ the TUI owns a safe presentation sidecar.
 |---|---|
 | 对话、模型和执行上下文 | [恢复流程](#resume)中的校验和持久记录 |
 | 当前线程、光标和滚动位置等显示信息 | 经过筛选的 `.view.json`。不能用它批准或重放工具调用 |
-| 工作区文件 | [文件变更预览和确认](../../../guides/terminal-context.md#guarded-file-restore)，与恢复会话分开处理 |
+| 工作区文件 | [文件变更预览和确认](../../../guides/terminal-context.md#预览并恢复文件)，与恢复会话分开处理 |
 
 [列表限制](#bounded-discovery) · [选择器](#picker) · [回放与恢复](#replay-versus-resume) · [界面状态](#view-sidecar) · [文件恢复](#guarded-file-restore)
 

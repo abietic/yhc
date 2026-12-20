@@ -18,7 +18,7 @@
 | 找回一次对话 | [会话与记录](guides/sessions-and-transcripts.md) | 找到正确的项目和 ID，选好继续、分叉或导出 |
 | 增加工具或指令 | [MCP、Skills、插件](guides/extensions-mcp-skills-plugins.md) | 能分辨已配置、已连接和当前可调用 |
 
-[全部操作指南](guides/README.md)还包括在进程退出后核对用量、恢复工作区和复现评测。
+要把文件恢复到修改前的状态，先查[哪些变更可以恢复](guides/terminal-context.md#预览并恢复文件)。[全部操作指南](guides/README.md)另有进程退出后的用量核对、评测复现和评测环境的冷恢复步骤。
 
 ## 阅读源码与提交修改
 

@@ -121,7 +121,7 @@ flowchart LR
 | 我想做什么 | 交付方式 | 何时生效 |
 |---|---|---|
 | 调整重试、压缩、工具可见性或 Agent 并发 | 选择内置模块，或用 `plugin.json` 组合宿主支持的策略。[配置示例](core-module-composition.md) | 新宿主读取配置 |
-| 提供自己的存储代码，或接入外部工具 | 安装实现存储协议 v1 的 Python 包，或声明一个 MCP 工具服务。[SQLite 示例](installed-session-storage.md) · [MCP 示例](../../guides/extensions-mcp-skills-plugins.md#install-a-package-that-contributes-an-mcp-tool) | 新宿主使用所选存储或连接所配置的工具服务 |
+| 提供自己的存储代码，或接入外部工具 | 安装实现存储协议 v1 的 Python 包，或声明一个 MCP 工具服务。[SQLite 示例](installed-session-storage.md) · [MCP 示例](../../guides/extensions-mcp-skills-plugins.md#安装提供-mcp-工具的本地包) | 新宿主使用所选存储或连接所配置的工具服务 |
 | 改终端界面、桌面页面或面板 | 包可选择已有终端驱动和随宿主发布的桌面页面，也可声明只读面板。[界面示例](core-module-composition.md#切换终端和桌面界面) | 驱动和页面在启动时选择，面板布局支持运行中刷新 |
 | 编写新的 Go 策略或包装 Bubble Tea 模型 | 实现 `RuntimeModule` 并链接进宿主，再按名称选择。[模块契约](../../../engine/plugins/core_modules.go) | 构建包含该模块的宿主后可选 |
 
@@ -194,7 +194,7 @@ sequenceDiagram
 | 子代理运行中 MCP 工具变化 | 下一轮按启动时的角色、调用方范围及现行权限重新投影。子代理退出时保留父连接。 |
 | CLI 卸载包 | 后续宿主不再连接。已启动会话的连接随自身生命周期释放。独立 MCP 服务仍按固定允许列表导出。 |
 
-[生成示例包](../../../examples/plugins/catalog/prepare.mjs)后，`catalog-ref` 连接发布的工具名是 `mcp__catalog-ref__lookup`。[安装与调用示例](../../guides/extensions-mcp-skills-plugins.md#install-a-package-that-contributes-an-mcp-tool)
+[生成示例包](../../../examples/plugins/catalog/prepare.mjs)后，`catalog-ref` 连接发布的工具名是 `mcp__catalog-ref__lookup`。[安装与调用示例](../../guides/extensions-mcp-skills-plugins.md#安装提供-mcp-工具的本地包)
 
 ## 模型恢复与后台调度示例
 

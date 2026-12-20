@@ -233,7 +233,7 @@ choice-only catalogs, explicit model-conflict confirmation and reversible
 override deletion. Its category/search filters preserve input nodes and drafts.
 Credentials are not part of the settings snapshot. See the
 [experience contract](workbench-experience.md) and
-[settings service](../guides/configuration-and-providers.md#edit-persistent-defaults).
+[settings service](../guides/configuration-and-providers.md#编辑持久默认值).
 
 The optional preload `apiResult` channel carries public HTTP errors as plain
 data, preserving `message`, bounded `code` and HTTP `status` across contextBridge.

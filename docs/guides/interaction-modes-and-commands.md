@@ -38,7 +38,7 @@ flowchart TD
 1. 输入 `/help` 查当前可用命令，或用 Ctrl+K 搜索并填写参数。`/help NAME` 可查用法。
 2. 输入 `/diff stat` 看改动范围。只想讨论一段文件时，试试 `解释 @cmd/yhc/main.go#1-10`，按 Tab 附上选中的内容。更多选法见[上下文操作](terminal-context.md)。
 3. 运行中追加要求时，选 **Steer now** 在下一个安全点补充，或 **Next turn** 等当前任务结束。`/queue` 可以查看待处理输入。已经被执行方接收的条目不能再撤回。
-4. 用 `/recap` 看执行情况，`/changes` 查实际捕获的文件变更。[文件恢复](terminal-context.md#guarded-file-restore)需要单独预览与授权。
+4. 用 `/recap` 看执行情况，`/changes` 查实际捕获的文件变更。[文件恢复](terminal-context.md#预览并恢复文件)需要单独预览与授权。
 
 ## 按目的查斜杠命令
 
@@ -46,7 +46,7 @@ flowchart TD
 |---|---|
 | 新建、清空、压缩、分叉 | `/new`、`/clear`、`/compact`、`/fork` 对历史的影响不同，见[会话操作](sessions-and-transcripts.md) |
 | 检查运行状态 | `/status` 看当前状态，`/context` 看上下文，`/usage` 看用量，`/doctor` 看诊断 |
-| 改模型与设置 | `/model` 与 `/effort` 作用于当前模型，`/config` 查看来源，空闲时用 `/settings` 改[持久默认值](configuration-and-providers.md#edit-persistent-defaults) |
+| 改模型与设置 | `/model` 与 `/effort` 作用于当前模型，`/config` 查看来源，空闲时用 `/settings` 改[持久默认值](configuration-and-providers.md#编辑持久默认值) |
 | 调整授权 | `/plan` 进入规划，`/permissions` 检查模式与规则 |
 | 查看项目 | `/diff`、`/files`、`/add-dir PATH`。后者会扩大会话工作范围 |
 | 查看执行与任务 | `/tasks` 查看 WorkBoard，`/agents` 查看执行，Ctrl+T 打开任务面板 |

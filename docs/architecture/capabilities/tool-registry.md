@@ -365,7 +365,7 @@ Config does not read, migrate, delete or redirect to that store or its old
 `YHC_CONFIG_DIR` override. The explicit `SettingsMigrationSpec` retains its
 historical serialized format, not an automatic runtime-defaults migration.
 Examples and recovery guidance are in the
-[configuration guide](../../guides/configuration-and-providers.md#model-config-tool).
+[configuration guide](../../guides/configuration-and-providers.md#用-config-工具修改设置).
 
 ## Invariants and edge cases
 

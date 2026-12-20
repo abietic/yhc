@@ -36,9 +36,10 @@ test "$rc" -eq 2
       --output-format json '指出函数名与实现的矛盾。' ) || rc=$?
   if [ "$rc" -eq 0 ]; then
     printf '%s\n' "$reply" | jq -er '
-      select(.schema_version == 1 and .exit_code == 0) | .output'
+      select(.schema_version == 1 and .status == "completed" and .exit_code == 0) | .output'
   else
-    printf '%s\n' "$reply" | jq -r '.error.code // .status' >&2
+    printf '%s\n' "$reply" | jq -er '.error.code // .status' >&2 ||
+      printf '无法解析结果，进程退出码为 %s\n' "$rc" >&2
     exit "$rc"
   fi
 )
@@ -51,18 +52,18 @@ test "$rc" -eq 2
 | 格式 | 读取方法 | 遇到中断时 |
 |---|---|---|
 | `text` | 直接给人看，脚本保留进程退出码 | 不从最后一句话推断成功 |
-| `json` | 读取一个对象，检查 `schema_version`、`status`、`exit_code` | 捕获进程错误，空输出或解析失败都要单独处理 |
-| `jsonl` | 每行解析一个对象，按 `type` 区分事件和最终的 `result` | 没有最后的结果就无法确认正常结束 |
+| `json` | 读取一个对象，检查 `.schema_version`、`.status`、`.exit_code`，失败时读 `.error.code` | 保留进程退出码，单独处理空输出和解析错误 |
+| `jsonl` | 逐行解析，按 `.type` 区分 `event` 和 `result`。终态字段在 `.result` 内 | 没有读到 `result` 就结束时，结果未知 |
 
 ```mermaid
 flowchart TD
     accTitle: JSONL 消费端怎样识别任务结束
-    accDescr: 事件只更新进度。读取到结果才核对状态与进程退出码。提前遇到 EOF 视为结果未知。
-    Read["读取下一行"] --> Kind{"记录类型"}
+    accDescr: 事件只更新进度。读取到结果才核对状态和进程退出码。提前遇到 EOF 或解析失败时结果未知。
+    Read["读取下一行"] --> Kind{"读到了什么"}
     Kind -->|"event"| Update["按 event.kind 更新进度"]
     Update --> Read
-    Kind -->|"result"| End["核对结果与退出码"]
-    Read -->|"提前 EOF"| Lost["结果未知，检查现场"]
+    Kind -->|"result"| Done["核对 result.status、result.exit_code 和进程退出码"]
+    Kind -->|"提前 EOF 或格式错误"| Lost["结果未知，检查已发生的操作"]
 ```
 
 进度事件可能包含已提交的回答片段和工具状态。一个工具完成后，后续步骤仍可能失败。没有终态时，先检查[会话](sessions-and-transcripts.md)和工作区差异，再决定是否重试会产生副作用的命令。
@@ -70,13 +71,13 @@ flowchart TD
 | 进程退出码 | 处理建议 |
 |---|---|
 | `0` | 请求完成。需要改动代码的任务另查 diff 和测试结果 |
-| `1` | 检查 `error.code`，区分运行失败、等待输入或回合上限 |
+| `1` | 检查 JSON 的 `.error.code` 或 JSONL 的 `.result.error.code`，区分运行失败、等待输入或回合上限 |
 | `2` | 修正参数或输入，重试同一份错误输入没有帮助 |
 | `130` | 任务取消，先检查已有写入和计量记录 |
 
 ## 为无人值守任务设置边界
 
-`--max-provider-calls` 约束这次调用及子任务的模型请求次数。`--max-total-tokens` 按已报告用量阻止下一次请求，在途请求可能让总数超过阈值。`--timeout` 用于取消查询，给清理和日志留出额外时间。
+`--max-provider-calls` 约束这次调用及子任务的模型请求次数。`--max-total-tokens` 按已报告用量阻止下一次请求，在途请求可能让总数超过阈值。`--timeout` 到期时会取消查询，清理和写日志仍需要时间。外层脚本或 CI 的超时应比它长。
 
 需要成本预留时，查[计价、限额与断点](invocation-limits.md)。跨进程核账需要显式开启[用量记录](invocation-usage-checkpoints.md)。无人值守入口无法回答授权弹窗，遇到拒绝先看[授权路径](permissions-and-safety.md)。
 

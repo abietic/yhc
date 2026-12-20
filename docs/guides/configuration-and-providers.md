@@ -56,15 +56,15 @@ flowchart TD
 
 | 字段 | 从高到低 |
 |---|---|
-| API key | `--api-key`, `PROV_API_KEY`, selected provider's key variables, `~/.claude/credentials.json` store |
-| Base URL | `--base-url`, `PROV_BASE_URL`, `api_base_url`, selected provider's base-URL variable, provider default |
-| Fallback model | `--fallback-model`, `PROV_FALLBACK_MODEL`, `fallback_model` |
-| Max turns | explicitly supplied `--max-turns`, `CLAUDE_MAX_TURNS`, `max_turns` |
-| Permission mode | `-y`/`--yolo`, `--permission-mode`, `permission_mode`, `default` |
+| 密钥 | `--api-key`、`PROV_API_KEY`、提供方专用环境变量、`~/.claude/credentials.json` |
+| 服务端点 | `--base-url`、`PROV_BASE_URL`、`api_base_url`、提供方专用端点变量、服务默认值 |
+| 备用模型 | `--fallback-model`、`PROV_FALLBACK_MODEL`、`fallback_model` |
+| 最大回合数 | 显式传入的 `--max-turns`、`CLAUDE_MAX_TURNS`、`max_turns` |
+| 授权模式 | `-y` 或 `--yolo`、`--permission-mode`、`permission_mode`、`default` |
 
 设置 `PROV` 后，通用密钥和端点只用于选定的提供方。`/login` 不负责写入凭据。`--provider-preflight` 会访问服务端，先确认端点来源。
 
-## Edit persistent defaults
+## 编辑持久默认值
 
 先运行 `yhc config settings --scope project` 检查原值。以下示例适合空白练习项目。`reset` 移除该层覆盖，如果之前就有项目值，请按记录恢复原值。
 
@@ -90,7 +90,7 @@ yhc config reset reduced_motion --scope project
 
 实现见[设置服务](../../engine/config/workbench_settings.go)、[斜杠命令](../../engine/commands/cmd_settings.go)和[工作台接口](../../server/appserver/settings.go)。
 
-### Model Config tool
+### 用 Config 工具修改设置
 
 给模型使用的 `Config` 默认作用于当前项目，终端和 CLI 设置编辑器默认作用于用户。`Config` 按写工具检查授权，即使只查询也需要满足条件。规划模式、被拒绝或禁用时无法使用。独立 `serve mcp` 不提供它。
 
@@ -136,21 +136,17 @@ yhc config reset reduced_motion --scope project
 
 ## 参数应该放在哪里
 
-| Flag | Scope |
-|---|---|
-| `--provider`, `--model`, `--api-key`, `--base-url`, `--fallback-model`, `--provider-preflight` | Root interactive/`-p`, `exec`, `resume`, and `serve acp` model setup |
-| `--permission-mode`, `-y`/`--yolo`, `--max-turns`, `--tools` | Root interactive/`-p`, `exec`, `resume`, and `serve acp` runtime policy |
-| `--mouse` | Root TUI and `resume`; use `--mouse=false` to disable |
-| `-p`/`--print`, `--plain`, `--resume`, `--output-format` | Root interaction/compatibility selection |
-| `--resume`, `--output-format` | `exec` session selection and text/JSON/JSONL output |
-| `--max-provider-calls`, `--max-total-tokens` | [单次调用预算](invocation-limits.md) |
-| `--output-format` | Scoped independently to `sessions`, `config`, `doctor`, `mcp`, and `plugins` administration trees |
+命令行参数只在本次运行生效。把参数放在使用它的子命令后面，例如 `yhc exec --model gpt-4o "解释入口"` 或 `yhc serve acp --model gpt-4o`。`serve mcp`、`version` 和 `completion` 会拒绝模型、权限和工具参数。
 
-No runtime flag is persistent. Put it after the command that consumes it, such
-as `yhc exec --model gpt-4o "prompt"` or
-`yhc serve acp --model gpt-4o`. `serve mcp`, `version`, and
-`completion` intentionally reject provider, permission, and tool flags instead
-of accepting no-op configuration.
+| 参数 | 适用入口 |
+|---|---|
+| `--provider`、`--model`、`--api-key`、`--base-url`、`--fallback-model`、`--provider-preflight` | 根命令的交互与 `-p` 模式、`exec`、`resume`、`serve acp` 用于配置模型 |
+| `--permission-mode`、`-y` 或 `--yolo`、`--max-turns`、`--tools` | 同上，用于调整运行策略 |
+| `--mouse` | 根命令的 TUI 和 `resume`。用 `--mouse=false` 禁用 |
+| `-p` 或 `--print`、`--plain`、`--resume`、`--output-format` | 根命令选择交互和兼容模式 |
+| `--resume`、`--output-format` | `exec` 选择会话和输出格式（文本、JSON 或 JSONL） |
+| `--max-provider-calls`、`--max-total-tokens` | 参见[单次调用预算](invocation-limits.md)里的适用入口 |
+| `--output-format` | `sessions`、`config`、`doctor`、`mcp` 和 `plugins` 各自定义管理命令的输出格式 |
 
 ## 控制可见的内置工具
 
@@ -159,36 +155,29 @@ go run ./cmd/yhc --tools Read,Grep,Glob
 go run ./cmd/yhc --tools ''
 ```
 
-Omitting `--tools` exposes the default built-in pool. Supplying an empty value
-disables built-ins. This selector does not remove dynamically registered MCP
-tools; control those with permission rules or MCP configuration.
+省略 `--tools` 会使用默认内置工具集。第一条命令仅保留三个内置工具，第二条把内置工具全部关闭。动态注册的 MCP 工具仍由[权限规则](permissions-and-safety.md)和 [MCP 配置](extensions-mcp-skills-plugins.md)管理。
 
 ## 其他环境变量
 
-| Variable | Current effect |
+| 环境变量 | 作用 |
 |---|---|
-| `YHC_PROVIDER_PREFLIGHT` | Enable startup preflight when truthy |
-| `YHC_SIMPLE` | Use the simple tool pool and disable persistent memory |
-| `YHC_REDUCED_MOTION`, `YHC_ACCESSIBILITY` | Reduce TUI motion when truthy |
-| `YHC_DISABLE_MOUSE` | Disable TUI mouse tracking when truthy |
-| `YHC_DISABLE_ACP_ASSISTANT_MESSAGE_IDS` | Omit optional ACP assistant message IDs without changing chunk content |
-| `YHC_DISABLE_ACP_COMMAND_UPDATES` | Disable ACP command-list notifications without changing dispatch |
-| `YHC_DISABLE_AUTO_MEMORY` | Disable automatic persistent memory |
-| `YHC_REMOTE_MEMORY_DIR` | Select the remote-memory base directory |
-| `YHC_CONFIG_DIR` | Override memory/config-home and user keybinding roots; does not redirect shared settings |
-| `YHC_MEMORY_PATH_OVERRIDE` | Select one validated absolute automatic-memory path |
-| `YHC_TEAM_MEMORY_DIR` | Select one validated absolute team-memory path |
-| `YHC_SESSION_CATALOG` | Override the session-root catalog path |
-| `YHC_PERMISSION_REVIEW_AUDIT_DIR` | Override the permission-review audit directory |
+| `YHC_PROVIDER_PREFLIGHT` | 启用启动时的联网预检 |
+| `YHC_SIMPLE` | 使用精简工具集并禁用持久记忆 |
+| `YHC_REDUCED_MOTION`、`YHC_ACCESSIBILITY` | 减少 TUI 动效 |
+| `YHC_DISABLE_MOUSE` | 关闭 TUI 鼠标跟踪 |
+| `YHC_DISABLE_ACP_ASSISTANT_MESSAGE_IDS` | 省略 ACP 中可选的助手消息 ID，保留分块内容 |
+| `YHC_DISABLE_ACP_COMMAND_UPDATES` | 停止通知 ACP 客户端更新命令列表，命令仍能执行 |
+| `YHC_DISABLE_AUTO_MEMORY` | 禁用自动持久记忆 |
+| `YHC_REMOTE_MEMORY_DIR` | 选择远程记忆的根目录 |
+| `YHC_CONFIG_DIR` | 更改记忆、配置主目录和用户快捷键目录。共享设置文件仍在原处 |
+| `YHC_MEMORY_PATH_OVERRIDE` | 为自动记忆指定一个通过校验的绝对路径 |
+| `YHC_TEAM_MEMORY_DIR` | 为团队记忆指定一个通过校验的绝对路径 |
+| `YHC_SESSION_CATALOG` | 更改会话根目录索引的位置 |
+| `YHC_PERMISSION_REVIEW_AUDIT_DIR` | 更改独立权限评审的审计目录 |
 
-Each canonical `YHC_*` name also accepts its exact `EINO_AGENT_*` legacy alias.
-When both are present, the canonical name wins even when its value is empty or
-invalid; the setting owner then applies its normal validation or default.
+上表中的 `YHC_*` 也接受对应的旧名称 `EINO_AGENT_*`。如果两者同时存在，优先读取 `YHC_*`。即使新变量为空或无效，也会按该设置自身的校验和默认规则处理。
 
-CLI and TUI boolean helpers accept `1`, `true`, `yes`, and `on`,
-case-insensitively. The memory-directory owner preserves its narrower grammar:
-`YHC_DISABLE_AUTO_MEMORY` and the memory effect of `YHC_SIMPLE` accept only
-`1`, `true`, and `yes`.
+CLI 和 TUI 的布尔开关接受 `1`、`true`、`yes`、`on`，不区分大小写。配置 `YHC_DISABLE_AUTO_MEMORY` 或通过 `YHC_SIMPLE` 禁用记忆时，只接受 `1`、`true`、`yes`。
 
 ## 实现依据
 

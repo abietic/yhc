@@ -10,7 +10,7 @@
 
 ## 用一个例子读懂记录
 
-想找回一次修改前的文件，先看 [`/changes` 的适用条件](../guides/terminal-context.md#guarded-file-restore)。如果问题变成“能否回滚整个工作区”，查 [G2](REMAINING.md#verified-current-implementation-gaps)。[P39 的约定](plans/p39-workspace-recovery-contract.md)列出了验收条件，[当时的验证](history/runtime/p39-0-workspace-recovery-contract.md)界定了交付范围。仅凭那份设计不能判定 `/rewind` 已可用。
+想找回一次修改前的文件，先看 [`/changes` 的适用条件](../guides/terminal-context.md#预览并恢复文件)。如果问题变成“能否回滚整个工作区”，查 [G2](REMAINING.md#verified-current-implementation-gaps)。[P39 的约定](plans/p39-workspace-recovery-contract.md)列出了验收条件，[当时的验证](history/runtime/p39-0-workspace-recovery-contract.md)界定了交付范围。仅凭那份设计不能判定 `/rewind` 已可用。
 
 ## 选择证据
 
