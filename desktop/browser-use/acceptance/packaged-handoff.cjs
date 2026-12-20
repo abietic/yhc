@@ -453,6 +453,7 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     assert.equal(state.clickRequests, 1, 'every click request, including rejected duplicates, is counted');
     const after = await until(async () => {
       const color = await previewColor(resumed);
+      if (watchOnly) evidence.lastColor = color;
       return color && color[0] > color[1] && color[2] > color[1] ? color : null;
     }, 'purple post-action preview', 12_000, signal);
     await guarded(() => fs.existsSync(path.join(root, 'typed')), 'at least ten foreground keys');
@@ -496,6 +497,13 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
       selectedActionClicks:state.agentClicks, clickRequests:state.clickRequests, snapshots:state.snapshots,
       pausedToolRejected:state.pausedRejected, manualMarkerAccepted:state.manualComplete, disconnected:true,
       foregroundTyping:focus, passive, selectedFrame:{before, after}};
+  } catch (error) {
+    if (watchOnly && evidence && app) {
+      evidence.clickRequests = state.clickRequests;
+      evidence.snapshots = state.snapshots;
+      evidence.watchTrace = await require('./preview-observer.cjs').traceFor(app).catch(() => null);
+    }
+    throw error;
   } finally {
     clearInterval(permissions);
     server.closeAllConnections();

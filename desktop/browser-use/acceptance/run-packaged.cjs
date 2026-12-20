@@ -9,6 +9,7 @@ const path = require('node:path');
 const {chromium} = require('playwright-core');
 const {runHandoff} = require('./packaged-handoff.cjs');
 const {runCleanup} = require('./packaged-cleanup.cjs');
+const {packageIdentity} = require('./package-identity.cjs');
 
 const desktop = path.resolve(__dirname, '../..');
 const output = path.resolve(desktop, '../build/desktop/browser-acceptance');
@@ -103,6 +104,12 @@ async function main() {
     baseline = dailyChrome();
     report.appArchiveSHA256 = await digest(path.join(options.app, 'Contents/Resources/app.asar'));
     report.backendSHA256 = await digest(path.join(options.app, 'Contents/Resources/bin/yhc'));
+    if (group === '--signed-in') {
+      report.package = await packageIdentity(options.app);
+      report.watchOnly = watchOnly;
+      assert.equal(report.package.appArchiveSHA256, report.appArchiveSHA256);
+      assert.equal(report.package.backendSHA256, report.backendSHA256);
+    }
     report.extensionVersion = options.extensionVersion;
     report.platform = process.platform + '-' + process.arch;
     const editorPath = modes.includes('handoff') ? compileEditor(root) : null;
@@ -118,11 +125,13 @@ async function main() {
         report.cases[mode] = evidence;
         await runHandoff({...args, liveProvider, evidence});
       } else {
+        if (watchOnly) args.evidence = report.cases[mode] = {};
         report.cases[mode] = mode === 'handoff' ? await runHandoff(args) : await runCleanup(args);
       }
       assert.deepEqual(dailyChrome(), baseline, 'the original Chrome process changed during ' + mode);
       delete report.failedCase;
     }
+    if (report.package) assert.deepEqual(await packageIdentity(options.app), report.package);
     report.passed = true;
   } finally {
     try {

@@ -75,6 +75,8 @@ async function observePreviews(app) {
         created: now(),
         requested: 0,
         replies: 0,
+        rejected: 0,
+        rejectAfterClose: 0,
         late: 0,
         focused: win.isFocused(),
         replyAfterClose: 0,
@@ -119,7 +121,16 @@ async function observePreviews(app) {
         row.lastRequest = now();
         if (row.closed !== undefined) row.late++;
       }
-      const result = await frame.apply(this, [event, ...args]);
+      let result;
+      try {
+        result = await frame.apply(this, [event, ...args]);
+      } catch (error) {
+        if (row) {
+          row.rejected++;
+          if (row.closed !== undefined) row.rejectAfterClose++;
+        }
+        throw error;
+      }
       if (row) {
         row.replies++;
         if (row.closed !== undefined) row.replyAfterClose++;
@@ -145,7 +156,10 @@ function quietTraceOK(trace) {
     [w.created,w.shown,w.firstRequest,w.lastRequest,w.firstReply,w.renderReady,w.closed].every(
       n => Number.isSafeInteger(n) && n >= w.created && n <= w.closed) &&
     Number.isSafeInteger(w.replies) && w.replies > 0 &&
-    Number.isSafeInteger(w.requested) && w.requested >= w.replies;
+    w.created >= 0 && w.firstRequest <= w.firstReply && w.firstReply <= w.renderReady &&
+    w.firstRequest <= w.lastRequest && Number.isSafeInteger(w.rejected) && w.rejected >= 0 &&
+    Number.isSafeInteger(w.rejectAfterClose) && w.rejectAfterClose >= 0 && w.rejectAfterClose <= w.rejected &&
+    Number.isSafeInteger(w.requested) && w.requested === w.replies + w.rejected;
 }
 
 module.exports = { observePreviews, traceFor, quietTraceOK };
