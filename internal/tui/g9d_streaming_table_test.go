@@ -16,7 +16,7 @@ func TestG9DOnlyActiveLastTopLevelTableIsDeferred(t *testing.T) {
 	stream := &StreamingMarkdown{}
 	rendered := stream.Render(source, 48, ThemePolarNight)
 	plain := xansi.Strip(rendered)
-	if got := strings.Count(plain, "┌"); got != 1 {
+	if got := strings.Count(plain, "╭"); got != 1 {
 		t.Fatalf("semantic complete-table count=%d, want 1:\n%s", got, plain)
 	}
 	for _, literal := range []string{"| Last |", "| --- |", "| active |"} {
@@ -63,7 +63,7 @@ func TestG9DNestedCompleteAndDeferredContainerProjection(t *testing.T) {
 			stream := &StreamingMarkdown{}
 			live := stream.Render(test.source, 40, ThemePolarNight)
 			livePlain := xansi.Strip(live)
-			if strings.Contains(livePlain, "┌") {
+			if strings.Contains(livePlain, "╭") {
 				t.Fatalf("active nested table selected semantic owner:\n%s", livePlain)
 			}
 			for _, line := range []string{"| A | B |", "| --- | --- |", "| x | y |"} {
@@ -78,7 +78,7 @@ func TestG9DNestedCompleteAndDeferredContainerProjection(t *testing.T) {
 			stream.Finalize(test.source)
 			complete := stream.Render(test.source, 40, ThemePolarNight)
 			completePlain := xansi.Strip(complete)
-			if !strings.Contains(completePlain, test.tablePrefix+"┌") {
+			if !strings.Contains(completePlain, test.tablePrefix+"╭") {
 				t.Fatalf("complete nested table lost semantic box prefix %q:\n%s", test.tablePrefix, completePlain)
 			}
 			if test.itemLine != "" && strings.Count(completePlain, test.itemLine) != 1 {
@@ -213,12 +213,12 @@ func TestG9DAppendBoundariesRemainLiteralUntilFinalize(t *testing.T) {
 		}
 	}
 	live := stream.Render(source, 40, ThemePolarNight)
-	if strings.Contains(xansi.Strip(live), "┌") {
+	if strings.Contains(xansi.Strip(live), "╭") {
 		t.Fatalf("active terminal table selected semantic owner:\n%s", xansi.Strip(live))
 	}
 	stream.Finalize(source)
 	complete := stream.Render(source, 40, ThemePolarNight)
-	if !strings.Contains(xansi.Strip(complete), "┌") {
+	if !strings.Contains(xansi.Strip(complete), "╭") {
 		t.Fatalf("Finalize did not select semantic owner:\n%s", xansi.Strip(complete))
 	}
 }
@@ -246,7 +246,7 @@ func TestG9DSemanticIslandSentinelSurvivesSupportedThemesAndWidths(t *testing.T)
 						plain,
 					)
 				}
-				if !strings.Contains(plain, "┌") && !strings.Contains(plain, "A:") {
+				if !strings.Contains(plain, "╭") && !strings.Contains(plain, "A:") {
 					t.Fatalf(
 						"theme=%s width=%d source=%d did not use semantic owner:\n%s",
 						theme,

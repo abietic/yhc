@@ -68,6 +68,11 @@ func TestSideQuestionCloseRejectsLateUsageWrites(t *testing.T) {
 }
 
 func TestSideQuestionRestoreCancelsBeforeUsageOwnerChanges(t *testing.T) {
+	// Resume also consults user-level session catalogs outside TranscriptDir.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	probe := &sideQuestionUncooperativeModel{entered: make(chan struct{}), release: make(chan struct{})}
 	eng := newSideQuestionTestEngine(t, probe, nil)
 	t.Cleanup(func() {

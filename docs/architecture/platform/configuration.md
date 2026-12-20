@@ -17,7 +17,7 @@ factory.
 ## Current contract
 
 - Defaults use model `default`, unlimited turns (`0`), default permission mode,
-  auto-compaction enabled, and the dark theme.
+  auto-compaction enabled, and the `daybreak` light theme.
 - Scalar non-zero values override lower layers. An explicitly present
   `max_turns: 0` is tracked and preserves the unlimited setting.
 - Model aliases and MCP server maps merge by key; tool and permission lists

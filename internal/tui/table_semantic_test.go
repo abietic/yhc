@@ -243,7 +243,7 @@ func TestG9DNestedTableUsesSemanticIslandInsideContainer(t *testing.T) {
 	stream := &StreamingMarkdown{}
 	stream.Finalize(source)
 	rendered := xansi.Strip(stream.Render(source, 80, ThemePolarNight))
-	for _, want := range []string{"▎ ┌", "A", "B", "x", "y"} {
+	for _, want := range []string{"▎ ╭", "A", "B", "x", "y"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("nested semantic table lost %q: %q", want, rendered)
 		}
@@ -282,7 +282,7 @@ func TestG9CSemanticRunsSurviveNarrowVerticalFallback(t *testing.T) {
 		DefaultDisplayCellProfile(),
 	)
 	plain := xansi.Strip(rendered)
-	if strings.Contains(plain, "┌") || !strings.Contains(plain, "Key:") ||
+	if strings.Contains(plain, "╭") || !strings.Contains(plain, "Key:") ||
 		!strings.Contains(plain, "deliberately") || !strings.Contains(plain, "code") ||
 		!strings.Contains(plain, "👩🏽‍💻") {
 		t.Fatalf("narrow semantic fallback lost structure or content:\n%s", plain)

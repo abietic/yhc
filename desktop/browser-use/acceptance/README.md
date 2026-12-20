@@ -1,9 +1,32 @@
 # 打包版浏览器交互与真实模型任务验收
 
 **Status:** verification
-**Last verified:** 2026-12-18
+**Last verified:** 2026-12-20
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
+
+## 插件专用包独立复算
+
+从仓库根目录运行 `node desktop/browser-use/acceptance/verify-plugin-evidence.cjs ownership.json plugins.json project.json`，参数依次为同源默认包回执、双插件和项目恢复专用包回执的实际路径。只读本地 JSON，不启动应用。缺项标为 `untested`，任一缺项、重复、混包、步骤或清理不符都以非零状态退出。
+
+[复算器](verify-plugin-evidence.cjs)检查默认包身份、无链接示例和仅替换后端的记录，再按实际撤销顺序核对四步探针、工具可见性、授权、写入和读回。项目包还需在前后两次检查中证明子代理退出、重试和冷恢复。结果保留自报通过值及失败轮次和字段。通用汇总仍将专用包单列。文件复算无法代替构建时的实际重编译和目录比对。
+
+
+## 多会话预览、断开与替换
+
+在已授权的 macOS 桌面，准备未修改的默认包和 Chrome for Testing。按下文设置 `YHC_ACCEPTANCE_APP` 和 `YHC_TEST_CHROMIUM` 后，在仓库根目录逐个执行。
+
+```sh
+node desktop/browser-use/acceptance/cross-session.cjs
+node desktop/browser-use/acceptance/cross-session.cjs --automatic
+node desktop/browser-use/acceptance/cancel-session.cjs
+```
+
+前两条命令各自使用本地脚本服务，验证 15 个检查点。默认先藏起 A 的隔离网页，手动 Watch 原生窗口再隐藏。`--automatic` 对照确认默认挂载和归还都能观看。B 用真实 TextEdit 打开测试文件，检查新旧接口、同名冲突、旧 ID、并发重挂、关闭与清理。工作区和文档路径由测试指定，原生授权选窗、逐次批准与回到 A 的单写读回使用原流程。请勿操作测试窗口。
+
+[测试观察器](preview-observer.cjs)仅在这两种临时 Electron 进程内包装原 IPC 处理函数。依赖固定 Electron 版本的处理表，缺失时失败。通过原调用的上下文和返回值关联目标，输出会话代号、挂载序号、窗口与取帧计数、相对时间和预期拒绝分类。`renderReady` 表示渲染器已标记首帧就绪。应用内请求和回包数不能换算成系统录屏提示次数。场景主动打开窗口，单列为 `local-scenario`，不计入 `--no-preview` 对照或模型成绩。
+
+最后一条在连接中取消，重连后检查旧 ID 被拒、请求尚未返回时断开，回合结束后保持断开。输出脱敏 JSON，失败退出非零。按原流程运行 `run-packaged.cjs --signed-in` 可另测 Chrome 旧 epoch 归还和同 URL 换标签。它需要独立的测试扩展、MCP 缓存和临时 Chrome 配置，不能用日常登录配置替代。
 
 ## 区分面板中断和授权选窗失败
 

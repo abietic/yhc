@@ -76,8 +76,7 @@ function pickerProblem(pickers, count) {
   }
 }
 
-function inspect(report, planned, record) {
-  if (report.mode === 'workbench') return workbenchOK(report) ? null : 'workbench';
+function inspectRounds(report, planned, record) {
   const {attempts,fixture} = report;
   if (!Array.isArray(attempts)) return 'missing-attempts';
   const failed = attempts.find(a=>a?.failedPhase);
@@ -113,6 +112,14 @@ function inspect(report, planned, record) {
   if (report.passed !== true || attempts.some(a=>a.failedPhase || a.passed !== true ||
     a.turn?.terminal !== 'completed' || a.turn.fieldChanges !== 1 || !allTrue(a.turn,'passed','businessComplete',
       'strictToolSelection','allApprovalsTrusted','readBack','answerMatches'))) return 'task';
+  return null;
+}
+
+function inspect(report, planned, record) {
+  if (report.mode === 'workbench') return workbenchOK(report) ? null : 'workbench';
+  const problem = inspectRounds(report, planned, record);
+  if (problem || report.fixture === 'recovery') return problem;
+  const {attempts,fixture} = report;
   if (fixture === 'ownership') return ownershipOK(attempts[0]) ? null : 'ownership';
   // Real batches select a window for each separate attempt. Renumbering a
   // copied attempt must not silently turn it into another sample.
@@ -196,4 +203,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {summarizeEvidence};
+module.exports = {summarizeEvidence, inspectRounds};

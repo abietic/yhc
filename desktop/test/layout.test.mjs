@@ -184,8 +184,12 @@ test('renderer shell exposes labelled panels and opt-in inspector geometry', asy
   assert.match(app, /region\.removeAttribute\('aria-modal'\)/);
   assert.match(app, /classList\.toggle\('inspector-open', projection\.inspectorExpanded\)/);
 
-  assert.match(css, /--canvas:\s*#fcfbf9/);
-  assert.match(css, /--canvas:\s*#181c1c/);
+  assert.match(css, /--canvas:\s*light-dark\(#f9fafc, #101626\)/);
+  assert.match(css, /--accent:\s*light-dark\(#087660, #4fe3c1\)/);
+  assert.match(css, /data-theme="daybreak"[^{}]*\{ color-scheme: light;/);
+  assert.match(css, /data-theme="polar-night"[^{}]*\{ color-scheme: dark;/);
+  assert.match(css, /\.native-mac \.navigation-collapsed \.topbar \{ padding-left: 90px;/);
+  assert.match(css, /sidebar-header\) button \{ -webkit-app-region: no-drag;/);
   assert.match(css, /\.workbench\s*\{[^}]*grid-template-columns:\s*240px minmax\(0, 1fr\)/);
   assert.match(css, /\.workbench\.inspector-open\s*\{[^}]*grid-template-columns:\s*240px minmax\(0, 1fr\) var\(--inspector-width, clamp\(300px, 26vw, 640px\)\)/);
   assert.match(css, /\.inspector:not\(\.sheet-open\)\s*\{\s*display:\s*none/);

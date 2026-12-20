@@ -211,7 +211,7 @@ const settingsView = createSettingsView({
   onSaved: (snapshot) => {
     settingsProjectionRequest++;
     sharedSettings = snapshot;
-    applyAppearance(snapshot);
+    applyWorkbenchAppearance(snapshot);
     render();
   },
   manageCredentials: () => openProviderDialog(),
@@ -326,6 +326,17 @@ function api(operation, payload) {
   return transport.api(operation, payload);
 }
 
+function applyWorkbenchAppearance(snapshot) {
+  applyAppearance(snapshot);
+  // The floating viewer and native controls only need the resolved polarity.
+  if (surface === 'desktop' && window.yhcDesktop?.setColorScheme) {
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    void window.yhcDesktop.setColorScheme(scheme).catch(() => {
+      // An older host can still render the chosen workbench palette.
+    });
+  }
+}
+
 async function refreshSharedSettings() {
   if (!transport) return;
   const request = ++settingsProjectionRequest;
@@ -334,7 +345,7 @@ async function refreshSharedSettings() {
     const snapshot = await api('getSettings', { scope: 'user', sessionID });
     if (request !== settingsProjectionRequest) return;
     sharedSettings = snapshot;
-    applyAppearance(snapshot);
+    applyWorkbenchAppearance(snapshot);
     renderProviderSetup();
     if (!activeSession(state)) renderEmptyState();
   } catch { /* Do not interrupt conversation when preferences are unavailable. */ }
@@ -391,6 +402,8 @@ function renderSheets() {
     'aria-expanded',
     String(projection.inspectorExpanded),
   );
+  $('inspector-toggle').setAttribute('aria-label',
+    projection.inspectorExpanded ? 'Hide activity, tasks and changes' : 'Show activity, tasks and changes');
   $('sheet-backdrop').hidden = !projection.backdropVisible;
   document.body.classList.toggle('sheet-open', projection.backdropVisible);
   document.querySelector('.workbench').classList.toggle('inspector-open', projection.inspectorExpanded);
@@ -489,10 +502,10 @@ function render() {
       timeline.replaceChildren($('empty-state').content.cloneNode(true));
     }
     renderEmptyState();
-    $('session-title').textContent = 'Your workspace';
-    $('session-path').textContent = surface === 'web' ? 'Browser companion' : 'YHC';
+    $('session-title').textContent = 'Home';
+    $('session-path').textContent = surface === 'web' ? 'Browser companion' : '';
     $('status').textContent = !surface ? 'Connecting' : backendReady ? 'Connected' : 'Offline';
-    $('status').className = 'status';
+    $('status').className = surface && backendReady ? 'status connected' : 'status';
     $('turn-state').textContent = backendReady
       ? (surface === 'web' ? 'Choose a session from the sidebar.' : 'Open a workspace to begin.')
       : BACKEND_UNAVAILABLE_NOTICE;
@@ -514,12 +527,13 @@ function render() {
   $('session-path').textContent = current.workspace_label || 'Workspace unavailable';
   $('status').textContent = backendReady ? (current.status || 'idle') : 'Offline';
   $('status').className = `status ${busy ? 'busy' : ''}`;
-  $('turn-state').textContent = (!backendReady ? BACKEND_UNAVAILABLE_NOTICE : current.notice) ||
+  const notice = !backendReady ? BACKEND_UNAVAILABLE_NOTICE : current.notice;
+  $('turn-state').textContent = (notice === 'Session state synchronized.' ? '' : notice) ||
     (!current.live
       ? (current.resumable
         ? 'Send a message to continue this saved session.'
         : 'This catalog entry cannot be resumed in Desktop.')
-      : (busy ? 'Agent is working.' : 'Ready'));
+      : (busy ? 'Agent is working.' : ''));
   if ($('prompt').value !== (current.draft || '')) {
     $('prompt').value = current.draft || '';
   }
@@ -767,7 +781,9 @@ function renderEmptyState() {
     : 'Open workspace';
   workspaceButton.className = 'primary';
   copy.textContent = !backendReady ? BACKEND_UNAVAILABLE_NOTICE
-    : 'Continue a session or open a workspace. Browsing saved history does not start the agent.';
+    : surface === 'web'
+      ? 'Browse sessions on this host. Open new folders in the Desktop App.'
+      : 'Open a local folder or pick up a recent session.';
   providerButton.onclick = () => openProviderDialog();
   workspaceButton.onclick = () => beginSessionCreation();
 
@@ -784,10 +800,6 @@ function renderEmptyState() {
   const defaults = timeline.querySelector('[data-home-action="settings"]');
   defaults.disabled = !backendReady || providerSetupBusy || sessionCreation.busy();
   defaults.onclick = () => void settingsView.open(defaults);
-  $('home-start-title').textContent = surface === 'web' ? 'Continue on this host' : 'Open your project';
-  $('home-start-detail').textContent = surface === 'web'
-    ? 'Folders can only be opened in the Desktop App. Choose a session to read its history or send your next request.'
-    : 'Choose a local folder. The runtime resolves its project overrides and credentials before opening the session.';
   const browse = trigger => {
     if (window.innerWidth < 760) openSheet('navigation', trigger);
     else $('session-filter').focus();
@@ -800,7 +812,7 @@ function renderEmptyState() {
   const catalogState = catalog?.snapshot();
   const recent = recentWorkbenchSessions(Object.values(state.sessions));
   $('home-session-status').textContent = catalogState?.error ||
-    (catalogState?.loading ? 'Loading saved sessions…' : recent.length ? '' : 'No sessions yet. Open a workspace to begin, or browse sessions on the host.');
+    (catalogState?.loading ? 'Loading saved sessions…' : recent.length ? '' : 'No saved sessions yet. Your recent work will appear here.');
   const focused = document.activeElement?.dataset.homeSessionId;
   $('home-sessions').replaceChildren(...recent.map(session => {
     const row = element('button', 'home-session');
@@ -2791,6 +2803,7 @@ async function bootstrapApp() {
     throw new Error('Backend protocol mismatch');
   }
   surface = info.surface;
+  document.documentElement.classList.toggle('native-mac', surface === 'desktop' && navigator.platform.startsWith('Mac'));
   if (surface === 'desktop' && typeof window.yhcDesktop?.browserControl === 'function') {
     const { createBrowserTakeoverView } = await import('./browser_takeover.mjs');
     const view = createBrowserTakeoverView({ bridge: window.yhcDesktop, document, window });
@@ -2822,10 +2835,9 @@ async function bootstrapApp() {
     void mountNativeSpeech();
   }
   $('settings-shortcut').textContent = primaryModifier + ',';
-  $('send').querySelector('kbd').textContent = primaryModifier + '⏎';
   try {
     sharedSettings = await api('getSettings', { scope: 'user' });
-    applyAppearance(sharedSettings);
+    applyWorkbenchAppearance(sharedSettings);
   } catch { /* Settings can be retried from their panel. */ }
   const buildIdentity = buildIdentityViewModel(info);
   const buildIdentityNode = $('build-identity');
@@ -2904,6 +2916,27 @@ $('inspector-toggle').onclick = (event) => {
 $('navigation-close').onclick = () => closeSheet();
 $('inspector-close').onclick = () => closeSheet();
 $('sheet-backdrop').onclick = () => closeSheet();
+// Keep the mounted controls and their drafts. Active targets remain visible
+// even when the user hides the menu of available tools.
+const toolsToggle = $('tools-toggle');
+const capabilities = $('capability-bar');
+function showTools(expanded) {
+  toolsToggle.setAttribute('aria-expanded', String(expanded));
+  if (expanded) {
+    capabilities.querySelector('summary').focus();
+  } else {
+    for (const panel of capabilities.querySelectorAll('details.capability')) panel.open = false;
+    toolsToggle.focus();
+  }
+}
+toolsToggle.onclick = () => showTools(toolsToggle.getAttribute('aria-expanded') !== 'true');
+capabilities.onkeydown = event => {
+  if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+    event.preventDefault();
+    event.stopPropagation();
+    showTools(false);
+  }
+};
 $('composer').onsubmit = (event) => send(event).catch(showError);
 $('cancel').onclick = () => cancel().catch(showError);
 $('load-earlier').onclick = () => {

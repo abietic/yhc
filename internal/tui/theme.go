@@ -15,8 +15,8 @@ type ThemeName string
 
 const (
 	// Canonical theme IDs (P19.0.2).
-	ThemePolarNight ThemeName = "polar-night" // default dark (truecolor)
-	ThemeDaybreak   ThemeName = "daybreak"    // light (truecolor)
+	ThemePolarNight ThemeName = "polar-night" // dark (truecolor)
+	ThemeDaybreak   ThemeName = "daybreak"    // default light (truecolor)
 	ThemeDarkAnsi   ThemeName = "dark-ansi"
 	ThemeLightAnsi  ThemeName = "light-ansi"
 	ThemeSnowy      ThemeName = "snowy"     // high-contrast light
@@ -165,7 +165,7 @@ type colorPalette struct {
 	diffRemovedWord  tuiColor
 }
 
-// polarNightPalette is the default dark theme (truecolor). Values come from
+// polarNightPalette is the dark theme (truecolor). Values come from
 // the Polar Night token set in
 // docs/migration/plans/p19-tui-revontuli-design/demo/themes.html.
 var polarNightPalette = colorPalette{
@@ -442,9 +442,9 @@ func resolveStartupThemeForCapabilities(
 		})
 	}
 
-	theme := ThemePolarNight
+	theme := ThemeDaybreak
 	if caps.Color != terminalcap.ColorTrueColor && caps.Color != terminalcap.ColorANSI256 {
-		theme = ThemeDarkAnsi
+		theme = ThemeLightAnsi
 	}
 	return startupThemeResolution{
 		theme:       theme,

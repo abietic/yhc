@@ -101,6 +101,9 @@ type MCPServerConfig struct {
 // context, token, prompt, retry, and recursion controls remain in force.
 const DefaultMaxTurns = 0
 
+// DefaultTheme is shared by new settings and the workbench.
+const DefaultTheme = "daybreak"
+
 // DefaultConfig returns the default configuration.
 func DefaultConfig() *Config {
 	goalEnabled := true
@@ -110,7 +113,7 @@ func DefaultConfig() *Config {
 		MaxTurns:          DefaultMaxTurns,
 		PermissionMode:    "default",
 		AutoCompact:       true,
-		Theme:             "dark",
+		Theme:             DefaultTheme,
 		PromptSuggestions: &promptSuggestionsEnabled,
 		Goal: &GoalConfig{
 			Enabled: &goalEnabled,

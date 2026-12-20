@@ -16,6 +16,12 @@ the existing `QueryEngine` only after the user submits a prompt. While one Turn
 is active, the same composer can durably queue later text prompts without
 interrupting it.
 
+Use **Tools** in the composer to open **Browser**, **Computer**, **Goal** or
+**Browser control**. Availability depends on the host and session. Press Esc
+inside the tools area to collapse it. Connected targets and active goals keep
+their status visible. Closing the controls leaves the connection and draft
+intact. Use **Disconnect** to release a connected target.
+
 The Home screen is a safe starting view: it shows shared defaults and recent
 sessions without creating an empty session or calling a provider. On Desktop,
 review shared settings or open the existing secure credential flow first, then
@@ -393,7 +399,7 @@ is unavailable during pending decisions, Plan mode or unfinished Goal accounting
 
 ### Run a Goal with explicit lifecycle controls
 
-In an idle live session, open **Goal**, enter an objective and optionally a
+In an idle live session, open **Tools → Goal**, enter an objective and optionally a
 positive token budget, then choose **Create and start**. Token and active-time
 accounting, plus usage coverage, remain owned by the existing Goal runtime;
 the panel projects its supported Goal state. Pause, Resume, Continue, budget edits, and Clear are separate

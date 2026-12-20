@@ -35,3 +35,19 @@ func TestRichAssetsServeEmbeddedBytesUnderWorkbenchPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkbenchArtworkUsesEmbeddedImages(t *testing.T) {
+	s := &Server{webAssets: webui.Assets}
+	for _, name := range []string{"aurora.svg", "yhc.svg", "folder.svg"} {
+		res := httptest.NewRecorder()
+		s.handleWebAsset(res, httptest.NewRequest(http.MethodGet, "/"+name, nil))
+		body, err := fs.ReadFile(webui.Assets, "assets/"+name)
+		if err != nil || res.Code != http.StatusOK || res.Body.String() != string(body) {
+			t.Fatalf("%s: embedded image mismatch, status %d, %v", name, res.Code, err)
+		}
+		if !strings.HasPrefix(res.Header().Get("Content-Type"), "image/svg+xml") ||
+			!strings.Contains(res.Header().Get("Content-Security-Policy"), "img-src 'self' data:") {
+			t.Fatalf("%s: unexpected image response headers", name)
+		}
+	}
+}

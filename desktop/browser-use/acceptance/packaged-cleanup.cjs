@@ -112,7 +112,7 @@ async function closeServer(server) {
   await new Promise(resolve => server.close(resolve));
 }
 
-const { call, message, outputFor, sendResponse, tool, toolName } = require('./packaged-handoff.cjs');
+const { call, message, openCapability, outputFor, sendResponse, tool, toolName } = require('./packaged-handoff.cjs');
 const manualMarker = '浮窗输入已归还';
 
 function observedPage(input, callID) {
@@ -248,7 +248,7 @@ async function startPreview(app, project, port, signal) {
   }, project);
   await main.locator('#new-session').click();
   if (!await main.locator('#browser-capability').evaluate(panel => panel.open)) {
-    await main.locator('#browser-capability > summary').click();
+    await openCapability(main, main.locator('#browser-capability'));
   }
   await main.locator('#chat-browser').waitFor();
   const sessionID = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
