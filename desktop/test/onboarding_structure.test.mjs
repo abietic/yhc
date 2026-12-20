@@ -40,7 +40,9 @@ test('provider dialog preserves every supported saved selection and never preloa
 
 test('renderer exposes a semantic Desktop provider setup and reachable history', async () => {
   const html = await readFile(asset('index.html'), 'utf8');
-  assert.match(html, /class="mark"[^>]*>Y<\/span>/);
+  assert.match(html, /<img class="mark" src="yhc\.svg"[^>]*alt=""/);
+  assert.equal(await readFile(asset('yhc.svg'), 'utf8'),
+    await readFile(new URL('../assets/icon.svg', import.meta.url), 'utf8'));
   assert.match(html, /class="empty workbench-home"[^>]*aria-labelledby="empty-title"/);
   assert.match(html, /id="home-sessions"/);
   assert.doesNotMatch(html, /class="(?:empty-)?mark"[^>]*>E<\/span>/);

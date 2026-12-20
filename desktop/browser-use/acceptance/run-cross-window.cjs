@@ -87,6 +87,13 @@ function runScenario(scenario, attempts = 1) {
   return run({scenario, attempts, noPreview:true, live:false, pixels:false, orders:false});
 }
 
+// Deliberate cross-session mounts and Watch are incompatible with the
+// global no-preview assertion. Keep them out of every scored/live path.
+function runPreviewScenario(scenario) {
+  assert.equal(scenario.name, 'cross-session');
+  return run({scenario, attempts:1, live:false, pixels:false, orders:false});
+}
+
 async function run(options) {
   const base = path.resolve(__dirname, '../../../build/desktop/browser-acceptance/runs');
   fs.mkdirSync(base, {recursive:true});
@@ -174,4 +181,4 @@ async function run(options) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => {console.error(error.message); process.exitCode = 1;});
-module.exports = { parseOptions, summarize, runScenario };
+module.exports = { parseOptions, summarize, runScenario, runPreviewScenario };

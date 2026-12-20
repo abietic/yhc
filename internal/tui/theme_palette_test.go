@@ -78,16 +78,16 @@ func TestThemeAliasesCanonicalize(t *testing.T) {
 	t.Run("auto-detect defaults", func(t *testing.T) {
 		t.Setenv("EINO_THEME", "")
 		truecolor := terminalcap.Capabilities{Color: terminalcap.ColorTrueColor}
-		if got := ResolveThemeForCapabilities("", truecolor); got != ThemePolarNight {
-			t.Errorf("truecolor default = %q, want %q", got, ThemePolarNight)
+		if got := ResolveThemeForCapabilities("", truecolor); got != ThemeDaybreak {
+			t.Errorf("truecolor default = %q, want %q", got, ThemeDaybreak)
 		}
 		ansi256 := terminalcap.Capabilities{Color: terminalcap.ColorANSI256}
-		if got := ResolveThemeForCapabilities("", ansi256); got != ThemePolarNight {
-			t.Errorf("ansi256 default = %q, want %q", got, ThemePolarNight)
+		if got := ResolveThemeForCapabilities("", ansi256); got != ThemeDaybreak {
+			t.Errorf("ansi256 default = %q, want %q", got, ThemeDaybreak)
 		}
 		ansi16 := terminalcap.Capabilities{Color: terminalcap.ColorANSI16}
-		if got := ResolveThemeForCapabilities("", ansi16); got != ThemeDarkAnsi {
-			t.Errorf("non-truecolor default = %q, want %q", got, ThemeDarkAnsi)
+		if got := ResolveThemeForCapabilities("", ansi16); got != ThemeLightAnsi {
+			t.Errorf("non-truecolor default = %q, want %q", got, ThemeLightAnsi)
 		}
 	})
 }

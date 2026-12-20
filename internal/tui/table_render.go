@@ -249,11 +249,11 @@ func renderBorder(colWidths []int, position string) string {
 	var left, mid, cross, right string
 	switch position {
 	case "top":
-		left, mid, cross, right = "┌", "─", "┬", "┐"
+		left, mid, cross, right = "╭", "─", "┬", "╮"
 	case "middle":
 		left, mid, cross, right = "├", "─", "┼", "┤"
 	case "bottom":
-		left, mid, cross, right = "└", "─", "┴", "┘"
+		left, mid, cross, right = "╰", "─", "┴", "╯"
 	}
 	var sb strings.Builder
 	sb.WriteString(left)

@@ -120,5 +120,5 @@ type Styles struct {
 }
 
 func defaultStyles() Styles {
-	return StylesForTheme(ThemePolarNight)
+	return StylesForTheme(ThemeDaybreak)
 }

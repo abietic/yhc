@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
   browserUse: (action, sessionID, value) => ipcRenderer.invoke('app:browser-use', action, sessionID, value),
   chatComputer: (action, sessionID, value) => ipcRenderer.invoke('app:computer-use', action, sessionID, value),
   textEditSupported: process.argv.includes('--yhc-textedit'),
+  setColorScheme: scheme => ipcRenderer.invoke('app:color-scheme', scheme),
   getInfo: () => ipcRenderer.invoke('app:get-info'),
   getProviderStatus: () => ipcRenderer.invoke('app:provider-status'),
   configureProvider: (input) => ipcRenderer.invoke('app:configure-provider', input),

@@ -64,7 +64,7 @@ func (p g9EvidenceWidthProfile) borderColumns(line string) []int {
 	var borders []int
 	for graphemes.Next() {
 		cluster := graphemes.Str()
-		if strings.Contains("┌┬┐├┼┤│└┴┘", cluster) {
+		if strings.Contains("╭┬╮├┼┤│╰┴╯", cluster) {
 			borders = append(borders, column)
 		}
 		column += p.cells(cluster)
@@ -219,15 +219,15 @@ func TestG9DTableLifecycleConvergesOnCompleteSemanticOwner(t *testing.T) {
 	stream.Finalize(source)
 	finalized := stream.Render(source, 52, ThemePolarNight)
 
-	if strings.Contains(xansi.Strip(initial), "┌") ||
-		!strings.Contains(xansi.Strip(finalized), "┌") {
+	if strings.Contains(xansi.Strip(initial), "╭") ||
+		!strings.Contains(xansi.Strip(finalized), "╭") {
 		t.Fatalf(
 			"incomplete/complete ownership mismatch: initial=%q finalized=%q",
 			xansi.Strip(initial),
 			xansi.Strip(finalized),
 		)
 	}
-	if !strings.Contains(xansi.Strip(streamed), "┌") {
+	if !strings.Contains(xansi.Strip(streamed), "╭") {
 		t.Fatalf(
 			"completed stable-prefix table did not use semantic owner:\n%s",
 			xansi.Strip(streamed),

@@ -10,6 +10,11 @@ const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+async function openCapability(main, panel) {
+  if (!await panel.isVisible()) await main.locator('#tools-toggle').click();
+  await panel.locator('summary').click();
+}
+
 const marker = 'YHC-HANDOFF-MARKER';
 
 function sleep(milliseconds) {
@@ -332,7 +337,7 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     await app.evaluate(({ dialog }, values) => { dialog.showOpenDialog = async (_window, options) => options?.title?.includes('Chrome profile') ? { canceled: false, filePaths: [values.profileDirectory] } : { canceled: false, filePaths: [values.project] }; }, { profileDirectory, project });
     await main.locator('#new-session').click();
     if (!await main.locator('#browser-capability').evaluate(panel => panel.open)) {
-      await main.locator('#browser-capability > summary').click();
+      await openCapability(main, main.locator('#browser-capability'));
     }
     await main.locator('#chat-browser').waitFor();
     const sessionID = await main.evaluate(async () => (await window.yhcDesktop.api('listSessions')).sessions[0].id);
@@ -407,6 +412,14 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     await main.locator('#chat-browser-control').click();
     const paused = await guarded(async () => { const value = await status(); return value.state === 'paused' && value; }, 'paused handoff');
     assert.ok(paused.epoch > binding.epoch);
+    const viaCurrent = await main.evaluate(id=>window.yhcDesktop.browserUse('status',id),sessionID);
+    assert.equal(viaCurrent.id,initial.id);
+    assert.equal(viaCurrent.epoch,paused.epoch);
+    await assert.rejects(
+      main.evaluate(([id,value]) => window.yhcDesktop.chatBrowser('resume',id,value), [sessionID,binding]),
+      error => /Refresh the selected Chrome tab before changing control\.$/.test(error.message.split('\n', 1)[0])
+    );
+    assert.equal((await status()).state,'paused');
     state.phase = 'paused';
     await start('Attempt browser_snapshot once while paused.');
     await guarded(() => state.pausedRejected, 'paused tool rejection');
@@ -448,7 +461,10 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     await guarded(async () => (await resumed.locator('#target').innerText()) === expectedTarget('/second'), 'restored web target');
     await main.locator('#chat-browser-control').click();
     await guarded(async () => (await status()).state === 'paused', 'second takeover');
+    await first.goto(state.secondURL);
+    assert.equal(first.url(),second.url());
     await second.close();
+    assert.equal(first.url(),state.secondURL);
     await main.locator('#chat-browser-control').click();
     await guarded(async () => (await main.locator('#chat-browser-detail').innerText()).includes('Restore ' + origin + '/second, then Return control'),
       'recovery label for the closed original tab');
@@ -458,7 +474,7 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
     assert.equal((await status()).state, 'none');
     await guarded(() => resumed.isClosed(), 'preview close after disconnect');
     return {localhostOnly:true, profileType:'generated', model:'scripted-localhost',
-      firstTabSelected:state.firstSelected, secondTabSelected:state.secondSelected, clearedTarget:true, closedTabHandbackRejected:true,
+      firstTabSelected:state.firstSelected, secondTabSelected:state.secondSelected, clearedTarget:true, closedTabHandbackRejected:true, identicalURL:true, crossClientStaleEpochRejected:true,
       selectedActionClicks:state.agentClicks, clickRequests:state.clickRequests, snapshots:state.snapshots,
       pausedToolRejected:state.pausedRejected, manualMarkerAccepted:state.manualComplete, disconnected:true,
       foregroundTyping:focus, passive, selectedFrame:{before, after}};
@@ -474,4 +490,4 @@ async function runHandoff({ executable, chromiumPath, extensionPath, editorPath,
   }
 }
 
-module.exports = { runHandoff, call, message, outputFor, sendResponse, tool, toolName };
+module.exports = { openCapability, runHandoff, call, message, outputFor, sendResponse, tool, toolName };

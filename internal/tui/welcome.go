@@ -255,7 +255,8 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		a.styles,
 		a.terminalCaps.Color == terminalcap.ColorTrueColor,
 	) + a.styles.Dim.Render(" v"+getVersion())
-	details := a.styles.Dim.Render(truncateDisplayWithProfile(
+	secondary := a.styles.Dim.Faint(false)
+	details := secondary.Render(truncateDisplayWithProfile(
 		profile,
 		a.welcomeModel()+" · "+a.welcomeMode(),
 		max(10, width-4),
@@ -263,13 +264,13 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 	))
 	dimensions := a.styles.Dim.Render(fmt.Sprintf("%dx%d", a.width, a.height))
 	dimWidth := profile.measure(dimensions, 0)
-	cwd := a.styles.Dim.Render(truncatePathDisplayWithProfile(
+	cwd := secondary.Render(truncatePathDisplayWithProfile(
 		profile,
 		a.cwdShort(),
 		max(10, width-4-dimWidth-3),
 		0,
 	))
-	tip := a.styles.Subtle.Render("Tip: " + a.welcomeTip)
+	tip := a.styles.AuroraSky.Render("Tip:") + " " + secondary.Render(a.welcomeTip)
 
 	var lines []string
 	switch welcomeTierFor(width, a.height) {
@@ -294,13 +295,13 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		textWidth := width - MascotWidth - 3
 		text := []string{
 			title,
-			a.styles.Dim.Render(truncateDisplayWithProfile(
+			secondary.Render(truncateDisplayWithProfile(
 				profile,
 				a.welcomeModel()+" · "+a.welcomeMode(),
 				textWidth,
 				MascotWidth+2,
 			)),
-			a.styles.Dim.Render(truncatePathDisplayWithProfile(
+			secondary.Render(truncatePathDisplayWithProfile(
 				profile,
 				a.cwdShort(),
 				max(1, textWidth-dimWidth-1),
@@ -334,13 +335,13 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 				max(8, textWidth-profile.measure(title, 0)-2),
 				MascotWidth+3+profile.measure(title, 0)+2,
 			)),
-			a.styles.Dim.Render(truncateDisplayWithProfile(
+			secondary.Render(truncateDisplayWithProfile(
 				profile,
 				a.welcomeModel()+" · "+a.welcomeMode(),
 				textWidth,
 				MascotWidth+3,
 			)),
-			a.styles.Dim.Render(truncatePathDisplayWithProfile(
+			secondary.Render(truncatePathDisplayWithProfile(
 				profile,
 				a.cwdShort(),
 				max(1, textWidth-dimWidth-2),
@@ -363,7 +364,7 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		}
 		boxStyle := lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(a.styles.EnoBody.GetForeground()).
+			BorderForeground(a.styles.AuroraSky.GetForeground()).
 			Padding(0, 1)
 		box := contentRenderStyleWidth(
 			profile,

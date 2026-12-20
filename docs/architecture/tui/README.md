@@ -82,7 +82,8 @@ inference is used.
 
 An unsupported value is recorded as a typed source-specific startup issue. An
 invalid environment value falls through to config; an invalid config value
-falls through to the existing terminal-capability default. `App.Init` delivers
+falls through to Daybreak on truecolor and ANSI-256 terminals or Light ANSI
+on lower-color terminals. `App.Init` delivers
 the bounded, escaped issues once, and `App.Update` projects them through the
 existing warning-notification lifecycle. Control bytes are quoted rather than
 written to the terminal. Runtime `/theme` remains a distinct explicit path: it
@@ -209,7 +210,7 @@ which the TUI does not paint.
 allowed to declare a literal hex color or construct a `lipgloss.Color` from a
 string literal. [`styles.go`](../../../internal/tui/styles.go) defines the
 semantic `Styles` shape, while `defaultStyles` is only a compatibility alias
-for `StylesForTheme(ThemePolarNight)`; it does not carry a second palette.
+for `StylesForTheme(ThemeDaybreak)`; it does not carry a second palette.
 A recursive source test enforces this boundary across `internal/tui`,
 including nested production packages.
 
@@ -333,7 +334,8 @@ subtle. Inline code uses sky on `Element`; quote content is inactive behind a
 brand `▎`; horizontal rules use the subtle-border token. Truecolor Chroma
 syntax maps keywords, functions, strings, diagnostics, and related token
 classes onto the same semantic palette rather than a separate literal color
-table. ANSI themes construct the renderer with the ANSI-16 profile and disable
+table. Each truecolor palette has its own named code style so a theme switch
+also updates fenced code. ANSI themes construct the renderer with the ANSI-16 profile and disable
 the custom Chroma path because that formatter emits terminal256 escapes
 independently of the renderer profile. No interaction, layout, clock, table,
 or streaming-boundary owner changes at this boundary.

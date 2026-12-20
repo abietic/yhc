@@ -160,3 +160,17 @@ func TestLabelUnlabeledCodeBlocks(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamingMarkdownChromaFollowsPaletteSwitch(t *testing.T) {
+	const code = "```go\nfunc hello() {}\n```\n"
+	render := func(theme ThemeName) string {
+		return (&StreamingMarkdown{}).Render(code, 80, theme)
+	}
+	day := render(ThemeDaybreak)
+	night := render(ThemePolarNight)
+	const nightKeyword = "\x1b[38;5;141m"
+	if !strings.Contains(day, "\x1b[38;5;62mfunc") || strings.Contains(day, nightKeyword) || !strings.Contains(night, nightKeyword) ||
+		day != render(ThemeDaybreak) || stripANSIForTest(day) != stripANSIForTest(night) {
+		t.Fatalf("palette switch changed code or reused keyword colors: day=%.110q night=%.110q", day, night)
+	}
+}

@@ -44,7 +44,7 @@ func GenerateDefaultConfig() string {
 		MaxTurns:          DefaultMaxTurns,
 		PermissionMode:    "default",
 		AutoCompact:       true,
-		Theme:             "dark",
+		Theme:             DefaultTheme,
 		PromptSuggestions: &promptSuggestionsEnabled,
 	}
 
@@ -81,8 +81,8 @@ func GenerateDefaultConfigWithComments() string {
   // Show a model-generated next-prompt ghost after eligible TUI turns
   "prompt_suggestions": true,
 
-  // UI theme: "dark" or "light"
-  "theme": "dark",
+  // UI theme: "daybreak" (light) or "polar-night" (dark)
+  "theme": "daybreak",
 
   // Custom system prompt to append to the default
   // "custom_system_prompt": "",

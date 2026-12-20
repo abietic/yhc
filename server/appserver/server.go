@@ -739,6 +739,9 @@ func (s *Server) handleWebAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 var webAssetPaths = map[string]string{
+	"/aurora.svg":                           "assets/aurora.svg",
+	"/folder.svg":                           "assets/folder.svg",
+	"/yhc.svg":                              "assets/yhc.svg",
 	"/rich/KaTeX_AMS-Regular.woff2":         "assets/rich/KaTeX_AMS-Regular.woff2",
 	"/rich/KaTeX_Caligraphic-Bold.woff2":    "assets/rich/KaTeX_Caligraphic-Bold.woff2",
 	"/rich/KaTeX_Caligraphic-Regular.woff2": "assets/rich/KaTeX_Caligraphic-Regular.woff2",
