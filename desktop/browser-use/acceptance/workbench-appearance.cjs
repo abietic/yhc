@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { makeIsolatedEnvironment, activeTurnFixtureEnvironment } = require('../../scripts/unpacked_lifecycle_smoke.cjs');
+const { offlineWorkbenchEnvironment } = require('./workbench-panels.cjs');
 const { closeElectron } = require('./packaged-cleanup.cjs');
 const { packagedBrowserPaths, dailyChrome } = require('./run-packaged.cjs');
 const { packageIdentity } = require('./package-identity.cjs');
@@ -166,7 +166,7 @@ async function main() {
   const file = path.join(out, 'appearance.json');
   console.log(file);
   try {
-    const env = activeTurnFixtureEnvironment(makeIsolatedEnvironment(root), 'http://127.0.0.1:1');
+    const env = offlineWorkbenchEnvironment(root);
     env.BROWSER_USE_CHROMIUM_EXECUTABLE = chromiumPath;
     for (const restart of [false, true]) {
       const desktop = await _electron.launch({ executablePath: executable, env, cwd: root, timeout: 35000,

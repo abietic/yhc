@@ -418,13 +418,13 @@ function openSheet(kind, trigger) {
   sheetTrigger = trigger || document.activeElement;
   renderSheets();
   renderTasks(activeSession(state));
-  const close = nextKind === 'navigation'
-    ? $('navigation-close')
-    : $('inspector-close');
-  // Visibility transitions begin on the first painted frame. Focus after that
-  // frame, and never steal focus if the sheet was closed in the meantime.
+  const close = nextKind === 'navigation' ? $('navigation-close') : $('inspector-close');
+  const initialFocus = document.activeElement;
+  // Wait for visibility. A wide inspector leaves the conversation interactive,
+  // so a newer focus choice there takes priority over deferred initial focus.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (openSheetKind === nextKind) close.focus();
+    if (openSheetKind !== nextKind) return;
+    if ($('conversation').inert || document.activeElement === initialFocus) close.focus();
   }));
 }
 
