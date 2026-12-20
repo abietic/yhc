@@ -107,6 +107,12 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，会话、草稿、焦点及输入选区保持。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
+### 复查工作台外观、草稿与偏好重启
+
+采用相同的 macOS 目录包和测试 Chrome 环境。在仓库根目录运行 `node desktop/browser-use/acceptance/workbench-appearance.cjs`。命令打印本轮 `appearance.json` 的路径，合成测试页面的截图保存在同一目录。它不参与模型计分。
+
+[外观验收](workbench-appearance.cjs)用独立临时目录首启，关闭主窗及预览窗的配色模拟。检查 Daybreak、Tools 键盘进入与退出、700×560 窄窗十行草稿、收起工具时仍可见的活动目标和断开后的草稿。通过设置切换浅 → 深 → 浅，确认已打开浮窗的页头和页脚跟随。再保存深色，重启同一测试配置检查偏好。输入区高度只记录实测值。
+
 ## 离线核对同包回执
 
 在仓库根目录显式传入需要对照的本地 JSON 文件。可以省略未测项目，缺项显示为 `untested`。例如
