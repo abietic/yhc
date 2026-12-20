@@ -14,11 +14,12 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import tarfile
 import tempfile
 from uuid import uuid4
 
-from harbor.environments.docker.docker import DockerEnvironment
+from harbor.environments.docker.docker import DockerEnvironment, _sanitize_docker_compose_project_name
 from harbor.models.task.config import ArtifactConfig, NetworkMode, TaskOS, VerifierEnvironmentMode
 from harbor.models.task.verifier_mode import resolve_effective_verifier_env_config
 from harbor.models.trial.config import TrialConfig
@@ -144,6 +145,30 @@ class IsolatedVerifierTrial(Trial):
         return isolated_task(task, native_session_workspace=getattr(config, "native_session_workspace", None)), download
 
 
+async def _stop_compose_group(process):
+    # Only used for a client spawned with start_new_session=True. The Docker
+    # CLI can exit while its Compose plugin still owns the output pipe.
+    def signal_group(sig):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            return False
+        return True
+
+    async def join():
+        await process.communicate()
+        while signal_group(0):
+            await asyncio.sleep(0.02)
+
+    if signal_group(signal.SIGTERM):
+        try:
+            await asyncio.wait_for(join(), timeout=5)
+            return
+        except asyncio.TimeoutError:
+            signal_group(signal.SIGKILL)
+    await join()
+
+
 class IsolatedDockerEnvironment(DockerEnvironment):
     """Only an explicit all-no-network role enters this restricted topology.
 
@@ -153,7 +178,7 @@ class IsolatedDockerEnvironment(DockerEnvironment):
     """
 
     @staticmethod
-    async def _collect_buffered_output(process, *, timeout_sec, stdin_data=None):
+    async def _collect_buffered_output(process, *, timeout_sec, stdin_data=None, own_group=False):
         # Harbor 0.22 cleans its streamed client on cancellation, but its buffered
         # path only handles an inner timeout. Trial's outer verifier timeout
         # cancels that path. Reap the managed local client before propagating;
@@ -162,17 +187,20 @@ class IsolatedDockerEnvironment(DockerEnvironment):
             return await DockerEnvironment._collect_buffered_output(
                 process, timeout_sec=timeout_sec, stdin_data=stdin_data)
         except BaseException:
-            if process.returncode is None:
+            if own_group or process.returncode is None:
                 async def stop():
                     try:
                         # Keep Harbor's five-second TERM grace, with a bounded
                         # extra second for KILL/join. Failed teardown is not a
                         # successfully propagated cancellation.
-                        try:
-                            await asyncio.wait_for(DockerEnvironment._terminate_process(process), timeout=6)
-                        except ProcessLookupError:
-                            await asyncio.wait_for(process.wait(), timeout=1)
-                    except asyncio.TimeoutError as error:
+                        if own_group:
+                            await asyncio.wait_for(_stop_compose_group(process), timeout=6)
+                        else:
+                            try:
+                                await asyncio.wait_for(DockerEnvironment._terminate_process(process), timeout=6)
+                            except ProcessLookupError:
+                                await asyncio.wait_for(process.wait(), timeout=1)
+                    except (asyncio.TimeoutError, OSError) as error:
                         raise PolicyError('managed_client_cleanup_unverified') from error
 
                 cleanup = asyncio.create_task(stop())
@@ -298,6 +326,10 @@ class IsolatedDockerEnvironment(DockerEnvironment):
         return paths
 
     async def _run_docker_compose_command(self, command, **kwargs):
+        if (os.name == 'posix' and self._isolated and command[0] == 'exec'
+                and kwargs.get('check') is False and kwargs.get('on_output') is None
+                and kwargs.get('stdin_data') is None):
+            return await self._run_verifier_exec(command, kwargs.get('timeout_sec'))
         if command[0] in ("up", "create", "start", "run"):
             rendered = await super()._run_docker_compose_command(["config", "--format", "json"])
             config = json.loads(rendered.stdout)
@@ -309,6 +341,24 @@ class IsolatedDockerEnvironment(DockerEnvironment):
             elif self._agent_capture_source is not None:
                 self._verify_agent_capture(config)
         return await super()._run_docker_compose_command(command, **kwargs)
+
+    async def _run_verifier_exec(self, command, timeout_sec):
+        # Harbor 0.22 has no spawn hook. Mirror its buffered exec argv and
+        # environment, but give this local client a private process group.
+        args = ['docker', 'compose', '--project-name', _sanitize_docker_compose_project_name(self.session_id),
+                '--project-directory', str(self.environment_dir.resolve())]
+        for path in self._docker_compose_paths:
+            args.extend(['-f', str(path.resolve())])
+        process = await asyncio.create_subprocess_exec(
+            *args, *command, env=self._compose_env_vars(include_os_env=True), start_new_session=True,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        # Route command deadlines through the same shielded cleanup as trial
+        # cancellation, instead of letting Harbor time out only the CLI leader.
+        try:
+            async with asyncio.timeout(timeout_sec or None):
+                return await self._collect_buffered_output(process, timeout_sec=None, own_group=True)
+        except asyncio.TimeoutError as error:
+            raise RuntimeError(f"Command timed out after {timeout_sec} seconds") from error
 
     async def _apply_network_policy(self, network_policy):
         if self._isolated:
