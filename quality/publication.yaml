@@ -5605,7 +5605,7 @@ privacy:
       purpose: synthetic-security-fixture
     # Reserved example URI rejected as an invalid Docker image reference.
     - path: scripts/terminal_bench/test_harbor_trial.py
-      line: 42
+      line: 46
       rule_id: private-url
       match_sha256: 01d229b083b5ed4ff0576c84c4c8fc73191dac49059334cfcaefe15bdf62a14e
       purpose: synthetic-security-fixture
