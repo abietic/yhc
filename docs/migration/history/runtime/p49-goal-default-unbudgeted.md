@@ -10,6 +10,10 @@
 > [`sessions.md`](../../../architecture/state/sessions.md), and
 > [`configuration.md`](../../../architecture/platform/configuration.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback) · [Evidence](#evidence)
+
 ## Outcome
 
 Supported saved-root TUI and Plain composition roots now project Goal as

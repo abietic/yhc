@@ -6,6 +6,10 @@
 
 > **Ownership:** historical reference-to-Go evidence map; not an active plan
 
+[终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
+
+[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
@@ -342,7 +346,9 @@ M4.4 also removes modal-routing ambiguity. Permission, MCP approval, plan
 approval, user question, resume, help, pickers, settings, task/team panels, and
 confirmation overlays now enter one formal `DialogStack`. Only the top layer
 receives keys; layers render back-to-front; every frame records the state to
-restore. If a covered asynchronous permission resolves or is canceled, removing
+restore.
+
+If a covered asynchronous permission resolves or is canceled, removing
 that frame rewires the upper frame's return state rather than dropping the user
 back to chat. Runtime-interaction dialogs answer/cancel before Ctrl+C continues
 to query interruption; passive overlays consume Ctrl+C after closing.

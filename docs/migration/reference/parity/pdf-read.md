@@ -1,7 +1,7 @@
 # PDF Read Parity Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-12
+**Snapshot:** 2026-07-12
 **Result:** P8 adaptation complete at this snapshot
 
 > **Ownership:** This report owns the reference comparison and accepted Go/Eino
@@ -9,6 +9,10 @@
 > [`architecture/capabilities/tool-registry.md`](../../../architecture/capabilities/tool-registry.md);
 > closeout evidence belongs in
 > [`migration/history/runtime/p1-p8.md`](../../history/runtime/p1-p8.md).
+
+[对照研究](../README.md) · [当前文档 · 工具注册](../../../architecture/capabilities/tool-registry.md)
+
+[Observable Question](#observable-question) · [Reference Contract](#reference-contract) · [Acceptance Criteria](#acceptance-criteria) · [Non-Goals](#non-goals)
 
 ## Observable Question
 

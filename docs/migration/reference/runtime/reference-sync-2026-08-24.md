@@ -8,6 +8,10 @@
 > non-Claude repositories under `.reference/`. This snapshot does not own YHC
 > product scope, current behavior, or execution order.
 
+[对照研究](../README.md) · [当前文档 · 同步流程](../../../guides/reference-sync.md)
+
+[Evidence limits](#evidence-limits) · [Recommendation](#recommendation)
+
 All five existing non-Claude references fast-forwarded to their configured
 upstream, and `deepseek-harness` was added as a clean sixth comparison source.
 The existing `.reference/codex/.yhc/transcripts/` files were not tracked by

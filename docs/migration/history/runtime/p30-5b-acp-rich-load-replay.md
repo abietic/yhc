@@ -9,6 +9,10 @@
 > [`transcripts.md`](../../../architecture/state/transcripts.md). Provider-rich
 > assistant replay remains G20 and is not claimed here.
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Outcome](#outcome) · [Fidelity And Privacy Boundary](#fidelity-and-privacy-boundary) · [Ordering And Failure Settlement](#ordering-and-failure-settlement) · [Verification](#verification)
+
 ## Outcome
 
 P30.5b completed a `project-native` slice inside P30's accepted `combine`

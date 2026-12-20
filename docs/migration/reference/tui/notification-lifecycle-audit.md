@@ -13,6 +13,10 @@
 > accepted implementation contract belongs in
 > [`p35-tui-notification-lifecycle.md`](../../plans/p35-tui-notification-lifecycle.md).
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decision](#decision) · [Evidence Matrix](#evidence-matrix) · [Compatibility and Exclusions](#compatibility-and-exclusions) · [Evidence Limits](#evidence-limits)
+
 ## Decision
 
 Use `combine`: preserve Eino-Agent's status-line placement, severity styling,
@@ -41,6 +45,8 @@ layout placement, queue priority/folding, and non-TUI entrypoints.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 通知直达界面的旧路径
+    accDescr: 从引擎派发到终端适配器，沿界面更新路径追踪通知何时可见。
     participant Engine as "engine notification goroutine"
     participant Adapter as "tuiNotifyAdapter"
     participant Stack as "NotificationStack"
@@ -117,6 +123,8 @@ The accepted sequence is:
 
 ```mermaid
 sequenceDiagram
+    accTitle: 带过期调度的通知交付方案
+    accDescr: 有界队列交付通知，计时事件清理到期项并安排下一次刷新。
     participant Engine as "engine notification goroutine"
     participant Mailbox as "bounded transport mailbox"
     participant Program as "tea.Program"

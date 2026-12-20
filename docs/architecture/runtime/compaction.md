@@ -6,7 +6,9 @@
 > **Ownership:** canonical ProjectGraph preparation/reconciliation ordering;
 > `engine/compact` transformations
 
-## Current Compaction Path
+一次请求过长时，先看压缩前后送给模型的消息是否真的发生变化。一次有效的压缩会切换后续请求的上下文，同时保留先前的历史。空摘要或没有进展的变换不能成为无限重试的理由。
+
+## 压缩由谁发起
 
 The host selects preparation and compaction independently through `core.context` and `core.compaction`. See the [configuration examples and execution diagram](core-module-composition.md).
 
@@ -16,11 +18,11 @@ the default preparation policy orders local transforms. The canonical round life
 hooks, and installs the resulting message state. `QueryEngine` then appends one
 durable lifecycle record for each completed automatic or manual compaction.
 
-P30.3 media recovery reuses the same transcript lifecycle kind for one
+Media recovery reuses the same transcript lifecycle kind for one
 historical-media active-context projection, but not the ordinary compaction
 pipeline or its retry counters.
 
-## Current pre-model order
+## 发请求前依次做什么
 
 1. Keep messages after the latest compact boundary.
 2. Apply the general tool-result budget.

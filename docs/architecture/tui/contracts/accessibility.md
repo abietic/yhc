@@ -1,4 +1,4 @@
-# TUI Accessibility Contract
+# 无色、低动效与可读性
 
 **Status:** current
 
@@ -7,6 +7,8 @@
 **Ownership:** terminal capability/config selects accessibility mode;
 `internal/tui.App` applies final-frame and interaction behavior; renderers own
 semantic text and width safety.
+
+把同一条待批准请求分别放在彩色终端与 `NO_COLOR=1` 环境中。两种画面都应能从文字辨认请求、等待状态和可选动作。再单独改变宽度或动效设置，避免把截断问题误判为配色问题。
 
 ## No-Color
 
@@ -77,6 +79,7 @@ Markdown table geometry has a narrower contract. The App-selected immutable
 ANSI/OSC handling. Custom table layout consumes that exact profile for
 measurement, wrap, truncate, padding, overflow, borders, and narrow fallback;
 no Glamour post-render table repair remains.
+
 Wrapped SGR and OSC 8 state closes before a
 physical-line border and reopens only on the continuation. Every complete
 top-level, stable-prefix, blockquote, list, and blockquote-list table derives
@@ -90,13 +93,17 @@ Renderer, stable/full fragment, frozen history-item, and viewport caches
 include exact width plus the App-owned theme generation, geometry generation,
 color profile, selected profile identity, and completeness where relevant.
 Accessibility geometry therefore cannot reuse a stale profile or live/final
-projection, including after thread restore or durable reset. Chat rows, sticky
+projection, including after thread restore or durable reset.
+
+Chat rows, sticky
 prompts, bands, main/sidebar fitting, wide-sidebar content, status-hook output,
 the complete final frame, and jump-pill render/hitbox geometry now use the same
 profile. The pill publishes its final row and inclusive/exclusive cell bounds
 once; rendering and primary-click routing consume that same result. Final
 clipping and pill centering expand tabs from the owning rectangle origin,
-never split an EGC, and close SGR/OSC state per physical row. The separately
+never split an EGC, and close SGR/OSC state per physical row.
+
+The separately
 named `terminalLayoutSafetyWidth` compatibility heuristic is deleted. A
 type-aware Go AST gate spans the supported Linux amd64, Darwin amd64/arm64,
 and Windows amd64 production builds and rejects unclassified direct width
@@ -109,7 +116,9 @@ The deterministic profile is a logical cell contract, not a claim about every
 terminal/font pair. `/terminal` therefore reports `Terminal/font: not inferred`.
 PTY fixtures can prove emitted bytes, resize/repaint behavior, click routing,
 and terminal-mode restoration, but cannot observe glyph pixels or font
-fallback. The separately labelled
+fallback.
+
+The separately labelled
 [`TestG11F2PhysicalGridDiagnostic`](../../../../internal/tui/g11f2_terminal_closeout_unix_test.go)
 is opt-in and opens the controlling terminal directly. It accepts a
 cursor-position result only when the invocation names the terminal, terminal

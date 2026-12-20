@@ -9,6 +9,10 @@
 > [Query Engine](../../../architecture/runtime/query-engine.md) 与
 > [模型 Provider](../../../architecture/platform/model-providers.md)。
 
+[对照研究](../README.md) · [当前文档 · 测试策略](../../../contributing/testing-strategy.md)
+
+[采用结论与候选验证](#采用结论与候选验证) · [本轮验证边界](#本轮验证边界)
+
 官方有 Flash + DSH 的 TB4 汇总成绩，但本次没有找到
 `wal-recovery-ordering` 的官方单题得分或 trace。YHC 最新失败已经定位到
 Agent 生成程序的并发约束及自测覆盖盲点；目前没有证据把它归因于

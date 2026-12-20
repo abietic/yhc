@@ -12,6 +12,10 @@
 > execution belongs in
 > [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md).
 
+[对照研究](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Frozen Question](#frozen-question) · [ACP v1 Contract](#acp-v1-contract)
+
 ## Frozen Question
 
 How should Eino-Agent project its existing engine-owned text, tool lifecycle,
@@ -223,6 +227,8 @@ for v2.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 对照研究中的工具流式更新
+    accDescr: 当时的 ACP 适配器从分片发出开始事件，而引擎按合并后的调用执行并返回结果。
     participant M as Model/provider
     participant E as QueryEngine
     participant A as ACP Agent.streamEvent

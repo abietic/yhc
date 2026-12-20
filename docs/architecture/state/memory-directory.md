@@ -8,6 +8,8 @@
 > safety. Session-derived compaction memory and effective config/auth resolution
 > are separate owners.
 
+会话转到临时 worktree 后，工作目录与长期记忆根可能不同。写入前先核对项目根、记忆作用域和索引文件，避免把长期资料留在即将删除的目录里。
+
 ## Runtime Boundary
 
 Persistent file memory is independent from transcript and compaction memory:
@@ -32,8 +34,8 @@ the stable memory root to the restored session CWD.
 | private | `GetAutoMemPathForProject(root)` |
 | team | canonical absolute `YHC_TEAM_MEMORY_DIR` |
 | Agent user | `GetMemoryBaseDir()/agent-memory/<agent>` |
-| Agent project | `<root>/.eino-agent/agent-memory/<agent>` |
-| Agent local | `<root>/.eino-agent/agent-memory-local/<agent>`; with `YHC_REMOTE_MEMORY_DIR`, `<remote>/projects/<sanitized-root>/agent-memory-local/<agent>` |
+| Agent project | `<root>/.yhc/agent-memory/<agent>` |
+| Agent local | `<root>/.yhc/agent-memory-local/<agent>`; with `YHC_REMOTE_MEMORY_DIR`, `<remote>/projects/<sanitized-root>/agent-memory-local/<agent>` |
 
 Auto memory is disabled by the explicit disable flag or simple/bare mode.
 Library callers opt in through `QueryEngineConfig.EnablePersistentMemory`; that

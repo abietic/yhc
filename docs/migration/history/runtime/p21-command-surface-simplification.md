@@ -11,6 +11,10 @@
 > [`architecture/capabilities/commands.md`](../../../architecture/capabilities/commands.md);
 > current planning belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
+
+[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Acceptance Baseline](#acceptance-baseline) · [Frozen Invariants](#frozen-invariants)
+
 ## Decision
 
 P21 was delivered under the **`combine`** decision:

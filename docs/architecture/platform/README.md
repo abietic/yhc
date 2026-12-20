@@ -5,9 +5,19 @@
 
 > **Ownership:** change-oriented index for composition roots, configuration, providers, onboarding, notifications, and services
 
-Use this group for process composition, configuration, providers, transports, onboarding, notifications, and services whose lifecycle depends on an entrypoint.
+先按入口检查实际创建的对象。比如 `doctor` 可以解析配置，`serve mcp` 可以调度一组工具，两者都无需执行模型请求。
 
-## Change routes
+```mermaid
+flowchart LR
+    accTitle: 各类入口启动哪些服务
+    accDescr: 会话入口连接模型运行时和引擎。检查命令读取本地配置。独立 MCP 入口直接提供工具。
+    E["入口"] -->|"对话"| R["模型路由"]
+    R --> Q["QueryEngine"]
+    E -->|"配置检查"| D["本地诊断"]
+    E -->|"独立 MCP"| T["工具服务"]
+```
+
+## 按入口追踪依赖
 
 | Change | Start here | Required cross-check |
 |---|---|---|
@@ -19,7 +29,3 @@ Use this group for process composition, configuration, providers, transports, on
 | First-run behavior | [onboarding](onboarding.md) | [configuration](configuration.md) |
 | Desktop/terminal notifications | [notifications](notifications.md) | [TUI architecture](../tui/README.md), owning entrypoint |
 | Background memory, shutdown, resume rebinding | [runtime services](runtime-services.md) | [sessions](../state/sessions.md), [memory directory](../state/memory-directory.md) |
-
-## Composition rule
-
-The platform layer constructs the runtime but does not redefine turn semantics. Check every lifecycle claim separately for TUI, plain REPL, headless, ACP, standalone MCP, and sub-agent compositions.

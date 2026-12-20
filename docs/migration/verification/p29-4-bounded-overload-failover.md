@@ -8,6 +8,10 @@
 > requests, attempt-scoped output, usage attribution, entrypoint commitment,
 > and retained ProjectGraph tool ownership.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p29-4-bounded-overload-failover.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Reproduction](#reproduction) · [Security, Recovery, And Persistence Boundary](#security-recovery-and-persistence-boundary) · [Boundary](#boundary)
+
 ## Result
 
 P29.4 maps the promoted `combine` contract to production behavior:

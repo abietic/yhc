@@ -1,16 +1,21 @@
-# Public Source And Release Boundary
+# 公开源码与发布审查
 
 **Status:** current
+
 **Last verified:** 2026-10-29
 
-> **Ownership:** public-source classification, provenance clearance, privacy
-> review, and clean-root release boundary
+> **Ownership:** 说明哪些文件可以进入公开树，以及如何分开验证来源、隐私、依赖和发布产物。
 
-This directory explains why a tracked file may enter the YHC public source
-tree. It does not authorize a remote change. The release operator must still
-materialize a clean tree, verify that exact tree, obtain explicit approval
-before remote mutation, and obtain a separate approval before changing
-visibility.
+一份可以构建的工作树还需要经过来源和隐私检查，才能成为公开候选。按下表查找证据。历史上的[首次公开审查](root-clearance.md)只能说明当时的候选树。
+
+| 要确认的事 | 依据 |
+|---|---|
+| 文件归属、第三方条款和映射 | [分类策略](../../quality/publication.yaml) · [公开树范围](#what-the-public-tree-contains) |
+| 是否混入本地路径、记录或密钥 | [隐私与依赖检查](#privacy-and-dependency-gates) |
+| 二进制分发需要保留哪些声明 | [原生依赖](#native-dependency-notices) · [NOTICE](../../NOTICE) |
+| 哪个提交可作为首次发布的根 | [独立根提交](#clean-root-publication) |
+
+先物化候选树，针对相同内容运行检查。准备远程仓库和更改可见性分别需要明确授权。任何一步发现树身份、签名、规则或 CI 结果不符时都应停下复核。
 
 ## What the public tree contains
 
@@ -39,7 +44,9 @@ notice are under `internal/webui/assets/vendor/`. The root
 `server/appserver/**`, `internal/webui/**`, `desktop/**`, and the desktop serve
 composition file are separately classified as mutually exclusive project-owned
 rules. Marked runtime and retained license/notice paths are separately
-classified as MIT third-party material. The Node dependency policy
+classified as MIT third-party material.
+
+The Node dependency policy
 (`quality/node-dependency-licenses.yaml`) is the reviewed source of truth.
 `make node-sbom` deterministically generates CycloneDX evidence below ignored
 `build/publication/` state, matching the Go SBOM boundary; generated reports
@@ -101,6 +108,7 @@ even when YHC selects terminal output. The reviewed scopes are MIT for Chroma
 and OFL-1.1-RFN for the font. The retained
 [`COPYING`](../../third_party/notices/chroma.COPYING) includes both complete
 licenses and the font copyright and reserved-name statements.
+
 [`provenance`](../../third_party/notices/chroma.PROVENANCE.json) pins the
 upstream version and source digest. Its detector observation remains separate:
 CycloneDX reports OFL-1.1-no-RFN, which does not replace the reviewed scopes.
@@ -114,21 +122,28 @@ contains its executable and readable license/provenance files. `make build`
 also refreshes the license sidecars in each platform directory. Distribute the
 whole package rather than extracting a binary and discarding its notices.
 Desktop packaging copies the same two Chroma files into `resources/licenses/`.
+
 The after-pack verifier checks their exact bytes and digest against the reviewed
 source; file presence alone is insufficient. The notice directory's
 `.gitattributes` retains upstream COPYING line endings during Windows Git
 checkout, including `core.autocrlf=true`; the digest check still rejects CRLF
-conversion or any other byte change. This checkout rule is separately classified
+conversion or any other byte change.
+
+This checkout rule is separately classified
 as project-owned control metadata and grants no permission to other notice files.
 Both delivery entrypoints use Go's
 read-only module resolver with `GOWORK=off` and offline lookup to bind the selected
-Chroma version and reject active replacements. They inspect the actual backend's
+Chroma version and reject active replacements.
+
+They inspect the actual backend's
 Go build information, reject missing or changed Chroma dependencies and
 replacements, and check both GOOS and GOARCH against the supported package
 architecture. Missing architectures and universal backends are rejected.
 Desktop inspection bootstraps the backend's build Go version with the launcher,
 then selects that exact existing version from PATH or Go's standard toolchain
-module cache. It never requests a toolchain download or disables checksum
+module cache.
+
+It never requests a toolchain download or disables checksum
 validation, and all inspection commands share a 30-second deadline. Packaging
 therefore needs the actual build toolchain and resolved module metadata in cache;
 an older launcher can use an already cached newer compiler.

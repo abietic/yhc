@@ -9,6 +9,8 @@
 > measurement behavior belongs in
 > [`permissions.md`](../../../architecture/capabilities/permissions.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
 ## Outcome
 
 Reviewer p50, p95, and sample count now describe retained events for which a

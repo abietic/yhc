@@ -8,14 +8,20 @@
 > bounded decisions; and QueryEngine restore staging plus Goal cold
 > normalization for Session activation
 
-## Current Recovery Cascades
+同一句“请求失败”可能需要完全不同的处理。请求过大时先核对内容变换，过载时核对尝试次数与路由，用户取消时核对终态。每次重新发送前都要能说明发生了什么变化、上一次尝试如何收尾。
+
+[重试顺序](#ordered-cascades) · [目标冷恢复](#durable-goal-cold-recovery) · [跨项目切换](#从项目-a-恢复到-b哪些资源会切换) · [会话资源](#一次恢复怎样处理四种会话资源) · [子代理与记忆](#从项目-a-切到-b子代理和记忆何时使用-b)
+
+## 失败后先检查什么
 
 Recovery converts model/API failures into explicit retry, transformation, or
 terminal transitions. `runCanonicalModelRound` now owns production
 same-route retry and the overload-only ordered profile coordinator for
 ProjectGraph. The package provides classifiers and bounded cascades; canonical
 after-model reconciliation owns prompt-too-long, media, and max-output-token
-counters and decides when recovered messages replace round state. Media-size
+counters and decides when recovered messages replace round state.
+
+Media-size
 recovery is bound to one exact current turn and one logical round. It may
 commit one historical-media projection, prepare deterministic attempt-local
 current-image derivatives, and use one freshly admitted rich fallback route.
@@ -152,7 +158,9 @@ writers share one QueryEngine media-lifecycle gate from store publication
 through durable ref commit; collection takes the exclusive side. It snapshots
 every physical transcript prompt ref, including superseded lifecycle
 snapshots, plus refs from every coordinator state, then revalidates the exact
-transcript object/revision and coordinator revision before pruning. The store
+transcript object/revision and coordinator revision before pruning.
+
+The store
 publishes the retained manifest before deleting an unreferenced blob, so
 cancellation or a crash can retain an orphan but cannot make a live ref dangle.
 No startup, timer, offline, or automatic collection path exists.
@@ -300,13 +308,16 @@ non-production transform are reproduced in
 [`P30.0 multimodal characterization`](../../migration/verification/p30-0-multimodal-characterization.md).
 The fail-closed replacement is recorded in
 [`P30.1a terminal media safety`](../../migration/history/runtime/p30-1a-terminal-media-safety.md).
+
 The restart-safe immediate prompt boundary is recorded in
 [`P30.2a durable media store`](../../migration/history/runtime/p30-2a-durable-media-store.md).
 The ref-only saved-queue and transcript-before-settlement boundary is recorded in
 [`P30.2b runtime media refs`](../../migration/history/runtime/p30-2b-runtime-media-refs.md).
+
 Ref-only lifecycle projections, independent branching, sanitized export,
 private-migration rejection, and manual reachability collection are recorded
 in [`P30.2c Session media lifecycle`](../../migration/history/runtime/p30-2c-session-media-lifecycle.md).
+
 Exact historical projection, Recovery Profile v1, durable activation, and
 fresh rich fallback admission are recorded in
 [`P30.3 media-size recovery`](../../migration/history/runtime/p30-3-media-size-recovery.md).

@@ -2,11 +2,15 @@
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-16; `.reference/grok-build` at `b189869b7755d2b482969acf6c92da3ecfeffd36`
-**Last verified:** 2026-07-17
+**Snapshot:** 2026-07-17
 
 > **Ownership:** source-backed evidence about Grok Build's session actor, turn
 > recovery, tool runtime, goal harness, subagent lifecycle, and Pager TUI; this
 > report does not own Eino-Agent's current architecture or execution plan.
+
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Research Boundary](#research-boundary) · [Goal Harness](#goal-harness)
 
 ## Conclusion
 
@@ -60,24 +64,26 @@ Claims below use these labels:
 
 ```mermaid
 sequenceDiagram
+    accTitle: Grok 的会话请求和工具返回
+    accDescr: 命令经过 ACP 和会话调度进入模型采样，工具运行时回传进度与终态。
     participant Pager as "xai-grok-pager"
     participant ACP as "ACP/session bridge"
-    participant Actor as "SessionActor"
+    participant SessionProc as "SessionActor"
     participant Turn as "turn and recovery"
     participant Sampler as "model sampler"
     participant Bridge as "ToolBridge / FinalizedToolset"
     participant Runtime as "xai-tool-runtime"
 
     Pager->>ACP: prompt, cancel, permission, session command
-    ACP->>Actor: SessionCommand
-    Actor->>Actor: queue and choose runnable task
-    Actor->>Turn: handle_prompt
+    ACP->>SessionProc: SessionCommand
+    SessionProc->>SessionProc: queue and choose runnable task
+    SessionProc->>Turn: handle_prompt
     Turn->>Sampler: process conversation turn
     Sampler->>Bridge: dispatch tool calls
     Bridge->>Runtime: call_streaming with Resources
     Runtime-->>Sampler: progress and required terminal item
-    Sampler-->>Actor: completion outcome
-    Actor-->>Pager: ordered session and chat-state updates
+    Sampler-->>SessionProc: completion outcome
+    SessionProc-->>Pager: ordered session and chat-state updates
 ```
 
 Primary source map:
@@ -240,6 +246,8 @@ tool that runs another prompt.
 
 ```mermaid
 sequenceDiagram
+    accTitle: Grok 的父子任务与界面切换
+    accDescr: 父任务发起子任务，协调器接收结束结果，界面可以检查或切换子视图。
     participant Parent as "parent model turn"
     participant Task as "TaskTool"
     participant Backend as "SubagentBackend"

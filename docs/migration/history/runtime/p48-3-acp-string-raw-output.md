@@ -8,6 +8,8 @@
 > **Ownership:** completion record for P48.3/G44; current behavior belongs in
 > [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
 ## Outcome
 
 ACP replay now passes validated durable tool-result text directly to the SDK

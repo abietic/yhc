@@ -1,10 +1,14 @@
 # G9 Markdown Display-Cell Geometry
 
 **Status:** historical
-**Last verified:** 2026-07-25
+**Snapshot:** 2026-07-25
 
 > **Ownership:** accepted G9 user outcome, immutable display-cell and semantic
 > table target, ordered slices G9.A-G9.E, promotion gates, and rollback
+
+[设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants) · [Verification](#verification)
 
 ## Problem
 
@@ -87,7 +91,9 @@ internally inconsistent. It must preserve:
 ## Target Pipeline
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: Markdown 表格中的显示单元
+    accDescr: 从原始 Markdown 解析表格，再按显示单元计算列宽，保持文本和终端几何一致。
     Source["canonical Markdown source"] --> AST["Goldmark AST"]
     AST --> Table["semantic table nodes"]
     Table --> Runs["styled logical runs"]

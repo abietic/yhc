@@ -1,115 +1,56 @@
-# Project Direction
+# YHC 的产品方向与取舍
 
 **Status:** current
-**Last verified:** 2026-07-17
 
-> **Ownership:** product objective, reference-evidence hierarchy, adoption
-> decisions, and long-term evolution principles for YHC
+**Last verified:** 2026-12-20
 
-## Product objective
+> **Ownership:** 说明 YHC 要解决的问题、证据的优先级和参考实现的采纳规则。
 
-YHC is an independent Go/Eino coding agent. Its objective is to preserve
-the most useful and difficult-to-reproduce capabilities demonstrated by Claude
-Code Ripe, combine verified strengths from other mainstream coding agents, and
-develop project-native capabilities where they improve real coding work.
+YHC 是独立的 Go/Eino 编程助手。用户应该能在真实仓库中读懂代码、完成修改并验证结果。即便跨越多个回合、进程或协作任务，也应能判断谁做了什么、为什么获准，以及从哪里安全地继续。
 
-The project is no longer governed by a 1:1 porting objective. Compatibility with
-Claude Code Ripe remains valuable, especially for mature tool, permission,
-recovery, compaction, session, and Agent workflows, but reference similarity is
-evidence rather than the product goal.
+## 用什么衡量结果
 
-The target is a coding agent that is:
+- **任务结果**能用仓库状态、测试或可复查的输出验证。拒绝、取消和失败也要有明确结果。
+- **长期工作**能在重启后找回正确的上下文。并发任务有明确的身份和结束条件，旧事件不会覆盖新结果。
+- **不同入口**保留必要的授权、顺序、持久化和恢复约束。TUI、CLI、桌面、ACP 与 MCP 可以提供不同的交互面。
+- **不同模型**通过能力和适配层表达差异。扩展应有清晰的边界，新增复杂度要有可验证的收益。
 
-- effective at understanding, changing, and verifying real repositories;
-- safe and predictable around tools, permissions, cancellation, and recovery;
-- durable across long sessions, restarts, and multi-Agent work;
-- portable across providers and usable through TUI, CLI, ACP, and MCP surfaces;
-- extensible without turning every reference feature into permanent core
-  complexity; and
-- recognizably YHC through project-owned runtime contracts and workflows.
+## 证据冲突时如何决定
 
-## Decision hierarchy
+1. 先确认用户希望完成的任务、成功标准和涉及的入口。
+2. 检查安全、数据完整性与可恢复性。方便或兼容都不能抵消这些约束。
+3. 沿[生产调用和测试](docs/architecture/code-map.md)核实现状。文档、注释、同名符号和注册项只能帮助定位。
+4. 对同一场景比较参考实现，记录快照、例外和兼容性约束。保留 Claude Code Ripe 在工具、授权、恢复、压缩、会话与 Agent 协作中经过验证的有用行为。
+5. 用户结果相当时，再比较 Go/Eino 的适配程度、可维护性、性能和运行成本。
 
-Use the following order when evidence or implementations disagree:
+## 如何选择参考项目
 
-1. **Accepted user outcome and product value** determine whether work belongs in
-   scope.
-2. **Safety, integrity, and recoverability invariants** constrain every design;
-   popularity or reference fidelity cannot override them.
-3. **Current YHC source, production wiring, and tests** define what the
-   product does today and what a change may regress.
-4. **Verified reference behavior** supplies alternatives, edge cases, and
-   compatibility expectations; no single reference automatically owns the
-   target design.
-5. **Go/Eino fit, maintainability, performance, and operational cost** decide
-   between alternatives that deliver comparable user value.
-
-Documentation, a reference comment, a similarly named symbol, or a parity
-percentage cannot override current runtime evidence or create product scope.
-
-## Reference roles
-
-Reference projects are a comparative evidence set, not a precedence chain:
-
-| Reference | Primary value to YHC | Boundary |
+| 参考项目 | 值得核实的问题 | 需要独立决定的部分 |
 |---|---|---|
-| Claude Code Ripe | Broad capability baseline, mature lifecycle ordering, difficult edge cases, and compatibility scenarios | Not an automatic feature backlog or mandatory architecture |
-| Eino and Eino ADK | Native Go Agent mechanisms, model/tool orchestration, middleware, interruption, and runner lifecycle | Framework capability does not define product policy or outward contracts |
-| Codex | Typed thread/event identity, replay, multi-Agent control, and multi-client protocol patterns | App-server or persistence architecture requires a measured local need |
-| Crush | Go/Bubble Tea composition, service boundaries, and terminal-native implementation patterns | Similar language or UI stack is not sufficient reason to copy ownership |
-| OpenCode | Extensibility, session/workspace patterns, permissions, and product integration ideas | Experimental or high-complexity patterns require independent evidence |
-| Pi and other focused agents | Small-kernel composition and extension boundaries | Minimalism must not remove required safety, durability, or workflows |
+| Claude Code Ripe | 成熟工作流的顺序和兼容边界，尤其是难复现的异常路径 | 产品范围、宿主服务、是否需要对应功能 |
+| Eino 与 Eino ADK | 模型、工具、中间件、中断和 Runner 生命周期 | 权限政策与对外契约 |
+| Codex | 线程和事件身份、重放、多 Agent 控制、多客户端协议 | 服务与存储的部署成本 |
+| Crush | Go 与 Bubble Tea 的组合、终端交互和服务边界 | 组件职责与生命周期 |
+| OpenCode | 扩展、会话、工作区、权限与集成 | 实验性方案的稳定性与复杂度 |
+| Pi 等小型 Agent | 核心与扩展的分工 | 哪些安全、持久性和工作流必须保留 |
 
-Add or refresh a reference only for a named product question. Record its
-snapshot and do not present local research as upstream-current fact.
+参考材料按要回答的问题选取。注明快照，避免把本地研究当成上游最新状态。已有例子包括[运行时对照](docs/migration/reference/runtime/agent-runtime-comparison.md)、[终端交互研究](docs/migration/reference/tui/modern-coding-agent-synthesis.md)和[Eino 内核评估](docs/migration/reference/runtime/query-engine-eino-convergence-audit.md)。
 
-Existing decision evidence includes the
-[`whole-runtime comparison`](docs/migration/reference/runtime/agent-runtime-comparison.md),
-[`modern TUI synthesis`](docs/migration/reference/tui/modern-coding-agent-synthesis.md),
-and
-[`Eino kernel convergence audit`](docs/migration/reference/runtime/query-engine-eino-convergence-audit.md).
+## 每项提案给出一个决定
 
-## Adoption decisions
+| 决定 | 使用条件 | 交付时写清楚 |
+|---|---|---|
+| `preserve` | 现有行为有明确的兼容价值 | 哪些输入、顺序和结果保持一致 |
+| `adapt` | 要保留用户结果，但平台或模型接口不同 | 转换规则与用户可见差异 |
+| `combine` | 多个实现各有可验证的长处 | 冲突时的规则和唯一的职责归属 |
+| `project-native` | 需求来自 YHC 自身 | 使用场景、入口、失败语义和验收办法 |
+| `reject` | 安全、价值、复杂度或平台条件不合适 | 排除原因及影响 |
+| `defer` | 证据或优先级不足 | 何时重新评估，缺哪些证据 |
 
-Every reference-derived proposal must end in one explicit decision:
+例如，跨模型保留“工具获准后才启动”这一约束时，外部可见的授权顺序可选 `preserve`。如果另一个提案解决的是供应商特有的参数编码，则可选 `adapt`，并在适配层分别测试合法值、缺失值与拒绝路径。两个决定各有自己的可验证目标。
 
-| Decision | Meaning |
-|---|---|
-| `preserve` | Keep an existing observable contract because compatibility and user value justify it. |
-| `adapt` | Preserve the useful outcome through a Go/Eino-native or provider-neutral design. |
-| `combine` | Synthesize complementary behavior from multiple references behind one project-owned contract. |
-| `project-native` | Implement a requirement owned by YHC rather than by a reference. |
-| `reject` | Do not adopt the behavior because value, safety, complexity, or platform fit is insufficient. |
-| `defer` | Evidence or priority is insufficient; this is not accepted backlog. |
+## 从决定到交付
 
-Intentional divergence is normal. Document the user-visible consequence, the
-reason, compatibility impact, and validation evidence. Do not maintain duplicate
-legacy and new owners indefinitely merely to avoid declaring a decision.
+把用户结果、适用入口、失败路径、迁移与回退方式写成一份可检查的约定。提交能独立验收的改动，补齐必要的兼容场景。替换旧实现时写清退出条件，避免两套代码长期同时裁决同一行为。
 
-## Evolution workflow
-
-1. Define the user problem, affected entrypoints, and measurable success.
-2. Trace current source, callers, tests, failures, persistence, and recovery.
-3. Compare only the references relevant to the unresolved decision.
-4. Produce an evidence matrix and choose one adoption decision.
-5. Freeze one project-owned observable contract and rollback boundary.
-6. Implement the smallest coherent slice with focused tests and compatibility
-   scenarios only where the decision preserves, adapts, or combines reference
-   behavior.
-7. Update only the architecture, gap, plan, reference, history, or manifest
-   owners whose facts changed; do not duplicate facts to make every layer move.
-8. Run the repository gates after the final code or contract change.
-
-The historical `docs/migration/` path remains the project evolution ledger for
-continuity. Its manifest measures classified Claude Code Ripe evidence; it does
-not measure total product completeness or define the future feature backlog.
-
-## Non-goals
-
-- Maximizing parity percentages, mirrored files, commands, or lines of code.
-- Treating every upstream change or hosted/vendor-specific surface as scope.
-- Replacing working project contracts solely because another agent is newer or
-  more popular.
-- Hiding regressions behind an `adapted` label without tests and consequences.
-- Adding product-native features without an owner, entrypoint plan, failure
-  semantics, and verification path.
+[演进记录](docs/migration/README.md)沿用历史目录名。参考文件覆盖度不能决定产品范围。无需为对齐文件数、指令数或某个厂商的托管功能增设任务。交付时只更新事实发生变化的文档，并完成[与改动相符的验证](docs/contributing/verification.md)。

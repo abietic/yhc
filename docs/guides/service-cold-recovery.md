@@ -1,26 +1,18 @@
-# Restore Cooperative Services After Container Teardown
+# 在新容器恢复服务与时钟
 
 **Status:** current
-**Last verified:** 2026-10-25
 
-> **Ownership:** the operator-only service checkpoint protocol, logical clock
-> policy, cold restore verification and remaining agent continuation gates
+**Last verified:** 2026-12-20
 
-The service coordinator can export a quiescent group, reconstruct its state in
-new containers and verify its clocks before activation. It requires services
-that explicitly implement the checkpoint protocol. The ordinary YHC solver,
-task prompts and model tools do not invoke this protocol.
+> **Ownership:** 判断服务能否参与冷恢复，验证状态与时钟，并标明仍需独立核对的材料。
 
-**A verified service restore does not authorize an agent continuation.** Every
-receipt still contains `can_resume_agent: false`: workspace restoration, native
-session loading, cumulative provider usage and a new finite spending allowance
-need separate proofs. Existing benchmark captures without service exports and
-clock state remain unsupported, including captures made before this protocol.
+只有实现检查点协议、能暂停并导出状态的服务才适用。先将整个服务组静止，再捕获，最后在新容器里验证。普通的 YHC 工具调用不会替你完成这些步骤。
 
-The [workspace and Session cold recovery](workspace-session-cold-recovery.md)
-workflow can bind these service proofs to a restored file tree, a real native
-Session load and historical invocation usage. It still leaves Agent dispatch
-and new spending authorization closed.
+| 场景 | 判断 |
+|---|---|
+| 服务可以暂停，但仍有未记录的后台写入 | 停止捕获，先消除或纳入这项写入 |
+| 只剩旧容器日志，没有时钟与导出状态 | 无法从这些材料复现服务 |
+| 服务验证通过，回执显示 `can_resume_agent: false` | 预期结果。继续核对[工作区、会话与计量](workspace-session-cold-recovery.md) |
 
 ## Qualify the services first
 
@@ -50,7 +42,7 @@ trustworthy by adding this label. Do not expose privileged import/clock control
 through ordinary task APIs. No hooks are injected into benchmark services.
 Different Docker daemons and arbitrary process-memory recovery are unsupported.
 
-## Choose the clock's actual semantics
+## 选择与服务一致的时钟语义
 
 Every participant exports its application clock, including its rational rate.
 The operator fixes its policy before capture; the agent cannot choose one while
@@ -70,7 +62,7 @@ wall clock quarantines the target group and leaves the claim consumed.
 This does not pause or rebase an existing task's wall clock unless
 its original trusted service contract explicitly defines that behavior.
 
-## Capture, reconstruct, verify
+## 捕获、重建与验证
 
 Use private POSIX host input and control directories with mode `0700`; input
 and control files use `0600`. Keep them outside task mounts. Captured payloads
@@ -133,7 +125,7 @@ fresh target group. Quarantine is not rollback of side effects; a failed or
 interrupted claim remains consumed and requires explicit reconciliation. No
 model request is made in any of these steps.
 
-## Implement the control adapter
+## 实现控制适配器
 
 The private host contract has `version: 1`,
 `consistency: quiescent-closed-world`, positive `max_downtime_ns`, bounded
@@ -160,7 +152,7 @@ separators and no nonfinite numbers. Do not merely echo the imported checkpoint
 or its expected digests. The clock snapshot schema and bounds belong to
 [`RecoverableClock`](../../scripts/terminal_bench/service_clock.py).
 
-## Reproduce the independent evidence
+## 独立复现
 
 ```bash
 python3 -m unittest scripts.terminal_bench.test_service_clock \

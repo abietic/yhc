@@ -10,6 +10,10 @@
 > [`p39-workspace-recovery-contract.md`](../../plans/p39-workspace-recovery-contract.md).
 > This record does not claim a production writer or working `/rewind` command.
 
+[交付档案](../README.md) · [同项验证](../../verification/p39-0-workspace-recovery-promotion.md) · [当前文档 · 工作区恢复](../../../architecture/tui/contracts/sessions.md)
+
+[Outcome](#outcome) · [Frozen Safety Boundary](#frozen-safety-boundary) · [Verification And Review](#verification-and-review) · [Rollback And Future Work](#rollback-and-future-work)
+
 ## Outcome
 
 P39.0 replaces an ambiguous “add rewind” direction with one project-owned

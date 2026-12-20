@@ -9,6 +9,10 @@
 > lifecycle stream; current behavior belongs to entrypoint architecture and
 > reproducible results to the verification record
 
+[设计契约](README.md) · [同项验证](../verification/p52-1-headless-jsonl-lifecycle.md) · [当前文档 · 脚本接口](../../guides/automation.md)
+
+[Outcome](#outcome) · [Intake evidence](#intake-evidence) · [Observable contract](#observable-contract) · [Non-goals and deferred candidates](#non-goals-and-deferred-candidates)
+
 ## Outcome
 
 `yhc exec --output-format jsonl` exposes committed engine lifecycle facts as

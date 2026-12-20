@@ -8,6 +8,10 @@
 > permission settlements across exact grant-owned policy revisions while
 > expiring unexplained drift.
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P37.1 completed the `preserve` repair and closed G35. Two or more ordinary

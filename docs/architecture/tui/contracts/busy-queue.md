@@ -1,4 +1,4 @@
-# Busy Submission And Runtime Input Contract
+# 运行中提交第二条消息
 
 **Status:** current
 
@@ -7,6 +7,10 @@
 **Ownership:** the Session `RuntimeInputCoordinator` owns pending leader input;
 `tools.AgentRunner` owns child source outboxes until durable transfer; the TUI
 owns sanitized presentation only.
+
+例如，第一条请求还在跑测试，用户又提交“只看失败的包”。先确认这条消息发给主会话还是子 Agent，再查有没有收到接收回执。草稿中的文字、已经入队的请求和正在处理的输入分别有不同的取消路径。
+
+主会话的待处理输入由 `RuntimeInputCoordinator` 管理。子 Agent 的源端发件箱由 `AgentRunner` 持有，直到持久化交接完成。仅凭输入框清空无法判断是否已送达。
 
 ## Decision
 

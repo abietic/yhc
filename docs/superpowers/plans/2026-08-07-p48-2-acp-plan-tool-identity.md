@@ -1,12 +1,15 @@
 # ACP Plan Tool-Call Identity Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 
 > **Ownership:** test-first implementation and closeout steps for P48.2/G43;
 > root migration queue state remains authoritative.
+
+[实施步骤](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Task 3: Close G43 and record the wire contract](#task-3-close-g43-and-record-the-wire-contract)
 
 **Goal:** Correlate ACP Plan tool start, every permission request, and the
 single terminal update with the engine-issued tool-use identity.

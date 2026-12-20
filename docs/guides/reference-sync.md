@@ -1,26 +1,28 @@
-# Reference Sync and Failure Recovery
+# 同步参考仓库与补做汇总
 
 **Status:** current
-**Last verified:** 2026-10-05
 
-> **Ownership:** operating reference synchronization and interpreting bounded
-> retries, transport fallback, and deferred post-update summaries
+**Last verified:** 2026-12-20
 
-同步失败后直接重跑同一命令，不需要删除 lock、清理 checkout 或回退已合入提交。
-脚本会重试可恢复的传输/模型错误，并在后续运行补做已登记的失败汇总。
-本页面向定时任务维护者；命令、重试规则或恢复记录格式变化时需更新。
+> **Ownership:** 区分下载失败、分析失败与合入后的汇总失败，选择可恢复的步骤。
+
+| 停在哪一步 | 先查什么 | 怎么恢复 |
+|---|---|---|
+| 拉取前 | checkout 是否有未提交改动，远端是否匹配 | 保留本地改动，核对来源 |
+| 拉取或模型分析时 | 瞬时错误、凭据、额度或主动取消 | 先处理不可重试的原因，再运行同一命令 |
+| 已经合入，汇总缺失 | `.reference/.sync-memory/` 下的更新与待处理批次 | 下一轮会尝试补做汇总，保留已合入的提交 |
 
 ## 执行一轮同步
 
-在项目根目录运行：
+在项目根目录运行以下命令。它会访问上游并可能调用配置的模型。
 
 ```bash
 go run ./scripts/reference_sync --config docs/migration/reference/reference-repositories.yaml sync
 ```
 
 以 [reference-repositories.yaml](../migration/reference/reference-repositories.yaml)
-为配置权威。只有 enabled 且干净的 checkout 可以 fetch；成功分析精确且受限的
-合入 diff 后才能 `merge --ff-only`。两个冻结 reference 不会 fetch 或 merge。
+为准。只有 enabled 且干净的 checkout 可以 fetch；成功分析精确且受限的
+合入 diff 后才能 `merge --ff-only`。冻结的参考仓库跳过拉取和合并。
 不要手工清理 dirty checkout，也不要把上游变更自动写成 YHC backlog。
 
 ## 哪些失败会自动重试

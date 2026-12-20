@@ -1,22 +1,22 @@
-# Retain Invocation Usage Across Process Exit
+# 进程退出后核对一次调用的用量
 
 **Status:** current
-**Last verified:** 2026-10-26
 
-> **Ownership:** opting headless invocations into durable usage records and
-> inspecting their accounting without activating an Agent or spending grant
+**Last verified:** 2026-12-20
 
-`yhc exec --usage-checkpoint-dir` writes invocation accounting before every
-provider dispatch and after every settlement. It is off by default. Budget
-limits remain separate, optional flags; enabling persistence does not add a
-limit or model-visible reminder.
+> **Ownership:** 保留请求准入与结算记录，核对未完成请求的计量状态。
 
-This records money and token facts, not an executable task checkpoint. It does
-not reopen a previous collector, import its budget, retry an uncertain request
-or resume a Session. See [Workspace and Session cold recovery](workspace-session-cold-recovery.md)
-for the separate file, native Session, service and clock proofs.
+如果进程在发出请求后崩溃，仅凭缺失的最终输出无法判断是否发生计费。`--usage-checkpoint-dir` 会在发出请求前、完成结算后同步写入计量快照。默认关闭，需对每次 `exec` 分别启用。
 
-## Enable it for one new invocation
+| 记录 | 可以判断什么 |
+|---|---|
+| 只有准入记录，缺少最终用量 | 不能把未知消费记成零 |
+| 已结算且 token 完整，没有价格表 | 可以核对 token，货币金额仍可能未知 |
+| 有上次的完整计量目录 | 可以检查历史，不能用它重开上次的额度 |
+
+[限制下一次调用](invocation-limits.md)和[恢复整个工作区](workspace-session-cold-recovery.md)是两个单独步骤。
+
+## 为一次新调用准备独立目录
 
 Use Linux or macOS and a local filesystem supporting file and directory sync.
 The parent directory must already exist, belong to the current user, be mode
@@ -49,7 +49,7 @@ responses, raw provider errors or credentials. The directory is OS-private;
 it does not protect against a hostile process running as the same user. Keep
 it in trusted control storage rather than an untrusted task workspace.
 
-## Inspect from a new process
+## 在新进程中检查
 
 Retain the invocation's `usage.call_ledger.segment_id` independently. If the
 process exited before emitting a terminal result, retain the generated identity
@@ -77,7 +77,7 @@ A missing, malformed, replaced or unexpected file fails inspection. Checksum
 and semantic checks detect corruption; they are not external authorization or
 protection from a same-user rewrite of the entire namespace.
 
-## Handle uncertain outcomes
+## 区分未知、损坏与已结算
 
 Any checkpoint I/O failure permanently fences this collector with
 `run_usage_unknown`. It cannot fall back to memory-only accounting, retry a
@@ -106,7 +106,7 @@ late settlement after storage closure fails closed. The opt-in collector also
 refuses new admission at its bounded call-record capacity instead of discarding
 history. Windows opt-in is rejected; default memory-only execution is unchanged.
 
-## Maintainer evidence
+## 复现与实现依据
 
 - [`runHeadless`](../../cmd/yhc/cmd/headless.go) owns the opt-in and closes usage
   after engine shutdown; [`newUsageCommand`](../../cmd/yhc/cmd/usage.go) inspects

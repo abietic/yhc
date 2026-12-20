@@ -7,6 +7,10 @@
 > exact process-local observed project root without moving filesystem ownership
 > out of `engine/session`
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 Successful new, load, resume, fork, and returned list rows remember the

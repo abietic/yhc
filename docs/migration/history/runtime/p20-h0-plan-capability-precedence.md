@@ -7,6 +7,10 @@
 > **Ownership:** delivery boundary, adoption decision, compatibility effect,
 > rollback, and verification evidence for exact Plan-file permission precedence
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Adoption And Compatibility](#adoption-and-compatibility) · [Non-Goals](#non-goals) · [Verification](#verification)
+
 ## Outcome
 
 An exact active Plan Write/Edit no longer opens an ordinary filesystem

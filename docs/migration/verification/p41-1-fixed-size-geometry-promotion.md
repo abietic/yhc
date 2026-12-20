@@ -7,6 +7,10 @@
 > **Ownership:** the promotion-snapshot differential reproduction, evidence
 > limits, and commands that make the P41.1 owner-deletion contract executable
 
+[验证索引](README.md) · [同项交付结果](../history/tui/p41-1-fixed-size-geometry-owner.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Result](#result) · [Reproduce The Promotion Evidence](#reproduce-the-promotion-evidence) · [Target Fixture Matrix](#target-fixture-matrix)
+
 ## Result
 
 P41.1 is ready because deterministic fixtures now reproduce actual geometry
@@ -60,7 +64,9 @@ the current jump-pill click, and verifies terminal restoration. This proves the
 payload reaches the production fixed-box path during a real PTY lifecycle. The
 sticky-header path normalizes whitespace, so this PTY fixture deliberately does
 not claim tab-origin coverage; the deterministic differential fixture owns that
-fact. The PTY run did not by itself prove P41.1's target rectangle or a
+fact.
+
+The PTY run did not by itself prove P41.1's target rectangle or a
 physical terminal/font grid; the later implementation added deterministic
 exact-frame assertions while retaining that terminal/font evidence limit.
 

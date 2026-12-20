@@ -7,25 +7,28 @@
 <link rel="stylesheet" href="assets/demo.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the design examples</a>
 <div class="wrap">
 
-  <nav class="nav">
+  <nav class="nav" aria-label="P19 design pages">
     <span class="brand">✦ Revontuli</span>
     <a href="index.html">Overview</a>
     <a href="components.html">Components</a>
     <a href="dynamics.html">Dynamics</a>
-    <a href="mascot.html" class="on">Mascot — Eno</a>
+    <a href="mascot.html" class="on" aria-current="page">Mascot — Eno</a>
     <a href="themes.html">Themes &amp; tokens</a>
   </nav>
 
+  <aside class="archive-note">
+    <strong>P19 design archive · July 2026</strong>
+    <span>These mockups show the proposal at review.</span>
+    <a href="../README.md#review-disposition">Review decisions</a>
+    <a href="../../../../architecture/tui/visual-design.md">Current TUI behavior</a>
+  </aside>
+
+  <main id="main">
   <h1>Eno, the aurora fox</h1>
-  <p class="lede">Finnish folklore says the northern lights — <em>revontulet</em>, "fox fires" — are
-  sparks swept into the sky by a fox's tail. Eno is that fox: a 15×6 block-art cub in three
-  foreground tones, replacing the ported Clawd mascot (<code>mascot.go</code>). The proportions follow
-  the fox emoji 🦊: big two-row ears with dark tips, large round wide-set eyes — and the
-  fox-versus-cat cue: <strong>the cheek row flares out to become the widest row of the face
-  (15 cells under a 13-cell head), then the chin tucks back to 9</strong>, with a round nose
-  sitting on the cheek line.</p>
+  <p class="lede">Eno is a 15 × 6 fox drawn in terminal cells using three foreground tones. Read the silhouette from top to bottom. The ears occupy two rows, the face widens from 13 to 15 cells at the cheeks, then narrows to a nine-cell chin. Compare the same shape across the proposed palettes below.</p>
 
   <!-- ============ LIVE ============ -->
   <h2>Live <span class="tag">click it</span></h2>
@@ -102,6 +105,7 @@
     color fields (<code>clawdBody/clawdBg</code> → <code>enoBody/enoOutline</code>, face = terminal default) change. See README §8.
   </div>
 
+  </main>
 </div>
 
 <script>

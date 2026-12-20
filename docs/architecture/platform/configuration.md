@@ -1,77 +1,59 @@
 # Configuration
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-20
 
-> **Ownership:** `engine/config` for file settings; CLI and ACP composition roots for runtime resolution
+> **Ownership:** file-backed settings in `engine/config`; CLI and ACP composition roots resolve runtime inputs from those settings.
 
-## Effective Configuration
+Configuration produces a layered, non-secret settings snapshot. It does not select a network endpoint, construct a model client, or prove that an entrypoint exposes a capability. Those decisions belong to [model providers](model-providers.md) and [entrypoints](entrypoints-and-transports.md).
 
-The file configuration layer reads user settings from
-`~/.claude/settings.json` and project settings from
-`<project>/.claude/settings.json`, then applies project values over user values
-and defaults. Provider flags, environment, stored credentials, and aliases are
-resolved later by `engine/provider`; configuration is not itself a model
-factory.
+## Which setting wins
 
-## Current contract
+The default configuration selects model `default`, unlimited turns (`max_turns: 0`), standard permissions, automatic compaction and the `daybreak` light theme. A saved theme still takes precedence over this default.
 
-- Defaults use model `default`, unlimited turns (`0`), default permission mode,
-  auto-compaction enabled, and the `daybreak` light theme.
-- Scalar non-zero values override lower layers. An explicitly present
-  `max_turns: 0` is tracked and preserves the unlimited setting.
-- Model aliases and MCP server maps merge by key; tool and permission lists
-  replace when non-nil.
-- `goal.enabled` and `goal.default_token_budget` merge field by field. Supported
-  production composition roots enable Goal by default and ship no numeric token
-  budget; `goal.enabled: false` is the kill switch. A low-level
-  `QueryEngine` embedding with a nil `GoalCapability` remains disabled.
-  `default_token_budget`, when present, must be positive.
-- `SaveUserConfig` requests mode `0700` when creating the user directory and
-  `0600` when creating the settings file. `MkdirAll`/`WriteFile` do not repair
-  permissions on paths that already exist.
-- `SettingsWatcher` is owned by `QueryEngine` and reloads permission-facing
-  settings during the engine lifetime.
+`LoadEffectiveConfig` reads `~/.claude/settings.json`, then `<project>/.claude/settings.json`. Project values override user values, and both override defaults. Missing files are valid. Malformed JSON is not.
 
-## Composition example
+| Kind | Merge rule | Consequence |
+|---|---|---|
+| Scalar | non-zero overrides apply unless presence is tracked separately | an explicitly present `max_turns: 0` remains unlimited |
+| Model alias or MCP server map | merge by key | a project entry replaces only the matching key |
+| Tool or permission list | replace when non-nil | the upper layer owns the whole list |
+| `goal` fields | merge per field | `goal.enabled: false` disables Goal |
 
-```go
-cfg, err := config.LoadEffectiveConfig(cwd)
-runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{
-    Resolution: resolveProviderInput(cfg),
-})
+`settings.local.json` has a loader but is outside the current two-layer `LoadEffectiveConfig` path. Treating it as a third layer would change current behavior.
+
+## What happens after loading
+
+```mermaid
+flowchart LR
+    accTitle: Configuration from file to runtime
+    accDescr: User and project files merge into a settings snapshot. Provider and entrypoint owners resolve the later runtime choices.
+    U["user settings"] --> M["LoadEffectiveConfig"]
+    P["project settings"] --> M
+    M --> S["effective settings"]
+    S --> R["provider resolution"]
+    S --> E["entrypoint composition"]
 ```
 
-The first call produces layered application settings; the second applies the
-provider-specific precedence and constructs model routes.
+Provider flags, environment variables, credential stores and aliases are resolved later. Diagnostics may name a source, but must never show a credential value. `SettingsWatcher`, owned by `QueryEngine`, reloads permission-facing settings during engine lifetime.
 
-## Invariants and edge cases
+## Persistence and capability boundaries
 
-- Missing files are not errors; malformed JSON is.
-- `settings.local.json` has a loader but is not part of
-  `LoadEffectiveConfig`'s current two-layer path.
-- Secrets belong to provider resolution and credential storage. Diagnostics may
-  report source names but must not print credential values.
-- `AutoCompact` is a plain boolean in the file schema; callers should verify
-  presence semantics before changing merge behavior.
-- Enabling Goal configuration grants saved-root TUI and Plain sessions plus the
-  dedicated bounded `goal run` process their documented Goal capabilities.
-  ACP gains its narrower Goal surface only when the client also negotiates the
-  private version-1 Goal extension; it does not expose slash `/goal`. Ordinary
-  one-shot headless, unnegotiated ACP, child/review, administration, ephemeral,
-  and standalone MCP contexts cannot claim or expose Goal work.
+`SaveUserConfig` requests `0700` for a newly created directory and `0600` for a newly created settings file. Existing paths are not chmod'ed. Supported production roots enable Goal with no numeric token budget. A low-level `QueryEngine` with nil `GoalCapability` stays disabled. One-shot headless, unnegotiated ACP, child/review, administration, ephemeral and standalone MCP contexts cannot claim Goal work. ACP exposes its narrower surface only after the client negotiates its version-1 Goal extension.
 
 ## Code references
 
-- [`Config`, `GoalConfig`, and `MCPServerConfig`](../../../engine/config/config.go)
-- [`DefaultConfig`](../../../engine/config/config.go)
-- [`LoadEffectiveConfig`](../../../engine/config/config.go)
-- [`MergeConfigs`](../../../engine/config/config.go)
-- [`SaveUserConfig`](../../../engine/config/config.go)
-- [`SettingsWatcher`](../../../engine/config/settings.go)
-- [CLI `buildEngineConfig`](../../../cmd/yhc/cmd/root.go)
+| Boundary | Code reference | Why it matters |
+|---|---|---|
+| schema and defaults | [`Config` and `DefaultConfig`](../../../engine/config/config.go) | Defines persisted fields and baseline values. |
+| layer merge | [`LoadEffectiveConfig` and `MergeConfigs`](../../../engine/config/config.go) | Implements the rules above. |
+| safe save and watcher | [`SaveUserConfig`](../../../engine/config/config.go) and [`SettingsWatcher`](../../../engine/config/settings.go) | Owns persistence and reload behavior. |
+| CLI projection | [`buildEngineConfig`](../../../cmd/yhc/cmd/root.go) | Composes runtime settings for the CLI. |
 
-## Related tracking
+```go
+cfg, err := config.LoadEffectiveConfig(cwd)
+if err != nil { return err }
+runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{Resolution: resolveProviderInput(cfg)})
+```
 
-Provider precedence is documented in [`model-providers.md`](model-providers.md).
-Migration gaps belong in [`migration/REMAINING.md`](../../migration/REMAINING.md).
+The first call only creates settings. The second applies provider-specific precedence and creates routes.

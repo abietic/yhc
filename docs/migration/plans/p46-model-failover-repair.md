@@ -8,6 +8,10 @@
 > **Ownership:** accepted model-failover repair contract and the promotion
 > boundary between P46.1 and P46.2
 
+[设计契约](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Decision](#decision) · [User Problem And Approval Evidence](#user-problem-and-approval-evidence) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Invariants](#frozen-invariants)
+
 ## Decision
 
 Preserve the completed P29.4 project-owned failover contract and repair two
@@ -233,7 +237,9 @@ contract.
 P46.2 completed on 2026-08-06 and closed G37. Once the next overload candidate
 is constructable, the current attempt emits `discarded`, an exact tombstone
 follows only for retractable output, and the next `started` event precedes its
-provider dispatch. TUI projects one warning, Plain and Headless write one safe
+provider dispatch.
+
+TUI projects one warning, Plain and Headless write one safe
 stderr notice, ACP emits one `_session/status` update, and library consumers
 retain typed events without a forced writer. The
 [verification record](../verification/p46-2-observable-failover.md) and

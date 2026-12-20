@@ -6,6 +6,10 @@
 > **Ownership:** reproducible P15 terminal-writer, teardown, late-frame, PTY,
 > runtime-state, and bounded-cleanup verification procedure
 
+[验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Result](#result) · [Reproduction](#reproduction) · [Scenario Matrix](#scenario-matrix) · [Evidence Boundary](#evidence-boundary)
+
 ## Result
 
 P15.0 reproduced deterministic blocked-writer shutdown and silent writer-error

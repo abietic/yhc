@@ -1,81 +1,92 @@
-# Detailed Product Evolution Contracts
+# 按问题查找设计契约
 
 **Status:** current
-**Last verified:** 2026-08-26
 
-> **Ownership:** index and authoring rules for detailed accepted contracts.
-> Machine queue state belongs in [`queue.yaml`](../queue.yaml), its human
-> projection in [`PLAN.md`](../PLAN.md), current behavior in architecture, and
-> completed delivery in [`history/`](../history/README.md).
+**Last verified:** 2026-12-20
 
-## Current Intake Outcome
+> **Ownership:** 保存已接受的目标、排除项、兼容性与回滚约定，区分当时计划和今天的实现。
 
-P52.1 completed the accepted bounded headless platform seam. Versioned JSONL
-records now expose committed canonical lifecycle facts and one final process
-result without changing the existing AppServer protocol or creating a general
-SDK, second Session authority, or approval path. Any additional platform-neutral
-Host Session API and the cancelled-tool candidate remain deferred pending
-separate observable contracts.
+先查[执行队列](../PLAN.md)，再打开对应设计。这里保留原约定与当时的判断。表中 `historical` 表示该版本已经归档，`active-plan` 也需要队列确认才能安排工作。
 
-P50.1 completed the ProjectGraph rebuilt-revision fence and closed G48. P50.2
-completed the reviewer attempt-latency denominator and closed G49. P50.3 moved
-reviewer-audit storage behind a bounded non-blocking single-writer dispatcher
-and closed G50. The completed program repairs one ProjectGraph authorization
-race, one reviewer latency denominator, and synchronous reviewer-audit I/O
-without enabling reviewer enforcement.
+从 [P39 工作区恢复契约](p39-workspace-recovery-contract.md)可以查到当时要求证明的冲突处理。要操作当前终端，改看[文件恢复](../../guides/terminal-context.md#guarded-file-restore)。
 
-The subsequent containment intake accepted P42.1's granular proof and explicit
-Guest/hook/stdio-MCP binding contract. P51.1 delivered the Darwin Guest subset.
-P51.2 Core now admits ordinary canonical Auto Bash only through its automatic
-path when the exact proof is complete, constrains critical literal
-`rm`/`rmdir` to a fresh `AllowOnce`, and revalidates the binding before dispatch
-and shell submission. Exact local/user rules remain separate explicit
-authority. G28 stays open for ambient credentials, hooks/MCP, and missing hard
-resource limits; AppServer, Desktop, and Web UI projection is deferred without
-an active queue row.
+[终端交互与渲染](#终端交互与渲染) · [查询内核与综合研究](#查询内核与综合研究) · [会话、任务与恢复](#会话任务与恢复) · [命令、工具与扩展](#命令工具与扩展) · [授权与执行环境](#授权与执行环境) · [服务与协议](#服务与协议) · [模型与上下文](#模型与上下文) · [构建、评测与发布](#构建评测与发布)
 
-P51.3 completed the prompt-approved Linux Guest bubblewrap subset with a real
-Ubuntu enforcement job while preserving Darwin-only automatic Bash admission.
-G28 remains open for retained ambient/resource axes and absent Linux
-protected-path creation fencing; no successor is queued.
+## 终端交互与渲染
 
-P49 completed the approved budget-optional Goal and restart-attribution repair,
-closing G21/G47. P47.1-P47.7 completed the approved Task Explorer program and
-closed G38-G41. P48.1-P48.5 completed the approved ACP boundary program and
-closed G42-G46; its queue was empty before P50 intake. P46 completed and closed
-G36/G37; earlier intake groups have these terminal outcomes:
-
-| Contract | Outcome |
-|---|---|
-| [`p52-1-headless-jsonl-lifecycle.md`](p52-1-headless-jsonl-lifecycle.md) | Historical `adapt` contract; P52.1 completed the versioned bounded headless lifecycle stream without changing text/JSON, ACP, Session, or permission authority. |
-| [`p51-2-auto-containment-admission.md`](p51-2-auto-containment-admission.md) | Historical master-native Core contract; P51.2 completed on 2026-08-19, while its Desktop/AppServer/Web UI projection is deferred and G28 remains open. |
-| [`p50-permission-runtime-remediation.md`](p50-permission-runtime-remediation.md) | Historical approved contract; P50.1-P50.3 completed, closed G48-G50, and left reviewer enforcement deferred. |
-| [`p49-goal-default-unbudgeted.md`](p49-goal-default-unbudgeted.md) | P49 completed the approved budget-optional default-on Goal and restart-attribution repair; G21/G47 are closed. |
-| [`p38-provider-reasoning-origin.md`](p38-provider-reasoning-origin.md) | P38.0 completed under `adapt`, closed G34, and retained conservative public exclusion. |
-| [`p39-workspace-recovery-contract.md`](p39-workspace-recovery-contract.md) | P39.0 completed the test-backed characterization contract; G2 remains open because no production writer or command was added. |
-| [`p38-p45-next-product-intake.md`](p38-p45-next-product-intake.md) | P40.1, P41.1, and P41.2 completed and closed G12, G25, and G26; P44/P45 record `defer` for G14/G21. |
-| [`p42-host-execution-containment.md`](p42-host-execution-containment.md) | Historical contract: P42.0 completed the immutable seam, P51.1 delivered Darwin Guest containment, P51.2 completed Darwin proof-bound Auto Bash, and P51.3 delivered prompt-approved Linux bubblewrap; G28 remains open. |
-| [`p43-real-repository-evaluation.md`](p43-real-repository-evaluation.md) | P43.0 completed the opt-in non-authoritative baseline and closed G29. |
-| [`p46-model-failover-repair.md`](p46-model-failover-repair.md) | P46.1 completed complete-request context admission and P46.2 completed explicit disposal plus safe cross-entrypoint fallback visibility; G36/G37 are closed. |
-| [`p47-task-explorer-remediation.md`](p47-task-explorer-remediation.md) | Historical approved contract; P47.1-P47.7 completed and closed G38-G41. |
-| [`p48-acp-boundary-remediation.md`](p48-acp-boundary-remediation.md) | Historical approved contract; P48.1-P48.5 completed and closed G42-G46. |
-
-Root queue state always wins over historical state text retained inside a
-completed contract. A contract cannot promote itself.
-
-## Retained Historical Contracts
-
-These files preserve compatibility, ordering, migration, recovery, and rollback
-decisions. They do not own current queue state or current implementation facts.
-
-| Area | Retained contracts | Current replacement |
+| 原契约 | 文档状态 | 验证或记录日期 |
 |---|---|---|
-| Query/runtime | [`p13-project-graph-kernel.md`](p13-project-graph-kernel.md), [`p14-async-child-interaction.md`](p14-async-child-interaction.md), [`p18-worktree-lifecycle.md`](p18-worktree-lifecycle.md) | [`architecture/runtime/`](../../architecture/runtime/README.md) and runtime history |
-| Commands and Plan | [`p16-command-surface.md`](p16-command-surface.md), [`p20-plan-mode-interaction.md`](p20-plan-mode-interaction.md), [`g24-plan-confirmation-input-isolation.md`](g24-plan-confirmation-input-isolation.md) | [`commands.md`](../../architecture/capabilities/commands.md), [`permissions.md`](../../architecture/capabilities/permissions.md), and runtime/TUI history |
-| Permissions and ACP | [`p22-auto-permission-review.md`](p22-auto-permission-review.md), [`p23-acp-adapter-hardening.md`](p23-acp-adapter-hardening.md), [`p36-acp-assistant-replay.md`](p36-acp-assistant-replay.md), [`p37-concurrent-exact-permission-settlement.md`](p37-concurrent-exact-permission-settlement.md) | [`permissions.md`](../../architecture/capabilities/permissions.md), [`acp-adapter.md`](../../architecture/platform/acp-adapter.md), and runtime history |
-| Goal, providers, media | [`p24-durable-goal-lifecycle.md`](p24-durable-goal-lifecycle.md), [`p29-model-portfolio-routing.md`](p29-model-portfolio-routing.md), [`p30-cross-entrypoint-multimodal-input.md`](p30-cross-entrypoint-multimodal-input.md) | Current runtime/platform/state owners and runtime history |
-| Task, plugin, MCP, recovery | [`p31-task-todo-explorer.md`](p31-task-todo-explorer.md), [`p32-plugin-file-authority.md`](p32-plugin-file-authority.md), [`p33-mcp-live-tool-generation.md`](p33-mcp-live-tool-generation.md), [`p34-file-state-checkpoint-repair.md`](p34-file-state-checkpoint-repair.md) | Current runtime/platform/state owners and runtime history |
-| TUI lifecycle | [`g11-tui-frame-integrity/`](g11-tui-frame-integrity/README.md), [`g9-markdown-display-cell-geometry.md`](g9-markdown-display-cell-geometry.md), [`p19-tui-revontuli-identity.md`](p19-tui-revontuli-identity.md), [`p27-tui-selection-viewport-geometry.md`](p27-tui-selection-viewport-geometry.md), [`p35-tui-notification-lifecycle.md`](p35-tui-notification-lifecycle.md) | [`architecture/tui/`](../../architecture/tui/README.md) and TUI history |
+| [G9 Markdown Display-Cell Geometry](g9-markdown-display-cell-geometry.md) | historical | 2026-07-25 |
+| [G11 TUI Frame Integrity](g11-tui-frame-integrity/README.md) | historical | 2026-07-26 |
+| [G24 Plan Confirmation Input Isolation](g24-plan-confirmation-input-isolation.md) | historical | 2026-07-28 |
+| [Revontuli — eino-agent TUI visual redesign](p19-tui-revontuli-design/README.md) | reference-snapshot | 2026-07-24 |
+| [P19 Revontuli TUI Identity](p19-tui-revontuli-identity.md) | historical | 2026-07-23 |
+| [P27 TUI Selection Viewport Geometry](p27-tui-selection-viewport-geometry.md) | historical | 2026-07-26 |
+| [P35 TUI Notification Lifecycle](p35-tui-notification-lifecycle.md) | historical | 2026-07-31 |
+| [P41.1 Fixed-Size Geometry Owner](p41-1-fixed-size-geometry-owner.md) | historical | [复现步骤](../verification/p41-1-fixed-size-geometry-promotion.md) |
+
+## 查询内核与综合研究
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P13 Project Graph Kernel Plan](p13-project-graph-kernel.md) | historical | 2026-07-21 |
+
+## 会话、任务与恢复
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P14 Async Child Interaction Plan](p14-async-child-interaction.md) | historical | 2026-07-22 |
+| [P18 Worktree Isolation Lifecycle](p18-worktree-lifecycle.md) | historical | 2026-07-20 |
+| [P24 Durable Goal Lifecycle](p24-durable-goal-lifecycle.md) | historical | 2026-07-26 |
+| [P31 Task and Todo Explorer](p31-task-todo-explorer.md) | historical | 2026-08-01 |
+| [P34 File-State Checkpoint Repair](p34-file-state-checkpoint-repair.md) | historical | 2026-07-31 |
+| [P39.0 Workspace Recovery Contract](p39-workspace-recovery-contract.md) | historical | 2026-08-02 |
+| [P49 Default-On Budget-Optional Goal](p49-goal-default-unbudgeted.md) | historical | [复现步骤](../verification/p49-goal-default-unbudgeted.md) |
+
+## 命令、工具与扩展
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P16 Command Surface Productization Plan](p16-command-surface.md) | historical | 2026-07-22 |
+| [P32 Plugin File Authority](p32-plugin-file-authority.md) | historical | 2026-07-31 |
+| [P52.1 Versioned Headless JSONL Lifecycle](p52-1-headless-jsonl-lifecycle.md) | historical | [复现步骤](../verification/p52-1-headless-jsonl-lifecycle.md) |
+
+## 授权与执行环境
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P20 Plan Mode Interaction And Permission Coherence](p20-plan-mode-interaction.md) | historical | 2026-07-24 |
+| [P22 Auto Permission Review](p22-auto-permission-review.md) | historical | 2026-07-26 |
+| [P37 ProjectGraph Exact Permission Settlement Chain](p37-concurrent-exact-permission-settlement.md) | historical | 2026-08-01 |
+| [P42 Host Execution Containment](p42-host-execution-containment.md) | historical | 2026-08-08 |
+| [P50 Permission Runtime Remediation](p50-permission-runtime-remediation.md) | historical | 2026-08-08 |
+| [P51.2 Proof-Bound Auto Bash Core](p51-2-auto-containment-admission.md) | historical | [复现步骤](../verification/p51-2-auto-containment-admission.md) |
+
+## 服务与协议
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P23 ACP Adapter Hardening](p23-acp-adapter-hardening.md) | historical | 2026-07-26 |
+| [P33 MCP Live Tool Generation](p33-mcp-live-tool-generation.md) | historical | 2026-07-31 |
+| [P36 ACP Provider-Rich Assistant Replay](p36-acp-assistant-replay.md) | historical | 2026-08-01 |
+| [P48 ACP v1 Cross-Boundary Remediation](p48-acp-boundary-remediation.md) | historical | 2026-08-07 |
+
+## 模型与上下文
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P29 Model Portfolio, Role Routing, And Failover](p29-model-portfolio-routing.md) | historical | 2026-07-27 |
+| [P30 Cross-Entrypoint Multimodal Input](p30-cross-entrypoint-multimodal-input.md) | historical | 2026-07-27 |
+| [P38-P45 Next Product Intake](p38-p45-next-product-intake.md) | active-plan | 2026-08-01 |
+| [P38 Provider Reasoning Origin](p38-provider-reasoning-origin.md) | historical | 2026-08-02 |
+| [P46 Model Failover Contract Repair](p46-model-failover-repair.md) | historical | 2026-08-05 |
+| [P47 Task Explorer Correctness and Depth Remediation](p47-task-explorer-remediation.md) | historical | 2026-08-07 |
+
+## 构建、评测与发布
+
+| 原契约 | 文档状态 | 验证或记录日期 |
+|---|---|---|
+| [P43.0 Real-Repository Evaluation Baseline](p43-real-repository-evaluation.md) | historical | 2026-08-02 |
 
 ## Authoring Rule
 

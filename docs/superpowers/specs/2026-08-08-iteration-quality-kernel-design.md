@@ -13,6 +13,10 @@
 > product execution order by [`queue.yaml`](../../migration/queue.yaml), and
 > current implementation by [`architecture/`](../../architecture/README.md)
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Outcome](#outcome) · [Versioned Quality Contract](#versioned-quality-contract) · [Iteration Tool And Stable Commands](#iteration-tool-and-stable-commands) · [Failure, Privacy, And Rollback Rules](#failure-privacy-and-rollback-rules)
+
 ## Outcome
 
 Eino-Agent will gain one project-owned iteration quality kernel that derives a
@@ -82,7 +86,7 @@ evidence formatting. Hooks and skills must not reimplement those details.
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Iteration quality data flow
     accDescr: The migration queue and Git diff feed one versioned policy and iteration tool. The tool produces a change plan, runs local checks, and writes diff-bound evidence consumed by hooks, skills, pull requests, and best-effort CI.
     Queue["Migration queue: accepted product work"] --> Plan
@@ -251,7 +255,9 @@ planned -> changed -> focused_verified -> merge_verified -> evidence_ready
 
 The state is not advanced by a free-form agent declaration. A tracked content,
 base, policy, classification, or relevant toolchain change invalidates all
-later states. The sole identity transition is the first commit of an otherwise
+later states.
+
+The sole identity transition is the first commit of an otherwise
 identical candidate: committed-tree merge verification may explicitly carry
 only complete successful focused gates when every plan field except `head` is
 identical. It never carries failed, blocked, or merge evidence, and ordinary
@@ -517,7 +523,7 @@ demonstrates deepening; it does not require a full-repository refactor.
 ## Delivery Topology
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Iteration quality delivery topology
     accDescr: The quality policy and read-only planner land first. Automated verification depends on that policy, hooks and context depend on stable evidence, and deeper defect discovery and module enforcement build on all three.
     S1["S1: policy, planner, evidence schema"] --> S2["S2: selected verification and E2E"]

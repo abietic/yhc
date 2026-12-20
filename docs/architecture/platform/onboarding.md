@@ -1,73 +1,51 @@
 # Onboarding
 
 **Status:** current
-**Wiring:** partially wired; this document distinguishes active onboarding from helper-only APIs
-**Last verified:** 2026-08-07
+**Wiring:** partially wired
+**Last verified:** 2026-12-20
 
-> **Ownership:** This file owns first-run detection and the onboarding helper
-> API. Provider credential resolution belongs in [`model-providers.md`](model-providers.md);
-> TUI startup presentation belongs in
-> [`architecture/tui/README.md`](../tui/README.md).
+> **Ownership:** first-run detection and onboarding helper APIs. Provider credential readiness belongs to [model providers](model-providers.md); TUI presentation belongs to [TUI architecture](../tui/README.md).
 
-## Production Boundary
+The released TUI displays first-run guidance. It does not run a setup wizard or write configuration on the user's behalf. The helper API remains useful to an embedding host, tests, or a future explicitly wired flow.
 
-The released TUI calls `CheckOnboardingNeeded` while constructing the welcome
-screen. It uses only `IsFirstRun` to pin first-run guidance. There is no
-production wizard that calls the setup helpers.
+## The active path only detects
 
 ```mermaid
 flowchart LR
-    accTitle: TUI onboarding check
-    accDescr: TUI startup checks configuration, settings, and Anthropic credentials, while setup helpers remain library-only surfaces.
-    App["tui.New"] --> Check["CheckOnboardingNeeded"]
-    Check --> ConfigDir["~/.claude exists?"]
-    Check --> Settings["settings.json exists?"]
-    Check --> Anthropic["Anthropic key visible?"]
-    Check --> State["OnboardingState"]
-    State --> Welcome["first-run welcome tip"]
-    Helpers["Setup* helpers"] -. "library/test API; no production caller" .-> Files["credentials.json / settings.json / CLAUDE.md"]
+    accTitle: Active onboarding path
+    accDescr: TUI asks the detector for first-run state and shows guidance. Setup helpers are separate library calls.
+    T["tui.New"] --> C["CheckOnboardingNeeded"]
+    C --> S["OnboardingState"]
+    S --> W["welcome guidance"]
+    H["Setup helpers"] -. "no production caller" .-> F["files"]
 ```
 
-`CheckOnboardingNeeded` reports three independent signals:
+`CheckOnboardingNeeded` independently reports whether the user configuration directory is absent, `settings.json` exists, and an Anthropic key is visible in the environment or onboarding credentials file. It is intentionally Anthropic-specific. A usable OpenAI, Gemini, DeepSeek, Qwen or Ark configuration can still look incomplete here, because provider-neutral readiness is a separate provider-runtime decision.
 
-- whether the user configuration directory is absent;
-- whether the user settings file exists;
-- whether `ANTHROPIC_API_KEY` or the onboarding credentials file contains
-  `anthropic_api_key`.
+## Helpers require an explicit host decision
 
-This detector is Anthropic-specific. It is not the provider-neutral readiness
-check used by `provider.Runtime`, so a configured OpenAI, Gemini, DeepSeek,
-Qwen, or Ark session may still appear incomplete to onboarding state.
-
-## Helper API
-
-| Helper | Current behavior | Production wiring |
+| Helper | Effect | Important failure or limit |
 |---|---|---|
-| `SetupConfigDirectory` | Requests mode `0700` when creating the user config directory; it does not chmod an existing directory. | Not called by an entrypoint. |
-| `SetupAPIKey` | Accepts only an `sk-ant-`-prefixed key and requests mode `0600` when creating `credentials.json`; it does not repair an existing file's mode. | Not called by an entrypoint. |
-| `SetupDefaultModel` | Loads user config, changes `Model`, and saves it. | Not called by an entrypoint. |
-| `SetupPermissionMode` | Persists one of `default`, `permissive`, or `strict`. | Not called by an entrypoint; runtime permission-mode semantics are owned elsewhere. |
-| `CreateClaudeMdTemplate` | Creates a project `CLAUDE.md` without overwriting an existing file. | Not called by an entrypoint. |
+| `SetupConfigDirectory` | creates the user directory with requested `0700` | does not repair an existing mode |
+| `SetupAPIKey` | accepts `sk-ant-` key and creates `credentials.json` with requested `0600` | does not change an existing file's mode |
+| `SetupDefaultModel` | persists `Model` in user settings | caller must surface persistence failure |
+| `SetupPermissionMode` | persists `default`, `permissive` or `strict` | runtime semantics remain owned by permissions |
+| `CreateClaudeMdTemplate` | creates project `CLAUDE.md` | never overwrites an existing file |
 
-Do not describe these helpers as an interactive setup flow. They are callable
-library functions with focused tests.
+No released entrypoint calls these helpers as a wizard.
 
-## Code References
+## Code references
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
-| first-run detector | [`CheckOnboardingNeeded`](../../../engine/onboarding/onboarding.go) | Produces the state consumed by startup presentation. |
-| welcome integration | [`tui.New`](../../../internal/tui/app.go) | The only production onboarding caller. |
-| step metadata | [`GetOnboardingSteps`](../../../engine/onboarding/onboarding.go) | Describes a potential wizard, but is not production-wired. |
-| credential helper | [`SetupAPIKey`](../../../engine/onboarding/onboarding.go) and [`GetAPIKey`](../../../engine/onboarding/onboarding.go) | Shows the Anthropic-specific file shape and lookup. |
-| project template | [`CreateClaudeMdTemplate`](../../../engine/onboarding/onboarding.go) | Owns non-overwriting template creation. |
-
-## Example
+| detector | [`CheckOnboardingNeeded`](../../../engine/onboarding/onboarding.go) | Produces the state consumed by startup. |
+| active caller | [`tui.New`](../../../internal/tui/app.go) | The production presentation path. |
+| possible steps | [`GetOnboardingSteps`](../../../engine/onboarding/onboarding.go) | Metadata only, not proof of a wizard. |
+| writes | [`SetupAPIKey` and `CreateClaudeMdTemplate`](../../../engine/onboarding/onboarding.go) | Own the explicit helper operations. |
 
 ```go
 state := onboarding.CheckOnboardingNeeded()
 if state.IsFirstRun {
-    // Pin first-run guidance. Do not assume every NeedsSetup entry has an
-    // interactive production handler.
+    // Show guidance. Do not assume a setup action has run.
 }
 ```

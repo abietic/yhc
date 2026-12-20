@@ -11,6 +11,10 @@
 > architecture](../../../architecture/runtime/tasks-and-agents.md) and the
 > [TUI architecture](../../../architecture/tui/README.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility](#compatibility) · [Rollback](#rollback)
+
 ## Outcome
 
 P47.6 keeps `QueryEngine.TaskExplorerSnapshot` as the bounded runtime truth and
@@ -24,7 +28,9 @@ The selected WorkItem or exact execution exposes textual `overview` and
 `activity` tabs. Overview contains only cached identity, lifecycle, ownership,
 description, relation, replay, or predispatch facts supported by that row
 kind. Activity contains only cached live-link, execution-key, tool/count,
-observation, link, attention, and diagnostic facts. WorkItem links require
+observation, link, attention, and diagnostic facts.
+
+WorkItem links require
 exact `(BoardID, WorkItemID)` and execution facts require exact
 `(AgentID, Generation)`. Snapshot attention and diagnostics have no BoardID;
 when the same WorkItemID exists on multiple boards, the panel fails closed and

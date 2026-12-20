@@ -1,4 +1,4 @@
-# Responsive Layout Contract
+# 响应式布局、滚动与焦点
 
 **Status:** current
 
@@ -6,6 +6,10 @@
 
 **Ownership:** [`calculateLayout`](../../../../internal/tui/layout.go) owns
 base geometry; `App.View` owns composition; the dialog stack owns overlays.
+
+先记录终端列数、行数、弹层和当前选中的线程。保持同一份对话逐步缩窄窗口，检查弹层中的确认按钮是否仍可见、实际焦点是否和画面一致、恢复宽度后滚动位置是否合理。文字本身的宽度问题见[显示单元与表格](../visual-design.md#markdown-table-display-cell-boundary)。
+
+[布局模式](#modes) · [几何计算](#geometry) · [滚动跟随](#scroll-follow-boundary) · [性能](#steady-frame-performance) · [诊断](#status-diagnostics)
 
 ## Modes
 
@@ -73,7 +77,9 @@ Every nonempty away state publishes one semantic pill model: `Jump to bottom`
 for an invalid or zero baseline delta, otherwise `1 new message` or
 `N new messages`, always with the follow action. The renderer places it on the
 final chat row and `App` consumes the same cached profile-cell result for
-primary-click hit testing. That result publishes one styled run, chat-relative
+primary-click hit testing.
+
+That result publishes one styled run, chat-relative
 row, inclusive start/exclusive end cells, follow action, and exact
 render-environment identity. Tabs expand from the selected centered origin,
 and resize/theme/profile changes recompute only presentation. Modal, sidebar,
@@ -100,7 +106,9 @@ The Plan dialog has its own bounded geometry inside the full-screen overlay.
 At 40x12 it drops the descriptive subtitle and editor/path line before it can
 hide the nonempty Review viewport, every sticky action, or the focus footer.
 At 22 rows and above it restores descriptive chrome plus the editor/path
-footer. Review and action rectangles are published from the exact rendered
+footer.
+
+Review and action rectangles are published from the exact rendered
 rows; wheel events outside Review cannot change its viewport. Resize preserves
 focus, action selection, and offset and clamps the latter only after the new
 rendered-line height is known. Feedback uses a bordered one-row textarea in
@@ -114,7 +122,9 @@ change. Their shared package-private modal geometry owner projects every final
 row through that profile and publishes one outer rectangle. Plan and question
 remain top-origin; permission bottom-aligns when it fits; Resume and MCP center
 the complete final box after border and padding are rendered. Tabs are
-measured from each candidate start cell. If a modal is taller than the
+measured from each candidate start cell.
+
+If a modal is taller than the
 overlay, all placements keep the first overlay-height rows and drop the tail.
 Plan's feedback editor remains a Bubbles-owned editing model, but its exact
 rendered rows are projected once and then used both for the frame and the
@@ -124,7 +134,9 @@ The Agent create/edit wizard, Ctrl+B background/detail, and `/team`
 monitor/peek receive that same exact environment at construction, real resize,
 and theme change. Each clears and replaces one transient final-outer
 `modalFrameGeometry` from the same centered projection returned to App; it is
-not a runtime, cache, persistence, or App-owned rectangle. Their existing
+not a runtime, cache, persistence, or App-owned rectangle.
+
+Their existing
 40..64, 18..80, and 28..112 dialog allocations, row budgets, Team compact
 threshold, Bubbles editing, Agent controls, read-only Team restriction, and
 keyboard routing remain unchanged. Ctrl+T instead retains the full-screen
@@ -147,7 +159,9 @@ after semantic rendering while retaining its existing 120-column conversation
 render cap, scrolling, selection, and search behavior. Welcome keeps its
 compact, condensed-mascot, and full-bordered tiers, row budgets, text, and
 lifecycle; rendering and mascot hit testing consume the same profile-projected
-rows. Notification projection calls `Active()` once, retains TTL, eviction,
+rows.
+
+Notification projection calls `Active()` once, retains TTL, eviction,
 severity, newest-item, suffix, and fallback semantics, and changes only final
 EGC-safe truncation, origin-aware tabs, and control balance. Picker/autocomplete
 geometry and residual string-to-click-column helpers remain the G11.E4
@@ -181,7 +195,9 @@ The status band calls the bounded engine usage projection rather than loading a
 full diagnostic snapshot on every frame. It displays context only when the
 latest provider input usage and an authoritative model context window are both
 known. The spinner displays cumulative provider-reported input/output usage
-when non-zero. An automatic-compaction marker does not reuse the summarizer
+when non-zero.
+
+An automatic-compaction marker does not reuse the summarizer
 request's usage as post-compact context or infer tokens freed from message
 counts; current context remains unavailable until the next main-loop response.
 Message-size token estimates, generic provider prices, and the former
@@ -208,20 +224,24 @@ The focused matrix covers widths 40, 80, 120, and 180 with heights 20, 30,
 and 50 in [`TestResponsiveLayoutSizeMatrix`](../../../../internal/tui/responsive_layout_test.go).
 Rectangle and width invariants are covered in
 [`TestLayoutRectanglesPartitionViewport`](../../../../internal/tui/layout_regions_test.go).
+
 The Agent monitor matrix, fixed peek controls, no-color/reduced-motion
 behavior, and PTY resize path are covered by
 [`agent_monitor_test.go`](../../../../internal/tui/agent_monitor_test.go) and
 [`pty_workflow_unix_test.go`](../../../../internal/tui/pty_workflow_unix_test.go).
+
 The six-modal 40/80/120/180 profile matrix, final-outer-box centering,
 top/bottom/overflow rules, environment projection, Plan render/hitbox sharing,
 keyboard-only mouse isolation, Unicode/control fixtures, and AST ownership
 guard are covered by
 [`display_cell_g11e1_test.go`](../../../../internal/tui/display_cell_g11e1_test.go).
+
 The Agent/task 40/80/120/180 profile matrix, exact environment/semantic
 preservation, transient geometry reset, full-screen Task Panel bounds,
 keyboard-only mouse isolation, focused race suite, and AST owner guard are
 covered by
 [`display_cell_g11e2_test.go`](../../../../internal/tui/display_cell_g11e2_test.go).
+
 The content-projection 40/80/120/180 profile matrix spans every production tool
 family, diff, inline error, expanded/raw, welcome, and notification rows across
 ASCII, CJK, combining, Indic, variation-selector, ZWJ, flag, tab, ANSI, and OSC
@@ -229,6 +249,7 @@ fixtures. It also covers exact-environment cache invalidation, raw control
 stripping, welcome mascot bounds, notification pruning, focused race behavior,
 and the scoped Go-aware geometry-owner guard in
 [`display_cell_g11e3_test.go`](../../../../internal/tui/display_cell_g11e3_test.go).
+
 The final PTY union covers 32/40/48/72/80/120/150/180 columns. One real
 alternate-screen session performs streaming resizes, theme/no-color
 reprojection, primary SGR mouse pill clicks, repaint, and restoration while

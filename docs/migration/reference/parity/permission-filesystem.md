@@ -10,6 +10,10 @@ permission matching, and when is cached state invalidated?
 > boundary; current behavior lives in
 > [`permissions.md`](../../../architecture/capabilities/permissions.md)
 
+[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Scope](#scope) · [Parity Matrix](#parity-matrix) · [Focused Acceptance Tests](#focused-acceptance-tests)
+
 ## Scope
 
 The behavioral specification is the local `claude-code-ripe` snapshot:

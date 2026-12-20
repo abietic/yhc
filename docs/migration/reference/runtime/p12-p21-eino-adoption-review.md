@@ -12,6 +12,10 @@ latest stable Eino `v0.9.13`
 > [`migration/REMAINING.md`](../../REMAINING.md), and accepted execution order
 > belongs only in [`migration/PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
+
+[P12-P21 matrix](#p12-p21-matrix) · [Overall adoption recommendation](#overall-adoption-recommendation)
+
 The exact adapter contracts, old-to-Eino mapping, deletion conditions,
 equivalence suite, provider update matrix, and staged migration candidates are
 in
@@ -70,7 +74,9 @@ same semantic layer and an Eino wrapper would delete no old logic.
 ## Program-wide map
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 按职责区分 Eino 的可用范围
+    accDescr: 分开比较直接使用框架、需要适配以及缺少对应实现的能力。
     subgraph Direct["Existing direct ownership"]
         P13["P13 Query Loop"]
         Compose["Compose Graph<br/>stream/schema/checkpoint/HITL"]

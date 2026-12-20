@@ -5,6 +5,10 @@
 
 > **Ownership:** historical reference-to-Go evidence map; not an active plan
 
+[终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
+
+[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
@@ -265,7 +269,9 @@ deterministic in-memory event replay. Agent detail and exact `/agent` navigation
 now provide full live/retained/evicted child transcripts with per-thread view
 state, target-aware follow-up, and owner-scoped unresolved attention. M6 adds
 durable execution checkpoints, safe sidecar state, cross-CWD/worktree restore,
-and explicit live/replay Agent recovery. Its accepted boundary is in
+and explicit live/replay Agent recovery.
+
+Its accepted boundary is in
 [`sessions.md`](../../../../architecture/tui/contracts/sessions.md). Responsive, terminal, and product
 hardening are complete under the current
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md), with the full source comparison in

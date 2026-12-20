@@ -9,6 +9,10 @@
 > [`REMAINING.md`](../../migration/REMAINING.md), while completed delivery
 > remains owned by [`history/`](../../migration/history/README.md)
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[Outcome](#outcome) · [Metadata Contract](#metadata-contract) · [Implementation Boundary](#implementation-boundary) · [Verification And Failure Behavior](#verification-and-failure-behavior)
+
 ## Outcome
 
 Every historical closeout that closes a root product Gap records that identity

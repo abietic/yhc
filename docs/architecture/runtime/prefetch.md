@@ -10,6 +10,8 @@
 > belong in [`memory-directory.md`](../state/memory-directory.md) and
 > [`skills.md`](../capabilities/skills.md).
 
+排查“记忆文件存在，模型却没看到”时，分别核对项目根、预取完成时间和本轮实际消费的结果。异步任务已经启动，只能证明收集开始了。
+
 ## Active Query Path
 
 The canonical ProjectGraph lifecycle uses two small best-effort prefetchers, not

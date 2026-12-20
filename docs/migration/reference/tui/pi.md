@@ -2,11 +2,15 @@
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-16; `.reference/pi` at `c6d8371521fc8357958bb21fd43552c15f46c7f4`
-**Last verified:** 2026-07-17
+**Snapshot:** 2026-07-17
 
 > **Ownership:** source-backed evidence about Pi's production coding-agent
 > runtime, reusable Agent SDK, session model, provider layer, and terminal UI;
 > this report does not own Eino-Agent's current architecture or execution plan.
+
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Research Boundary](#research-boundary) · [Subagent Boundary](#subagent-boundary) · [Adoption Decisions](#adoption-decisions)
 
 ## Conclusion
 
@@ -59,22 +63,24 @@ Claims below use these labels:
 
 ```mermaid
 sequenceDiagram
+    accTitle: Pi 的交互与模型事件
+    accDescr: 交互模式把请求交给会话，Agent 循环从模型流取得响应并按顺序回传事件。
     participant Main as "coding-agent main"
     participant Runtime as "AgentSessionRuntime"
     participant UI as "InteractiveMode"
     participant Session as "AgentSession"
     participant Agent as "Agent"
-    participant Loop as "runAgentLoop"
+    participant RunCycle as "runAgentLoop"
     participant Models as "pi-ai Models"
 
     Main->>Runtime: create cwd-bound session runtime
     Main->>UI: run interactive mode with runtime
     UI->>Session: prompt / steer / followUp / compact / branch
     Session->>Agent: configure and start one active run
-    Agent->>Loop: run loop with queue pollers and tools
-    Loop->>Models: stream model response through ModelRuntime
-    Models-->>Loop: normalized assistant stream
-    Loop-->>Session: ordered message and tool events
+    Agent->>RunCycle: run loop with queue pollers and tools
+    RunCycle->>Models: stream model response through ModelRuntime
+    Models-->>RunCycle: normalized assistant stream
+    RunCycle-->>Session: ordered message and tool events
     Session-->>UI: coding-agent session events
 ```
 

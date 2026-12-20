@@ -2,7 +2,7 @@
 
 **Status:** historical
 **Execution state:** complete; G2 remains open
-**Last verified:** 2026-08-02
+**Snapshot:** 2026-08-02
 **Promotion snapshot:** `fea3d98c8139494afb4697b756a6b59dae3b17cf`
 
 > **Ownership:** the completed characterization contract for a future durable,
@@ -12,6 +12,10 @@
 > [`p39-0-workspace-recovery-contract.md`](../history/runtime/p39-0-workspace-recovery-contract.md).
 > This document defines no production schema, writer, preview/apply API, or
 > `/rewind` handler.
+
+[设计契约](README.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
+
+[Decision](#decision) · [User Problem And Current Boundary](#user-problem-and-current-boundary) · [Non-Goals](#non-goals) · [Evidence And Current Owners](#evidence-and-current-owners)
 
 ## Decision
 
@@ -155,6 +159,8 @@ verification, and the platform durability primitives named by that writer.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 工作区恢复方案的确认与逐项记录
+    accDescr: 确认指定预览后重新检查授权和根目录。逐文件核对现状并持久化每个结果。
     participant User as "User or protocol confirmation"
     participant Service as "Workspace recovery service"
     participant Journal as "Durable operation journal"

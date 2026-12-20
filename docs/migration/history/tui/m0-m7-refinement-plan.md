@@ -9,6 +9,10 @@ storage, and TUI tests
 
 > **Ownership:** historical executable checklist; not an active plan
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[M0: Research, Contracts, and Baselines](#m0-research-contracts-and-baselines) · [Follow-Up Boundary](#follow-up-boundary)
+
 ## Purpose
 
 This was the actionable post-parity TUI plan and is retained as completion
@@ -31,6 +35,7 @@ The completed subsystem status record is indexed by
 by [`architecture/tui/README.md`](../../../architecture/tui/README.md).
 The accepted runtime contract is
 [`architecture/tui/contracts/runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md).
+
 The accepted structured composer contract is
 [`architecture/tui/contracts/composer.md`](../../../architecture/tui/contracts/composer.md).
 The accepted busy-submission contract is
@@ -549,7 +554,9 @@ M6.3 persists a full execution checkpoint after every transcript rewrite and
 model/permission change, restores cross-CWD/worktree context with explicit
 fallback warnings, and keeps unresolved request IDs reference-only. Agent
 threads still owned by the current runner reattach live; durable-only or
-process-interrupted Agents become non-actionable replay views. A separate
+process-interrupted Agents become non-actionable replay views.
+
+A separate
 versioned `0600` sidecar restores only bounded plain drafts, cursor/scroll,
 follow, input mode, detail tab, and catalog-compatible thread identity. Queue,
 structured/image payloads, undo, selection, dialogs, and request inputs never
@@ -587,7 +594,9 @@ M7.2 centralizes startup facts in `terminalcap.Capabilities` and runtime focus
 in one atomic `FocusState`. Themes, hyperlinks, mouse startup, focus reporting,
 `/terminal`, and external notification policy consume those facts. Unknown
 focus fails closed; only an observed blur permits BEL/OS delivery while TUI
-toasts remain visible. `/suspend` is idle-only and explicitly degrades on
+toasts remain visible.
+
+`/suspend` is idle-only and explicitly degrades on
 Windows/noninteractive terminals. Bubble Tea owns normal mode restoration; a
 defensive cleanup resets every owned protocol after a panic. Unit/race tests
 cover the platform matrix and real Unix PTY Ctrl+D/panic restoration.
@@ -609,7 +618,9 @@ decorative cursor/spinner/stream/thinking/mascot/scroll motion while retaining
 500ms runtime polling and deadlines, and strips every SGR/OSC escape at the
 final frame when `NO_COLOR`/`TERM=dumb` selects `ColorNone`. Ctrl+O conversation
 history now toggles with `r` between complete expanded and ANSI-free raw
-projection. Status/tool/task/projection rows retain explicit text, Unicode CWD
+projection.
+
+Status/tool/task/projection rows retain explicit text, Unicode CWD
 truncation is display-width-safe, and 40x20/80x30/120x50 CJK/emoji/combining/
 long-path frames remain valid UTF-8 and width bounded. See
 [`architecture/tui/contracts/accessibility.md`](../../../architecture/tui/contracts/accessibility.md).

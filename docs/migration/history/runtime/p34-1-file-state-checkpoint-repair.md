@@ -8,6 +8,10 @@
 > semantics while repairing an incomplete incremental file-state transcript
 > generation before the turn claims durable settlement.
 
+[交付档案](../README.md) · [同项验证](../../verification/p34-1-file-state-checkpoint-repair.md) · [当前文档 · 工作区恢复](../../../architecture/tui/contracts/sessions.md)
+
+[Outcome](#outcome) · [Compatibility and Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P34.1 completed the accepted `preserve` contract and closed G1. Read, Edit, and

@@ -10,6 +10,10 @@
 > [`host-execution-containment-audit.md`](../reference/runtime/host-execution-containment-audit.md).
 > Root [`PLAN.md`](../PLAN.md) alone owns execution order.
 
+[设计契约](README.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Problem](#problem) · [Accepted owner and compatibility](#accepted-owner-and-compatibility) · [Required deterministic evidence](#required-deterministic-evidence) · [Rollback](#rollback)
+
 P42.0 completion evidence is
 [`p42-0-execution-policy-snapshot.md`](../history/runtime/p42-0-execution-policy-snapshot.md).
 The 2026-08-08 intake accepted the P42.1 axis-level proof contract, and P51.1
@@ -32,7 +36,9 @@ successor.
 P51.3 adapts the current upstream Codex/bubblewrap primitive family to the
 project-owned binding and ShellManager lifecycle. On Linux amd64/arm64 only,
 the fixed `/usr/bin/bwrap` may supply a Guest `workspace-write` binding after a
-real probe. The process view starts from an empty root, mounts only declared
+real probe.
+
+The process view starts from an empty root, mounts only declared
 read roots, binds the canonical workspace and approved temporary roots for
 write, reapplies every existing denied control-plane root read-only, mounts a
 fresh `/dev` and `/proc`, and enters new user, PID, IPC, and network namespaces.
@@ -52,7 +58,9 @@ P51.3 deliberately omits absent-path creation fencing for control-plane names.
 Only existing denied roots enter the Linux policy and are proven read-only;
 unmounted host paths remain unreadable. Because that authority is not
 equivalent to the Darwin proof consumed by P51.2, Default and Auto must not use
-the Linux binding for automatic Bash admission. Explicit permission outcomes
+the Linux binding for automatic Bash admission.
+
+Explicit permission outcomes
 may start the contained Linux Guest; permission cannot select or relax the
 adapter. Shell hooks, configured stdio MCP, environment credentials, hard
 memory/file-descriptor/process-count limits, Windows, application helpers, and
@@ -212,6 +220,7 @@ Proof ownership is intentionally split. The Darwin adapter may attest only
 filesystem read/write, network denial, pre-spawn root revalidation, and
 Seatbelt inheritance by descendants. ShellManager may attest only per-command
 root revalidation, descendant cleanup, wall time, and bounded retained output.
+
 The final execution proof records both source masks and derives its combined
 mask using fixed validation rules; neither source can claim memory,
 file-descriptor, process-count, or environment-credential isolation. Root
@@ -389,6 +398,7 @@ That intake probe proved only that the implementation path was viable. P51.1
 subsequently supplied the real subprocess matrix, cross-entrypoint binding,
 race/lifecycle evidence, repository gates, and truthful closeout recorded in
 [`p51-1-darwin-guest-seatbelt.md`](../verification/p51-1-darwin-guest-seatbelt.md).
+
 P51.2 Core later passed an independent public intake and completed on
 2026-08-19. Its historical contract is
 [`p51-2-auto-containment-admission.md`](p51-2-auto-containment-admission.md),

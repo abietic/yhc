@@ -8,6 +8,10 @@
 > does not claim that P30's target ordered input, media store, capability
 > resolver, ACP rich input, or current-turn-safe recovery is implemented.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p30-0-multimodal-characterization.md) · [当前文档 · 对话记录](../../architecture/state/transcripts.md)
+
+[Result](#result) · [Reproduction](#reproduction)
+
 ## Result
 
 P30.0 proves the accepted premise without changing production behavior:

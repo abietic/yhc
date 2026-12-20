@@ -16,6 +16,10 @@ and source-mapping evidence
 > task-level execution will be owned by the implementation plan written after
 > this design is reviewed
 
+[设计说明](README.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Decision](#decision) · [Frozen Invariants](#frozen-invariants) · [Public Content Boundary](#public-content-boundary) · [Security, Dependency, And Provenance Gates](#security-dependency-and-provenance-gates)
+
 ## Decision
 
 Release the project as **YHC — Yet Hooked on Coding** in a new public

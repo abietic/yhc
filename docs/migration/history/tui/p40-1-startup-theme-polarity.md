@@ -9,6 +9,10 @@
 > compatibility, visible invalid-value diagnostics, and G12 closure. Current
 > behavior belongs in the [TUI architecture](../../../architecture/tui/README.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P40.1 closed the startup configuration path that could silently turn a known

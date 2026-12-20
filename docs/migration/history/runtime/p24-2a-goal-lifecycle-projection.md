@@ -12,6 +12,10 @@
 > [`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md).
 > Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Restore And Failure Semantics](#restore-and-failure-semantics) · [Evidence](#evidence)
+
 ## User Problem
 
 P24.1 made Goal intent durable but deliberately left it opaque and inert. The
@@ -90,7 +94,9 @@ Independent lifecycle review first found that resumed generations above one
 were excluded from child discovery. After that fix, it found that a legacy
 generation-zero orphan could still project an untrusted syntactically valid
 binding. Positive generations now require exact durable Runner/Session
-agreement, while generation zero remains attribution-free. The corrected
+agreement, while generation zero remains attribution-free.
+
+The corrected
 matrix passed re-review with no remaining finding. Final diff inspection then
 found and closed one process-local binding leak on failed launch admission:
 `launch_failed` and rejected initial lifecycle projection release the exact

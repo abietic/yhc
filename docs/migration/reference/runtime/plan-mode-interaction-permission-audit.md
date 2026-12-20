@@ -8,6 +8,10 @@
 > focus, and scroll restoration. Accepted execution belongs in
 > [`migration/PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Observable Question](#observable-question) · [Audit-Snapshot Eino-Agent Findings](#audit-snapshot-eino-agent-findings) · [Important Source Evidence](#important-source-evidence)
+
 ## Observable Question
 
 What project-owned contract should make Plan Mode safe and usable across these
@@ -89,7 +93,9 @@ input surface.
 The existing project composer already provided the relevant Go/Bubble Tea
 baseline. Grok Build `a5727c596045` continued to support reuse of a full prompt
 widget under explicit Commenting focus, while Codex `66bd101fff6f` continued
-to support separating “stay in Plan” from implementation authorization. The
+to support separating “stay in Plan” from implementation authorization.
+
+The
 promoted P20.2 decision therefore remained `combine`: share project textarea,
 snapshot, undo, and keybinding mechanisms; retain an independent Plan draft;
 and add project-native semantic input styles. Eino/Eino-ext still had no

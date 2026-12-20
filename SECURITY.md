@@ -1,17 +1,17 @@
 # Security Policy
 
+请通过 [GitHub 私密安全报告](https://github.com/abietic/yhc/security/advisories/new)提交疑似漏洞。修补前请勿在公开 issue 或 PR 披露细节。
+
 ## Reporting a vulnerability
 
-Please report suspected vulnerabilities privately through
-https://github.com/abietic/yhc/security/advisories/new.
+[Open a private security advisory](https://github.com/abietic/yhc/security/advisories/new). Keep unpatched vulnerabilities out of public issues. A useful report includes the following.
 
-Do not open a public issue for an unpatched vulnerability. Include enough
-information to reproduce and assess the issue without including credentials,
-tokens, private repository content, or other sensitive data.
+- The affected version, operating system and entrypoint.
+- The minimum steps to reproduce the problem using synthetic data.
+- The expected boundary, observed behavior and potential impact.
+
+Remove credentials, tokens, private repository content, local paths and unrelated conversation history from examples, logs and screenshots.
 
 ## Handling
 
-Maintainers will acknowledge a report, assess scope and impact, and coordinate
-private remediation before publishing details. Do not expect a public issue,
-security contact email, or a disclosure timetable to substitute for the private
-advisory process.
+Maintainers will acknowledge the report, assess its scope and impact, and coordinate remediation in private before publishing details. Use the advisory for follow-up. This policy does not promise a fixed disclosure timeline.

@@ -8,6 +8,8 @@
 > WorkBoard comparison shadow, failure isolation, Session lifecycle exclusion,
 > exact sidecar deletion, and rollback boundary.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p31-1a-reversible-workboard-shadow.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

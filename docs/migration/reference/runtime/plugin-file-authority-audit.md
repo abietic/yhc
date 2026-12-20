@@ -11,6 +11,10 @@
 > [`p32-plugin-file-authority.md`](../../plans/p32-plugin-file-authority.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 插件](../../../architecture/capabilities/plugins.md)
+
+[Decision](#decision) · [Pre-P32 reproduced failure](#pre-p32-reproduced-failure) · [Explicit exclusions](#explicit-exclusions)
+
 ## Decision
 
 Adopt a **project-native** file authority based on Go's `os.Root`. Keep the

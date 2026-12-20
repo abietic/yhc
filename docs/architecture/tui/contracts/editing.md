@@ -1,4 +1,4 @@
-# TUI Editing Contract
+# 编辑、撤销与草稿归属
 
 **Status:** current
 
@@ -7,6 +7,8 @@
 **Ownership:** `internal/tui.App` owns reverse history search and
 external-editor handoff; the composer and Plan dialog own independent drafts
 over one shared bounded textarea/snapshot/undo contract.
+
+外部编辑器尚未退出时，用户可能已切换线程或修改原草稿。测试时同时保留两份不同的草稿，验证迟到的返回值不会覆盖另一份文本。历史搜索、撤销和光标恢复也需要核对原线程和结构化元素。
 
 This contract extends [`composer.md`](composer.md). Every
 editing operation preserves the selected thread's text, structured elements,
@@ -131,7 +133,9 @@ Theme changes, resize, and Plan reload preserve the same state. The
 identity-matched external-editor round trip preserves that same snapshot and
 has real PTY evidence. The semantic cursor token is stored in Bubbles'
 pre-reversal form, producing a brand-background final cell in every color
-profile. `App` explicitly selects the no-color path from terminal
+profile.
+
+`App` explicitly selects the no-color path from terminal
 capabilities; a width-reserved render-only textarea clone inserts one literal
 `▏` at the logical cursor while leaving the current character visible. It
 does not change submitted bytes, rune cursor, undo, focus, viewport, or

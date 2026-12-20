@@ -9,6 +9,10 @@
 > queued-input cancellation, entrypoint labels, G33 closure, and the retained
 > no-global rollback boundary.
 
+[交付档案](../README.md) · [同项验证](../../verification/p31-5-old-owner-closeout.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
+
+[Outcome](#outcome) · [Verification and Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P31.5 completed the accepted `combine` program. A root QueryEngine lineage now

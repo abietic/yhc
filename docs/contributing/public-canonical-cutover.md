@@ -1,22 +1,14 @@
-# Public Canonical Cutover
+# 复查公开工作区切换与恢复档案
 
-**Status:** current
+**Status:** historical
+
 **Last verified:** 2026-08-16
 
-> **Ownership:** preserve the private-history checkout as a recovery archive
-> while making the public checkout the only future development root
+> **Ownership:** 保留私有历史工作区和公开工作区切换时的检查方法及恢复条件。
 
-> **Delivery boundary:** the tooling is implemented on a topic branch. It is
-> not a public-master capability until its reviewed PR is merged, and the live
-> checkout move has not been executed.
+这份记录针对一次特定的工作区迁移。日常开发请从[贡献指南](README.md)开始。不要根据旧文档中的分支状态、目录示例或 PR 编号推断当前机器已经完成哪一步。
 
-The recovery command is deliberately read-only with respect to Git and project
-trees. It captures a sealed inventory and verifies one cutover phase. It never
-renames a checkout, repairs a worktree, prunes a registration, changes a remote,
-or deletes an archive.
-
-Desktop PR #14 is outside this workflow. Leave it open and unmerged until its
-own review resumes.
+核对时先读[停止条件](#stop-conditions)，再查看[切换前的清单](#3-capture-and-verify-before-moving)和[恢复步骤](#rollback)。采集和验证命令只读 Git 与项目树，会在外部写入清单。移动目录、修复工作树、改远程和删除归档都不由它执行。
 
 ## Stop conditions
 

@@ -8,6 +8,10 @@
 > boundary, steady-frame structure, portable performance budgets, and
 > repository closeout procedure
 
+[验证索引](README.md) · [同项交付结果](../history/tui/g11-f2-terminal-program-closeout.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Result](#result) · [Repository Closeout](#repository-closeout)
+
 ## Result
 
 G11.F2 changes no production behavior. It closes the accepted G11 `combine`

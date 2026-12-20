@@ -9,6 +9,10 @@
 > [`model-providers.md`](../../../architecture/platform/model-providers.md) and
 > [`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback) · [Evidence](#evidence)
+
 ## Outcome
 
 The existing attempt coordinator remains the sole failover authority. After it

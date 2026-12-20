@@ -6,6 +6,10 @@
 > **Ownership:** reproducible evidence that reviewer latency describes only
 > retained audit events with both an attempt and a terminal result
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Contract](#contract) · [Test-First Evidence](#test-first-evidence)
+
 ## Contract
 
 `BuildReviewAuditReport` keeps eligible, attempt, terminal, comparison, and

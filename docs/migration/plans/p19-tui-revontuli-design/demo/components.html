@@ -7,22 +7,28 @@
 <link rel="stylesheet" href="assets/demo.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the design examples</a>
 <div class="wrap">
 
-  <nav class="nav">
+  <nav class="nav" aria-label="P19 design pages">
     <span class="brand">✦ Revontuli</span>
     <a href="index.html">Overview</a>
-    <a href="components.html" class="on">Components</a>
+    <a href="components.html" class="on" aria-current="page">Components</a>
     <a href="dynamics.html">Dynamics</a>
     <a href="mascot.html">Mascot — Eno</a>
     <a href="themes.html">Themes &amp; tokens</a>
   </nav>
 
+  <aside class="archive-note">
+    <strong>P19 design archive · July 2026</strong>
+    <span>These mockups show the proposal at review.</span>
+    <a href="../README.md#review-disposition">Review decisions</a>
+    <a href="../../../../architecture/tui/visual-design.md">Current TUI behavior</a>
+  </aside>
+
+  <main id="main">
   <h1>Components</h1>
-  <p class="lede">Every screen element, re-skinned. Layout, ordering, and interaction semantics are
-  preserved from the current TUI; only the visual contract changes. Dynamic behavior (stacking,
-  streaming, animation, performance) lives in <a href="dynamics.html" style="color:var(--aurora-sky)">Dynamics</a>;
-  colors reference the tokens in <a href="themes.html" style="color:var(--aurora-sky)">Themes &amp; tokens</a>.</p>
+  <p class="lede">Start with the full conversation, then check the input area, tool output and status cues in isolation. See <a href="dynamics.html">Dynamics</a> for changes over time and <a href="themes.html">Themes &amp; tokens</a> for the meaning of each color.</p>
 
   <!-- ============ FULL TRANSCRIPT ============ -->
   <h2>Chat transcript <span class="tag">the everyday screen</span></h2>
@@ -224,6 +230,7 @@
     teal <code>▎</code> bar. See README §6.9.
   </div>
 
+  </main>
 </div>
 </body>
 </html>

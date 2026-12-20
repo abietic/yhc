@@ -1,7 +1,7 @@
 # Permission Coalescing Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-14
+**Snapshot:** 2026-07-14
 **Result:** P9.2A-P9.2B complete at this snapshot
 
 > **Ownership:** this report owns the source-backed P9.2 comparison and the
@@ -9,6 +9,10 @@
 > [`permissions.md`](../../../architecture/capabilities/permissions.md), and
 > closeout evidence belongs in
 > [`migration/history/runtime/post-parity.md`](../../history/runtime/post-parity.md).
+
+[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Observable Question](#observable-question) · [Pre-Implementation Eino-Agent Evidence](#pre-implementation-eino-agent-evidence) · [Reference Matrix](#reference-matrix)
 
 ## Observable Question
 

@@ -7,6 +7,10 @@
 > disposes the failed attempt explicitly and projects one safe fallback notice
 > without changing canonical output or durable state
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 After the coordinator has confirmed a constructable alternate, the production

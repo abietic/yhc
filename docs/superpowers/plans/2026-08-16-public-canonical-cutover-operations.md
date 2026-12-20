@@ -22,11 +22,15 @@ gates.
 
 **Status:** active-plan
 **Created:** 2026-08-16
-**Plan state:** Ready; archive promotion waits for a fresh public-rooted task
+**Plan state at review:** Ready; archive promotion waits for a fresh public-rooted task
 
 > **Ownership:** public PR routing, Codex local-project cutover, private
 > recovery capture, reversible archive promotion, and final acceptance from the
 > [public canonical cutover design](../specs/2026-08-15-public-canonical-cutover-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-15-public-canonical-cutover-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Global Constraints](#global-constraints)
 
 ## Global Constraints
 
@@ -233,7 +237,9 @@ Set `expected_public_repository` to `abietic/yhc` and
 `expected_private_repository` to `abietic/yhc-private-history`. Supply one
 default for each of `ref`, `worktree`, `dirty_path`, and `stash`, then add exact
 overrides for `already_forward_ported`, `candidate_public_delta`,
-`never_public`, or intentionally `unresolved` records. Default conservatively
+`never_public`, or intentionally `unresolved` records.
+
+Default conservatively
 to `private_recovery`, `preserve`, and `omit_sensitive`; authorize `sha256` only
 for reviewed non-secret regular files. Give every worktree one explicit
 collision-free mapping of kind `main_checkout` or `linked_worktree` for every

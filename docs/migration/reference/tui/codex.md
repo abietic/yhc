@@ -9,6 +9,10 @@ composer, resume/fork, approvals, and multi-agent thread navigation
 > **Ownership:** time-scoped Codex TUI evidence; current eino-agent behavior
 > lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Research Boundary](#research-boundary) · [App-Server Boundary and Typed Events](#app-server-boundary-and-typed-events) · [Verification Strategy](#verification-strategy) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+
 ## Executive Summary
 
 The Codex TUI is the strongest reference for **protocol-backed thread state**.
@@ -49,6 +53,8 @@ presenting one branch as a universal product contract.
 
 ```mermaid
 flowchart TD
+    accTitle: Codex 终端事件与帧调度
+    accDescr: 终端输入交给事件分发和帧调度，再由交互组件和渲染逻辑处理。
     Terminal["Crossterm events"] --> Tui["Tui event broker and frame scheduler"]
     Tui --> App["Async App loop"]
     Widgets["ChatWidget and bottom pane"] --> AppEvent["Typed AppEvent bus"]

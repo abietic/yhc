@@ -9,6 +9,10 @@
 > gates; current rendering behavior lives in
 > [`architecture/tui/README.md`](../../architecture/tui/README.md)
 
+[验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Contract](#contract) · [Reproduction](#reproduction)
+
 ## Contract
 
 The benchmark numbers below are diagnostic baselines, not portable pass/fail
@@ -118,7 +122,9 @@ rendering. Run `TestTUIHotPathPerformanceBudgets` and
 `TestG11F2SteadyFramePerformanceBudgets` in an uninstrumented
 `go test ./internal/tui` invocation; coverage instrumentation is diagnostic and
 the timing tests skip it rather than treating instrumented p95 as product
-latency. Keep `TestInspectRecent10KPerformanceBudget` and
+latency.
+
+Keep `TestInspectRecent10KPerformanceBudget` and
 `TestG11F2SteadyFrameKeepsFrozenHistorySegmentedAndViewportBounded` in the
 normal test gate. Do not replace those p95/structural checks with
 machine-specific nanosecond assertions.

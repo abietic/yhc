@@ -1,6 +1,15 @@
-# 用 YHC 验收本地网页
+# 用隔离浏览器验收本机页面
 
-这个开发用 MCP 服务会为一个指定的本机 HTTP 服务打开独立 Chromium 窗口。适合验证“保存后刷新，设置仍然生效”一类任务。每次启动都使用新的浏览器上下文。当前已在 macOS 的 Chrome 上验收，控制命令需要 Unix socket。
+这个开发用 MCP 服务为指定的本机 HTTP 来源启动独立 Chromium，使用新的浏览器上下文和 Unix socket。需要已有登录态时，请看[共享 Chrome 标签页](../../docs/guides/chrome-extension-sessions.md)。测试打包版见[实包验收](acceptance/README.md)。
+
+## 先确定一个可验证的结果
+
+例如，验证“关闭通知并刷新页面后，设置依然关闭”。在可重置的测试账号或本地数据上操作，确保页面真的会保存这个偏好。浏览器上下文是临时的，向服务端提交的修改仍可能长期生效。
+
+1. 先读当前设置。已经关闭时记录初始状态，避免把原有值当作写入成功。
+2. 如果开关已开启，关闭并保存一次。等页面报告完成，记录成功或失败。
+3. 刷新、重新观察同一控件，比较保存前后的状态。若只看到一次成功提示，仍不足以验证持久化。
+4. 按需恢复原值，断开连接。遇到目标变化或无法识别输入位置时，先[人工接管](#人工接管)。
 
 ## 配置一次验收会话
 
@@ -47,7 +56,7 @@ export BROWSER_USE_CHROMIUM_EXECUTABLE='/Applications/Google Chrome.app/Contents
 
 ## 人工接管
 
-在 macOS 或 Linux 的 YHC Desktop 侧栏打开 **Isolated browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。
+在 macOS 或 Linux 的 YHC Desktop 输入框旁打开 **Tools → Browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。
 
 点 **Take over**，等界面显示 **You have control** 后再操作浏览器。点 **Return control** 将控制权交还给代理。发生断连时，界面会重新读取驱动状态；浏览器重启后需按新的状态操作。可通过目录选择按钮切换到另一个隔离浏览器。
 
@@ -58,7 +67,7 @@ node "$YHC_BROWSER_CLI" pause --control-dir "$YHC_BROWSER_CONTROL_DIR"
 node "$YHC_BROWSER_CLI" resume --control-dir "$YHC_BROWSER_CONTROL_DIR"
 ```
 
-`close` 或断开 stdio 会关闭窗口。此 pilot 面向自己运行的开发页面，通过临时 profile、Chromium 沙箱、代理及请求拦截限制常规 HTTP 导航。授权覆盖整个指定 origin。同源应用仍可产生服务器端副作用。登录页面、文件传输、跨站流程及日常浏览器 Profile 应使用其他经过单独授权的流程。
+`close` 或断开 stdio 会关闭窗口。此服务面向自行运行的开发页面，通过临时 profile、Chromium 沙箱、代理及请求拦截限制常规 HTTP 导航。授权覆盖整个指定 origin。同源应用仍可产生服务器端副作用。登录页面、文件传输、跨站流程及日常浏览器 Profile 应使用其他经过单独授权的流程。
 
 ## 复验
 

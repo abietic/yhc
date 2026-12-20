@@ -9,6 +9,10 @@
 > strict LRU bound, in-flight eviction safety, and G26 closure. Current behavior
 > belongs in the [TUI architecture](../../../architecture/tui/README.md).
 
+[终端档案](README.md) · [同项验证](../../verification/p41-2-renderer-pool-promotion.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P41.2 replaced two process-global, unbounded maps with one private renderer

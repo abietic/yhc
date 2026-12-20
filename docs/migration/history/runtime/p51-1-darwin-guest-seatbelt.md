@@ -7,6 +7,10 @@
 > **Ownership:** completion record for the P51.1 Darwin Guest subset; current
 > execution and permission behavior belongs in architecture and operator guides
 
+[交付档案](../README.md) · [同项验证](../../verification/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+
+[Outcome](#outcome) · [Compatibility And Remaining Risk](#compatibility-and-remaining-risk) · [Evidence](#evidence)
+
 ## Outcome
 
 Model-issued Bash on Darwin amd64/arm64 now defaults to a real Seatbelt

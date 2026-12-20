@@ -8,6 +8,10 @@
 > publication, exact-generation execution, lifecycle convergence, G5 closure,
 > and the retained configuration-mutation boundary.
 
+[交付档案](../README.md) · [同项验证](../../verification/p33-1-mcp-live-tool-generation.md) · [当前文档 · MCP](../../../architecture/capabilities/mcp.md)
+
+[Outcome](#outcome) · [Compatibility, Exclusions, and Rollback](#compatibility-exclusions-and-rollback)
+
 ## Outcome
 
 P33.1 completed the accepted `adapt` contract. Every normal

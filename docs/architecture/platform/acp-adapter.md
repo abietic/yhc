@@ -22,7 +22,15 @@
 > `rawOutput`, OS-aware MCP environment identity, and rejection of the unsafe
 > private Session-migration surface closed G42-G46.
 
+> ACP 把 stdio 协议投影到每个 session 的 `QueryEngine`。它没有平行的工具、权限或查询循环，问题通常落在协议投影、engine 或可恢复 transcript 之一。
+
+[删除会话](#session-deletion-boundary) · [工具调用标识](#tool-call-identity-and-raw-data) · [回放与列表](#durable-load-and-bounded-listing) · [加载 MCP](#transactional-stdio-mcp-setup) · [验收范围](#verification-boundary)
+
 ## Production Boundary
+
+客户端的 `newSession` 会创建一台普通 `QueryEngine`，后续 prompt、工具审批和 replay
+都通过该 session 处理。未知 session、错误参数和不支持的方法是协议错误，不能创建
+空的替代会话或触发模型请求。
 
 `yhc serve acp` constructs the Coder ACP Go SDK's
 `AgentSideConnection` over stdin/stdout and binds it to one
@@ -37,7 +45,7 @@ loaded, and resumed by that ACP process. Regular prompt handling and transcript
 persistence continue. ACP starts long-session services by default.
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: ACP adapter ownership
     accDescr: The ACP SDK delegates each session to QueryEngine, which owns MCP processes, runtime events, transcripts, and strict replay data.
     Client["ACP client"] <--> SDK["coder/acp-go-sdk v0.20.0"]
@@ -100,7 +108,9 @@ when an earlier notification handler is waiting for the peer. See the
 
 The private `eino-agent.goal` capability is negotiated independently inside
 `clientCapabilities._meta`. A client must offer a bounded version list
-containing version 1 plus notification support. The first successful
+containing version 1 plus notification support.
+
+The first successful
 Initialize freezes that connection result; missing, malformed, unsupported, or
 late offers advertise nothing and every Goal extension returns MethodNotFound.
 New, Load, and Resume copy the negotiated bit into their QueryEngine together
@@ -240,6 +250,7 @@ covers SDK notification writes, so a synchronous permission request cannot
 overtake its start. Start de-duplication is keyed by invocation ID and tolerates
 the requested alias versus canonical permission name; input is delivered once,
 progress replaces content, and the first terminal fact settles the call.
+
 Delivery failure records local settlement and cancels the owning prompt while
 the event stream drains without additional transport writes. The old assistant
 tool-call, legacy progress, and legacy tool-result inference paths are deleted.
@@ -248,7 +259,9 @@ Permission correlation uses one engine invocation identity for ordinary tool
 calls and Plan interaction. The Plan adapter converts the non-empty engine
 `ToolUseID` once and reuses it for the initial choice, every Back retry, and
 bypass confirmation; the lifecycle ledger uses the same value for its
-de-duplicated start and exactly one terminal update. Plan RequestID, revision,
+de-duplicated start and exactly one terminal update.
+
+Plan RequestID, revision,
 reviewed digest, target, engine settlement, and one absolute interaction
 deadline remain independent. A blank Plan tool identity fails before reading
 the Plan snapshot or contacting the client; non-Plan fallback behavior is
@@ -289,7 +302,9 @@ it is not the visible snapshot identity.
 The session mutex covers recomputation, comparison, delivery, and digest
 commit. Initial new/resume/fork delivery failure unregisters and closes the
 newly installed session; new-session artifacts and failed fork children use
-their existing owned deletion/rollback paths. Load is different: replay,
+their existing owned deletion/rollback paths.
+
+Load is different: replay,
 config, mode, and command delivery happen before staging commit or
 registration, so any failure aborts the staging owner without checkpointing or
 rewriting the durable transcript. A failure after config, mode, or prompt
@@ -301,7 +316,9 @@ uncommitted, and retries a complete snapshot at the next boundary.
 Load has one ACP-specific projector but no second transcript or runtime owner.
 `LoadSessionReplaySnapshot` supplies the lifecycle-selected active context and
 physical identity. A modern message without a logical UUID derives UUIDv5 from
-session ID, persisted entry version/ID, and message index. A legacy message
+session ID, persisted entry version/ID, and message index.
+
+A legacy message
 uses session ID, physical record ordinal, and message index after validating
 the snapshot revision. Transcript path, timestamp, revision digest, content,
 and payload hashes never enter the wire identity. A legacy anonymous tool ID
@@ -312,6 +329,7 @@ The adapter builds the complete ordered replay before transport delivery.
 Ordinary user and assistant text bytes are unchanged. For an exact
 prompt-record-backed user message, the Session snapshot provides a cloned
 transport-neutral Text/ResourceLink/Image/embedded-text/embedded-blob union.
+
 The record selects the logical kind; the materialized provider message is
 accepted only when its complete shape matches and then supplies canonical
 base64 bytes. ACP maps embedded text/blob to one Resource block each, gives all
@@ -323,6 +341,7 @@ Tool starts carry stable IDs, canonical raw input, kind, and locations, while
 paired results carry exact rendered content and completed/failed truth. Replay
 passes durable result text directly as string-valued `rawOutput`, while live
 terminal delivery unwraps the canonical JSON string to the same text type.
+
 Objects, arrays, numbers, booleans, `null`, quoted-string-looking content, and
 empty text remain exact strings rather than an inferred result schema. Missing,
 corrupt, unknown, or unbound prompt data, provider-shape drift, malformed
@@ -334,7 +353,9 @@ public-only presentation only when every output part is text or reasoning,
 each typed payload is structurally closed, and concatenated text bytes equal
 `Message.Content`. ACP emits every text part, including empty parts, in exact
 order under one logical assistant ID. Reasoning-only messages emit no text
-fallback. Reasoning text/signature, output-part `Extra`, message provider
+fallback.
+
+Reasoning text/signature, output-part `Extra`, message provider
 metadata, and runtime streaming metadata never enter that presentation or the
 wire. Image, audio, video, unknown, nil, mixed, or mismatched output rejects
 the complete load before delivery. The separate staging QueryEngine still
@@ -435,57 +456,71 @@ pass.
 
 ## Verification Boundary
 
-`go test ./server/acp` currently passes and covers core session, permission,
-mode, configuration, cancellation, contained active/inactive/missing deletion,
-agent identity/capability truth, ordered ResourceLink ingestion, fail-closed
-rich/setup/cursor inputs, version-1/2 negotiation fallback, current dispatcher
-errors and request cancellation, notification ordering, every JSON split
-boundary, interleaved text/tool updates, start-before-permission, rejection,
-failed settlement, complete raw input/output, replacement progress, delivery
-failure, exact assistant/message-ID and tool projector bytes, command snapshot
-boundaries and failure settlement, alias de-duplication, and same-call-ID
-session isolation. Engine tests additionally cover assistant UUID persistence,
+Run `go test ./server/acp` to check the protocol layer. Review failures by observable boundary.
+
+| Boundary | What the test should observe |
+|---|---|
+| Session and negotiation | v1/v2 negotiation, capabilities, configuration and cancellation, plus deletion of active, inactive and missing sessions |
+| Input and pagination | ResourceLink order and rejection of malformed rich input, setup data and cursors |
+| Stream and identity | JSON fragments, interleaved text and tools, start before permission, complete raw data, replacement progress and exact projected bytes |
+| Failure and isolation | Denials, failed settlement and delivery, ordered notifications, aliases, command snapshots and same-call-ID isolation across sessions |
+
+Engine tests additionally cover assistant UUID persistence,
 delta/final reconciliation, metadata stripping, concurrent event serialization,
 command-row digest/hints, the envelope union, builder
 validation/redaction/copying, production insertion points, normalized
 cancellation terminals, canonical traces, deterministic bounded ResourceLink
 rendering, malformed IDs, resolved-root and symlink behavior, the complete
 owned sidecar set, zero-mutation preflight rejection, and unrelated-file
-preservation. The ACP suite additionally proves multi-turn durable replay,
+preservation.
+
+The ACP suite additionally proves multi-turn durable replay,
 exact replay bytes and UUIDv5 wire goldens, completed/failed tool settlement,
 full validation before first delivery, setup-delivery abort, response ordering,
 active-load conflict, unchanged Resume behavior, durable/active page
 de-duplication, page bounds, stale cursor rejection, load/close lifecycle
 linearization, cross-CWD close/delete, cold list reconstruction, same-ID
 multi-root conflict without mutation, locator alias/forget/ambiguity state,
-and focused race execution. P23.5 additionally covers descriptor validation,
+and focused race execution.
+
+P23.5 additionally covers descriptor validation,
 exact process input, multi-server rollback, registry collisions and compare
 failure, new/load/resume setup ordering, active exact reconnect and mismatch, dynamic
 tool replacement, unexpected close, descendant cleanup, cancellation, and
-privacy-safe durable/error output. The official TypeScript SDK v1 subprocess
+privacy-safe durable/error output.
+
+The official TypeScript SDK v1 subprocess
 harness negotiates v1 and exercises new, close, load, resume, discovery,
 invocation, reconnect, failure, and process cleanup. A real Zed 1.12.1 smoke
 proved project-descriptor forwarding, exact CWD/argv/environment, model-visible
 discovery and invocation, unexpected-exit removal, and process-tree cleanup.
+
 P24.5c additionally covers immutable compatible/absent/malformed negotiation,
 fresh and restore engine binding, strict version-1 schemas, typed optimistic
 conflicts, detached budget/usage projection, one-transition controls,
 exact-cursor continuation, duplicate no-repeat behavior, Session cancellation,
-delivery-unknown settlement, and focused engine/ACP race execution. P30.5a
+delivery-unknown settlement, and focused engine/ACP race execution.
+
+P30.5a
 adds current Go SDK and official TypeScript SDK v1 fixtures for exact ordered
 Text/ResourceLink/image/embedded ingress, capability truth, selected-model
 switches, bounded block-indexed failures, annotations and `_meta` exclusion,
 restart/no-replay resume, strict durable records, and rich lifecycle readers.
+
 P30.5b adds exact version-1/version-2 prompt-record binding, logical rich user
 block and message/tool ordering, annotations and metadata containment,
 missing/corrupt/unknown/unbound pre-update failure, delivery-failure staging
-abort, byte-unchanged durability, and zero-history resume fixtures. The
+abort, byte-unchanged durability, and zero-history resume fixtures.
+
+The
 official TypeScript SDK v1.3.0 harness proves mixed rich load before response,
 and a real Zed 1.13.1 restart proves `session/load` image/text rendering under
 one logical message ID. P36.1 adds strict provider-rich assistant
 text/reasoning validation, exact text-part replay including empty parts,
 private-field exclusion, reasoning-only and malformed-shape coverage, and
-restored model-context proof. The official SDK v1.3.0 harness generates the
+restored model-context proof.
+
+The official SDK v1.3.0 harness generates the
 durable provider shape through a real Agentic Responses adapter, and a real
 Zed 1.13.1 complete restart proves `initialize -> session/load`, restored
 public text, no reasoning/signature visibility, no Resume substitution, and a

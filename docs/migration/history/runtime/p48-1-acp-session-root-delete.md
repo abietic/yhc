@@ -9,6 +9,8 @@
 > [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
 > [`sessions.md`](../../../architecture/state/sessions.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
 ## Outcome
 
 ACP now keeps one synchronized process-local locator from Session ID to a

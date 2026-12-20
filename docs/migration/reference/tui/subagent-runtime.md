@@ -9,6 +9,10 @@
 > [`tasks-and-agents.md`](../../../architecture/runtime/tasks-and-agents.md) and
 > [`architecture/tui/README.md`](../../../architecture/tui/README.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Post-Snapshot Pi And Grok Build Evidence](#post-snapshot-pi-and-grok-build-evidence) · [Non-Goals for the First Slice](#non-goals-for-the-first-slice)
+
 > **OpenCode audit (2026-07-12):** corrected the V1/V2 ownership boundary,
 > ordered-array complexity, built-in agent modes, experimental background-job
 > status, and child-session navigation against snapshot `9976269ab`.

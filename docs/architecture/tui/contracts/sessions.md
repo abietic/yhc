@@ -1,4 +1,4 @@
-# Session Discovery, Resume, and View-State Contract
+# 会话选择、恢复与界面状态
 
 **Status:** current
 
@@ -7,6 +7,16 @@
 **Ownership:** `engine/session` owns durable discovery and transcript loading;
 `QueryEngine` owns execution-context restore; `ResumeDialog` owns picker state;
 the TUI owns a safe presentation sidecar.
+
+在终端选择器里预览或检查全文只读取历史。确认恢复时，`applySessionPickerSelection` 先保存旧界面的状态，再让引擎切换会话和执行上下文。恢复完成仍需单独提交新请求才会开始新的模型回合。旧目录中的记录需先确认导入。
+
+| 要恢复的内容 | 依据 |
+|---|---|
+| 对话、模型和执行上下文 | [恢复流程](#resume)中的校验和持久记录 |
+| 当前线程、光标和滚动位置等显示信息 | 经过筛选的 `.view.json`。不能用它批准或重放工具调用 |
+| 工作区文件 | [文件变更预览和确认](../../../guides/terminal-context.md#guarded-file-restore)，与恢复会话分开处理 |
+
+[列表限制](#bounded-discovery) · [选择器](#picker) · [回放与恢复](#replay-versus-resume) · [界面状态](#view-sidecar) · [文件恢复](#guarded-file-restore)
 
 ## Durable Sources
 
@@ -196,7 +206,9 @@ Content capture accepts regular, non-symlink UTF-8 text up to 1 MiB per file;
 `.git` and paths outside the exact workspace are rejected. The append-only log
 is bounded to 32 MiB, 200 file records and 200 turn records, with private file
 permissions, durable root identity and synced intents. Missing results, unsupported content, capacity
-limits and persistence failures remain visible as incomplete coverage. They do
+limits and persistence failures remain visible as incomplete coverage.
+
+They do
 not change the executed tool's result. File data stays in this private journal,
 not skill telemetry. Session deletion preflights this exact private directory,
 rejects links or unknown entries before deleting the transcript, and retries
@@ -216,6 +228,7 @@ The TUI-only `/changes` panel groups this history by turn, previews captured
 content and selected hunks, and can add literal content to the draft. Its
 snapshot is independent of current Git or workspace contents. `/recap` joins
 these durable facts with current retained task and accepted-input projections.
+
 Execution completion, cancelled/completed tasks and verification remain
 separate: no independent verification receipt is currently recorded here.
 Opening either view and replaying this journal dispatches no model or tool.
@@ -254,11 +267,14 @@ Foreground/background ProjectGraph child restore uses the same view sidecar
 and selectors as existing Agent threads. Same-process running generations
 attach live; cold terminal and Session-only orphan generations are replay-only;
 an evicted runtime thread remains inspectable through its durable Agent
-transcript. Switching among them first captures the old presentation and does
+transcript.
+
+Switching among them first captures the old presentation and does
 not dispatch or change runtime identity, generation, status, lineage, or
 transcript state. Same-process switching retains the per-thread page cache and
 scroll anchor; after process restart the sidecar restores only safe view state,
 and the exact current child generation lazily requests a fresh bounded page.
+
 The sidecar deliberately persists only the follow flag and offset, not the
 presentation append epoch or unseen baseline. Restoring `follow=false`
 therefore creates an away view with an invalid baseline and an immediately
@@ -305,7 +321,9 @@ Git. `/rewind` remains a removed-command tombstone.
 [`PrepareWorkspaceRestore`](../../../../engine/workspace_restore.go) owns the
 live preview, Session/thread/generation identity, policy revision and two-minute
 expiry. The filesystem service also requires a non-serialized, one-use preview
-admission tied to its current journal replay and observed file states. A saved
+admission tied to its current journal replay and observed file states.
+
+A saved
 confirmation or permission revision cannot authorize a restart. Changes after
 preview, including a switch between known before/after states, require a new
 preview. Permission rules and execution write roots still apply; bypass,
@@ -316,7 +334,9 @@ adds explicit turn-boundary proof and parent-directory existence; v1 history
 remains reviewable and cannot acquire this proof through replay. Hooks, Bash,
 direct terminal commands, MCP processes, children, custom permission callbacks,
 unsupported file captures and unfinished later turns prevent a full-turn
-restore. The same exclusions apply when selecting one file. No new directory,
+restore.
+
+The same exclusions apply when selecting one file. No new directory,
 link or hard-link ambiguity is restored. Capture-boundary persistence failure
 must stop new admitted work when it would otherwise leave an older positive
 proof unaware of a later writer. Direct terminal execution records its durable
@@ -326,7 +346,9 @@ The native writer supports macOS and Linux. A plan contains at most 32 regular
 UTF-8 paths, 8 MiB of combined original/target bytes and a 12 MiB encoded private
 operation. It stores synced intent in the Session's 0600 `restore.json`, then
 uses anchored no-follow access, exclusive sibling temporary files and
-no-replace renames. Originals stay in intent-bound sibling backups until the
+no-replace renames.
+
+Originals stay in intent-bound sibling backups until the
 transition is verified. Per-path progress is synced before the next path;
 unknown or conflicting bytes are preserved. Completed operations append file
 receipts and remove only matching owned siblings. The operation is not a model

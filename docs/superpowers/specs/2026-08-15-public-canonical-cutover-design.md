@@ -12,6 +12,10 @@
 > evidence; product feature behavior remains owned by current architecture and
 > each feature's accepted design
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Decision](#decision) · [Evidence Snapshot](#evidence-snapshot) · [Scope And Non-Goals](#scope-and-non-goals)
+
 ## Decision
 
 The clean public `abietic/yhc` repository becomes the only home for new product

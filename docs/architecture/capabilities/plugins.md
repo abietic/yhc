@@ -9,7 +9,14 @@
 > command dispatch, hooks, and MCP runtime semantics remain in their subsystem
 > owners.
 
+> 插件在宿主 profile 中提供能力。发现、安装、加载和启动是不同阶段，loader API 存在不代表每一种贡献都已接入默认运行时。
+
+[链接 Go 模块](#composing-a-go-host) · [配置宿主](#configuring-a-host) · [发现插件](#discovery-model) · [跨项目恢复](#which-project-supplies-prompt-commands-after-restore) · [示例](#example)
+
 ## Composing a Go host
+
+宿主先把编译模块合成为 `RuntimeProfile`，再由 CLI 或 `QueryEngine` 使用。模块缺少
+依赖或贡献冲突时 profile 构造失败，不能在半安装状态下静默跳过一部分能力。
 
 A host can add a tool, change how project skills load, or provide a model runtime by
 passing a compiled profile to `cmd.ExecuteWithProfile`. An embedded engine accepts
@@ -40,11 +47,15 @@ a module. Among ready modules it follows declaration order. `Tools` is assembled
 through `RuntimeProfile.NewToolRegistry`, which makes a fresh registry and
 publishes every selected owner batch. A different owner cannot reuse a canonical
 name or alias, cannot occupy a built-in or reserved name, and cannot publish an
-`mcp__` name. The complete candidate fails without changing the baseline. To
+`mcp__` name.
+
+The complete candidate fails without changing the baseline. To
 replace a whole built-in module, edit the slice returned by `BuiltinRuntimeModules`
 and pass it to `ComposeRuntimeProfile`. A host that
 reads configuration before assembly can call `ComposeSelectedRuntimeProfile` to
-skip disabled modules on the first construction. Composition
+skip disabled modules on the first construction.
+
+Composition
 rejects duplicate names, missing dependencies, cycles, missing factories and
 configuration errors.
 Factories create fresh owners for each host or session that needs them. Existing
@@ -98,7 +109,9 @@ Each engine opens its own scope. A module can publish a typed service with
 direct dependency and retrieves the service during activation. A worker keeps the
 returned service reference. Calls through a retained module scope after its startup
 callback returns report an error. The identity
-accessor follows an in-place resume. The tool, command, and hook keys expose
+accessor follows an in-place resume.
+
+The tool, command, and hook keys expose
 the effective registry or executor of the host, including an explicitly shared
 registry. An embedded engine configured without tool dispatch supplies a nil
 tool registry. The standalone MCP scope supplies only `engine.tools` and
@@ -108,7 +121,9 @@ The engine resolves startup dependencies for workboard, shell, MCP, permissions,
 transcript replay, input recovery, commands, subagents, background work and query
 kernel selection. Restored inputs and kernel selection consume the same loaded
 transcript. Inspection starts a smaller graph. Restore staging activates live
-plugins on commit. On startup error the scope runs registered disposers back
+plugins on commit.
+
+On startup error the scope runs registered disposers back
 through the failed module and its predecessors. Normal shutdown quiesces input,
 disposes extensions, drains hooks, checkpoints the session and releases owned
 transports. [Engine composition](../../../engine/session_scope.go) and
@@ -134,7 +149,9 @@ This removes the current project's subscriptions and the session's owned
 commands, aliases, tools and listeners. Switching projects in this engine does
 not reactivate them. The host must first drain any direct registry consumers,
 including borrowers of a shared registry. Removing a tool stops future lookups
-but cannot invalidate a handler already copied by a caller. Host factories,
+but cannot invalidate a handler already copied by a caller.
+
+Host factories,
 static contributions, installation settings and other engines' own scopes are
 unchanged. New engines use the original profile. See the
 [session and project checks](../../../engine/session_revoke_test.go) and
@@ -233,7 +250,9 @@ replacement between enumeration and opening rejects the candidate.
 
 Manifest and file-backed command bytes are read through the opened child root.
 Each descriptor is checked as a regular file and read without reopening an
-ambient path. A missing manifest name falls back to the directory name.
+ambient path.
+
+A missing manifest name falls back to the directory name.
 Candidate generation discovers the entire configured source set, combines it
 with the versioned bundled workflow pack, aggregates invalid-source and
 invalid-command diagnostics, and does not publish loader or registry state
@@ -305,7 +324,9 @@ validated before
 `Registry.ReplacePromptCommandGeneration` swaps them. Canonical plugin names
 and aliases are qualified; configured contributions carry `configured` trust,
 while the unqualified embedded pack carries `bundled` trust. Compiled core
-commands have precedence. The registry's final collision check prevents
+commands have precedence.
+
+The registry's final collision check prevents
 shadowing core or another dynamic name/alias. Missing manifests/content,
 invalid commands or paths, authority or identity failures, malformed bundled
 data, and collisions during a manual reload leave the previous complete generation and its

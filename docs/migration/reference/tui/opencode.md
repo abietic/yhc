@@ -11,6 +11,10 @@ interaction, and subagent architecture
 > **Ownership:** time-scoped OpenCode TUI evidence; current eino-agent behavior
 > lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Research Boundary](#research-boundary) · [Verification Strategy](#verification-strategy) · [Costs and Risks](#costs-and-risks) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+
 ## Executive Summary
 
 OpenCode is a strong reference for a **terminal-native IDE experience**.
@@ -73,6 +77,8 @@ already-converged runtime would overstate the snapshot.
 
 ```mermaid
 flowchart TD
+    accTitle: OpenCode 从输入到界面渲染
+    accDescr: 终端事件进入 OpenTUI，渲染与应用状态共同更新交互组件。
     Terminal["Terminal input / OpenTUI events"] --> Renderer["OpenTUI renderer (60fps, kitty keyboard)"]
     Renderer --> Solid["SolidJS component tree"]
     Solid --> Sync["SyncContext: bounded reactive read model"]

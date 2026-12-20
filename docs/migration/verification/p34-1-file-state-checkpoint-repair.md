@@ -8,6 +8,10 @@
 > error propagation, one complete turn-local repair, replay, concurrency,
 > terminal settlement, and unchanged successful tool semantics.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p34-1-file-state-checkpoint-repair.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
+
+[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

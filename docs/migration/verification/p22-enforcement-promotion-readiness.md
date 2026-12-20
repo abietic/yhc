@@ -9,6 +9,10 @@
 > detailed decision and future re-entry gate belong in
 > [`p22-auto-permission-review.md`](../plans/p22-auto-permission-review.md#p22-remaining-slice-defer-decision).
 
+[验证索引](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Reproduction](#reproduction)
+
 ## Outcome
 
 P22.1c and P22.3a-P22.6 record `defer`. P22.H0-P22.2b already deliver the

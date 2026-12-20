@@ -1,22 +1,29 @@
-# Runtime Architecture
+# 运行时 · 跟踪一次输入
 
 **Status:** current
-**Last verified:** 2026-12-01
 
-> **Ownership:** change-oriented index for turn execution, context, recovery, queues, Agents, and limits
+**Last verified:** 2026-12-20
 
-Use this group when changing turn semantics, model/tool execution, recovery,
-compaction, or sub-agent behavior. A
-[`QueryEngine`](../../../engine/engine.go) validates one durable
-`project_graph/v1` pin, then invokes the shared canonical lifecycle through the
-single ProjectGraph owner. Direct [`Query`](../../../engine/query.go) uses
-the same traversal provider and defaults to the shared compiled Graph. Historical Legacy and unpinned transcripts retain
-diagnostic metadata but have no executor and fail closed on continuation. The
-former imperative loop and fixture-only ADK adapters have been retired and are
-not live fallbacks. The TUI and transports project the production runtime; they
-do not own it.
+> **Ownership:** 从会话提交找到模型调用、工具执行、排队、恢复和结束条件。
 
-## Change routes
+从[查询入口](query-engine.md)出发。`QueryEngine` 负责会话，ProjectGraph 决定这一轮经过哪些步骤。工具执行后可能再次调用模型，取消或发生不可恢复的错误时则结束本轮。
+
+```mermaid
+flowchart TD
+    accTitle: 工具结果何时进入下一轮请求
+    accDescr: 收到输入后准备上下文并调用模型。有完整工具调用时进入执行和结果处理，再判断是否继续。回答或终止条件会结束本轮。
+    A["提交输入"] --> B["准备上下文并核对额度"]
+    B --> C["模型请求"]
+    C --> D{"下一步"}
+    D -->|"完整工具调用"| E["检查授权并收集结果"]
+    E -->|"继续"| B
+    E -->|"达到停止条件"| F["结束本轮"]
+    D -->|"回答或终止"| F
+```
+
+例如，用户取消后仍能看到先前的输出，先核对[工具轮](model-and-tool-execution.md)是否已提交结果，再看[事件归并](../tui/contracts/runtime-events.md)和[持久记录](../state/transcripts.md)。屏幕保留旧输出不能证明工具再次执行。
+
+## 按改动选择入口
 
 | Change | Start here | Check next |
 |---|---|---|
@@ -31,17 +38,5 @@ do not own it.
 | Prefetched memory or skills | [prefetch](prefetch.md) | [context assembly](context-assembly.md) |
 | Task/sub-agent execution | [tasks and agents](tasks-and-agents.md) | [model and tool execution](model-and-tool-execution.md) |
 | Max turns, token/task/USD/context limits | [budgets and limits](budgets-and-limits.md) | [compaction](compaction.md), [model providers](../platform/model-providers.md) |
-
-## Current-state guardrails
-
-- Event ordering and cancellation claims must be traced through the shared
-  canonical lifecycle, the ProjectGraph traversal, and the current runtime
-  event reducer.
-- A package being in the command dependency closure does not prove that every API in it has a production caller.
-- Entrypoint-owned services are documented under [platform runtime services](../platform/runtime-services.md), even when they feed the canonical lifecycle.
-- ProjectGraph is the only production traversal. A Graph failure never replays
-  through a retired kernel, and an incompatible historical Session fails before
-  model or tool execution.
-- The selected Graph depends only on the project-owned schedule and typed
-  decision in `tool_schedule.go`; retired ADK construction, retry, resume, and
-  checkpoint fixtures are not runtime dependencies.
+| 内置工具的启用与顺序 | [工具分组](tool-groups.md) | [调度策略](scheduling-policies.md) |
+| 更换记录后端 | [SQLite 配置与验证](installed-session-storage.md) | [会话存储](../state/README.md) |

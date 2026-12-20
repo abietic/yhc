@@ -5,7 +5,15 @@
 
 > **Ownership:** QueryEngine permission coordinator; `engine/permission` primitives
 
+> 权限决定一次调用为何获准、被拒绝或需要询问。模型可见和界面选择都不是最终授权，dispatch 前仍按当前策略复核。
+
+[决策顺序](#decision-order) · [模式](#modes) · [自动执行条件](#current-default-safe-and-auto-implementation-boundary) · [拒绝记录](#权限拒绝记录属于哪个会话) · [Plan 审批](#plan-approval-entrypoints)
+
 ## Current Permission Pipeline
+
+典型路径是模型提出工具调用，pre-tool hook 可重写输入，协调器按规则和模式做决定，
+获准后才执行。一个在 Tool Pool 中可见的工具仍可能被项目规则拒绝，或者在交互入口
+等待用户确认。恢复、ACP 和 TUI 只投影这一决定，不能自行放行。
 
 Permissions are invocation policy, not merely tool visibility. QueryEngine
 wraps the transport callback and coordinates rules, modes, scoped approvals,
@@ -73,7 +81,9 @@ The execution boundary adapts this result through `permission.Checker` and
 turns any unresolved `ask` into a denial. A pre-tool hook `allow` can skip the
 interactive prompt but cannot bypass explicit deny rules. Pre-tool
 stop/deny/permission-deny runs before capability use. Hook input is validated
-before policy. One permission result may replace input once; QueryEngine then
+before policy.
+
+One permission result may replace input once; QueryEngine then
 rebuilds the registered descriptor and rechecks selection, validation, Plan,
 deny, rules, grants, mode, and Auto before committing an exact session/always
 grant. Only the final canonical JSON is accounted and dispatched.
@@ -103,7 +113,9 @@ ProjectGraph resumes ordinary decisions from one immutable base policy
 revision through a batch-local settlement chain. The batch serializes action
 rebuild and settlement. After the live revision check, the rebuilt action must
 still carry the chain's current revision before settlement can persist a grant;
-a mismatch invalidates the batch. The chain then advances only to the exact
+a mismatch invalidates the batch.
+
+The chain then advances only to the exact
 post-policy revision owned by a successful settled action. This lets distinct
 exact `allow_always` decisions reach the existing settings writer without
 accepting an arbitrary policy change. External or unexplained revision drift
@@ -137,7 +149,9 @@ ProjectGraph drift detection. Its identity covers rules with provenance,
 canonical scoped grants, effective mode, Plan phase/revision/file identity,
 root session, CWD and additional roots, and tool selection. Capability
 generation, reviewer-policy version, and child scope use a fixed
-omitted/unpopulated representation. The canonical encoding preserves the
+omitted/unpopulated representation.
+
+The canonical encoding preserves the
 pre-P22.1a ProjectGraph revision bytes for unchanged policy, so pending
 persisted HITL decisions remain valid across the upgrade. ProjectGraph derives
 its policy revision from this snapshot instead of maintaining a second hash
@@ -350,19 +364,24 @@ The accepted policy-first target and ordered repair are
 [`P22 Auto Permission Review`](../../migration/plans/p22-auto-permission-review.md);
 the dated cross-agent evidence is the
 [`Auto Permission audit`](../../migration/reference/runtime/auto-permission-review-audit.md).
-P22.H0 removed the command-prefix Bash bypass. P51.2 adds a different,
+P22.H0 removed the command-prefix Bash bypass.
+
+P51.2 adds a different,
 proof-bound automatic path: canonical input, registry generation,
 policy/binding digest, adapter generation, exact adapter/runtime axes, and root
 identity are compared again immediately before acquisition and submission.
 Drift returns `sandbox_binding_expired`. Unknown shell syntax is a
 critical-classifier non-match and follows the ordinary proof/fallback path
-rather than becoming a new denial. Exact local/user rules remain a separate
+rather than becoming a new denial.
+
+Exact local/user rules remain a separate
 explicit authorization path; critical Bash is the deliberate exception and
 cannot use them.
 P22.1a delivery evidence is retained in the
 [`permission decision snapshot record`](../../migration/history/runtime/p22-1a-permission-decision-snapshot.md).
 P22.1b delivery evidence is retained in the
 [`canonical action policy record`](../../migration/history/runtime/p22-1b-canonical-action-policy.md).
+
 P22.2a delivery evidence is retained in the
 [`permission reviewer shadow record`](../../migration/history/runtime/p22-2a-permission-review-shadow.md).
 P22.2b delivery evidence is retained in the
@@ -398,6 +417,7 @@ alone adds the process-local, request-bound capability consumed by
 `ExitPlanMode`; raw typed data, replayed JSON, a generic allow, and a decision
 for another tool-use ID cannot pass the execution gate. Non-bypass adapters
 keep `Confirmed=false`; only the completed second bypass action sets it true.
+
 G10 is closed after final-cell cursor repair plus the consolidated
 cross-entrypoint, recovery, permission-race, and repeated external-editor PTY
 matrix; see the
@@ -497,8 +517,8 @@ outcomes never create session or always-allow grants.
 - [Plain ProjectGraph event driver](../../../cmd/yhc/cmd/root.go)
 - [ACP ProjectGraph permission resolver](../../../server/acp/agent.go)
 - [ACP Plan permission identity adapter](../../../server/acp/agent.go)
-- [`permissionPromptRequest`](../../../server/appserver/session.go#L800) maps the engine constraint into AppServer request identity
-- [`projectInteraction`](../../../server/appserver/permission_broker.go#L506) projects and validates Desktop permission choices
+- [`permissionPromptRequest`](../../../server/appserver/session.go) maps the engine constraint into AppServer request identity
+- [`projectInteraction`](../../../server/appserver/permission_broker.go) projects and validates Desktop permission choices
 - [ProjectGraph permission settlement chain](../../../engine/graph_hitl.go)
 - [`Mode`](../../../engine/permission/mode.go)
 - [`RulesEngine.EvaluateMatch`](../../../engine/permission/rules.go)

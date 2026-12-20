@@ -5,6 +5,8 @@
 
 > **Ownership:** 想更换会话存储的用户可以在这里完成安装、切换、验证和卸载。协议消息、存储目录或选择生效时间变化时更新本页。
 
+切换前记下一个现有会话 ID。切到 SQLite 后新建一段对话，退出进程再验证它能继续。切回 JSONL 后重新检查原 ID。这样的对照可以把后端选择问题和历史迁移问题分开。
+
 使用支持存储协议 v1 的 YHC 和带 `sqlite3` 标准库的 Python 3。同一个 YHC 二进制可以在内置 JSONL 和第三方 SQLite 之间切换。下面的安装命令登记本地包目录，使用期间请保留该目录。[示例清单](../../../examples/plugins/sqlite-session/plugin.json) · [后端程序](../../../examples/plugins/sqlite-session/backend.py)
 
 ## 用一次会话验证切换
@@ -104,7 +106,7 @@ YHC_STORAGE_TEST_PACKAGE=/absolute/path/to/my-storage \
 ```
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: 存储协议自测的三个观察点
     accDescr: 宿主从包清单选择后端并握手。在临时卷写入后删除投影，验证后端能恢复数据，再检查失败写入和只读修改都不能改变已提交的记录。
     P["配置选包并握手 v1"] --> W["提交一条消息"]

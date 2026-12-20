@@ -5,6 +5,10 @@
 
 > **Ownership:** historical reference-to-Go evidence map; not an active plan
 
+[终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
+
+[Evidence Rule](#evidence-rule) · [Files Modified](#files-modified)
+
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).

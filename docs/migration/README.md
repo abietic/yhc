@@ -1,98 +1,31 @@
-# Product Evolution Ledger
+# 如何查证一项能力
 
 **Status:** current
-**Last verified:** 2026-08-02
 
-> **Ownership:** operational entrypoint for verified status, gaps, accepted
-> evolution work, comparative evidence, and migration history; current product
-> architecture lives outside this tree
+**Last verified:** 2026-12-20
 
-Return to the [`docs` home](../README.md) for user and current-architecture
-routes. The `migration/` path is retained for historical continuity; it no
-longer implies that Claude Code Ripe defines the complete product target. The
-normative objective lives in
-[`PROJECT_DIRECTION.md`](../../PROJECT_DIRECTION.md).
+> **Ownership:** 区分当前实现、已复现的问题、可执行计划和交付时的证据。
 
-This directory answers only four operational questions:
+判断一条命令能不能用，先找[操作指南](../guides/README.md)和[生产调用](../architecture/code-map.md)。这里保存演进过程中的决定与证据。目录沿用 `migration` 这个名字，产品取舍以[项目方向](../../PROJECT_DIRECTION.md)为准。
 
-1. What is verified now?
-2. What remains unresolved?
-3. What work is accepted next?
-4. What evidence, research, and history support those decisions?
+## 用一个例子读懂记录
 
-## Read order
+想找回一次修改前的文件，先看 [`/changes` 的适用条件](../guides/terminal-context.md#guarded-file-restore)。如果问题变成“能否回滚整个工作区”，查 [G2](REMAINING.md#verified-current-implementation-gaps)。[P39 的约定](plans/p39-workspace-recovery-contract.md)列出了验收条件，[当时的验证](history/runtime/p39-0-workspace-recovery-contract.md)界定了交付范围。仅凭那份设计不能判定 `/rewind` 已可用。
 
-| Order | Document | Owner |
-|---:|---|---|
-| 1 | [`GUIDELINE.md`](GUIDELINE.md) | Scope, evidence levels, workflow, and definition of done |
-| 2 | [`STATUS.md`](STATUS.md) | Verified current evolution facts and volatile counts |
-| 3 | [`REMAINING.md`](REMAINING.md) | Reproduced unresolved gaps, including unprioritized gaps |
-| 4 | [`PLAN.md`](PLAN.md) | Checked human execution topology and next ready slice |
-| 5 | [`plans/`](plans/) | Authoring rules and detailed contracts for accepted multi-slice programs; completed compatibility-retained contracts are explicitly historical |
-| 6 | [`manifest.yaml`](manifest.yaml) | Machine-readable reference classification and mapping ledger |
+## 选择证据
 
-The active/deferred queue, hard dependencies, promotion gates, and risk
-priority are machine-owned by [`queue.yaml`](queue.yaml). `PLAN.md` renders its
-human table and Mermaid topology; `make docs-check` rejects drift or cycles.
-
-To understand the code affected by a plan, leave the migration tree and read
-[`architecture/README.md`](../architecture/README.md) plus the owning module
-document. Future target architecture in a plan must never be read as current
-implementation.
-
-## Supporting evidence by lifecycle
-
-| Directory | Use it when... | Never treat it as... |
+| 要回答的问题 | 先看 | 需要进一步确认时 |
 |---|---|---|
-| [`reference/`](reference/README.md) | A decision needs source comparison, compatibility evidence, or a frozen baseline | Current product ownership or active execution order |
-| [`verification/`](verification/README.md) | You need reproducible commands, fixtures, or measured budgets | A status tracker |
-| [`history/`](history/README.md) | You need completed plans, implementation maps, or closeout evidence | Current status, unresolved gaps, or next work |
+| 当前能做到哪一步 | [实现与计数快照](STATUS.md) | [架构与入口](../architecture/README.md) |
+| 哪种情况仍有问题 | [缺口与复现依据](REMAINING.md) | [验证方法](verification/README.md) |
+| 哪项工作已获采纳 | [执行顺序](PLAN.md) | [队列数据](queue.yaml) · [详细契约](plans/README.md) |
+| 为什么这样设计 | [对照研究](reference/README.md) | [交付记录](history/README.md) · [设计与实施档案](../superpowers/README.md) |
+| 如何判断完成 | [范围与验收规则](GUIDELINE.md) | [参考文件映射](manifest.yaml) |
 
-## Directory layout
+## 添加或更新记录
 
-```text
-docs/migration/
-  README.md          this operational index
-  GUIDELINE.md       evolution scope, evidence, workflow, and done policy
-  STATUS.md          verified current facts
-  REMAINING.md       unresolved gap inventory
-  PLAN.md            accepted order and ready work
-  manifest.yaml      machine-readable Claude reference ledger
-  plans/             detailed-contract authoring and active contract index
-  reference/         time-scoped source comparison
-  verification/      reproducible evidence procedures
-  history/           completed records
-```
+先写出可复现的用户问题、受影响的入口和失败结果。已确认采纳后再更新队列与契约。交付时更新受影响的架构页、缺口和队列，完整结果放在一份交付记录里。
 
-Current runtime, capability, platform, persistence, and TUI documentation lives
-under [`docs/architecture/`](../architecture/README.md), not under migration.
-
-## Agent update protocol
-
-1. Start from an accepted user outcome or reproduce a gap from source, tests,
-   or runtime evidence. A missing reference feature is not a gap by itself.
-2. Record it in `REMAINING.md`; do not put it in `PLAN.md` before acceptance.
-3. When accepted, record the adoption decision from `PROJECT_DIRECTION.md`, let
-   `PLAN.md` own priority and order, and put detailed multi-slice contracts in
-   one file under `plans/`.
-4. During implementation, source and tests remain the facts; do not pre-mark
-   docs complete.
-5. At closeout, update the affected architecture owner, trackers, one history
-   record, and manifest evidence only when Claude reference mappings changed.
-   Do not copy the same completion narrative into multiple files.
-
-## Manifest maintenance
-
-```bash
-# Synchronize reference additions/removals while preserving reviewed fields.
-go run ./scripts/migration_manifest.go sync
-
-# Validate inventory, enums, evidence paths, and summary counts.
-go run ./scripts/migration_manifest.go check
-```
-
-New reference files enter as `pending_review` / `not_started`. Synchronization
-maintains inventory; it is not an implementation-status claim.
-
-Documentation ownership, naming, code-reference, and movement rules are in
-[`documentation-policy.md`](../contributing/documentation-policy.md).
+- 修改 `queue.yaml` 后运行 `go run ./scripts/migration_queue render`，再运行 `make docs-check`。检查会发现依赖环和生成内容漂移。
+- 本地参考树增删文件后，用 `go run ./scripts/migration_manifest.go sync` 同步清单，检查差异，再运行 `go run ./scripts/migration_manifest.go check`。新增行默认是 `pending_review` / `not_started`，需要单独审核。
+- 改名、拆页和跨目录移动时，按[文档维护规则](../contributing/documentation-policy.md)同步站内链接与代码引用。

@@ -9,6 +9,8 @@
 > behavior belongs in
 > [`permissions.md`](../../../architecture/capabilities/permissions.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
 ## Outcome
 
 Reviewer-audit storage no longer executes on permission or reviewer producer

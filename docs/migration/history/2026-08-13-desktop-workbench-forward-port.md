@@ -7,6 +7,8 @@
 > current behavior is owned by
 > [`architecture/desktop-workbench.md`](../../architecture/desktop-workbench.md).
 
+[交付档案](README.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+
 ## Outcome
 
 This delivery added the Electron workbench, authenticated loopback app-server,

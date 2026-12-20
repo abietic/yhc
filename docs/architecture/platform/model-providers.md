@@ -7,6 +7,15 @@
 > credential loading in `engine/auth`, and model capability policy in
 > `engine/model`
 
+## 从一次失败定位模型路由
+
+| 现象 | 首先核对 | 下一步 |
+|---|---|---|
+| 配置的模型没有生效 | [来源与优先级](#resolution-contract) | [命名配置](#trusted-portfolio-compilation) |
+| 主模型过载后没有切换 | [重试与切换条件](#bounded-overload-failover) | [推理档位](#reasoning-effort) |
+| 模型可用却不能处理附件 | [请求能力检查](#model-request-capability-layers) | [不同适配器](#provider-specific-adapters) |
+| 重启后选择发生变化 | [持久绑定](#durable-main-route-binding-and-recovery) | [诊断输出](#diagnostic-read-boundary) |
+
 ## Current provider runtime
 
 The provider runtime separates source authority, deterministic route
@@ -187,6 +196,7 @@ cached-input and reasoning counters are explicit, nonnegative and internally
 consistent. A completed or incomplete response keeps its content and status
 when its usage is missing or invalid, but exposes no token receipt; strict
 accounting stops before committing its tools and retains the reservation.
+
 Explicit zero counters remain known usage. Failed terminal responses retain a
 valid receipt on the typed error, and shared execution settles it while
 preserving the original failure. Reserved bounds still apply, interrupted
@@ -205,7 +215,9 @@ failed response can carry authoritative usage while remaining a failure.
 owns the per-call observation; `withProviderUsageResponseObserver` in
 [`run_usage_ledger.go`](../../../engine/execution/run_usage_ledger.go) associates
 it with the admitted call. Observations cannot alter settlement, release a
-reservation, authorize retry, or mutate a settled record. The sink is
+reservation, authorize retry, or mutate a settled record.
+
+The sink is
 synchronous under the observer mutex and takes only the usage-owner mutex;
 usage snapshots do not acquire the observer mutex. No raw identifiers,
 headers, endpoints, credentials, prompt, reasoning or response text enter this
@@ -219,7 +231,9 @@ TUI attaches assistant, thinking, and uncommitted tool projection to the exact
 attempt, removes only a tombstoned attempt, and shows one bounded warning for a
 later `started` attempt. Plain and Headless write the same safe notice only to
 stderr; ACP uses `_session/status`; library callers retain typed events without
-a forced writer. Notices contain only the normalized fallback profile and
+a forced writer.
+
+Notices contain only the normalized fallback profile and
 switch count and never enter canonical assistant history, transcripts, or
 structured headless output. Plain/headless, ACP, and default library consumers
 remain non-retractable after visible assistant output. Attempt facts remain
@@ -254,6 +268,7 @@ summaries remain disabled. Auto/manual compaction, long-session memory and
 dream, WebFetch, permission classifiers/explainers, callback progress
 summaries, and the P22 reviewer retain their existing model owners. WebFetch
 uses the default route of its own injected provider model for page summaries.
+
 For a named profile, its selector, provider and configured effort travel with
 the call so the run can reserve its cost before sending it. Raw page fetches
 skip the model call. Role
@@ -295,7 +310,9 @@ DeepSeek uses the project-owned
 posts directly to DeepSeek's
 [Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/) with project-owned request,
 response, typed-error, and semantic-SSE types; it does not route through the
-OpenAI SDK or the former Eino OpenAI Chat Completions ACL. Responses calls are
+OpenAI SDK or the former Eino OpenAI Chat Completions ACL.
+
+Responses calls are
 stateless, so the adapter sends the complete admitted history on every call and
 does not use `previous_response_id` or `store`. A stream succeeds only after a
 monotonically ordered `response.completed` or `response.incomplete` terminal
@@ -307,19 +324,25 @@ is the current text-and-image DeepSeek API model (V4.1 Flash), with a 1M
 context window and a 384K maximum output. The
 [Models API catalog](https://api-docs.deepseek.com/api/list-models/) gives the
 exact limits as 1,048,576 context tokens and 393,216 output tokens for both
-Flash and V4 Pro, rather than decimal approximations. The exact compatibility names
+Flash and V4 Pro, rather than decimal approximations.
+
+The exact compatibility names
 `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` now serve current Flash;
 their metadata remains image-capable and carries a deprecation/successor notice.
 The default route, short `deepseek` alias, and curated picker use the current
 name. Explicit legacy API model identities are preserved for configured routes
-and Session resume. Rich-prompt admission reads detached exact catalog
+and Session resume.
+
+Rich-prompt admission reads detached exact catalog
 capabilities through `LookupExactCapabilities`, independently of picker
 membership; substring-matched custom models receive no built-in authority.
 Following the official
 [vision contract](https://api-docs.deepseek.com/zh-cn/guides/vision/), the
 adapter preserves mixed text/image order and accepts HTTP(S), supported base64
 data URLs, and DeepSeek Files API `file_id` references in user input; Responses
-tool outputs may also carry images. Image input fails locally for every other
+tool outputs may also carry images.
+
+Image input fails locally for every other
 DeepSeek model, including V4 Pro, instead of relying on placeholder or downgrade
 behavior. Request size, per-image inline size, image count, URL scheme/length,
 MIME type, detail, and file-ID shape are bounded before dispatch. The classic
@@ -333,11 +356,14 @@ For `auto` (or omitted) detail, a valid inline PNG between 256 KiB and 5 MiB
 may be replaced only in the wire request by a smaller delivery copy. The
 profile preserves aspect ratio, limits the long edge to 8192 and pixels to
 1,690,000, and uses JPEG quality 85 for opaque images or PNG for transparency.
+
 This follows the official vision guide's approximately 1300×1300 pre-model
 pixel budget instead of uploading full-resolution clipboard PNGs on every
 stateless round. A derivative must reduce bytes by at least half. Small,
 invalid, animated, already compact, and over-bound images remain unchanged;
-`high` and `original` preserve exact encoding. Canonical messages, durable
+`high` and `original` preserve exact encoding.
+
+Canonical messages, durable
 media, input order, and explicit detail remain unchanged. There is no hidden
 Files upload, remote retention, or cross-request image cache. Direct SDK callers
 keep exact encoding unless they enable `Config.OptimizeImageTransport`.
@@ -347,29 +373,38 @@ factory and classic bridge through both Generate and Stream.
 Transport errors keep the original cause available through `Unwrap` for
 cancellation and failure classification. Their public message exposes only a
 finite `reason` and `phase` categories, never arbitrary transport text, hostnames, URLs, or
-credentials. This does not add transport retry or cross-provider failover.
+credentials.
+
+This does not add transport retry or cross-provider failover.
 Responses transport phases record the furthest observed trace milestone: DNS,
 connect, TLS handshake, request upload, request sent, and response headers.
 `request_sent` means upload completed but no response header byte was observed;
-`response_headers` requires `GotFirstResponseByte`. These are progress markers,
+`response_headers` requires `GotFirstResponseByte`.
+
+These are progress markers,
 not proof of the network fault's location. Per-request atomic trace state
 composes with the caller's trace and cannot regress because of a late parallel
 connection event.
 SSE reader failures after the HTTP response was accepted carry
 `phase=response_body`, preserving the original error identity and bounded
-reason. This identifies a body-read failure, without attributing it to a
+reason.
+
+This identifies a body-read failure, without attributing it to a
 particular server, proxy, or network component.
 The shared model round emits a stream failure as a diagnostic attachment,
 separate from any assistant text already delivered. It cannot replace that
 text under the same message identity; the original failure remains the terminal
 cause and failed streamed tool calls remain uncommitted.
+
 When the global default is a standard `*http.Transport`, default Responses and
 Files clients share a provider-owned clone with a bounded 30-second TLS
 handshake instead of the standard 10 seconds, preserving connection reuse
 across model roles and file operations. A caller's nonstandard global transport
 is reused unchanged. Request
 timeouts and context cancellation still bound the entire call; HTTP/2 and
-certificate verification remain unchanged. An explicit `HTTPClient` remains
+certificate verification remain unchanged.
+
+An explicit `HTTPClient` remains
 authoritative and is never modified.
 `TestDeepSeekFlashRichTurnSurvivesHistorySnip` exercises typed prompt admission,
 history snipping, route resolution, max effort, and the actual Responses wire
@@ -382,14 +417,19 @@ supports bounded upload, cursor listing, metadata retrieval, and deletion.
 `UploadFileParams.Purpose` defaults to `user_data`; the explicit
 `text_recognition` and `rich_layout_recognition` purposes enable the
 [document parsing API](https://api-docs.deepseek.com/guides/document_parsing/).
+
 The form sends `purpose` before the file. Uploads require the exact reader size:
 images allow 64 MiB, other `user_data` files 32 MiB, and parsed documents
 100 MiB. Large `user_data` payloads must have a supported image signature to
 use the image limit. Optional creation-anchored lifetime remains one hour to
-30 days. Direct Eino callers use `NewFileIDDocumentBlock` to send ordered
+30 days.
+
+Direct Eino callers use `NewFileIDDocumentBlock` to send ordered
 `input_file` references; URL/base64 documents, system-role documents, non-Flash
 models, and more than 20 document references fail locally. The service validates
-actual formats, page count, parsed-text size, and account concurrency. Parsing
+actual formats, page count, parsed-text size, and account concurrency.
+
+Parsing
 can finish and be billed after a disconnect; the client never retries uploads
 automatically. This resource client shares typed, bounded, redacted API and transport
 failures with the Responses adapter but does not become conversation or Session
@@ -406,7 +446,9 @@ less capable transport.
 [`ApplicationConfig`](../../../engine/provider/agenticdeepseek/application.go)
 and `WithApplicationConfig` explicitly enable `deepseek_web_search`,
 `deepseek_read_url`, `safety_check` (`low`/`high`), and conversation titles on
-Flash. An empty per-call config disables inherited application settings. These
+Flash.
+
+An empty per-call config disables inherited application settings. These
 options also pass through `provider.NewChatModel`'s classic Eino bridge. They
 are SDK opt-ins; CLI, TUI, ACP, and Desktop settings do not automatically enable
 them, upload documents, or replace YHC's local WebSearch/WebFetch tools.
@@ -416,7 +458,9 @@ functions; only local function calls enter YHC's tool dispatcher.
 Generate and terminal SSE metadata retain the title, URL citations with Unicode
 code-point offsets and output/content indexes, billed search/fetch/image-search
 counts, and opaque server-tool items. These items remain metadata and never
-become locally dispatched function calls. The classic message bridge preserves
+become locally dispatched function calls.
+
+The classic message bridge preserves
 only the DeepSeek public application metadata for JSON persistence and replay;
 `kind`, `page`, `signature`, error, and unknown server fields survive. Canonical
 text and function arguments remain authoritative. Durable DeepSeek indexes
@@ -429,6 +473,7 @@ forced function choices, and reserved web-tool function names before dispatch.
 With high safety review, Stream buffers at most 32 MiB of serialized chunks
 until the terminal verdict, suppresses refused content, and releases no partial
 content on failure or truncation. Other streams retain incremental delivery.
+
 Callers abandoning a review must cancel the request context; Eino reader Close
 alone is not an HTTP cancellation hook.
 Server-tool counts are separate from model tokens and are not a monetary
@@ -457,11 +502,15 @@ Only the exact `glm-5.3`, `glm-5.3-flash`, and `glm-5.3-flashx` models
 are admitted. The adapter preserves
 historical `reasoning_content`, sends `thinking.type=enabled` with
 `clear_thinking=false` by default, lowers only `low`, `high`, or `max`
-reasoning effort, and enables `tool_stream` for streaming tool calls. It accepts
+reasoning effort, and enables `tool_stream` for streaming tool calls.
+
+It accepts
 ordered text; only Flash and FlashX accept HTTP(S)/base64 images, HTTP(S)
 video, and URL/base64/`file_id` files. Images with omitted or `auto` detail
 use GLM's native image representation without a wire detail field; explicit
-quality levels remain unsupported. This preserves the neutral product-input
+quality levels remain unsupported.
+
+This preserves the neutral product-input
 default without changing canonical image metadata. The effective per-call model
 is checked before dispatch. Unsupported forced tool choice, multimodal tool results, malformed
 provider envelopes, an SSE stream without `[DONE]`, and a stream without a
@@ -472,6 +521,7 @@ after `[DONE]`, including a final usage-only event after the finish reason.
 Callers abandoning an idle SSE stream must cancel its request context as well
 as close the Eino reader; Pipe Close alone cannot interrupt an HTTP read.
 Absent usage stays nil; malformed counts cannot become known-zero accounting.
+
 Cached input and reasoning output details survive both the Eino callback and
 classic runtime bridge. Native CNY prices are not inserted into the legacy
 USD-only cost fields or presented as free access. The opt-in canary exports
@@ -484,7 +534,9 @@ The same package exposes a bounded
 [`/files`](https://docs.bigmodel.cn/api-reference/%E6%96%87%E4%BB%B6-api/%E4%B8%8A%E4%BC%A0%E6%96%87%E4%BB%B6)
 resource lifecycle. It implements exact-size upload up to a conservative 20
 MiB, purpose-filtered cursor listing, and explicit deletion for the official
-`agent` and `user_data` purposes. `agent` resources belong to the Agent API;
+`agent` and `user_data` purposes.
+
+`agent` resources belong to the Agent API;
 Chat Completions `file_id` input uses `user_data` and one of that purpose's
 document formats. The upload client sends a deterministic MIME type and rejects
 purpose/extension mismatches before dispatch. Remote file IDs are caller
@@ -510,7 +562,9 @@ terminal consistency. It streams text/reasoning and publishes function calls
 only after a completed terminal snapshot; truncation and conflicting snapshots
 fail the attempt. Redirects and hidden retries are disabled. Missing usage
 stays nil; present usage requires complete valid counts, with cache read/write
-as disjoint input subsets and reasoning as an output subset. Counts reach the
+as disjoint input subsets and reasoning as an output subset.
+
+Counts reach the
 Eino callback and classic bridge without being added twice. Cache TTL is
 retained in the native response extension and invocation call record only when
 actually returned. Explicit cache-write zero remains distinct from missing detail
@@ -600,7 +654,9 @@ conversion remains unchanged.
 Agentic OpenAI private continuation is narrower than general
 classic-to-Agentic shape conversion. The public `Message.Extra` marker remains
 untrusted. Instead, a successfully completed canonical assistant response may
-receive one transcript-private `assistant-origin-binding/v1` sidecar. It binds
+receive one transcript-private `assistant-origin-binding/v1` sidecar.
+
+It binds
 the physical entry/version, message index, internal logical assistant ID, and
 canonical complete Message SHA-256 to the actual provider, account, API family,
 API model, route digest, and opaque credential origin used by that dispatch.
@@ -613,7 +669,9 @@ publication so an older credential, auth source, endpoint, or RouteIdentity
 cannot be republished after a newer account resolution succeeds. Published
 clients are immutable. Immediately before conversion, the router verifies the
 captured identity publication and account publication, then issues an internal
-client-bound one-attempt proof. Only a verified sidecar whose complete origin
+client-bound one-attempt proof.
+
+Only a verified sidecar whose complete origin
 matches that current dispatch receives a non-nil typed
 `AgenticResponseMeta.OpenAIExtension` marker on the cloned Agentic message.
 Caller or persisted `Message.Extra` cannot mint that marker. Every other
@@ -624,7 +682,9 @@ Origin persistence occurs only after complete Stream aggregation or successful
 Generate output and before the canonical turn can claim durable settlement.
 Failed, cancelled, partial, or persistence-failed output mints no origin. Exact
 load, branch, rewrite, repair, and Resume paths rebind from a verified physical
-source; summaries and changed payloads cannot inherit. The sidecar, origin
+source; summaries and changed payloads cannot inherit.
+
+The sidecar, origin
 fields, marker, reasoning, and signature are excluded from durable public
 entries, Session export, ACP New/Load/Resume wire output, TUI, Plain, task, and
 Agent projections. Rejections expose only bounded Generate/Stream counts and a
@@ -641,7 +701,9 @@ type for programmatic handling without formatting user-controlled values.
 `EnqueueUserInput` wrapper, and ordered `UntrustedPromptInput` admission share
 one strict engine-owned image validation boundary. New generic
 `RuntimeInputCoordinator` enqueue calls do not accept inline image payloads;
-the coordinator reads that shape only for legacy restart compatibility. The
+the coordinator reads that shape only for legacy restart compatibility.
+
+The
 validator accepts at most 20
 PNG/JPEG/WebP/single-frame GIF images, 5 MiB decoded bytes each, 10 MiB per
 prompt, and 25,000,000 pixels each. Base64 must be canonical and whitespace
@@ -684,7 +746,9 @@ before the user-prompt Hook or durable/model-visible mutation.
 Provider-facing admitted images live in a cryptographically random turn-local
 media store. Opaque `MediaRef` values bind store generation, ordered part
 identity, normalized MIME/detail, selected provider/model, engine route
-generation, and capability source. For a saved Session, P30.2a additionally
+generation, and capability source.
+
+For a saved Session, P30.2a additionally
 copies the accepted bytes into the Session-private durable MediaStore and
 flushes one ref-backed transcript prompt before event or provider entry. That
 durable ref never becomes a caller-supplied or provider-facing identity. The
@@ -873,6 +937,7 @@ current gaps and reference evidence belong in
 The ordered, durable, recovery-safe, and cross-entrypoint multimodal program is
 retained as architecture history in
 [`P30 Cross-Entrypoint Multimodal Input`](../../migration/plans/p30-cross-entrypoint-multimodal-input.md).
+
 The current complete-footprint admission and observable failed-attempt disposal
 were delivered by
 [`P46.1`](../../migration/history/runtime/p46-1-complete-prompt-footprint.md)

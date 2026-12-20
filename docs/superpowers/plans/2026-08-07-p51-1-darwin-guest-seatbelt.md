@@ -1,7 +1,6 @@
 # Darwin Guest Seatbelt Adapter Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-08
@@ -13,6 +12,10 @@
 
 > **Ownership:** test-first delivery plan for P51.1, the first containment slice
 > accepted by the [Darwin Sandbox And Auto Permission Design](../specs/2026-08-07-darwin-sandbox-auto-permission-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-darwin-sandbox-auto-permission-design.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Global Constraints](#global-constraints) · [Task 6: Run real-product containment acceptance and close P51.1](#task-6-run-real-product-containment-acceptance-and-close-p511)
 
 **Goal:** Default model-issued Bash on Darwin amd64/arm64 to a real Seatbelt
 `workspace-write` Guest binding while preserving persistent-shell behavior,
@@ -141,11 +144,14 @@ Construct successful bindings through `NewBinding`; validate non-nil
 policy/adapter, matching adapter-proof policy digest and capability generation,
 adapter-axis ownership, and immutable copies. Construct failed probes only
 through `NewUnavailableBinding`, using a separate `StateUnavailable` snapshot
-derived from the same canonical values. It retains adapter family and bounded
+derived from the same canonical values.
+
+It retains adapter family and bounded
 reason code but has no proof and can never prepare a process; the failed
 candidate snapshot is never exposed. The separate binding digest covers process
 class, policy digest, adapter generation, proof axes, availability, and reason
 code; proof is never an input to the policy digest.
+
 `NewBindings` requires all three process classes and truthful policies, then
 returns only accessors or detached diagnostics; profiles need not match.
 `SpawnSpec` carries no independently supplied proof. `ShellManager` compares
@@ -174,7 +180,9 @@ device/inode) to `CredentialPolicy`/`Spec`, the canonical snapshot digest, and
 redacted diagnostics. Diagnostics expose only opaque identity or counts, never
 the path. Add `AdapterDarwinSeatbelt`. Set `PolicyVersion` to `p42.1` for newly
 constructed snapshots and retain
-`LegacyDisabledPolicyVersion = "p42.0"`. Validation may accept `p42.0` only
+`LegacyDisabledPolicyVersion = "p42.0"`.
+
+Validation may accept `p42.0` only
 when the snapshot is `danger-full-access`, `disabled`, `ambient-host`, and has
 no adapter proof. `DisabledCompatibilitySnapshot` now creates a truthful p42.1
 ambient snapshot; a caller-supplied p42.0 snapshot is accepted only through the
@@ -439,7 +447,9 @@ digest plus adapter capability generation. Because the child policy digest and
 root identity change, it must not copy the parent's adapter proof. The selected
 adapter runs its real probe against the validated child snapshot and issues a
 proof bound to the child policy, then the child ShellManager independently adds
-its runtime axes. A non-subset, changed root, or missing/mismatched parent is a
+its runtime axes.
+
+A non-subset, changed root, or missing/mismatched parent is a
 derivation safety violation and fails before child engine construction. A
 missing fixed executable, unsupported platform, or host probe failure instead
 creates a child `StateUnavailable` Guest binding: child engine construction
@@ -454,6 +464,7 @@ danger-full-access/disabled. Simulate missing/failed Seatbelt and require engine
 startup with an explicit unavailable Guest binding plus Bash pre-spawn denial.
 Require the same unavailable behavior for Child Agent; separately prove that a
 non-subset or mismatched parent prevents child engine construction.
+
 An available binding whose ShellManager cannot establish its owned proof axes
 fails engine construction as an internal contract violation; it never becomes
 unavailable or ambient implicitly. Explicit danger-full-access emits one bounded

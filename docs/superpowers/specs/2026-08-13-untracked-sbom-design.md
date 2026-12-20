@@ -14,6 +14,10 @@
 > this design if YHC starts publishing regulated artifacts or a downstream
 > consumer requires a committed SBOM.
 
+[设计说明](README.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Decision](#decision) · [Contract after the change](#contract-after-the-change) · [Implementation boundary](#implementation-boundary) · [Verification](#verification)
+
 ## Decision
 
 Keep YHC's Apache-2.0 license, third-party licenses, `NOTICE`, and reviewed

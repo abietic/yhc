@@ -10,6 +10,10 @@
 > completed delivery evidence belongs in
 > [`p21-command-surface-simplification.md`](../../history/runtime/p21-command-surface-simplification.md).
 
+[对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
+
+[Snapshot Boundary](#snapshot-boundary) · [Exclusions](#exclusions) · [Evidence](#evidence)
+
 ## Answer
 
 P16 solved command correctness and ownership. The remaining problem is product

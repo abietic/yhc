@@ -1,7 +1,7 @@
 # Trace and Session Workflow Convergence Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-14
+**Snapshot:** 2026-07-14
 **Result:** P10 complete where the recorded evidence required implementation
 
 > **Ownership:** this report owns the source-backed P10 workflow evidence and
@@ -9,6 +9,10 @@
 > [`migration/STATUS.md`](../../STATUS.md), accepted future work belongs in
 > [`migration/PLAN.md`](../../PLAN.md), and unresolved gaps belong in
 > [`migration/REMAINING.md`](../../REMAINING.md).
+
+[对照研究](../README.md) · [当前文档 · 会话](../../../architecture/state/sessions.md)
+
+[Observable Question](#observable-question) · [Measured Workflow](#measured-workflow) · [Scenario Evidence](#scenario-evidence)
 
 ## Observable Question
 

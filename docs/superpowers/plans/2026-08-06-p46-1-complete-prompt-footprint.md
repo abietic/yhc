@@ -1,7 +1,6 @@
 # P46.1 Complete Prompt Footprint Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-06
@@ -9,6 +8,10 @@
 
 > **Ownership:** test-first implementation steps for the accepted P46.1
 > complete-request context-admission slice
+
+[实施步骤](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Global Constraints](#global-constraints)
 
 **Goal:** Skip failover candidates whose authoritative context window cannot
 fit the complete immutable messages, system prompt, and tool definitions before

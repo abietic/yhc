@@ -22,12 +22,16 @@ SHA-256, GNU Make, repository iteration evidence.
 
 **Status:** active-plan
 **Created:** 2026-08-16
-**Plan state:** Implementation committed on a topic branch; the live cutover
+**Plan state at review:** Implementation committed on a topic branch; the live cutover
 remains pending
 
 > **Ownership:** implementation steps for the private recovery envelope,
 > read-only inventory capture, and archive-phase verification defined by the
 > [public canonical cutover design](../specs/2026-08-15-public-canonical-cutover-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-15-public-canonical-cutover-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Global Constraints](#global-constraints)
 
 ## Global Constraints
 
@@ -277,7 +281,9 @@ func makeRecordID(kind, source, identity string) string {
 
 Before canonical JSON encoding, sort every record array, including archive
 mappings, by `record_id`; set `Checksum` to the empty string; and encode with
-`json.Marshal`. Reject schema versions other than `1`. Accept only mapping kinds
+`json.Marshal`. Reject schema versions other than `1`.
+
+Accept only mapping kinds
 `main_checkout` and `linked_worktree`; classifications
 `already_forward_ported`, `candidate_public_delta`, `private_recovery`,
 `never_public`, and `unresolved`; and checksum policies `sha256` and
@@ -399,11 +405,15 @@ prunable registration with an absent root retains its lexically cleaned
 absolute path and porcelain identity, skips live status/common-dir reads, and
 must not produce dirty-path or archive-mapping records. Normalize
 GitHub SSH and HTTPS remotes to `owner/name` and require them to equal the two
-repository identities in `cutoverInput`. Record
+repository identities in `cutoverInput`.
+
+Record
 porcelain status bytes as a base64 string so path boundaries are preserved
 without including file bodies. For an allowlisted regular dirty file, record
 size and SHA-256; for directories, symlinks, missing paths, or
-`omit_sensitive`, record only type and omission reason. For `sha256`, open the
+`omit_sensitive`, record only type and omission reason.
+
+For `sha256`, open the
 regular file without following a symlink and compare device, inode, size, and
 modification time before and after hashing; a concurrent change fails capture.
 Require one default for
@@ -484,7 +494,9 @@ changed dirty porcelain bytes, changed HEAD/branch/common-dir, an occupied
 source root, an existing archive destination, a public remote other than the
 declared public repository, a private remote other than the declared private
 archive repository, unresolved classification, and post-move mappings that do
-not enumerate the original worktree record-ID set. Also reject duplicate,
+not enumerate the original worktree record-ID set.
+
+Also reject duplicate,
 nested, or cross-overlapping source/destination mappings. A prunable absent
 registration must remain in the worktree record-ID set but must have no mapping.
 

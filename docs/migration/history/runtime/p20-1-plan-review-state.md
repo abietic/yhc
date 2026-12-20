@@ -7,6 +7,10 @@
 > **Ownership:** delivery boundary, adoption, compatibility, rollback, and
 > verification evidence for Plan-dialog presentation state
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Adoption And Compatibility](#adoption-and-compatibility) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Outcome
 
 The TUI Plan approval path now has one explicit presentation owner.

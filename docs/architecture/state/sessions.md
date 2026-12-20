@@ -11,6 +11,21 @@
 > semantics belong in [`transcripts.md`](transcripts.md); live reducer state
 > belongs in [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md).
 
+会话能出现在列表里，只说明找到了来源。要继续执行，还要验证记录与运行时兼容性。需要管理命令时查看[继续、分叉、导出与删除](../../guides/sessions-and-transcripts.md)。
+
+[调用关系](#symbol-flow) · [存储分工](#persistence-split) · [目标元数据](#durable-goal-metadata-and-descendant-binding) · [各入口限制](#entrypoint-boundary) · [示例](#example)
+
+## 先按结果选入口
+
+| 目标 | 实现 | 结果边界 |
+|---|---|---|
+| 列出、检查或导出 | `SessionService` | 可读操作不激活模型运行时 |
+| 恢复并继续会话 | `AdmitSessionResume` + `ResumeSession` | 只接受验证通过的规范来源 |
+| 仅重建历史展示 | `ReplaySnapshot` | 不调用模型或工具，不追加历史 |
+| 删除会话 | `DeleteSession` | 先删除对话记录，再清理经核验的关联文件 |
+
+例如，操作员可以导出一个旧 Session 的可见内容，也可能因 kernel pin 或恢复证据不满足而无法继续该 Session。这是预期的安全边界，导出并不等于恢复授权。
+
 ## Current Boundary
 
 Session creation, inspection, export, replay, resume and fork use the backend selected by `core.persistence`. See the [session backend diagram and configuration example](../runtime/core-module-composition.md).
@@ -28,12 +43,16 @@ Session discovery and lifecycle mutation are owned by the engine's
 `SessionService`, not by a renderer.
 New default writes and the writable root catalog live under `.yhc`. The
 archived `.eino-agent` catalog is a read-only discovery source only when no
-exact catalog override is selected. A legacy row cannot enter a writable
+exact catalog override is selected.
+
+A legacy row cannot enter a writable
 resume path until its recoverable transcript/WorkBoard bundle, project marker,
 user journal, and canonical catalog entry all commit and re-admit as one
 canonical source.
 `/new` durably creates a fresh empty identity and then activates it through the
-same restore boundary used by direct `/resume`. `/clear` and `/compact` retain
+same restore boundary used by direct `/resume`.
+
+`/clear` and `/compact` retain
 the current identity and commit append-only transcript boundaries before
 changing live context. Session resume loads the active transcript projection
 and metadata, rebinds execution context, and optionally reconstructs persisted
@@ -52,18 +71,22 @@ separate cold-recovery check after canonical administration restore. Besides
 native usage coverage and unsupported runtime state, it requires a completed
 conversation turn: pending user input, unresolved tool calls and a tool-result
 tail without the final assistant response remain `native_turn_incomplete`.
-Metadata and API-error diagnostics do not close the turn. The proof grants no
+Metadata and API-error diagnostics do not close the turn.
+
+The proof grants no
 Agent activation or spending, and ordinary resume semantics are unchanged.
 For a uniquely paired, committed tool-result suffix, the opt-in proof also
 exposes `tool_boundary`: a content-free digest, call count, tool names and a
 check that declared historical file targets stay within CWD. This observation
 does not clear `native_turn_incomplete` or restore process-local tool state.
+
 The operator-only paused bundle joins it to an externally anchored invocation
 receipt and the exact closed usage checkpoint. Its dispatch remains blocked.
 For an explicitly requested new headless turn,
 `SessionService.ResumeInfoWithColdToolHandoff` validates that native boundary
 again, verifies the retained source checkpoint, restores an isolated file-read
 guard owner and consumes a durable source-invocation claim before returning.
+
 The claim lock precedes canonical resume, so a competing or replayed launch
 cannot mutate the winner's Session. This is a separate opt-in launch gate;
 component receipts retain their original authority. The
@@ -71,41 +94,43 @@ component receipts retain their original authority. The
 See the [cold-recovery guide](../../guides/workspace-session-cold-recovery.md)
 and its real-process crash fixtures for the supported subset.
 
+`/new` 建立会话起点，`/clear` 和 `/compact` 分别保存重置与压缩边界。读取这些记录时先检查会话所属目录、格式和提交状态。
+
 ```mermaid
-flowchart LR
-    accTitle: Session service callers and durable stores
-    accDescr: Interactive, administration, and ACP entrypoints reuse session services, catalogs, transcript JSONL, and immutable replay snapshots.
-    Commands["canonical /sessions"] --> Service["SessionService"]
-    Picker["TUI resume picker"] --> Service
-    Startup["CLI startup resume"] --> Admission["read-only canonical admission"]
-    Admin["provider-free sessions CLI"] --> Admission
-    ACPResume["ACP Resume / Load"] --> Admission
-    Admission -->|"canonical committed"| Service
-    Admission -->|"legacy ID only"| Refuse["legacy_session_import_required"]
-    Confirm["interactive stopped-producer confirmation"] --> Import["recoverable bundle import"] --> Admission
-    Admin -->|"after admission"| AdminEngine["administration QueryEngine"] --> Service
-    ACPFork["ACP protocol fork"] --> Service
-    ACPList["ACP protocol list"] --> List
-    ACPLoad["ACP protocol load"] --> Snapshot
-    Service --> Catalog["session root catalog"]
+flowchart TD
+    accTitle: 恢复前的会话校验
+    accDescr: CLI、管理命令和 ACP 先检查目标是否能恢复。旧格式需要显式导入，完成后重新校验。
+    Start["CLI 启动、sessions 管理、ACP 恢复或加载"] --> Check{"只读准入检查"}
+    Check -->|"已提交的当前格式"| Service["SessionService"]
+    Check -->|"旧格式"| Deny["legacy_session_import_required"]
+    Confirm["确认旧进程已停止"] --> Import["显式导入会话包"]
+    Import --> Check
+    UI["/sessions 与终端选择器"] --> Service
+    Fork["ACP 分叉"] --> Service
+    Service --> Catalog["会话根目录索引"]
     Catalog --> List["QuerySessions / Inspect"]
+    ACPList["ACP 列表"] --> List
     JSONL["transcript JSONL"] --> List
-    JSONL --> Snapshot["immutable replay snapshot"]
-    New["/new"] --> Start["durable session-start"] --> Resume
-    Clear["/clear"] --> Reset["durable reset-boundary"] --> JSONL
-    Compact["/compact"] --> CompactBoundary["durable compact-boundary"] --> JSONL
-    Service --> Resume["ResumeSession"]
-    JSONL --> Resume
-    Resume --> Rebind["QueryEngine rebinds CWD, kernel, permissions, skills, MCP, storage"]
-    Rebind --> Live["continued conversation"]
-    Snapshot --> Staging["restore-staging QueryEngine"]
-    Staging -->|"commit or retry"| Live
-    Staging -->|"abort"| Cleanup["non-persisting cleanup"]
-    Service --> Fork["CreateFork"]
-    JSONL --> Fork
-    Fork --> Child["synced no-clobber child JSONL"]
-    Child --> Activate["resume child after commit"]
-    Sidecar["session.view.json"] --> TUIView["presentation state only"]
+```
+
+**恢复、回放与分叉。** 直接恢复需要重新绑定工作目录和运行配置。分阶段加载要等提交才发布会话。分叉先安全写入子记录，再考虑是否激活它。
+
+```mermaid
+flowchart TD
+    accTitle: 同一条会话记录的三种读取方式
+    accDescr: 恢复会绑定运行时，分阶段加载可以中止并清理，分叉先持久保存新记录。界面文件只用于展示。
+    Log["transcript JSONL"] --> Restore["ResumeSession"]
+    Restore --> Context["重新绑定目录、内核、权限、扩展和存储"]
+    Context --> Live["继续会话"]
+    Log --> Snapshot["不可变回放快照"]
+    ACP["ACP Load"] --> Snapshot
+    Snapshot --> Staging["暂存的 QueryEngine"]
+    Staging -->|"提交成功"| Live
+    Staging -->|"中止"| Abort["清理暂存状态"]
+    Log --> Fork["CreateFork"]
+    Fork --> Child["写入独立的子记录，不覆盖已有文件"]
+    Child --> Active["提交后可恢复子会话"]
+    View["会话的 .view.json"] --> UI["仅恢复展示状态"]
 ```
 
 ## Symbol Flow
@@ -174,7 +199,9 @@ a falsely atomic abort.
 continuation cursor/runtime payload is version 2, and its pending provider
 usage admission is version 2. Versions 1–3 migrate on read without granting
 new authority: an active legacy nil-budget Goal remains inert, and a legacy
-budgeted continuation preserves its existing identity. A v1 in-flight usage
+budgeted continuation preserves its existing identity.
+
+A v1 in-flight usage
 admission is retained verbatim and fails closed rather than matching a v2
 attempt. The record is presentation-free and contains
 only stable identity, objective, status, revision, bounded reason/blocker
@@ -219,13 +246,17 @@ fails coordinator recovery rather than becoming generic steering.
 The engine exposes the detached Goal read API, ordered runtime projection,
 usage coverage, pending-admission diagnostics, and the continuation item.
 Generic claims and safe points cannot consume that item, and its
-enqueue/recovery sends no generic transport signal. P24.4 adds a saved-root
+enqueue/recovery sends no generic transport signal.
+
+P24.4 adds a saved-root
 TUI capability, typed `/goal` actions, dynamic
 root-turn Goal tools, one separate Goal notification/claim/submission path,
 and reducer-owned progress rendering without changing the Session schema.
 P24.5a gives Plain the same interactive capability. P24.5b adds a distinct
 bounded process that resumes the same Session metadata and runtime-input
-ledger, then consumes only the exact dedicated Goal cursor. It adds no Session
+ledger, then consumes only the exact dedicated Goal cursor.
+
+It adds no Session
 or queue schema. P24.5c gives a saved-root ACP Session the same engine
 capability only after private Goal v1 negotiation while the Goal capability is
 enabled (the supported composition default); ACP adds protocol methods and
@@ -253,7 +284,9 @@ ACP slash execution admits `/clear`, `/compact`, `/model`, `/effort`, `/plan`,
 and `/permissions` when their contextual capability is available, but rejects
 `/sessions` plus identity-changing `/new`, `/resume`, and `/fork` at registry
 admission: ACP owns an external map keyed by the original session identity and
-has no atomic slash-command remap contract. ACP protocol List/Load/Resume/Fork
+has no atomic slash-command remap contract.
+
+ACP protocol List/Load/Resume/Fork
 operations remain supported through their explicit protocol adapter. Protocol
 Fork leaves the source handle unchanged, restores the durable child into a new
 engine, and registers the child handle only after that restore succeeds. ACP
@@ -265,7 +298,9 @@ Saved-root TUI and Plain advertise `/goal` by default in supported production
 composition roots, unless `goal.enabled: false`. Those interactive entrypoints
 and the distinct `headless-goal` process may consume a Goal continuation. A
 saved-root ACP Session may do so only after private Goal v1 negotiation and an
-explicit continue request. Goal tools remain confined to the exact admitted
+explicit continue request.
+
+Goal tools remain confined to the exact admitted
 root Goal turn; Headless Goal and ACP expose no slash command. Ordinary
 headless, unnegotiated or disabled ACP, child/review, ephemeral,
 administration, disabled TUI/Plain, and standalone MCP contexts expose no Goal
@@ -275,7 +310,9 @@ default budget.
 ACP Load now consumes the strict snapshot and staging primitives. It advertises
 load only after validating the complete portable replay, sends replay followed
 by restored config, mode, and commands, then commits, registers, starts hooks,
-and returns. Missing sessions and active conflicts are typed; rich or ambiguous
+and returns.
+
+Missing sessions and active conflicts are typed; rich or ambiguous
 history and delivery failure leave no active owner. ACP List uses the bounded
 durable-plus-active selector and opaque generation-bound cursors. Bounded
 stdio MCP session setup is supported transactionally on New, Load, and Resume;

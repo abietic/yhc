@@ -14,6 +14,10 @@
 > [`sessions.md`](../../../architecture/state/sessions.md). Executable order
 > belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Capability And Rollback Boundary](#capability-and-rollback-boundary) · [Evidence](#evidence)
+
 ## User Problem
 
 P24.3 could persist and recover one exact Goal continuation, but every

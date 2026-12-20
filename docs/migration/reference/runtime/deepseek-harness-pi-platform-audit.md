@@ -9,6 +9,10 @@
 > Current YHC behavior belongs in [`architecture/`](../../../architecture/README.md);
 > executable order belongs in [`PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
+
+[Codex's platform boundary sharpens the decision](#codexs-platform-boundary-sharpens-the-decision) · [Evidence and current owners](#evidence-and-current-owners) · [Verification boundary](#verification-boundary)
+
 The decision is selective: preserve YHC's single `QueryEngine`/ProjectGraph
 runtime, adapt a versioned JSONL lifecycle projection for bounded headless
 consumers, and leave a platform-neutral Host Session API until a real embedding
@@ -42,7 +46,7 @@ the [entrypoint architecture](../../../architecture/platform/entrypoints-and-tra
 ## How DeepSeek Harness executes a turn
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: DeepSeek Harness composition and turn ownership
     accDescr: The CLI composes host and preset services, ReactLoopAgent derives a request from append-only Session events, the provider streams a response, and the scheduler commits ordered tool results back to the Session.
     CLI["dsh CLI"] --> Boot["runProfile and Cordis boot"]

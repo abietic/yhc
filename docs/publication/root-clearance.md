@@ -1,30 +1,29 @@
-# YHC Public Root Clearance
+# 首次公开根提交的审查记录
 
 **Status:** historical
+
 **Last verified:** 2026-08-10
 
-> **Ownership:** redacted content-clearance record for the reviewed private
-> source candidate and its materialized public root
+> **Ownership:** 保留初次发布的脱敏数量、依赖清单摘要、校验条件和复现方法。
 
-This record states the reproducible release conditions used for YHC's original
-clean public root. It contains no raw scanner value, removed path, local machine
-path, or private operational identifier. Its counts and SBOM digest are
-bootstrap evidence, not the current source-tree contract.
+下面的数字对应 2026-08-10 审核的候选树。检查今天的版本时，请回到[当前发布流程](README.md)重新生成证据。不要把旧清单的摘要或数量用作新版本的预期值。
+
+[来源分类](#cleared-source-set) · [核验结果](#redacted-verification-summary) · [证据标识](#bootstrap-evidence-anchors) · [复现命令](#reproduction)
 
 ## Cleared source set
 
-The final tracked inventory contains 1,834 included regular files and no
+The final tracked inventory contained 1,834 included regular files and no
 `exclude`, `rewrite`, `unresolved`, submodule, symlink, or special-file row.
 
 | Class | Files | Clearance |
 |---|---:|---|
 | Project-owned original expression | 590 | Included under the root Apache-2.0 license |
-| Reference-informed independent expression | 1,227 | Included; all 1,227 paths have current source mappings |
+| Reference-informed independent expression | 1,227 | Included; all 1,227 paths had source mappings at review |
 | Compatible third-party material | 17 | Included with retained license and notice evidence |
 
 Source mappings retain provenance and learning value. They do not grant rights,
 replace third-party terms, or make a reference implementation the product
-specification. No source path remains in `rewrite` state.
+specification. No source path remained in `rewrite` state.
 
 ## Redacted verification summary
 

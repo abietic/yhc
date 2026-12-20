@@ -1,7 +1,6 @@
 # ProjectGraph Post-Rebuild Revision Fence Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-07
@@ -11,6 +10,10 @@
 
 > **Ownership:** test-first delivery plan for P50.1, the first repair accepted
 > by the [Permission Runtime Remediation Design](../specs/2026-08-07-permission-remediation-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-permission-remediation-design.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Global Constraints](#global-constraints) · [Task 3: Prove the remaining settlement-chain boundaries](#task-3-prove-the-remaining-settlement-chain-boundaries)
 
 **Goal:** Prevent an external permission-policy mutation in the narrow window
 between ProjectGraph's live-revision check and action rebuild from being

@@ -9,6 +9,8 @@
 > [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
 > [`mcp.md`](../../../architecture/capabilities/mcp.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
 ## Outcome
 
 One `engine/mcp` helper now defines environment-key identity for ACP stdio-MCP

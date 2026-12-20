@@ -7,6 +7,10 @@
 > admission, approval, persistence, replay, and entrypoint behavior; accepted
 > execution belongs in `PLAN.md`
 
+[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Observable Question](#observable-question) · [Snapshot Baseline Evidence](#snapshot-baseline-evidence) · [Cross-Reference Matrix](#cross-reference-matrix)
+
 ## Observable Question
 
 What project-owned contract should govern Plan Mode entry, model-visible

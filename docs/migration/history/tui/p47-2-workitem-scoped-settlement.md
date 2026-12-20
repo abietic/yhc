@@ -10,6 +10,10 @@
 > closure. Current behavior belongs in the
 > [Task and Agent runtime architecture](../../../architecture/runtime/tasks-and-agents.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility And Durability](#compatibility-and-durability) · [Proof And Rollback](#proof-and-rollback)
+
 ## Outcome
 
 P47.2 keeps `LogicalWorkAdapter` as the sole durable logical-work mutation

@@ -6,6 +6,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, and rollback for
 > the completed P19.3.3 mode-reactive composer-border slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 The rounded composer border now reflects the current visible mode on every
@@ -76,4 +80,4 @@ P19.3.2 remain the safe owners for live theme propagation, palette values,
 mascot, glyph, spinner, Markdown, tool badges, and semantic static colors.
 
 Current rendering ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#composer-mode-border).
+[TUI visual design](../../../architecture/tui/visual-design.md#composer-mode-border).

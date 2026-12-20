@@ -9,6 +9,10 @@
 > delivery, redraw, and TTL expiry. Current behavior belongs to the
 > [TUI architecture](../../architecture/tui/README.md#notification-lifecycle).
 
+[设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
+
 ## Problem
 
 Before P35.1, the production engine notification adapter called

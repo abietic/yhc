@@ -15,6 +15,10 @@ latest stable Eino `v0.9.13`
 > [`migration/REMAINING.md`](../../REMAINING.md), and accepted execution order
 > belongs only in [`migration/PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
+
+[Conclusion](#conclusion) · [Source anchors](#source-anchors)
+
 ## Conclusion
 
 Most of the current Query Loop mechanics **can be migrated to stable Eino APIs
@@ -76,6 +80,8 @@ two internal implementations are byte-for-byte identical.
 
 ```mermaid
 flowchart TB
+    accTitle: 替换设计中框架与项目的边界
+    accDescr: 入口和业务规则由项目定义，通过适配层连接候选的 Eino 运行组件。
     UI["TUI / plain / headless / ACP"]
     Entry["Project entrypoint adapters<br/>commands, Plan UI, event projection"]
     Loop["Eino TurnLoop[RuntimeItem]"]
@@ -158,6 +164,8 @@ stable-batch policy, but the extension points are sufficient for an adapter:
 
 ```mermaid
 sequenceDiagram
+    accTitle: 候选调度方案的调用顺序
+    accDescr: 模型提出工具调用后，项目调度逻辑决定如何安排执行并向上游返回结果。
     participant A as ChatModelAgent
     participant S as ProjectScheduleGate
     participant T as Eino ToolsNode
@@ -293,7 +301,9 @@ real side-effecting tools twice.
 This is a dependency-aware design sequence, not accepted PLAN order.
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 替换方案中的阶段依赖
+    accDescr: 从依赖和能力验证逐步进入运行时适配，最后核对工具和多模态消息。
     L0["L0 dependency + skills<br/>qualification"]
     L1["L1 Runner facade<br/>over ProjectGraph"]
     L2["L2 retry/failover,<br/>callbacks, patching"]

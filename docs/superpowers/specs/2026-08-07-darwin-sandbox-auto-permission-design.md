@@ -3,7 +3,7 @@
 **Status:** historical
 **Delivery:** P51.1 and P51.2 Core complete
 **Accepted:** 2026-08-07
-**Last verified:** 2026-08-19
+**Snapshot:** 2026-08-19
 **Source snapshot:** `origin/master` at
 `de74294b29f40d19bfd0e37f09889bd6f8037d90`
 **Adoption:** `project-native`
@@ -16,6 +16,10 @@
 > [`host-execution-containment-audit.md`](../../migration/reference/runtime/host-execution-containment-audit.md),
 > and current permission behavior remains
 > [`permissions.md`](../../architecture/capabilities/permissions.md)
+
+[设计说明](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [User-Visible Contract](#user-visible-contract) · [Failures And Diagnostics](#failures-and-diagnostics) · [Verification](#verification)
 
 ## Outcome
 
@@ -132,7 +136,9 @@ authority as Guest authority.
 Child derivation never copies a proof across policy digests. It records the
 parent binding digest, proves that root sets are equal or narrower, captures the
 child root identity, and runs the selected adapter's real probe against the
-child snapshot under the same capability generation. The child ShellManager
+child snapshot under the same capability generation.
+
+The child ShellManager
 then contributes its own runtime axes before child QueryEngine construction.
 Non-subset roots, changed identity, or a missing/mismatched parent are
 derivation violations and prevent child engine construction. Platform,
@@ -327,7 +333,9 @@ type ExecutionProof struct {
 The selected adapter constructs only `AdapterProof` after real probes. It may
 attest filesystem read/write, network denial, pre-spawn root identity, and
 descendant Seatbelt inheritance. `ShellManager` contributes only per-command
-root identity, descendant cleanup, wall time, and bounded retained output. The
+root identity, descendant cleanup, wall time, and bounded retained output.
+
+The
 containment finalizer rejects an axis outside either owner's allowlist and sets
 combined root identity only when both owners attest their half. Neither may
 claim memory, file descriptors, process count, or environment credential

@@ -1,47 +1,41 @@
-# Verification Guide
+# 验证一个有明确范围的提交
 
 **Status:** current
-**Last verified:** 2026-11-15
 
-> **Ownership:** required validation surfaces for documentation and code changes
+**Last verified:** 2026-12-20
+
+> **Ownership:** 说明如何选择检查、保存与差异对应的结果，并在失败后恢复。
+
+在仓库根目录操作。先确认分支和未提交的内容，再用 `make change-plan` 查看本次改动的归属与必跑检查。新增文件也要出现在计划里。
+
+```mermaid
+flowchart TD
+    accTitle: 变更验证顺序
+    accDescr: 计划决定检查项，提交前验证差异，提交后再次校验。差异改变时重新规划。
+    A["make change-plan"] --> B["make verify-focused"]
+    B --> C["审阅差异并提交"]
+    C --> D["在干净的主题分支运行 make verify-merge"]
+    D --> E{"差异或格式有变化吗"}
+    E -->|有| A
+    E -->|无且通过| F["make change-evidence-ready"]
+```
+
+随时用 `make change-evidence` 查看缺失项。遇到共享缓存或权限限制，见[构建缓存](#go-build-cache)与[环境受阻后的恢复](#recover-an-environment-blocked-verification-attempt)。需要核对摘要、提交与分支的匹配规则时，见[提交证据](#persist-evidence-for-a-reviewed-change)。
 
 ## Documentation-only changes
 
-Run:
-
-```bash
+```sh
 make docs-check
 git diff --check
+git diff --cached --check
 git status --short
 ```
 
-The documentation check validates H1/status/ownership metadata, lower-kebab
-focused filenames, Markdown link-label freshness, local targets and anchors,
-source line anchors, and reachability from `docs/README.md`. The manifest check
-validates the reference ledger; it does not replace the documentation check.
-
-Also inspect the final diff for:
-
-- source-of-truth duplication;
-- current behavior placed under reference or history;
-- future behavior presented as current;
-- stale file names in link labels and prose;
-- untracked files omitted from the review.
+`make docs-check` 检查标题、状态、归属、文件名、链接、锚点、可达性、队列和本地参考清单。没有参考树的环境可用 `make docs-check-ci` 检查仓库内的清单一致性。两者覆盖范围不同。检查通过后还要核对命令输出、生成文件、历史和现状的分界，以及新文件是否纳入提交。
 
 ## Code changes
 
-Use focused tests while iterating, then run all repository gates through the
-Makefile before declaring completion:
-
-```bash
-make fmt
-make lint
-make test
-make build
-make docs-check
-git diff --check
-git status --short
-```
+根据下方风险表补充测试。`make verify` 可一次运行格式检查、静态检查、测试与构建。提交证据由 `verify-focused` 和 `verify-merge` 生成。需要修正格式时先运行 `make fmt` 并检查差异。
 
 `make fmt` and `make fmt-check` share the source-directory boundary
 `GO_FORMAT_DIRS` in the [Makefile](../../Makefile). Historical artifacts under
@@ -93,7 +87,9 @@ Set `ITERATION_FORMAT=json` for machine-readable output, `ITERATION_BASE` to
 compare another accepted base, or `ITERATION_SLICE_ID` to attach one executable
 migration slice. `diff_digest` hashes a versioned prefix, the resolved comparison
 base commit, and the tracked binary patch. A rebase onto a new comparison base
-therefore selects new evidence even if the patch bytes are unchanged. HEAD is
+therefore selects new evidence even if the patch bytes are unchanged.
+
+HEAD is
 bound separately, so committing unchanged focused work keeps its digest. The
 previous patch-only directories remain untouched; upgrading requires fresh
 verification rather than importing their gates. Plans exclude untracked contents
@@ -143,7 +139,9 @@ packages beneath a configured flat root.
 selects bounded fault, fuzz, real-binary E2E, and PTY targets from the current
 diff, stops at the first `fail` or required `blocked` result, and writes only
 the strict `build/iteration/<diff-digest>/deep-intake.json`. A retry cannot
-replace that intake. The first failing report normalizes volatile timing and
+replace that intake.
+
+The first failing report normalizes volatile timing and
 exit metadata to the locked intake fields; later invocations replay the same
 ordered report and original platform without running a target. A passing deep
 run and a `not_applicable` platform result never promote or weaken
@@ -181,15 +179,13 @@ manage their own caches. A hard kill or host crash can prevent cleanup.
 
 ## Persist evidence for a reviewed change
 
-Use `$iteration-workflow` as the only shared owner for this sequence. The
-retired compatibility alias is no longer an active project skill.
-
 After the planner has selected the change's risk evidence, use:
 
 ```bash
 make verify-focused
 # Commit the reviewed candidate, leaving its tracked tree clean.
 make verify-merge
+make change-evidence
 make change-evidence-ready
 ```
 
@@ -226,6 +222,7 @@ make change-evidence-restart ITERATION_RESTART_REASON=environment_timeout
 # After repairing another confirmed environmental cause, use environment_repaired.
 make verify-focused
 make verify-merge
+make change-evidence
 make change-evidence-ready
 ```
 
@@ -234,7 +231,9 @@ and logs, to `build/iteration/history/<diff-digest>/<attempt-id>/` without
 rewriting it. The new attempt identifies that archive and starts with no gates:
 all required focused and committed-tree checks must execute again. Restart
 rejects stale plans, dirty/protected branches, unsafe paths, and evidence with
-no executed failure or block. `environment_timeout` additionally requires a
+no executed failure or block.
+
+`environment_timeout` additionally requires a
 recorded elapsed timeout, not a normal nonzero test exit. It is not a shortcut
 for unresolved functional failures; repair their cause before verification.
 The advisory `iteration-metrics` command samples only active diff directories,
@@ -262,7 +261,9 @@ Overrides are accepted only for merge verification with an applicable full test.
 A reused test result must have the same recorded timeout and reason; a different
 override is rejected before execution. Omitting an override preserves existing
 evidence. None of these options reruns an immutable failed gate: diagnose and
-restart the attempt first. An invalid, unbounded, or unexplained override fails
+restart the attempt first.
+
+An invalid, unbounded, or unexplained override fails
 before execution. Retained
 `logs/test-events.jsonl` contains streaming Go test events, so a command timeout
 does not hide failures behind gotestsum's final summary. These logs are local

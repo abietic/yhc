@@ -10,6 +10,10 @@
 > critical live AllowOnce, durable constraint propagation, and final dispatch
 > revalidation
 
+[设计契约](README.md) · [同项验证](../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Outcome](#outcome) · [Intake evidence](#intake-evidence) · [Observable contract](#observable-contract) · [Core entrypoint boundary](#core-entrypoint-boundary)
+
 ## Outcome
 
 P51.1 constrains model-issued Guest Bash but deliberately leaves every

@@ -8,6 +8,8 @@
 > exact Task/Todo compatibility, marker-last cutover, Session lifecycle,
 > forward-only recovery, failure isolation, and source-owner boundaries.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p31-1b-authoritative-workboard.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

@@ -10,6 +10,10 @@
 > [`sessions.md`](../../../architecture/state/sessions.md). Rich ACP
 > load/replay remains owned by the queued P30.5b contract.
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Outcome](#outcome) · [Durable And Lifecycle Boundary](#durable-and-lifecycle-boundary) · [Compatibility And Rollback](#compatibility-and-rollback) · [Verification](#verification)
+
 ## Outcome
 
 P30.5a completed a `project-native` slice inside P30's accepted `combine`
@@ -72,7 +76,9 @@ the selected model, rendered the bounded response, and committed one ref-only
 prompt. Current Zed prefers `session/load` when an agent advertises both load
 and resume, so the resume half used a protocol-transparent test shim that hid
 only `loadSession` in the initialize response and forwarded every other byte
-to the same binary. Zed then displayed its explicit no-history “Resumed
+to the same binary.
+
+Zed then displayed its explicit no-history “Resumed
 Session” state, sent `session/resume`, and completed a second image-plus-text
 prompt in the same Session. A method-only shim trace and the durable transcript
 proved one resume and one live prompt, two user-prompt records, no replayed

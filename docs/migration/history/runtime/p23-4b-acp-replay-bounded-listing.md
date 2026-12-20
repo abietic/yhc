@@ -13,6 +13,10 @@
 > [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+
 ## Decision
 
 P23.4b completed the P23 **`combine`** boundary:
@@ -38,7 +42,9 @@ Replay preserves exact user and assistant text bytes. Modern fallback UUIDs use
 session ID, persisted entry version/ID, and message index. Legacy fallback
 UUIDs use session ID, physical record ordinal, and message index after revision
 validation. Transcript path, timestamp, revision digest, payload digest,
-content, and content hash are excluded. A legacy anonymous tool call uses
+content, and content hash are excluded.
+
+A legacy anonymous tool call uses
 `<message-uuid>/tool/<index>` on the wire rather than its internal
 revision-scoped pairing key. Tool starts carry canonical raw input, kind, and
 locations; paired results carry exact rendered content, parsed raw output, and

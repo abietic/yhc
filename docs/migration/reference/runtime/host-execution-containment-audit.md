@@ -12,6 +12,10 @@
 > and [`PLAN.md`](../../PLAN.md). This audit does not claim that Eino-Agent
 > currently has an OS sandbox.
 
+[对照研究](../README.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+
+[Decision](#decision) · [Reproduced current behavior](#reproduced-current-behavior) · [Host-process inventory and trust boundary](#host-process-inventory-and-trust-boundary) · [Capability and failure states](#capability-and-failure-states)
+
 ## Decision
 
 Use `project-native`. Preserve the project's existing process-tree cancellation

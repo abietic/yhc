@@ -12,6 +12,10 @@
 > **Ownership:** executable steps for removing the committed SBOM while
 > retaining dependency-license verification and publication-tree integrity
 
+[实施步骤](README.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Global Constraints](#global-constraints)
+
 **Goal:** Remove `sbom.cdx.json` from source control and make SBOM generation an
 ignored, on-demand input to dependency-license verification.
 

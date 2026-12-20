@@ -8,6 +8,10 @@
 > adoption recommendation; execution order belongs in
 > [`migration/PLAN.md`](../../PLAN.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decision](#decision) · [Snapshot Boundary](#snapshot-boundary) · [Reference Evidence](#reference-evidence)
+
 ## Decision
 
 Use a `combine` decision:
@@ -108,7 +112,9 @@ alignment if final composition uses another method.
 G11.A extends that diagnostic through CJK, Indic, VS15/VS16, bare and repeated
 warning symbols, ZWJ, paired and lone regional indicators, combining
 sequences, ANSI SGR, and OSC 8. Its independent oracle does not use any of the
-three measured production methods as truth. A 180-column App fixture proves
+three measured production methods as truth.
+
+A 180-column App fixture proves
 that semantic-table rows containing the table profile's wide `🏷` and Indic
 cases reach the sidebar separator at a different oracle column from rows
 composed only by the final `x/ansi` owner. This is a deterministic project-grid

@@ -9,6 +9,10 @@
 > **Ownership:** reproducible multi-project PTY comparison procedure; current
 > TUI contracts live in [`architecture/tui/README.md`](../../architecture/tui/README.md)
 
+[验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Invocation Matrix](#invocation-matrix) · [Commands](#commands)
+
 ## Purpose
 
 The harness executes terminal applications in a real PTY, feeds their output to

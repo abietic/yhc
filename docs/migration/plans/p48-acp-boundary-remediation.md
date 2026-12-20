@@ -13,6 +13,10 @@
 > [`permissions.md`](../../architecture/capabilities/permissions.md), and the
 > MCP/runtime architecture.
 
+[设计契约](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Current Evidence](#current-evidence) · [Frozen Cross-Slice Invariants](#frozen-cross-slice-invariants)
+
 ## Decision
 
 P48 accepts the reviewed

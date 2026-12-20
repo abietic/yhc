@@ -6,6 +6,8 @@
 > **Ownership:** delivery and closeout evidence for the P19.2.0 system,
 > assistant, and model-status identity glyph replacement
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
 ## Outcome
 
 P19.2.0 replaced the remaining borrowed chat and model-status identity marks

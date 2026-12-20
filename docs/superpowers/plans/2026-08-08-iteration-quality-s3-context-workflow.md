@@ -1,7 +1,6 @@
 # Iteration Quality S3 Context And Workflow Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-08
@@ -13,6 +12,10 @@
 > consuming the evidence contract from
 > [S1](2026-08-08-iteration-quality-s1-policy-planner.md) and the verification
 > runner from [S2](2026-08-08-iteration-quality-s2-verification-e2e.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-08-iteration-quality-kernel-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Global Constraints](#global-constraints) · [File Structure](#file-structure)
 
 **Goal:** Reduce repeated agent instructions and phase declarations by routing
 all iterations through one tracked workflow skill, injecting only small dynamic

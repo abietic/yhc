@@ -13,6 +13,10 @@
 > [`interaction-modes-and-commands.md`](../../../guides/interaction-modes-and-commands.md).
 > Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Outcome](#outcome) · [Runtime And Result Contract](#runtime-and-result-contract) · [Isolation And Evidence](#isolation-and-evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 Automation now has one explicit bounded way to continue an existing saved
@@ -67,7 +71,9 @@ The focused test uses a real persisted active Goal cursor: a new
 `headless-goal` engine cold-resumes it, admits one exact continuation, exposes
 `update_goal` only for that Goal turn, and commits durable completion. Focused
 race tests cover the process driver plus existing cancellation and unsupported
-entrypoint boundaries. Repository closeout uses `make fmt`, `make lint`,
+entrypoint boundaries.
+
+Repository closeout uses `make fmt`, `make lint`,
 `make lint-new`, `make test` (5,941 tests passed; one opt-in physical-terminal
 diagnostic skipped), `make build`, `make docs-check`, `make docs-check-ci`,
 manifest validation, and `git diff --check`; all required gates passed.

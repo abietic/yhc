@@ -6,6 +6,10 @@
 > **Ownership:** reproducible evidence that the ACP extension dispatcher
 > rejects the former private Session-migration names without side effects
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Contract](#contract) · [Test-First Evidence](#test-first-evidence)
+
 ## Contract
 
 `Agent.HandleExtensionMethod` recognizes only negotiated Goal methods and the

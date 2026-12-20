@@ -1,81 +1,30 @@
-# Contributing Guide
+# 从复现问题到提交修改
 
 **Status:** current
-**Last verified:** 2026-07-17
 
-> **Ownership:** contributor and coding-agent route from task intake to verified handoff
+**Last verified:** 2026-12-20
 
-Public repository governance is defined by the root
-[`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`LICENSE`](../../LICENSE),
-[`NOTICE`](../../NOTICE), [`SECURITY.md`](../../SECURITY.md), and
-[`CODE_OF_CONDUCT.md`](../../CODE_OF_CONDUCT.md). Source mappings and
-publication evidence follow the [source-mapping policy](../publication/README.md).
+> **Ownership:** 为代码、文档、测试和发布维护者选择入口与检查。
 
-## Before changing code
+一次改动先回答两个问题。用户在哪个入口遇到了什么结果？用什么证据能看出问题已经解决？例如，拒绝写入的测试应当同时检查请求结果和磁盘内容。
 
-1. Read [`AGENTS.md`](../../AGENTS.md) for repository rules and
-   [`PROJECT_DIRECTION.md`](../../PROJECT_DIRECTION.md) for product scope and
-   reference-adoption decisions.
-2. Inspect `git status --short`; preserve unrelated and uncommitted user work.
-3. Use [`architecture/code-map.md`](../architecture/code-map.md) to locate the
-   current owner and supported entrypoints.
-4. If `.codegraph/` exists, use CodeGraph before broad grep or manual file walks.
-5. When a decision uses reference behavior, inspect only the relevant local
-   `.reference/` sources, compare them against current production wiring, and
-   freeze ordering, permissions, cancellation, recovery, persistence, and
-   compatibility consequences before implementation.
+## 开工与提交
 
-## Choose the workflow
+1. 读[仓库约定](../../AGENTS.md)与[贡献规则](../../CONTRIBUTING.md)，运行 `git status --short --branch`，保留无关修改。从最新 `origin/master` 建短期主题分支。
+2. 通过[源码地图](../architecture/code-map.md)找到生产调用、实际入口和测试。涉及外部做法时，按[项目方向](../../PROJECT_DIRECTION.md)记录取舍。
+3. 把一个行为、它的回归测试和对应文档放在同一份可独立审核的改动里。运行 `make change-plan` 查看必要检查。
+4. 按[验证流程](verification.md)运行 `make verify-focused`，核对差异与新增文件后提交，再对干净的提交运行 `make verify-merge`。在推送前确认 `make change-evidence-ready` 成功。
 
-| Change type | Required documents |
+## 选择维护入口
+
+| 遇到的任务 | 从哪里开始 |
 |---|---|
-| Product objective or reference-adoption policy | [`PROJECT_DIRECTION.md`](../../PROJECT_DIRECTION.md) |
-| Current behavior or ownership | Affected [`architecture/`](../architecture/README.md) owner |
-| User-visible workflow | Affected architecture owner plus [`guides/`](../guides/README.md) |
-| New reproduced gap | [`migration/REMAINING.md`](../migration/REMAINING.md) |
-| Accepted evolution work | [`migration/PLAN.md`](../migration/PLAN.md) and one detailed plan under `migration/plans/` |
-| Reference comparison | [`migration/reference/`](../migration/reference/README.md) |
-| Completed milestone narrative | [`migration/history/`](../migration/history/README.md) |
-| Commands, fixtures, or performance budget | [`migration/verification/`](../migration/verification/README.md) |
-| Private-to-public workspace cutover or recovery archive | [`public-canonical-cutover.md`](public-canonical-cutover.md) |
+| 新增回归、竞争、回放、PTY 或端到端测试 | [测试策略](testing-strategy.md) |
+| 校准离线测试或解释评测报告 | [离线验证与诊断](offline-testing.md) |
+| 修改指南、架构页，或移动历史记录 | [文档归属和校验](documentation-policy.md) · [文档工作流程](../../.agents/skills/write-docs/SKILL.md) |
+| 增加一个已复现的缺口或评估演进方案 | [范围、证据和计划](../migration/README.md) |
+| 打包桌面应用并核验进程生命周期 | [桌面构建与验收](desktop-packaging.md) |
+| 复查公开发布的来源与许可 | [发布审查](../publication/README.md) · [LICENSE](../../LICENSE) · [NOTICE](../../NOTICE) |
+| 核对早期私有目录迁移或恢复档案 | [切换记录与复核条件](public-canonical-cutover.md) |
 
-Do not update `STATUS.md` from intent or a checklist. Source, focused tests,
-entrypoint wiring, and required repository gates are the evidence.
-
-## Implementation loop
-
-1. Define the observable problem and success condition.
-2. Trace the current composition root and all applicable entrypoints.
-3. Make one independently reviewable behavior change.
-4. Add focused tests for happy path, boundary, failure, and ordering where they
-   affect the contract.
-5. Synchronize only the owning documents.
-6. Run [`verification.md`](verification.md).
-7. Inspect the final diff for unrelated changes, stale links, and duplicated
-   documentation ownership.
-
-Choose additional race, fuzz, replay, PTY, and end-to-end evidence from
-[`testing-strategy.md`](testing-strategy.md). Focused risk packs supplement the
-ordinary repository gates; they do not replace them.
-
-## Branch and review
-
-`master` is protected. Start from current `origin/master` on a short-lived
-branch, normally with a `codex/feat/`, `codex/fix/`, `codex/docs/`,
-`codex/test/`, or `codex/chore/` prefix for Codex-created work. Keep one accepted
-evolution slice or one behavior change per pull request.
-
-Before pushing code, all four repository gates must pass:
-
-```bash
-make fmt
-make lint
-make test
-make build
-make docs-check
-```
-
-The documentation lifecycle and ownership rules are defined in
-[`documentation-policy.md`](documentation-policy.md). Project agents should use
-[`$write-docs`](../../.agents/skills/write-docs/SKILL.md) when
-creating, reorganizing, or auditing technical documentation.
+安全问题请走[私密报告渠道](../../SECURITY.md)。公开的复现材料只保留最小示例和脱敏结果，并遵守[行为准则](../../CODE_OF_CONDUCT.md)。

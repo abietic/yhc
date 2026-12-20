@@ -1,10 +1,14 @@
 # G11 TUI Frame Integrity
 
 **Status:** historical
-**Last verified:** 2026-07-26
+**Snapshot:** 2026-07-26
 
 > **Ownership:** accepted G11 user outcome, contract boundaries, dependency
 > order, promotion gates, and whole-program closeout criteria
+
+[设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Contract Map](#contract-map) · [Non-Goals](#non-goals) · [Whole-Program Acceptance](#whole-program-acceptance)
 
 ## Outcome
 
@@ -120,7 +124,9 @@ G11 uses `combine`:
 ## Dependency Graph
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 终端帧完整性工作的先后关系
+    accDescr: 状态跟随与显示宽度两条路径在提示区域汇合，之后核对交互控件并完成终端验收。
     A["G11.A: independent evidence"] --> B["G11.B: follow and pill state"]
     A --> C["G11.C: profile kernel"]
     C --> D1["G11.D1: Markdown profile propagation"]
@@ -137,16 +143,19 @@ G11.A closed its test-only evidence gate after P20.R3 closed G10. G11.B and
 G11.C are independent consumers of that evidence. G11.B then closed the direct
 supported-entrypoint recovery failure without changing geometry ownership.
 G11.C then closed the reusable profile kernel without migrating final geometry.
+
 G11.D1 then projected that profile through every production Markdown/history
 owner and bound exact environment identity to their geometry caches without
 changing non-Markdown composition. G11.D2 then migrated non-pill final
 composition and exact frame bounds to the same profile. G11.D3 then made the
 semantic jump pill publish one cached profile-owned render/hitbox geometry.
+
 G11.E1 then migrated the six production modal components to one profile-owned
 geometry boundary. G11.E2 then migrated the Agent wizard, background/detail,
 Team monitor/peek, and full-screen Task Panel without changing their semantic
 owners. G11.E3 then migrated tool/diff/error/expanded/raw/welcome/notification
 content projections while preserving semantic render and lifecycle owners.
+
 G11.E4 then migrated pickers, hints, search bars, residual interaction rows,
 and cell-to-source selection without changing semantic owners. G11.F1 then
 deleted the compatibility geometry owners and installed the universal
@@ -206,7 +215,9 @@ Ctrl+B background/detail, and `/team` monitor/peek. Each centered component
 publishes one transient profile-owned outer rectangle from the exact overlay
 returned to App. Ctrl+T retains the existing full-screen `layout.overlayRect`
 and applies a top-origin profile projection without adding another geometry
-owner. Panel-specific Agent detail/transcript wrapping migrated; generic
+owner.
+
+Panel-specific Agent detail/transcript wrapping migrated; generic
 transcript/tool history remains unchanged. Existing selection, task ordering,
 scroll windows, Bubbles editing, Agent controls, read-only Team behavior,
 thread switching, keyboard-only routing, and runtime/durable state remain
@@ -234,7 +245,9 @@ G11.F1 deleted the zero-caller owners together with the short-lived table-only
 profile aliases and test adapters. Compatibility streaming, legacy
 user/thinking history, Agent transcript, Markdown margin/wrap, the
 window-too-small view, and the disconnected permission prompt now select
-`DisplayCellProfile` operations instead of direct width methods. One
+`DisplayCellProfile` operations instead of direct width methods.
+
+One
 type-aware Go AST gate scans every TUI Go file selected by the supported
 Linux amd64, Darwin amd64/arm64, and Windows amd64 production builds and
 rejects unclassified Lip Gloss, `x/ansi`, Glamour ANSI, Uniseg, and rune-count

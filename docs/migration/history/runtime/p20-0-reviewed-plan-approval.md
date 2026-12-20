@@ -7,6 +7,10 @@
 > **Ownership:** delivery boundary, adoption decision, compatibility effect,
 > rollback, and verification evidence for reviewed Plan approval
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Typed Outcome And Mode Contract](#typed-outcome-and-mode-contract) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Outcome
 
 `ExitPlanMode` approval now binds a typed user outcome to exact reviewed Plan

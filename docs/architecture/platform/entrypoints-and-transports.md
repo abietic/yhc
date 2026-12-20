@@ -9,10 +9,18 @@
 > MCP server architecture are separate concerns owned by
 > [`mcp.md`](../capabilities/mcp.md) and the migration architecture docs.
 
+> 每个命令或服务都在这里映射到实际的 runtime、transport 和刻意不启动的服务。独立 MCP server 只构造工具 registry。
+
+[已接入的入口](#production-entrypoints) · [未激活的协议](#inactive-transport-surfaces) · [生产调用](#code-references) · [示例](#example)
+
 ## Production Entrypoints
 
+这张图用于先判断进程边界，再追查询行为。`yhc serve mcp` 是直接 registry dispatch，
+所以它没有会话恢复或模型循环。`serve app` 先由 AppServer 接住 HTTP/SSE，再为激活的
+session 构造 engine。
+
 ```mermaid
-flowchart TD
+flowchart LR
     accTitle: Executable entrypoints and runtime owners
     accDescr: Conversation, Goal, and ACP processes create QueryEngine instances; standalone MCP creates only a direct tool registry.
     Cobra["cmd/yhc Cobra root"] --> TUI["default TUI"]
@@ -64,13 +72,17 @@ Graph.
 It binds a random bearer capability to a loopback authority and accepts neither
 arbitrary listen hosts nor renderer-supplied workspace paths. The Electron host
 first exchanges a selected workspace for a short-lived opaque handle, then uses
-that handle to create a session. Durable sessions may be listed and their
+that handle to create a session.
+
+Durable sessions may be listed and their
 transcripts paged without constructing `QueryEngine`; selecting one reconstructs
 chat history only. The first submitted prompt attaches/resumes its exact durable
 session and then starts the turn. Snapshot and SSE data are bounded typed
 projections: safe Markdown is rendered client-side from text, and pending
 permission, question, Plan approval, and repeated-tool decisions are resolved
-through typed interaction requests. The Activity panel is a semantic lifecycle
+through typed interaction requests.
+
+The Activity panel is a semantic lifecycle
 projection, not a raw event-stream dump. See the [Desktop workbench
 architecture](../desktop-workbench.md) for boundary details.
 

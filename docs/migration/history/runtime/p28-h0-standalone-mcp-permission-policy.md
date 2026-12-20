@@ -11,6 +11,10 @@
 > remaining gaps belong in [`PLAN.md`](../../PLAN.md) and
 > [`REMAINING.md`](../../REMAINING.md).
 
+[交付档案](../README.md) · [当前文档 · MCP](../../../architecture/capabilities/mcp.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+
 ## Decision
 
 P28.H0 was delivered under the **`adapt`** decision:

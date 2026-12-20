@@ -7,6 +7,10 @@
 > **Ownership:** delivery boundary, adoption, compatibility, rollback, and
 > verification evidence for the completed Plan feedback-editor slice
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Exclusions](#exclusions) · [Verification](#verification)
+
 ## Outcome
 
 Plan approval now opens a visible multiline feedback editor that behaves like

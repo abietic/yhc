@@ -2,12 +2,16 @@
 
 **Status:** historical
 **Execution state:** complete; G25 closed
-**Last verified:** 2026-08-02
+**Snapshot:** 2026-08-02
 
 > **Ownership:** the completed P41.1 target contract and rollback boundary.
 > Current behavior belongs in the [TUI architecture](../../architecture/tui/README.md),
 > and delivery evidence is in the
 > [P41.1 closeout](../history/tui/p41-1-fixed-size-geometry-owner.md).
+
+[设计契约](README.md) · [同项验证](../verification/p41-1-fixed-size-geometry-promotion.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Decision](#decision) · [Frozen Observable Contract](#frozen-observable-contract) · [Implementation Boundary](#implementation-boundary) · [Evidence And Owners](#evidence-and-owners)
 
 ## Decision
 

@@ -6,11 +6,15 @@
 
 **Status:** active-plan
 **Created:** 2026-08-09
-**Plan state:** Ready after executed F0; C1 is the first measurement slice
+**Plan state at review:** Ready after executed F0; C1 is the first measurement slice
 
 > **Ownership:** local advisory measurement and conditional optimization
 > sequence in the
 > [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Frozen invariants](#frozen-invariants) · [PR C1: aggregate existing gate evidence](#pr-c1-aggregate-existing-gate-evidence)
 
 **Goal:** Replace unmeasured claims about test and hook cost with repeatable
 local p50/p95 evidence while adding no normal-hook latency, CI usage, network

@@ -10,6 +10,10 @@
 > [`permissions.md`](../../../architecture/capabilities/permissions.md) and
 > [`editing.md`](../../../architecture/tui/contracts/editing.md).
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Preserved Invariants](#preserved-invariants) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P20.R1 completed the authorization half of the reopened G10 repair under the

@@ -8,6 +8,10 @@
 > remains owned by the linked source and architecture documents; later P29
 > slices own any production portfolio behavior.
 
+[交付档案](../README.md) · [同项验证](../../verification/p29-0-route-characterization.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P29.0 completed a test-only `combine` slice inside the accepted P29 program.

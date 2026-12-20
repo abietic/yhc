@@ -11,6 +11,10 @@
 > the completed P16 contract is retained in
 > [`migration/plans/p16-command-surface.md`](../../plans/p16-command-surface.md).
 
+[对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
+
+[Audit Boundary](#audit-boundary) · [Evidence](#evidence)
+
 ## Answer
 
 > **Superseded current-state boundary:** this snapshot records the pre-P16
@@ -212,6 +216,8 @@ remove.
 
 ```mermaid
 flowchart TB
+    accTitle: 命令执行和结果动作
+    accDescr: 注册表定位命令，命令产生结果动作，再由适用的上层处理副作用与展示。
     R["Registry.Dispatch"] --> C["Command.Execute"]
     C --> A["CommandResult action"]
     A --> T["TUI action switch"]

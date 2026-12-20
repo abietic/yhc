@@ -10,6 +10,10 @@
 > Desktop runtime contract, dependency clearance, and promotion gates for
 > forward-porting the approved Desktop workbench into public YHC
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+
+[Decision](#decision) · [Scope and exclusions](#scope-and-exclusions) · [Public identity is canonical at every new boundary](#public-identity-is-canonical-at-every-new-boundary) · [Promotion evidence and claim boundary](#promotion-evidence-and-claim-boundary)
+
 A maintainer reading this specification should be able to forward-port the
 Desktop workbench without publishing private Git history, creating a second
 Agent runtime, or allowing the Desktop process to write legacy state. Update
@@ -129,7 +133,7 @@ tab visibility, scroll position, and a paging cursor. It cannot authorize a
 tool, reconstruct durable truth, resolve a provider, or resume a runtime.
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: YHC Desktop authority flow
     accDescr: User intent crosses a fixed Electron or same-origin Web transport into the local app-server. QueryEngine and persistence owners execute it, then bounded projections return to the renderer.
     UI["Desktop or embedded Web renderer"] -->|"typed intent"| Host["preload bridge or same-origin transport"]

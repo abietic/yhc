@@ -6,6 +6,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, and rollback for
 > the completed P19.3.2 semantic-color slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 `theme.go` is now the only production TUI file that may declare literal hex
@@ -47,7 +51,9 @@ project-owned explicit theme-identity boundary.
 
 [`semantic_color_test.go`](../../../../internal/tui/semantic_color_test.go)
 recursively rejects production TUI hex literals and literal
-`lipgloss.Color` constructors outside `theme.go`. It also verifies every
+`lipgloss.Color` constructors outside `theme.go`.
+
+It also verifies every
 supported theme maps running state to brand rather than warning, checks
 severity-title mappings, drives production header mode selection, and compares
 Polar Night, Daybreak, and dark-ANSI output with
@@ -83,4 +89,4 @@ remain the safe owners for live theme propagation, palette values, mascot,
 glyph, spinner, Markdown surface identity, and semantic tool badges.
 
 Current rendering ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#semantic-color-boundary).
+[TUI visual design](../../../architecture/tui/visual-design.md#semantic-color-boundary).

@@ -11,6 +11,10 @@
 > [`p33-mcp-live-tool-generation.md`](../../plans/p33-mcp-live-tool-generation.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · MCP](../../../architecture/capabilities/mcp.md)
+
+[Decision](#decision) · [Reproduced G5 failure](#reproduced-g5-failure) · [Compatibility and exclusions](#compatibility-and-exclusions)
+
 ## Decision
 
 Use `adapt`: extend Eino-Agent's existing ACP session-owned MCP publication

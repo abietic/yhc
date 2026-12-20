@@ -6,16 +6,13 @@
 > **Ownership:** target visual language, terminal mockups, and design rationale
 > for P19; executable order and acceptance gates remain in the linked contract
 
-Implementation is tracked as program **P19**. The executable contract and
-ordered slices live in
-[`p19-tui-revontuli-identity.md`](../p19-tui-revontuli-identity.md), and the
-live queue is owned by [`migration/PLAN.md`](../../PLAN.md). This package is a
-design input, not current architecture and not an execution tracker.
+[设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-**Scope:** `internal/tui/` visual identity. Status-line productization, toast
-lifecycle, resize strategy, and render diagnostics are follow-on candidates,
-not part of the accepted identity scope.
-**Demo:** open [`demo/index.html`](demo/index.html) — pages: overview · components · dynamics · mascot · themes
+[Review disposition](#review-disposition) · [14. Demo files](#14-demo-files)
+
+P19 的视觉提案保留了当时的样稿、配色和评审意见。查看[设计决议](../p19-tui-revontuli-identity.md)了解交付范围。终端当前行为见[颜色与渲染](../../../architecture/tui/visual-design.md)，实际任务以[执行队列](../../PLAN.md)为准。
+
+在本地浏览器打开[样稿首页](demo/index.html)，可逐页比较[组件](demo/components.html)、[动效](demo/dynamics.html)、[角色](demo/mascot.html)与[主题](demo/themes.html)。浅色对比度和终端默认背景在评审时有调整，样稿中的原始色值仅供追溯。
 
 > Round-2 changes: fixed the hints-border and sidebar-tree continuity artifacts;
 > explored a configurable single status line as a follow-on; specified composer
@@ -216,7 +213,9 @@ Full page with live demos: [`demo/dynamics.html`](demo/dynamics.html).
 renderer line-diff`. The 33ms coalescing window (`streamBatchWindow`, `app.go:33`)
 is the stream-event throttle; a bench test enforces the ceiling. The App's
 120ms spinner tick advances spinner, streaming, thinking, and chat animation
-while runtime work is active (500ms polling under reduced motion). The textarea
+while runtime work is active (500ms polling under reduced motion).
+
+The textarea
 cursor uses Bubbles' independent blink command, and mascot click animation has
 its own 60ms tick. New idle decoration therefore needs an explicitly gated
 timer rather than being described as one existing shared clock.

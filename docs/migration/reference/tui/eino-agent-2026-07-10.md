@@ -10,6 +10,10 @@ tasks, Agents, input, rendering, and tests
 > current behavior lives in
 > [`architecture/tui/README.md`](../../../architecture/tui/README.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Permissions and User Questions](#permissions-and-user-questions) · [Verification Strategy](#verification-strategy) · [Architectural Risks](#architectural-risks)
+
 > **Closeout follow-up (2026-07-14):** This report preserves the initial audit
 > snapshot. The resulting M0-M7 program is complete; its delivery evidence is
 > intentionally not repeated here. See
@@ -165,6 +169,8 @@ The largest production files are `app.go`, `chat.go`, `markdown.go`,
 
 ```mermaid
 flowchart TD
+    accTitle: 早期 Bubble Tea 事件路径
+    accDescr: 键盘、鼠标、窗口变化和定时事件经 App 分发，更新组件和可见状态。
     Input["Bubble Tea key, mouse, resize, tick"] --> App["App.Update and App.handleKey"]
     Query["QueryEngine QueryEvent channel"] --> Batch["waitForEvent batching"]
     Batch --> App

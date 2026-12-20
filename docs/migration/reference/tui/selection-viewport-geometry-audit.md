@@ -8,6 +8,10 @@
 > the G30 adoption recommendation. Accepted execution order belongs in
 > [`migration/PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Result](#result) · [Snapshot Boundary](#snapshot-boundary) · [Snapshot Source Evidence](#snapshot-source-evidence)
+
 ## Result
 
 The reported copy error was a deterministic one-row coordinate drift at
@@ -74,7 +78,9 @@ and rendering to stay proportional to the viewport rather than full history.
 
 [`ChatView.Render`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1435) built a fixed
 `stickyLine` while away from follow mode and decrements the transcript budget at
-[`height--`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1455). It then rendered and
+[`height--`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1455).
+
+It then rendered and
 bottom-pads transcript rows using the reduced height before prepending the
 sticky row at [`lines = append(...)`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1511).
 The jump pill may subsequently replace a row in that final slice.
@@ -91,6 +97,7 @@ inter-item gaps, but not the prepended sticky row or a pill-overwritten row.
 
 [`ItemPointToViewportRow`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L273) independently
 reconstructs the inverse mapping and likewise adds padding against `c.height`.
+
 [`Selection.GetViewportHighlightRange`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L222)
 uses that inverse, and
 [`App.applyViewportHighlight`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L2456) paints the
@@ -266,6 +273,7 @@ The TUI construction root creates one
 with an unbuffered, synchronously acknowledged request channel and a 750 ms
 write deadline. It passes that exact writer to Bubble Tea in
 [`runTUI`](https://github.com/abietic/eino-agent/blob/b03b16e31deb457b2ddeaf43d8c1036de8156fa5/cmd/eino-agent/cmd/root.go).
+
 A write failure closes `Failed`; `runTUIProgram` then kills the program and
 owns bounded close, restore, and the returned terminal error. P27.3 reuses
 that owner rather than adding a clipboard-specific stdout path.

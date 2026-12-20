@@ -6,6 +6,10 @@
 > **Ownership:** reproducible evidence that ACP exposes exact redacted
 > tool-result text as string-valued `rawOutput` on both live and replay paths
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 The live ACP lifecycle decodes the canonical engine JSON string to one Go

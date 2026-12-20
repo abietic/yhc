@@ -1,224 +1,92 @@
-# Sessions and Transcripts
+# 继续、分叉、导出或删除一次会话
 
 **Status:** current
-**Last verified:** 2026-08-10
 
-> **Ownership:** durable conversation locations and supported new, clear,
-> compact, resume, fork, and inspection workflows
+**Last verified:** 2026-12-20
 
-## What is persisted
+> **Ownership:** 在正确的项目识别会话，选择是否发起模型请求，区分上下文、磁盘文件和历史记录。
 
-Every `QueryEngine` gets a session ID. With the CLI defaults, its JSONL
-transcript is:
+先回到启动 YHC 的项目目录，执行 `yhc sessions list --limit 20`。以下示例中的 `SESSION_ID` 要替换成列表里显示的完整 ID。列表里可能包含首条提示的内容，分享前先脱敏。
 
-```text
-<project>/.yhc/transcripts/<session-id>.jsonl
+## 选择恢复入口
+
+| 目标 | 命令 | 执行后的状态 |
+|---|---|---|
+| 只核对能否恢复 | `yhc sessions resume SESSION_ID` | 输出恢复结果并退出，不提交新的模型请求 |
+| 自己接手对话 | `yhc resume SESSION_ID` | 打开交互终端，等待输入 |
+| 交给脚本继续 | `yhc exec --resume SESSION_ID "解释上次失败"` | 提交新请求，可能计费 |
+| 用逐行模式继续 | `yhc --plain --resume SESSION_ID` | 在当前终端等待下一条输入 |
+
+```mermaid
+flowchart TD
+    accTitle: 继续、导出和分叉的选择
+    accDescr: 从当前项目确定会话 ID。只查看可导出，要新路线先分叉，要接着问则恢复原会话。遇到旧格式先检查导入条件。
+    Locate["列出会话"] --> Legacy{"提示 import required"}
+    Legacy -->|"是"| Import["核对旧进程并检查导入"]
+    Legacy -->|"否"| Use{"想保留什么"}
+    Use -->|"可读副本"| Export["导出 Markdown"]
+    Use -->|"原对话"| Resume["恢复原会话"]
+    Use -->|"独立路线"| Child["分叉，再使用子会话 ID"]
 ```
 
-The transcript stores an append-only message audit plus metadata, file/replacement
-state, and lifecycle boundaries used by resume. Normal turns append only new
-messages. `/clear` and `/compact` select a new active model context without
-deleting earlier JSONL records. The CLI prints a resume hint on exit.
+列表中同名的会话可以用 ID 区分。若同一 ID 出现在多个存储根，直接恢复会失败。不要用猜测的文件路径绕过这个检查。
 
-The user-level session-root catalog is separate:
+## 先导出，再试另一种实现
 
-```text
-~/.yhc/session-roots.json
+```sh
+yhc sessions list --search "release"
+yhc sessions export SESSION_ID review.md
+yhc sessions fork SESSION_ID alternative
+yhc sessions list --limit 5
 ```
 
-Override only the catalog location with `YHC_SESSION_CATALOG`; this does
-not relocate project transcripts.
+`review.md` 适合阅读和脱敏后分享。要恢复执行，请使用子会话的 ID。分叉保存新的会话记录与来源关系，沿用规划阶段时仍需单独准备子会话的 Plan 文件。分叉不会复制一份项目源码，两个会话对同一个工作目录的写入会互相影响。
 
-The default picker also discovers rows registered in the archived
-`~/.eino-agent/session-roots.json`, but those rows are read-only. YHC never
-appends to, repairs, or registers a legacy transcript in place. An explicit
-catalog override is exact and disables this legacy union.
+交互环境中，`/resume` 打开选择器，`/fork alternative` 提交成功后切换到子会话。ACP 客户端应使用协议提供的会话操作。子会话恢复失败时，客户端不能继续使用一个假定已存在的新句柄。
 
-## Resume from the same project
+## 清空上下文、恢复文件和删除记录
 
-```bash
-go run ./cmd/yhc resume SESSION_ID
-go run ./cmd/yhc --plain --resume SESSION_ID
-go run ./cmd/yhc exec --resume SESSION_ID "continue with the next check"
+| 操作 | 改变的对象 | 仍保留什么 |
+|---|---|---|
+| `/new` | 创建新会话 | 原会话及工作区文件 |
+| `/clear` | 在原会话追加上下文重置边界 | 重置前的记录 |
+| `/compact` | 用摘要等内容缩短活跃上下文 | 先前的原始记录 |
+| `/changes` 中预览并确认恢复 | 满足条件的文件内容 | 对话和输入草稿 |
+| `yhc sessions delete SESSION_ID` | 指定会话及其存储后端负责的关联数据 | 其他会话、独立的输入历史、导出文件等 |
+
+删除前先停止仍在使用该会话的进程，核对 ID，按需要导出。**删除命令直接执行，不弹出确认框。** 可先查看 `yhc sessions delete --help`。确认要删除后，才运行下面的命令。
+
+```sh
+yhc sessions delete SESSION_ID --output-format json
 ```
 
-`resume SESSION_ID` starts the TUI. Root `--resume` composes with root modes;
-`exec --resume` is the canonical non-interactive form.
-Direct resume resolves the ID across catalogued transcript roots for the
-current project. Run it from the project that owns the transcript; duplicate
-IDs in different roots fail before mutation rather than choosing one
-arbitrarily. Use `/sessions` for recent sessions in the current project.
+成功时检查 `result.cleanup_completed`，再重新列出会话。如果主记录已移除、附属数据清理失败，先检查错误及目录权限，保留原 ID 处理剩余清理。别靠删整个目录来修复一条记录。恢复代码文件另见[受保护的文件恢复](terminal-context.md#guarded-file-restore)，`/rewind` 和 `/undo` 不提供全工作区回滚。
 
-If `SESSION_ID` belongs only to the archived legacy catalog, non-interactive
-and protocol entrypoints return `legacy_session_import_required` before model,
-provider, MCP, hook, WorkBoard, recorder, or `QueryEngine` initialization. To
-copy one attested stable bundle and then start the TUI, run:
+## 默认存在哪里
 
-```bash
-go run ./cmd/yhc resume SESSION_ID --confirm-legacy-stopped
+| 位置 | 用途 |
+|---|---|
+| `<project>/.yhc/transcripts/<session-id>.jsonl` | 默认后端的消息与执行记录，可能附带媒体、运行中输入和恢复数据 |
+| `~/.yhc/session-roots.json` | 定位会话根的目录索引，`YHC_SESSION_CATALOG` 只改变索引位置 |
+| `~/.claude/history.jsonl`、`<project>/.yhc/history` | TUI 的输入历史，可能含粘贴内容 |
+| `~/.eino-agent/session-roots.json` | 默认目录发现时读取的旧版索引。显式指定索引后不再合并 |
+
+安装了[其他会话后端](../architecture/runtime/installed-session-storage.md)时，数据可能由数据库持有。应使用同一后端的会话命令管理。不要把隐藏目录、完整对话、导出文件或媒体提交到仓库。
+
+## 旧版会话提示需要导入
+
+先检查来源。停止旧进程、确认它不再写入后，才执行带 `--confirm-legacy-stopped` 的复制操作。
+
+```sh
+yhc migrate-state inspect --owner session --session SESSION_ID
 ```
 
-Use this flag only after stopping the archived producer. The import copies the
-legacy transcript and its exact WorkBoard files into `.yhc`, verifies the
-project marker, journal, file hashes/modes, and canonical catalog entry, and
-then resumes through the ordinary canonical path. It never deletes or merges
-later writes from `.eino-agent`.
+- 只导入，使用 `yhc migrate-state apply --owner session --session SESSION_ID --confirm-legacy-stopped`。
+- 导入后进入终端，使用 `yhc resume SESSION_ID --confirm-legacy-stopped`。
 
-For provider-free inspection or lifecycle administration that exits without a
-TUI or model turn, use:
+导入检查旧记录、WorkBoard 等文件与项目归属，复制到 `.yhc`，保留旧来源。仅能查看或导出的历史仍可能缺少受支持的执行内核标记。导入不能使已经退役的内核重新可用。
 
-```bash
-go run ./cmd/yhc sessions list --limit 20
-go run ./cmd/yhc sessions list --search "plan mode" --cursor CURSOR
-go run ./cmd/yhc sessions resume SESSION_ID
-go run ./cmd/yhc sessions rename SESSION_ID "release investigation"
-go run ./cmd/yhc sessions export SESSION_ID report.md
-go run ./cmd/yhc sessions fork SESSION_ID review-alternative
-go run ./cmd/yhc sessions --output-format json list
-go run ./cmd/yhc migrate-state inspect --owner session --session SESSION_ID
-go run ./cmd/yhc migrate-state apply --owner session --session SESSION_ID --confirm-legacy-stopped
-```
-
-`sessions resume` restores and reports the selected durable identity, then
-exits. Use `exec --resume` when the goal is to submit another prompt. All five
-administration commands reuse the same engine-owned `SessionService`; they do
-not resolve a provider, enter a ProjectGraph turn, or activate MCP, skills,
-hooks, settings watchers, worktree recovery, Agent replay, or long-lived
-services. Resume/fork activation validates the durable kernel and preserves
-the target session's canonical restore checkpoint; close adds neither a second
-checkpoint nor a synthetic source transcript. Text/JSON results use exit `0`/`1`/`2`/`130` for
-success/runtime/usage/cancellation. Archive and delete are intentionally absent.
-
-`sessions resume` reports `legacy_session_import_required` and does not import.
-Use the explicit `migrate-state` form when the goal is to import without
-initializing a model/runtime. A partial or tampered canonical bundle remains
-unresumable until the recoverable import transaction completes successfully.
-
-Resume restores messages and recorded execution context when still valid. If a
-recorded worktree or working directory no longer exists, the engine falls back
-and emits warnings. In-process callbacks such as a pending permission dialog
-cannot be recreated after a process restart.
-
-Inside TUI/plain/headless, direct slash resume is:
-
-```text
-/resume SESSION_ID
-```
-
-ACP protocol resume/load/fork remains supported, but ACP slash `/resume` and
-`/fork` are rejected before mutation because the protocol host owns its
-session-handle mapping. ACP slash `/sessions` is also unavailable; use the
-explicit ACP List/Load/Resume/Fork protocol operations.
-
-## Start, clear, and compact
-
-Use `/new` when you want a different durable session:
-
-```text
-/new
-```
-
-The current transcript remains unchanged. A new session ID, query-kernel pin,
-execution context, and empty active conversation are committed before the
-engine switches. If persistence fails, the source identity stays active.
-If the operating system reports a sync failure after accepting bytes, the
-result is explicitly indeterminate rather than reported as a clean rollback;
-restart replay is the authority for the visible session.
-
-Use `/clear` when you want an empty context but the same session identity:
-
-```text
-/clear
-```
-
-This appends a reset boundary. It is not an erase or privacy purge: earlier
-prompts, outputs, tool data, and paths remain in the JSONL audit.
-
-Use `/compact [instructions]` to replace active context with a durable summary:
-
-```text
-/compact preserve decisions and unresolved risks
-```
-
-Compaction appends one compact boundary, and restart restores the same compacted
-context. Earlier records remain auditable.
-
-## Session discovery and fork
-
-Use the canonical session surface:
-
-```text
-/sessions
-/sessions list 20
-/sessions search "plan mode" 10
-/sessions resume SESSION_ID
-/sessions rename SESSION_ID "release investigation"
-/sessions export SESSION_ID report.md
-```
-
-Use `current` instead of an ID for current-session rename or export. Export
-reads the persisted active transcript, includes tool calls and metadata, and
-writes Markdown relative to the active CWD unless an absolute path is supplied.
-It does not export pre-clear/pre-compact audit records.
-
-The old hidden `/history`, `/rename`, and `/export` compatibility shortcuts are
-removed. Use canonical `/sessions ...` interactively or
-`yhc sessions ...` for provider-free process administration.
-
-The no-argument TUI `/resume` opens the repository-scoped, searchable,
-cursor-paginated picker. Its list and selected-source resume use the same
-`SessionService` as direct and startup resume; the picker owns presentation
-only.
-
-`/fork [name]` is the accepted lineage command:
-
-```text
-/fork review-alternative
-```
-
-The engine first commits a complete child JSONL containing the active messages,
-replacement/file state, lineage, operation identity, branch name, and child
-execution metadata. The same-directory child install is no-clobber and becomes
-visible only after its contents are synced. The source transcript is not
-rewritten. TUI/plain/headless activate the child only after commit; an
-activation failure compensates the operation-owned child. Repeating the same
-typed operation resolves to the same child instead of creating another one.
-ACP provides the equivalent outcome through its explicit Fork operation and
-registers a new handle only after durable child restore.
-
-Fork preserves the Plan phase and return context in child metadata and binds
-the child to its own Plan path. It does not copy the source session's external
-Plan Markdown file; write child-specific Plan content before exiting Plan mode
-when the forked workflow needs it.
-
-`/branch`, `/undo`, `/redo`, `/rewrite`, and `/rewind` are unavailable before
-mutation; do not treat fork as a reversible recovery workflow.
-
-## Prompt history is not the transcript
-
-The TUI writes submitted prompt text to both:
-
-```text
-~/.claude/history.jsonl
-<project>/.eino-agent/history
-```
-
-The first is project-filtered JSONL with paste-store support; the second is a
-legacy project-local compatibility file. Plain and headless entrypoints do not
-use the TUI history writer. None of these prompt-history files is the session
-transcript.
-
-## Privacy and retention
-
-Transcripts can contain prompts, model output, tool inputs/results, file paths,
-prior cleared/compacted context, and session metadata. Prompt history can
-contain expanded pasted text. Keep
-`.eino-agent/` out of version control, protect project directories, and delete
-all related stores when a complete local purge is required. Current transcript
-and legacy-history creation uses ordinary `0644` file modes; do not assume they
-are private on a shared machine solely because their directory is hidden.
-
-## Maintainer reference
+## 实现与排障依据
 
 | Concern | Source |
 |---|---|

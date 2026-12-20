@@ -15,6 +15,10 @@ Eino-ext Agentic OpenAI `v0.2.0-beta.1`, Codex
 > reuse of reasoning text, signatures, encrypted continuation, or adapter
 > metadata.
 
+[对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Decision](#decision) · [Reproduced current path](#reproduced-current-path) · [Lifecycle and failure matrix](#lifecycle-and-failure-matrix)
+
 ## Decision
 
 Use `adapt`. Preserve Eino-ext Agentic OpenAI's rule that provider-specific

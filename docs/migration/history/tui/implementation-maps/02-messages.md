@@ -5,6 +5,10 @@
 
 > **Ownership:** historical reference-to-Go evidence map; not an active plan
 
+[终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
+
+[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
@@ -268,6 +272,7 @@ This section's structural message workflow originally targeted one visible
 leader conversation. Runtime thread identity, deterministic bounded replay,
 thread selection, Agent transcript switching, compact parent trace, and the
 M4.1 semantic rich/raw/transcript history-item contract are now implemented.
+
 Dedicated tool-family renderers, stable streaming regions, explicit
 layout/dialog ownership, composer, and session work were completed in the
 M0-M7 program indexed by [`migration/history/tui/README.md`](../README.md). The

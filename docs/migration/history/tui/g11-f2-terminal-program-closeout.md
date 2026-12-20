@@ -8,6 +8,10 @@
 > **Ownership:** accepted G11.F2 PTY/program closeout, physical-grid claim
 > boundary, steady-frame evidence, compatibility, and rollback
 
+[终端档案](README.md) · [同项验证](../../verification/g11-f2-terminal-program-closeout.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Terminal And Font Boundary](#terminal-and-font-boundary) · [Steady-Frame Boundary](#steady-frame-boundary) · [Verification](#verification)
+
 ## Outcome
 
 The accepted G11 `combine` program closes with a test/docs-only slice. No

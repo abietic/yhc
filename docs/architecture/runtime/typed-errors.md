@@ -5,7 +5,9 @@
 
 > **Ownership:** `engine/errors` package API and its narrow CLI abort-classification wiring
 
-## Current Wiring
+同样是非零退出，用户中断与提供方失败需要不同的处理。CLI 用 `IsAbort` 识别包装后的中断错误。判断能否重试时，还要回到[请求恢复策略](recovery.md)。
+
+## CLI 如何识别中断
 
 `engine/errors` defines `AgentError`, stable category codes, constructors,
 error unwrapping, and classification helpers. It is inside the released CLI

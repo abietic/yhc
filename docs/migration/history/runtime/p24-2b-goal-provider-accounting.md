@@ -13,6 +13,10 @@
 > [`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md).
 > Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Evidence](#evidence) · [Rollback And Remaining Scope](#rollback-and-remaining-scope)
+
 ## User Problem
 
 P24.2a could preserve completion intent but could not prove the Goal token

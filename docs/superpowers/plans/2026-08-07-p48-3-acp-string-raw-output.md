@@ -1,13 +1,16 @@
 # ACP String Raw Output Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-07
 
 > **Ownership:** test-first implementation and closeout steps for P48.3/G44;
 > root migration queue state remains authoritative.
+
+[实施步骤](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Task 3: Close G44 and document the string contract](#task-3-close-g44-and-document-the-string-contract)
 
 **Goal:** Preserve the exact redacted tool-result text as a string in ACP
 `rawOutput` on both live and Session replay paths.

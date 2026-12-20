@@ -28,6 +28,10 @@ and existing Goal durability/revision/delivery-failure oracles.
 > **Ownership:** ACP Goal and MCP declaration rows of the
 > [YHC protocol design](../specs/2026-08-09-yhc-public-release-design.md#acp-selects-one-goal-namespace-per-connection).
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 运行入口](../../architecture/platform/entrypoints-and-transports.md)
+
+[Task 4: Run Protocol Acceptance](#task-4-run-protocol-acceptance) · [Closeout Evidence](#closeout-evidence)
+
 ## Global Constraints
 
 - ACP agent name is `yhc` and title is

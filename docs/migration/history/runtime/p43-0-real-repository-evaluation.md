@@ -11,6 +11,10 @@
 > This record does not make a score authoritative or turn evaluation into a
 > release gate.
 
+[交付档案](../README.md) · [同项验证](../../verification/p43-0-real-repository-evaluation-promotion.md) · [当前文档 · 测试策略](../../../contributing/testing-strategy.md)
+
+[Outcome](#outcome) · [Verification And Review](#verification-and-review) · [Owners And Rollback](#owners-and-rollback)
+
 ## Outcome
 
 `make eval-baseline` now builds the current public `eino-agent` executable and
@@ -66,7 +70,9 @@ containment remain `not_evaluated`; TUI, Plain, ACP, and standalone MCP remain
 The versioned report is capped at 64 KiB and scanned for the prompt, fake key,
 provider call IDs, repository bytes, and absolute private paths. Publication
 requires an existing 0700 non-link parent and creates one 0600 file without
-replacement. Unix binds publication to the originally approved directory
+replacement.
+
+Unix binds publication to the originally approved directory
 identity with `O_NOFOLLOW`, `openat`, `linkat`, `unlinkat`, and directory
 `fsync`; Windows holds a non-delete-sharing directory handle. Target creation,
 symlink replacement, post-validation parent replacement, and pre-open
@@ -78,7 +84,9 @@ passing report.
 Default focused tests cover closed manifests and scripts, path/file/byte bounds,
 provider auth/tool/order drift, malformed envelopes, bounded buffers, public
 and hidden graders, exact residuals, report redaction/size/mode/collision,
-target and parent races, and timeout/cancellation process-tree cleanup. The
+target and parent races, and timeout/cancellation process-tree cleanup.
+
+The
 external double replay and cleanup-precedence test runs only with
 `EINO_EVAL_EXTERNAL_TEST=1`, keeping it outside the required suite. The
 evaluation package passes race tests and compiles for Windows amd64. Two fresh

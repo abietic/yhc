@@ -12,6 +12,10 @@
 > workspace rollback belongs in [`REMAINING.md`](../../REMAINING.md), and
 > executable work belongs in [`PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 工作区恢复](../../../architecture/tui/contracts/sessions.md)
+
+[Decision](#decision) · [Evidence Matrix](#evidence-matrix) · [Compatibility Rewrite Boundary](#compatibility-rewrite-boundary) · [Evidence Limits](#evidence-limits)
+
 ## Decision
 
 Use `preserve`: keep the current append-only transcript, complete lifecycle
@@ -41,6 +45,8 @@ branching, undo/redo, or `/rewind`.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 文件读取状态与检查点
+    accDescr: 读写工具影响文件状态缓存，恢复时需要核对哪些信息已持久化及其有效性。
     participant Tool as "Read/Edit/Write"
     participant Cache as "FileStateCache"
     participant Transcript as "Transcript recorder"

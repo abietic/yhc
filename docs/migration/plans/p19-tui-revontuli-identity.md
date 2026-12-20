@@ -9,6 +9,10 @@
 > gates, and rollback evidence for the completed P19 TUI visual identity
 > ("Revontuli") program
 
+[设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[User Outcome](#user-outcome) · [Scope And Non-Goals](#scope-and-non-goals) · [Program Invariants](#program-invariants) · [Promotion Gates](#promotion-gates)
+
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Current TUI ownership belongs in
 [`architecture/tui/README.md`](../../architecture/tui/README.md).
@@ -65,7 +69,9 @@ is preserved only as extraction provenance and owns no current behavior.
 P19.0.0-P19.3.2 established one App-owned theme identity, semantic palette,
 mascot/glyph/spinner/Markdown/tool-badge system, and theme-only static-color
 boundary. P19.3.3-P19.3.4 added the mode-reactive composer border and the
-theme-owned user-message panel. P19.3.5 completed the program with the static
+theme-owned user-message panel.
+
+P19.3.5 completed the program with the static
 truecolor welcome wordmark and flat reduced-color/no-color fallbacks.
 Current behavior belongs in
 [`architecture/tui/README.md`](../../architecture/tui/README.md); delivery

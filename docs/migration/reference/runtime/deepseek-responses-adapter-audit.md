@@ -1,14 +1,18 @@
 # DeepSeek Responses Eino Adapter Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-08-25
+**Snapshot:** 2026-08-25
 
-> **Ownership:** this report records comparative evidence and the adoption
+> **Ownership:** comparative evidence and the adoption
 > decision for the DeepSeek Eino adapter. Current behavior belongs to
 > [`engine/provider/agenticdeepseek`](../../../../engine/provider/agenticdeepseek/model.go),
 > provider wiring belongs to [`engine/provider`](../../../../engine/provider/provider.go), and
 > exact model capability policy belongs to
 > [`engine/model`](../../../../engine/model/capabilities.go). This report does not schedule work.
+
+[对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Observable question](#observable-question) · [Evidence](#evidence) · [Accepted implementation contract](#accepted-implementation-contract) · [Verification boundary](#verification-boundary)
 
 ## Observable question
 

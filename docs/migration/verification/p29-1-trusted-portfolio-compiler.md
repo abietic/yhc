@@ -7,6 +7,10 @@
 > authority, compiler, named credential, metadata, route identity/cache,
 > configured CLI/ACP startup, legacy compatibility, and redaction.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p29-1-trusted-portfolio-compiler.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Reproduction](#reproduction) · [Boundary](#boundary)
+
 ## Result
 
 P29.1 maps the P29.0 target fixtures to production behavior:

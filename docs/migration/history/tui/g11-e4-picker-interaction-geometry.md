@@ -7,6 +7,10 @@
 > projection, display-cell/source selection, focused evidence, compatibility,
 > and rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility Boundary](#compatibility-boundary) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Outcome
 
 The accepted `combine` slice makes the App-selected immutable

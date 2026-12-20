@@ -1,11 +1,42 @@
-# Permissions and Safety
+# 工具授权与进程隔离
 
 **Status:** current
-**Last verified:** 2026-08-24
 
-> **Ownership:** operator-facing permission modes, rules, approval scope, and unattended safety boundaries
+**Last verified:** 2026-12-20
 
-## Choose the narrowest mode that works
+> **Ownership:** 判断一次操作由谁批准、能作用于哪里，以及无人值守时会怎样结束。
+
+[选择模式](#选择模式) · [Bash 执行范围](#核对-bash-能影响的范围) · [验证规则](#用一条明确的规则验证结果) · [授权时效](#一次授权能用多久) · [无人值守](#无人值守任务遇到拒绝)
+
+## 先用一个例子区分三种限制
+
+假设任务是“定位测试失败，只读源码”。从可信目录启动，事先核对项目配置的 MCP 服务和 hooks。
+
+```sh
+yhc exec --tools Read,Grep,Glob --permission-mode plan \
+  '定位测试用例与被测函数，给出文件位置。不要修改文件。'
+```
+
+- `--tools` 限定模型能看到哪些内置工具。外部 MCP 工具独立管理。
+- 规则和模式决定一次具体调用是否允许。`plan` 可用于只读探索，规划文件有单独的写入例外。
+- `--sandbox` 限制模型发起的 Bash 进程。配置的 shell hooks 和 stdio MCP 有各自的执行环境。
+
+```mermaid
+flowchart TD
+    accTitle: 一次需要询问的调用怎样结束
+    accDescr: 当策略要求人工确认时，交互端等待选择，无人值守端拒绝。即使获得授权，Bash 仍须满足所选执行配置。
+    Ask["策略要求人工确认"] --> UI{"有交互入口吗"}
+    UI -->|"否"| Stop["拒绝执行"]
+    UI -->|"有"| Choice{"本次授权"}
+    Choice -->|"拒绝"| Stop
+    Choice -->|"允许"| Guard["核对最终参数和执行条件"]
+    Guard -->|"满足"| Run["执行并记录结果"]
+    Guard -->|"不满足"| Stop
+```
+
+这是需要人工确认的分支。明确拒绝的操作不会弹窗等待用户覆盖规则。确定性允许的操作也可以直接进入下一步检查。
+
+## 选择模式
 
 Set the initial mode with `--permission-mode`, `permission_mode`, or `-y`;
 change it during a conversation with `/permissions mode MODE` or `/plan`.
@@ -22,41 +53,11 @@ change it during a conversation with `/permissions mode MODE` or `/plan`.
 `-y`/`--yolo` selects `bypassPermissions`. It is suitable only for an already
 isolated, trusted workspace.
 
-`auto` is selectable with:
+普通模式和 Auto 可在满足特定 Darwin 隔离条件时放行普通 Bash 调用。Linux 的隔离证明不触发这项自动放行。Auto 还区分精确的用户授权与普通项目规则。Auto 的主分类器复用对话模型，独立 reviewer 仅用于[观察和复核](#evaluate-the-separate-reviewer-shadow)。
 
-```text
-/permissions mode auto
-```
+一小类按字面识别的关键 `rm` 或 `rmdir` 请求需要新的单次确认 `AllowOnce`，包括在 `bypassPermissions` 模式下。`dontAsk` 会拒绝。这个识别器覆盖有限，不能据此判定其他 shell 文本都安全。
 
-It is not equivalent to bypass: explicit rules, Plan containment, exact grants,
-typed fast paths, classification, and prompt fallback still run. P22.H0
-removed the old command-prefix Bash shortcut. P51.2 Core now admits ordinary
-canonical built-in Bash without a prompt in Default or Auto only when the exact
-action carries a complete available Darwin Guest proof. Missing or incomplete
-proof follows Default's prompt/fail-closed path or Auto's existing
-prompt/classifier/fail-closed path. An exact local/user rule remains separate
-explicit user authority; it is not proof-bound admission.
-
-A narrow literal critical `rm`/`rmdir` subset is handled earlier. It always
-requires one fresh live `AllowOnce`, including in `bypassPermissions`;
-`dontAsk` denies it. Exact rules, session/always grants, classifier, reviewer,
-and a different request's decision cannot authorize it. Unsupported shell
-syntax is not newly blocked merely because the recognizer cannot classify it.
-
-The authoritative Auto classifier still reuses the primary conversation model
-and includes recent assistant/tool message contents in its context. Do not
-treat it as an independent security reviewer. P22.2a adds a separate
-non-authoritative shadow for evaluation, and P22.2b can retain bounded local
-redacted measurements from that shadow. Neither changes permission outcomes.
-The target design and remaining rollout gates are documented in
-[`P22 Auto Permission Review`](../migration/plans/p22-auto-permission-review.md).
-
-## Choose the Guest sandbox independently
-
-Sandbox selection and permission mode answer different questions: permission
-decides whether Bash may start; the Guest binding limits what the started Bash
-process and its descendants can affect. Changing to Auto, bypass, or `--yolo`
-does not disable or broaden the Guest binding.
+## 核对 Bash 能影响的范围
 
 On Darwin amd64/arm64, model-issued Bash defaults to the real Seatbelt
 `workspace-write` profile. On Linux amd64/arm64 it uses the fixed
@@ -76,7 +77,6 @@ Select the profile explicitly for one invocation:
 
 ```bash
 yhc --sandbox workspace-write
-yhc --sandbox danger-full-access
 ```
 
 Or set user-owned configuration:
@@ -103,7 +103,7 @@ continues running, but Bash fails before spawn and never retries ambient.
 
 The contained Guest still inherits `os.Environ()` byte-for-byte and has no hard
 memory, file-descriptor, or process-count limit. Its aggregate state is
-therefore `degraded`, not fully contained. P51.2 checks the exact granular
+therefore `degraded`, not fully contained. Bash admission checks the exact granular
 proof instead of treating this aggregate label as authority.
 
 Runtime bypass has a separate confirmation boundary:
@@ -121,11 +121,11 @@ In the TUI, Shift+Tab cycles Default → Plan → bypass confirmation → Bypass
 Default. Canceling the confirmation leaves Plan active. A running turn or a
 pending Plan approval blocks the transition even after confirmation.
 
-## Prefer structured rules
+## 用一条明确的规则验证结果
 
 Rules from local, project, and user settings are aggregated. The loader reads
 local rules first, and local settings are the default destination for
-`/permissions add`, but a local allow does not override a matching deny from
+`/permissions rules add`, but a local allow does not override a matching deny from
 another file because action priority is `deny` > `ask` > `allow`. In Auto,
 every source may deny or ask, but only an exact non-wildcard local/user allow
 can supply unattended authority; a checked-in project allow or a broad rule
@@ -169,7 +169,7 @@ Manage rules without hand-editing JSON:
 /permissions rules remove allow "Bash(go test ./...)" --local
 ```
 
-## Understand automatic allow paths
+## 哪些请求可能直接放行
 
 Before prompting, the engine can allow:
 
@@ -177,8 +177,7 @@ Before prompting, the engine can allow:
   canonical current action in Auto;
 - ordinary canonical built-in Bash in Default or Auto when its exact Darwin
   Guest proof is complete;
-- `TodoWrite`, which changes only the current process-local Session/Agent task
-  list and does not require ordinary interactive approval;
+- `TodoWrite` under its default permission path, subject to explicit rules;
 - an exact session-scoped command/path/input approval, or a contained
   Read/Grep/Glob root approval;
 - `Read`, `Grep`, and `Glob` inside the current and added working directories;
@@ -196,18 +195,21 @@ direct-interaction capabilities follow the same human-required rule in Auto
 unless the user supplied exact authority for that action. Default never invokes
 the Auto classifier.
 
-## Interactive approval scope
+## 一次授权能用多久
 
 The TUI offers one-call and session-scoped approval in its normal dialog. Plain
 mode prompts with `once`, `session`, `always`, and `deny`; `always` writes an
 allow rule to `.claude/settings.local.json`. Session approvals are scoped to the
 current root session and are not a substitute for a reviewed durable rule.
 Both session and always decisions are derived from the final post-rewrite
-action. A critical Bash request is different: every Core adapter exposes only
+action.
+
+A critical Bash request is different: every Core adapter exposes only
 `AllowOnce` and denial, and the engine rejects a forged persistent response.
 An ordinary request rewritten by an adapter into a critical command is denied
 without execution or grant persistence; submit the changed command again to
 receive its own live `AllowOnce` request.
+
 Always persistence encodes an exact command, exact resolved path, or
 canonical JSON input with rule metacharacters escaped; if that identity cannot
 round-trip, persistence fails instead of widening to a wildcard. Concurrent
@@ -215,33 +217,17 @@ always decisions in one running process serialize the settings read-merge-write
 cycle, so distinct exact rules are retained. Separate processes still require
 operator-level coordination when editing the same settings file.
 
-The engine can load `<project>/.eino-agent/approvals.json` for compatibility,
+The engine can load `<project>/.yhc/approvals.json` for compatibility,
 but the normal interactive “always” path persists a settings rule, not that
 file.
 
-## Headless automation
+## 无人值守任务遇到拒绝
 
-Headless installs no interactive prompt callback. If a tool reaches that
-callback boundary it is denied. Deterministic paths still run, including
-workspace reads and explicit allow rules.
-
-For a narrow unattended job, prefer an allowlist:
-
-```bash
-go run ./cmd/yhc --tools Read,Grep,Glob,Bash -p "run go test ./... and summarize failures"
-```
-
-In Default or Auto, an ordinary Bash command can run unattended from a complete
-Darwin Guest proof. Auto can also use an exact local/user
-`Bash(go test ./...)` rule; the rule is explicit user authority, not proof, and
-never authorizes a critical request. A checked-in project allow cannot widen
-unattended Auto authority. Use `-y` only when broad tool access is intentional;
-critical Bash still asks for `AllowOnce` and explicit deny rules remain useful
-defense in depth.
+`exec` 没有交互式确认回调。命令需要询问时，先在交互环境核对实际工具名、重写后的参数和匹配规则。单纯把 Bash 加进 `--tools` 不能批准它。需要长期放行时，只为已经审查的具体动作设置规则，并用一个应被拒绝的相邻动作验证范围。
 
 ## Evaluate the separate reviewer shadow
 
-The P22.2a reviewer is off by default. To observe a separately routed model
+The separate reviewer is off by default. To observe a separately routed model
 without changing permission outcomes:
 
 ```bash
@@ -283,7 +269,7 @@ This is measurement scaffolding, not approval:
 Audit collection requires both `--permission-review-shadow` and
 `--permission-review-audit`; setting only
 `--permission-review-audit-dir DIR` is rejected. The default directory is
-`~/.eino-agent/permission-review-audit/v1`. Override it for runtime collection
+`~/.yhc/permission-review-audit/v1`. Override it for runtime collection
 with `--permission-review-audit-dir DIR` or
 `YHC_PERMISSION_REVIEW_AUDIT_DIR`.
 
@@ -291,7 +277,9 @@ The directory is mode `0700`; owned JSONL segments and lock coordination files
 are mode `0600`. Each operation pins the validated directory and regular-file
 handles, so a concurrent path or symlink replacement cannot redirect journal
 I/O outside that directory. An OS file lock serializes the bounded O_EXCL
-sentinel and its 30-second stale recovery. The store retains one active 1 MiB
+sentinel and its 30-second stale recovery.
+
+The store retains one active 1 MiB
 segment plus at most seven rotated segments. This is a size window, not an
 age-retention promise. A partial active tail is truncated before the next
 append and represented by a typed recovery record. Malformed complete records,
@@ -331,7 +319,7 @@ Journal write errors and panics are contained and never alter classifier,
 prompt, grant, denial-accounting, or dispatch outcomes. The retained window is
 evaluation evidence only; it does not enable reviewer enforcement.
 
-## Standalone MCP is a separate policy boundary
+## 独立的 MCP 工具服务
 
 `serve mcp` defaults to `MCP_PERMISSION_MODE=open`. The exact lowercase value
 `strict` blocks non-read-only tools; any other non-empty value rejects server
@@ -348,7 +336,7 @@ plan authority. TodoWrite and mutating Task actions remain non-read-only, so
 strict mode blocks them even though QueryEngine does not prompt for TodoWrite
 by default.
 
-## Maintainer reference
+## 实现依据
 
 | Concern | Source |
 |---|---|

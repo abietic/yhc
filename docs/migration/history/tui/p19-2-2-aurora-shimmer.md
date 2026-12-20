@@ -6,6 +6,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, and rollback for
 > the completed P19.2.2 spinner-verb shimmer slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 The TUI replaced the borrowed amber/orange spinner-verb treatment with the
@@ -69,4 +73,4 @@ waiting color. P19.2.1 remains the safe owner for the fixed glyph, semantic
 pulse, reduced-motion icon, inline running icons, and existing 120ms clock.
 
 Current spinner ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#spinner-motion-ownership).
+[TUI visual design](../../../architecture/tui/visual-design.md#spinner-motion-ownership).

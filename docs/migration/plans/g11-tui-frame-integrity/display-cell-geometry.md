@@ -1,10 +1,14 @@
 # G11 Global Display-Cell Geometry
 
 **Status:** historical
-**Last verified:** 2026-07-26
+**Snapshot:** 2026-07-26
 
 > **Ownership:** G11.C-G11.F2 display-cell profile, call-site migration,
 > presentation policy, cache identity, whole-frame acceptance, and rollback
+
+[设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Problem](#problem) · [Verification Matrix](#verification-matrix) · [Rollback Summary](#rollback-summary)
 
 ## Problem
 
@@ -125,17 +129,23 @@ The corresponding cache evidence is explicit. Renderer pools, streaming
 stable/full fragments, per-history-item renders, restored thread views, and
 future pill geometry consume the exact immutable profile identity. Geometry
 also keys exact width, owning rectangle start column, completeness where
-relevant, and geometry generation. G11.D1 now binds production Markdown
+relevant, and geometry generation.
+
+G11.D1 now binds production Markdown
 renderer/stable/full identities plus `ChatView` frozen-item and viewport caches
 to the exact App-owned render environment and width; the old `±2` frozen-width
 tolerance is removed. G11.D2 now projects that profile through chat clipping,
 sticky output, bands, columns, the wide sidebar, status-hook alignment, and the
-complete final-frame bound. G11.D3 now projects the same profile through one
+complete final-frame bound.
+
+G11.D3 now projects the same profile through one
 cached pill rendered-run/final-row/inclusive-exclusive-bounds result consumed
 by both rendering and primary-click routing. G11.E1 now projects the same
 environment through Plan, permission, MCP approval/settings, resume, and
 question modal frames. G11.E2 now projects it through the Agent wizard,
-background/detail, Team monitor/peek, and full-screen Task Panel. G11.E3 now
+background/detail, Team monitor/peek, and full-screen Task Panel.
+
+G11.E3 now
 projects it through tool/diff/error/expanded/raw/welcome/notification content
 rows. G11.E4 now projects it through hints, search bars, command/model/Agent
 pickers, Help/bypass/rewrite rows, active-thread labels, and chat/expanded
@@ -148,6 +158,8 @@ matrix lives in
 
 ```mermaid
 flowchart LR
+    accTitle: 显示宽度配置的使用方
+    accDescr: 构造时固定的宽度配置同时影响文本度量、布局、可点击区域和缓存身份。
     Construction["App constructor injection"] --> Profile["immutable DisplayCellProfile"]
     Default["fixed project default"] --> Profile
     Caps["terminal capability snapshot"] --> Diagnostics["terminal diagnostics"]
@@ -502,7 +514,9 @@ expanded/raw conversation view, the welcome frame, and the status toast:
 and existing ChatView cache identity remains unchanged. Renderer-local header,
 preview, wrap, diff-line, and final-row helpers derive the exact selected
 profile from that context instead of choosing `x/ansi`, Lip Gloss, rune, or
-byte geometry again. The legacy `ChatItem.Render(width, styles)` seam may
+byte geometry again.
+
+The legacy `ChatItem.Render(width, styles)` seam may
 normalize a default environment for compatibility, but every production
 HistoryItem path consumes the App-projected environment. Raw and transcript
 mode dispatch, ANSI stripping, structured parsers, diff hunk construction,
@@ -513,7 +527,9 @@ The expanded/raw view projects each rendered row and its status row through
 the App profile after search highlighting without changing scrolling, search,
 selection, or the existing 120-column conversation render cap. Welcome retains
 its tier thresholds, row budgets, text, animation/tip lifecycle, and click
-action. Its final rows and mascot bounds are derived from the same
+action.
+
+Its final rows and mascot bounds are derived from the same
 profile-projected lines so rendering and hit testing cannot disagree.
 Notification rendering retains `Active()` pruning, TTL, eviction, severity,
 newest-item selection, and legacy fallback behavior; only EGC-safe truncation,
@@ -533,7 +549,9 @@ OSC fixtures across rich/expanded/raw, diff, error, welcome, and notification
 rows. Exact environment/profile identity must survive theme and resize cache
 invalidation; raw output must remain control-free and semantically identical;
 welcome hit bounds, notification lifecycle, selection, search, and keyboard
-behavior must remain unchanged. A Go-aware source gate rejects second visible-
+behavior must remain unchanged.
+
+A Go-aware source gate rejects second visible-
 width owners and visible byte/rune slicing only in the migrated production
 paths, retaining explicit semantic-parser and compatibility exemptions.
 
@@ -597,7 +615,9 @@ owner; G11.E4 projects their exact rendered rows without replacing their
 editing models. The pickers remain keyboard-only and gain no mouse selection
 behavior. The already profile-owned Resume/session picker remains in G11.E1.
 There is no standalone production ThemePicker; `/theme` command handling is a
-no-op inventory result and remains unchanged. Pill, welcome mascot, Plan
+no-op inventory result and remains unchanged.
+
+Pill, welcome mascot, Plan
 hitboxes, and Agent trace links remain owned by their completed slices.
 The final production callers of `overlayCentered` and `truncateDisplay` are
 removed; their definitions stay explicitly zero-caller until the separate

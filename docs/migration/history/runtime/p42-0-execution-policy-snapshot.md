@@ -10,6 +10,10 @@
 > Current lifecycle behavior belongs to the linked architecture owners. G28
 > remains open because this slice implements no OS sandbox.
 
+[交付档案](../README.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+
+[Outcome](#outcome) · [Compatibility And Safety Evidence](#compatibility-and-safety-evidence) · [Current Owners And Rollback](#current-owners-and-rollback)
+
 ## Outcome
 
 The runtime now resolves one immutable `ExecutionPolicySnapshot` before a
@@ -73,7 +77,9 @@ Independent second-line review found three pre-spawn identity defects: an
 unstarted hook executor could be rebound across roots, Shell's first policy
 commit could race a concurrent bind, and a literal child executor could invent
 parent authority. Parent closeout then found the same rebinding defect in an
-unstarted MCP manager. The fixes freeze all three process owners at first bind,
+unstarted MCP manager.
+
+The fixes freeze all three process owners at first bind,
 revalidate and commit Shell identity under its launch lock, and reject child
 derivation without an explicit parent. Deterministic mismatch/no-spawn tests,
 parent-only MCP reuse tests, and follow-up race review passed with no remaining

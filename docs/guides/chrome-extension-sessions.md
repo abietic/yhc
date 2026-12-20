@@ -5,13 +5,19 @@
 
 > **Ownership:** YHC 负责注册和调用项目 MCP 工具。Microsoft Playwright Extension 负责浏览器内的连接确认、标签选择与断开。
 
-验收 SSO 后的页面时，用户可以先在 Chrome 中完成登录和双重验证，再选择标签让 YHC 接手。浏览器沿用该 Profile 的登录态。这个入口适合有人在场的任务。[Playwright 官方扩展说明](https://github.com/microsoft/playwright/blob/main/packages/extension/README.md)
+**先选合适的浏览器环境。** 若只需验收本机页面，用[独立浏览器预览](../../desktop/browser-use/README.md)。需要已有登录态时，使用专门的 Chrome Profile，只打开测试所需的页面。扩展授权可能覆盖整个 Profile，选中标签只限定本次任务的操作对象。
+
+| 需要做什么 | 操作 | 完成后检查 |
+|---|---|---|
+| 使用已登录站点 | 在 Chrome 自行完成登录，再选择目标标签 | 核对 Profile、站点和连接请求 |
+| 临时填写表单 | **Take over**，完成后 **Return control** | 重新观察页面后再操作 |
+| 结束本次连接 | **Disconnect** | 若还需取消后续免提示连接，检查扩展中的 **Manage clients** 和令牌 |
 
 ## 在当前 Desktop 对话连接
 
 三个对话入口各自需要哪些权限、人工接管后何时可以继续操作，见[Desktop 后台网页与原生窗口操作](../architecture/desktop-computer-use.md)。
 
-在目标 Chrome Profile 安装微软 Playwright Extension，登录并打开任务页。在 YHC Desktop 当前对话点 **Use Chrome**，选择这个 Profile 的目录，例如 `Default` 或 `Profile 2`。勾选任务标签后，扩展的 **Allow** 会授予客户端浏览器级访问能力，覆盖该 Profile 的其他标签、登录会话和 Cookie，也可能允许下次免提示重连。只想暴露测试数据时，选用独立测试 Profile。
+在目标 Chrome Profile 安装微软 Playwright Extension，登录并打开任务页。在 YHC Desktop 当前对话点 **Tools → Browser → Use Chrome**，选择这个 Profile 的目录，例如 `Default` 或 `Profile 2`。勾选任务标签后，扩展的 **Allow** 会授予客户端浏览器级访问能力，覆盖该 Profile 的其他标签、登录会话和 Cookie，也可能允许下次免提示重连。只想暴露测试数据时，选用独立测试 Profile。
 
 **看 Agent 在操作哪一页。** 在 macOS 上，假设你同时共享了列表页和详情页，Agent 切到详情页后，置顶浮窗显示详情页画面，可见的工作台面板也会更新到同一页。两处地址都只显示站点和路径。你可以在其他应用继续打字。浮窗可显示操作指针，帧保存在内存中，无需屏幕录制权限。若当前没有可预览网页，两处都会清除旧目标。点 **×** 或切换对话会收起浮窗，回到原对话点 **Show preview** 可重新打开。其他平台的面板在扩展返回可识别地址时显示首次选中页。
 
@@ -23,7 +29,7 @@
 
 Linux Desktop 使用独立可见窗口接管。每条对话独立连接一个浏览器，**Disconnect** 撤掉这条对话的浏览器工具，关闭对话会回收连接。两种模式都需要本机 Node 和 npm。Windows 可使用 Chrome 扩展模式。
 
-macOS 14 及以上版本在独立的 **Computer use** 面板点 **Use computer** 可以授权一个应用窗口，同时保留网页连接。也可以共享一份已经打开的纯文本文档。点 **Use TextEdit** 选择文件后即可查看后台追加的结果。[TextEdit 共享与暂停操作](../../desktop/native-use/README.md#在工作台共享一个-textedit-窗口)
+macOS 14 及以上版本在 **Tools → Computer** 面板点 **Use computer** 可以授权一个应用窗口，同时保留网页连接。也可以共享一份已经打开的纯文本文档。点 **Use TextEdit** 选择文件后即可查看后台追加的结果。[TextEdit 共享与暂停操作](../../desktop/native-use/README.md#在工作台共享一个-textedit-窗口)
 
 ## 连接工作 Profile
 

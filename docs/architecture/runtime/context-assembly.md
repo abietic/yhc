@@ -6,7 +6,9 @@
 > **Ownership:** QueryEngine for source collection; canonical ProjectGraph
 > round preparation for pre-model order; `engine/context` helpers
 
-## Current Assembly Order
+定位一段文本为何出现在请求中，先追踪谁收集了它，再检查发送前的顺序。以项目指令为例，读取到文件后还会经过上下文准备。只看磁盘内容，无法确定模型最终收到什么。
+
+## 模型请求的装配顺序
 
 The context package builds user/system metadata, discovers instruction files,
 and provides prompt and attachment helpers. Exported prompt builders are not all

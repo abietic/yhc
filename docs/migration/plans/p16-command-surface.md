@@ -7,6 +7,10 @@
 > **Ownership:** completed P16 contracts for making every visible CLI or slash
 > command truthful, safe, useful, entrypoint-aware, and single-owner
 
+[设计契约](README.md) · [当前文档 · 命令](../../architecture/capabilities/commands.md)
+
+[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Program Invariants](#frozen-program-invariants) · [P16.6 Bundled Workflow Commands](#p166-bundled-workflow-commands)
+
 Root [`migration/PLAN.md`](../PLAN.md) owns global execution order and slice
 state. Current behavior belongs in
 [`architecture/capabilities/commands.md`](../../architecture/capabilities/commands.md).

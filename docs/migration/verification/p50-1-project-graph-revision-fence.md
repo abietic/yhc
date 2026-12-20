@@ -7,6 +7,10 @@
 > rejects policy drift introduced after its live check but before action
 > rebuild, without adding a global policy lock
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Contract](#contract) · [Test-First And Interleaving Evidence](#test-first-and-interleaving-evidence) · [Failure, Cancellation, And Late-Submit Evidence](#failure-cancellation-and-late-submit-evidence)
+
 ## Contract
 
 Ordinary ProjectGraph decisions retain one immutable base policy revision and

@@ -10,6 +10,10 @@
 > classic-message to Eino Agentic user-input bridge. Current behavior belongs
 > in [`model-providers.md`](../../../architecture/platform/model-providers.md).
 
+[交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Delivered Contract](#delivered-contract) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P25.1 closed the deterministic user-input loss at the Agentic provider leaf.

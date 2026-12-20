@@ -1,13 +1,17 @@
 # GLM Agentic Eino Adapter Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-08-30
+**Snapshot:** 2026-08-30
 **Snapshot:** Eino Ext `16ddf563ec68c4202994b67d86b574a2125cbb70` and current GLM official documentation
 
 > **Ownership:** comparative evidence and the adoption decision for GLM's Eino
 > adapter. Current runtime behavior belongs to
 > [`model-providers.md`](../../../architecture/platform/model-providers.md);
 > this snapshot does not schedule future work.
+
+[对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Observable question](#observable-question) · [Evidence](#evidence) · [Verification boundary](#verification-boundary)
 
 ## Observable question
 
@@ -50,7 +54,9 @@ multimodal, tool, error, and file-resource contracts directly.
 Local HTTP fixtures prove direct request bodies, authorization, exact-model and
 reasoning validation, preserved assistant reasoning, tools, usage, semantic
 stream chunks, required `[DONE]` and finish reason, typed redacted errors,
-multimodal conversion, and the Files lifecycle. A live provider comparison
+multimodal conversion, and the Files lifecycle.
+
+A live provider comparison
 confirmed that an `agent` text resource fails Chat Completions parsing with
 provider code `1210`, while a `user_data` DOCX completes the exact
 upload/list/model/delete lifecycle. `make test-glm-live` retains that external

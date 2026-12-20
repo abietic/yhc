@@ -1,12 +1,16 @@
 # Desktop Session Creation Activation Implementation Plan
 
 **Status:** active-plan
-**Plan state:** Implementation and focused verification complete; committed-tree and physical acceptance pending
+**Plan state at review:** Implementation and focused verification complete; committed-tree and physical acceptance pending
 **Accepted contract:**
 [`2026-08-13-desktop-session-creation-activation-design.md`](../specs/2026-08-13-desktop-session-creation-activation-design.md)
 
 > **Ownership:** executable test-first renderer repair for the accepted Desktop
 > session creation activation contract
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-13-desktop-session-creation-activation-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+
+[Task 4: Run focused and publication verification](#task-4-run-focused-and-publication-verification) · [Task 6: Package and physically accept the fresh app](#task-6-package-and-physically-accept-the-fresh-app)
 
 > **Goal:** make a newly created Desktop session visible immediately after the
 > server returns its identity, while keeping hydration target-scoped and

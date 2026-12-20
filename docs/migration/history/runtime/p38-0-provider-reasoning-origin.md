@@ -9,6 +9,10 @@
 > continuation and G34 closure. Current behavior belongs in
 > [`model-providers.md`](../../../architecture/platform/model-providers.md).
 
+[交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P38.0 closes G34 without making provider-private state public. A completed

@@ -8,6 +8,10 @@
 > best-effort summaries, provider-neutral reasoning lowering, and bounded
 > usage projection.
 
+[交付档案](../README.md) · [同项验证](../../verification/p29-3-capability-admitted-role-routing.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Provider And Usage Contract](#provider-and-usage-contract) · [Compatibility, Verification, And Rollback](#compatibility-verification-and-rollback)
+
 ## Outcome
 
 P29.3 completed the frozen `combine` slice. The portfolio now retains whether

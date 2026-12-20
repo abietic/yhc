@@ -7,6 +7,8 @@
 > **Ownership:** completed delivery narrative for the bounded headless
 > lifecycle stream; current behavior belongs to entrypoint architecture
 
+[交付档案](../README.md) · [同项验证](../../verification/p52-1-headless-jsonl-lifecycle.md) · [当前文档 · 脚本接口](../../../guides/automation.md)
+
 ## Outcome
 
 P52.1 added `jsonl` to `yhc exec --output-format` and the shared `-p`

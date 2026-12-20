@@ -9,6 +9,10 @@
 > the linked architecture documents. Provider-rich assistant replay remains
 > G20 and is not claimed here.
 
+[交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
+
+[Outcome](#outcome) · [Bounded-Cost Evidence](#bounded-cost-evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P30.6 completed a `preserve` slice inside P30's accepted `combine` program and

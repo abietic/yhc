@@ -7,22 +7,28 @@
 <link rel="stylesheet" href="assets/demo.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the design examples</a>
 <div class="wrap">
 
-  <nav class="nav">
+  <nav class="nav" aria-label="P19 design pages">
     <span class="brand">✦ Revontuli</span>
     <a href="index.html">Overview</a>
     <a href="components.html">Components</a>
-    <a href="dynamics.html" class="on">Dynamics</a>
+    <a href="dynamics.html" class="on" aria-current="page">Dynamics</a>
     <a href="mascot.html">Mascot — Eno</a>
     <a href="themes.html">Themes &amp; tokens</a>
   </nav>
 
+  <aside class="archive-note">
+    <strong>P19 design archive · July 2026</strong>
+    <span>These mockups show the proposal at review.</span>
+    <a href="../README.md#review-disposition">Review decisions</a>
+    <a href="../../../../architecture/tui/visual-design.md">Current TUI behavior</a>
+  </aside>
+
+  <main id="main">
   <h1>Dynamics</h1>
-  <p class="lede">How the interface moves: frame production, surface stacking, streaming updates,
-  animation cadence, and the performance budget that keeps it smooth. Every mechanism below either
-  <strong>already exists</strong> in <code>internal/tui/</code> (cited) or is marked as a
-  <strong>FOLLOW-ON CANDIDATE</strong> with its source reference. Candidates are not accepted P19 slices.</p>
+  <p class="lede">Trace a frame from input to display, then compare overlay ordering, streaming updates and animation timing. Source references describe the implementation reviewed for P19. Items marked <strong>follow-on candidate</strong> were proposals outside that decision.</p>
 
   <!-- ============ FRAME MODEL ============ -->
   <h2>Frame production <span class="tag">how a frame is made</span></h2>
@@ -121,6 +127,7 @@
     <tr><td>toasts</td><td>appear + 5s TTL</td><td>unchanged (no motion to remove)</td></tr>
   </table>
 
+  </main>
 </div>
 
 <script>

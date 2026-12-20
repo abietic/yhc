@@ -14,6 +14,10 @@
 > lifecycle, TUI, ACP, and historical-media work remains in
 > [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
 
+[交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
+
+[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+
 ## Outcome
 
 A rich user turn queued while a saved Session is busy now stores image bytes in

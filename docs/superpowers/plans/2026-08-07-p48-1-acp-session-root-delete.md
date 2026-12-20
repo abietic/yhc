@@ -1,13 +1,16 @@
 # ACP Observed Session-Root Delete Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-07
 
 > **Ownership:** test-first implementation and closeout steps for P48.1/G42;
 > root migration queue state remains authoritative.
+
+[实施步骤](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Task 3: Close G42 without overstating evidence](#task-3-close-g42-without-overstating-evidence)
 
 **Goal:** Make ACP inactive Session deletion target the exact canonical project
 root previously observed for that Session ID, while preserving safe

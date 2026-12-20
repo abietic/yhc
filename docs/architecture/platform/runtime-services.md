@@ -5,9 +5,16 @@
 
 > **Ownership:** entrypoint-specific background-service construction, rebinding, shutdown, and disconnected helpers
 
+后台记忆提取和 auto-dream 是否启动，取决于当前入口是否构造长会话服务。
+
 `engine/services` mixes a default session-scoped background worker with helper APIs that currently have no production caller. Service availability is entrypoint-specific; package reachability is not lifecycle wiring.
 
+[入口与生命周期](#entrypoint-lifecycle-matrix) · [后台任务](#default-background-worker) · [恢复与关闭](#resume-and-shutdown) · [交互建议](#interactive-prompt-suggestions) · [未接入的辅助代码](#reachable-but-disconnected-helpers)
+
 ## Entrypoint lifecycle matrix
+
+表格是服务是否启动的唯一速查入口。例如 Headless 默认不启动长期服务，即使同一进程
+使用了 `QueryEngine`。交互式根会话有 model 且启用长会话服务时才创建默认后台 worker。
 
 | Surface | Constructs `QueryEngine` | `EnableLongSessionServices` | Default memory/extraction/dream | Close owner |
 |---|---:|---:|---:|---|
@@ -54,10 +61,7 @@ activation; restore finalizes the Guest root before hooks, stdio MCP, or Bash
 can spawn. Child Agents derive an equal-or-narrower Guest binding and run a new
 adapter probe instead of copying the parent's proof.
 
-The Darwin `workspace-write` Guest may write the ordinary workspace and
-approved temporary roots, but an immutable denied-write root reserves
-`<canonical-workspace>/.eino-agent` for host-owned transcript, WorkBoard, and
-runtime services. Linux bubblewrap overlays existing denied roots read-only;
+The Darwin `workspace-write` profile permits ordinary workspace and approved temporary writes. The [denied roots](../../../engine/execution_policy.go) include the legacy `.eino-agent` path. This entry alone provides no evidence of write protection for the current `.yhc` tree. Linux bubblewrap overlays existing denied roots read-only;
 it fails closed when a workspace-local denied path crosses a symlink, but does
 not reserve absent names against later creation. These are write protections,
 not read secrecy. Permission mode cannot remove or widen them.
@@ -80,7 +84,9 @@ bounded retained output.
 The Darwin policy allows exact `kern.hostname` and `hw.machine` sysctl reads,
 providing the OS metadata required by `uname(3)` and Node's test runner.
 This exposes the host name and machine type, not blanket sysctl access or
-sysctl writes. It does not widen filesystem roots or network access. The
+sysctl writes. It does not widen filesystem roots or network access.
+
+The
 adapter capability generation changes with this policy; the executable
 regressions are `TestSeatbeltProfileAllowsOnlyRuntimeSysctls` and
 `TestSeatbeltDarwinIntegration` in
@@ -129,7 +135,9 @@ The root TUI and AppServer read the merged `prompt_suggestions` setting. For an 
 After a successful completed turn, the App runs the service's synchronous
 generation method inside a cancellable Bubble Tea command. The service applies
 a 30-second deadline, requires at least two assistant message records, and
-filters unsafe or implausible output. The request uses the current engine chat
+filters unsafe or implausible output.
+
+The request uses the current engine chat
 model through the controlled side-query seam, preserving the admitted model,
 provider, main role, profile, and Session identity. It sends
 a bounded conversation snapshot with no tools, allows at most one provider
@@ -150,13 +158,17 @@ asks the model to continue only an explicit, unfinished user request whose
 explicitly required prerequisites are reported complete or ready, preserving
 its action, target and scope. A draft stays at the user's level of detail: an
 already selected plan or target can retain its name without inventing internal
-steps. Omitted execution details alone do not block drafting that continuation.
+steps.
+
+Omitted execution details alone do not block drafting that continuation.
 Completed explanations or summaries, reported missing required information and
 unresolved choices call for abstention. Commit, push, edit and research are not
 inferred from task completion.
 For an explicitly requested test after a fix, an edit or file summary does not
 count as a test result: the original test remains pending until a post-fix result
-is reported. A short draft may reuse the user's test name or scope without
+is reported.
+
+A short draft may reuse the user's test name or scope without
 inventing a literal command; actual reported blockers still call for abstention.
 The prompt uses the existing `no suggestion` marker for abstention, which
 `FilterSuggestion` hides as meta text. These are model instructions, not a
@@ -168,7 +180,9 @@ Prompt suggestions on an admitted DeepSeek route explicitly request
 [output limit includes reasoning tokens](https://api-docs.deepseek.com/api/create-response/),
 so thinking can otherwise consume the entire short suggestion budget. These
 non-thinking Ghost calls also set `temperature=0` to narrow sampling variance;
-this is not a semantic correctness guarantee. Both are per-call controls: the
+this is not a semantic correctness guarantee.
+
+Both are per-call controls: the
 main route and argument suggestions retain their reasoning and sampling settings.
 Other providers keep their admitted settings. The shared
 auxiliary suggestion boundary records usage and discards known token-truncated
@@ -177,12 +191,16 @@ responses before text can become a candidate; it never retries to fill the gap.
 [`GeneratePromptSuggestionResult`](../../../engine/prompt_suggestion.go) returns
 one ephemeral [`PromptSuggestionResult`](../../../engine/services/prompt_suggestion_result.go).
 The result separates `available`, `suppressed`, `empty`, `filtered`, `timed_out`,
-`cancelled`, `failed`, and `stale`. Only `available` carries candidate text.
+`cancelled`, `failed`, and `stale`.
+
+Only `available` carries candidate text.
 Suppression codes distinguish disabled or unavailable generation, missing or
 early conversation, Plan mode, pending permission, an active Goal, and a
 request still in flight. AppServer additionally classifies busy sessions.
 Provider errors remain internal errors; clients receive fixed categories and
-render their own allowlisted explanations. Invalid UTF-8 and control-bearing
+render their own allowlisted explanations.
+
+Invalid UTF-8 and control-bearing
 suggestions are filtered. Empty/whitespace suggestion text differs from a
 stream rejected by the existing side-query contract, which remains a failed
 request. The compatibility `GeneratePromptSuggestion` API retains its
@@ -198,11 +216,15 @@ admission, or the selected model/effort/output budget.
 The service starts no resident goroutine and therefore adds no engine shutdown
 join. App-owned cancellation and generation/thread/revision/query fences reject
 late results. The request and generated text are not appended to the
-conversation or transcript. A content-free auxiliary usage record is
+conversation or transcript.
+
+A content-free auxiliary usage record is
 persisted after a successful provider response, so provider-reported tokens
 survive Session restore without replacing the latest main-loop context-window
 fact. Transcript replacement paths preserve that auxiliary record and its
-entry identity. Because this is a separate post-turn helper request, it does
+entry identity.
+
+Because this is a separate post-turn helper request, it does
 not consume the completed query's API task budget or continuation token
 tracker; the selected provider may still bill it. Set `prompt_suggestions` to
 `false` to remove that request entirely. Speculative execution and the
@@ -219,7 +241,9 @@ optional project-owned `reason`; provider error text is never returned.
 [`session.promptSuggestion`](../../../server/appserver/prompt_suggestion.go)
 admits one request for an owned idle session and checks the shared effective
 preference before dispatch and before returning text. It releases the
-turn-admission lock before calling the provider. Direct/queued turn admission,
+turn-admission lock before calling the provider.
+
+Direct/queued turn admission,
 execution-control changes and session shutdown cancel the request; shutdown
 joins it before closing the engine. Cancellation is cooperative, and request
 identity rejects late output. Re-enabling a startup-disabled session requires
@@ -230,7 +254,9 @@ The renderer fences an ephemeral candidate to the session, draft edit, runtime
 cursor, execution settings and request generation. Acceptance is one undoable
 plain-text draft edit, never Send. Typing, switching sessions or dismissing the
 candidate invalidates its UI projection; it does not undo provider cost or
-promise immediate IPC cancellation. No suggestion text is published as a
+promise immediate IPC cancellation.
+
+No suggestion text is published as a
 durable event or stored until accepted into an ordinary draft. Evidence owners:
 [`prompt_suggestion_test.go`](../../../server/appserver/prompt_suggestion_test.go)
 and [`prompt_suggestion.test.mjs`](../../../desktop/test/prompt_suggestion.test.mjs).
@@ -241,7 +267,9 @@ The TUI owns welcome-tip persistence and scheduling through [`NewPersistentTipHi
 
 `engine/cron` is reachable through the provider-free `migrate-state` command,
 but no released entrypoint constructs or starts its `Scheduler`. New cron task
-and scheduler-lock writes use private files under `<project>/.yhc`. The migration
+and scheduler-lock writes use private files under `<project>/.yhc`.
+
+The migration
 owner strictly inspects `<project>/.eino-agent/scheduled_tasks.json` and its
 optional lock without mutating either; import requires explicit stopped-producer
 attestation, rejects a live or unprovable PID, and verifies a stable pinned

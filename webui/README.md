@@ -1,20 +1,49 @@
-# Shared workbench rich text
+# 工作台富文本的构建与验收
 
-Electron loads the static workbench from its resources and the paired Web client loads the same files from the app-server. The Go module embeds the checked-in production build in `internal/webui/assets/rich/`. Rebuild from the lockfile after editing the TypeScript, CSS, fonts or Vite configuration.
+Electron 读取应用资源中的工作台，配对的浏览器从 AppServer 加载相同内容。Go 会嵌入已提交的[生产资源](../internal/webui/assets/rich/)。修改 TypeScript、样式、字体或 Vite 配置后，要重新构建并检查生成差异。
 
-```sh
-cd webui
-npm ci
-npm run build
-```
+## 从锁文件构建
 
-The ordinary message renderer keeps Markdown as DOM nodes. It loads React and the appropriate rich renderer when a message contains fenced code or math. Shiki uses JavaScript regexes and CSS classes. KaTeX uses local WOFF2 fonts. Flowcharts and sequence diagrams use beautiful-mermaid for layout and copy approved SVG geometry into the page. Unsupported diagrams remain readable and copyable as source.
-
-The production transport owns clipboard access. Images embedded as PNG, JPEG, GIF or WebP data can be previewed locally. External image references display their alt text.
-
-For macOS acceptance, build the desktop backend and install desktop's locked dependencies, then run the following from the repository root. Pass actual executable paths for Electron and Chrome. The native probe uses an ephemeral WKWebView store. Each Web launch pairs with a fresh backend and exits after its receipt.
+在仓库根目录运行。子 shell 退出后会回到原目录。
 
 ```sh
-swiftc -parse-as-library webui/acceptance/WKWorkbench.swift -o /tmp/yhc-wk-workbench
-node webui/acceptance/workbench.cjs build/desktop/darwin-arm64/yhc "$ELECTRON" "$CHROME" /tmp/yhc-wk-workbench
+(
+  cd webui && npm ci && npm run build
+)
+git status --short -- webui internal/webui/assets/rich
 ```
+
+[构建脚本](package.json)先检查类型，再运行 Vite。检查生成文件和[第三方声明](../internal/webui/assets/rich/THIRD-PARTY.md)，确认产物能从打包版和配对 Web 端加载。
+
+## 用同一条消息比较两端
+
+| 消息内容 | 预期 |
+|---|---|
+| 普通段落和列表 | 用 Markdown 对应的 DOM 节点展示 |
+| 带语言标记的代码块、数学公式 | 按需加载 React 与对应渲染器，Shiki 使用 CSS 类，KaTeX 使用本地 WOFF2 字体 |
+| 支持的流程图或时序图 | beautiful-mermaid 计算布局，页面只接收允许的 SVG 图形 |
+| 未支持的图形 | 保留可读、可复制的源码 |
+| 图片 | 本地 PNG、JPEG、GIF 或 WebP 数据可预览，外部地址显示替代文本 |
+
+例如，发送以下内容，检查图中方向与源码一致，再验证能通过宿主提供的剪贴板操作复制内容。
+
+~~~~markdown
+```mermaid
+flowchart LR
+    accTitle: 打开历史
+    accDescr: 打开对话后查看已保存的历史记录。
+    A["打开对话"] --> B["查看历史"]
+```
+~~~~
+
+## macOS 跨宿主验收
+
+先按[桌面构建指南](../docs/contributing/desktop-packaging.md)准备后端和桌面依赖。以下示例适用于 Apple 芯片。把 `ELECTRON` 和 `CHROME` 设置为本机可执行文件的实际路径。原生测试使用临时 WKWebView 存储，每次 Web 启动都配对新后端。
+
+```sh
+probe_dir=$(mktemp -d)
+swiftc -parse-as-library webui/acceptance/WKWorkbench.swift -o "$probe_dir/workbench"
+node webui/acceptance/workbench.cjs build/desktop/darwin-arm64/yhc "$ELECTRON" "$CHROME" "$probe_dir/workbench"
+```
+
+分别检查各宿主的回执。构建通过只说明资源能生成，无法替代实际渲染和复制测试。

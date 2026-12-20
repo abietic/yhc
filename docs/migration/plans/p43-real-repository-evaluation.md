@@ -2,7 +2,7 @@
 
 **Status:** historical
 **Execution state:** complete; G29 closed
-**Last verified:** 2026-08-02
+**Snapshot:** 2026-08-02
 **Promotion snapshot:** `03faac2575a0de6e17c54d1c310cfd4eba081649`
 
 > **Ownership:** the completed P43.0 harness, report, fixture, evidence, and
@@ -11,6 +11,10 @@
 > The promotion reproduction belongs in
 > [`p43-0-real-repository-evaluation-promotion.md`](../verification/p43-0-real-repository-evaluation-promotion.md).
 > This document does not make an evaluation score authoritative.
+
+[设计契约](README.md) · [当前文档 · 测试策略](../../contributing/testing-strategy.md)
+
+[Decision](#decision) · [Isolation Claim Boundary](#isolation-claim-boundary) · [Implementation Boundary](#implementation-boundary) · [Evidence And Owners](#evidence-and-owners)
 
 ## Decision
 

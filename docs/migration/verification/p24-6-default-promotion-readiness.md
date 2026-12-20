@@ -9,6 +9,10 @@
 > detailed decision and re-entry gate belong in
 > [`p24-durable-goal-lifecycle.md`](../plans/p24-durable-goal-lifecycle.md#p246-default-promotion-decision).
 
+[验证索引](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+
+[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Reproduction](#reproduction)
+
 ## Outcome
 
 P24.6 records `defer`. P24.1-P24.5c already deliver a complete explicit opt-in

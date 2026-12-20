@@ -7,6 +7,10 @@
 > **Ownership:** promotion-snapshot cache characterization, the selected
 > renderer-pool capacity, and the proof contract later established by P41.2
 
+[验证索引](README.md) · [同项交付结果](../history/tui/p41-2-bounded-markdown-renderer-pool.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Result](#result) · [Reference and evidence limits](#reference-and-evidence-limits)
+
 ## Result
 
 At the measured promotion snapshot, 64 geometry generations at one width and

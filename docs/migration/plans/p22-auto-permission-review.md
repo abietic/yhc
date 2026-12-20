@@ -10,6 +10,10 @@
 > boundaries for policy-first model review. Root
 > [`migration/PLAN.md`](../PLAN.md) alone owns executable order and state.
 
+[设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[User outcome](#user-outcome) · [Scope and non-goals](#scope-and-non-goals) · [P22.1a completed boundary](#p221a-completed-boundary) · [Verification matrix](#verification-matrix)
+
 Comparative evidence is frozen in
 [`auto-permission-review-audit.md`](../reference/runtime/auto-permission-review-audit.md).
 Current behavior belongs in

@@ -14,6 +14,10 @@
 > [`recovery.md`](../../../architecture/runtime/recovery.md), and ACP behavior
 > in [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md).
 
+[交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
+
+[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+
 ## Outcome
 
 A saved rich Session can now be paged, listed, exported as a sanitized

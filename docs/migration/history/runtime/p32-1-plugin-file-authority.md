@@ -8,6 +8,10 @@
 > manifest and prompt materialization, plugin-skill identity fencing, G4
 > closure, and the retained no-new-capability rollback boundary.
 
+[交付档案](../README.md) · [同项验证](../../verification/p32-1-plugin-file-authority.md) · [当前文档 · 插件](../../../architecture/capabilities/plugins.md)
+
+[Outcome](#outcome) · [Verification and Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P32.1 completed the accepted `project-native` contract. Each configured plugin

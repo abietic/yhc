@@ -8,6 +8,10 @@
 > forward-only reader floor, local recovery, and rollback boundary. P31.2 owns
 > any runtime replay or explorer projection.
 
+[交付档案](../README.md) · [同项验证](../../verification/p31-1b-authoritative-workboard.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
+
+[Outcome](#outcome) · [Authority And Failure Boundary](#authority-and-failure-boundary) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P31.1b completed the accepted `combine` slice. Each durable root Session

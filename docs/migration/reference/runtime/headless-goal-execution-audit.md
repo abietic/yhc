@@ -4,11 +4,15 @@
 **Snapshot:** 2026-07-29; Eino-Agent `ee49540ff719`, Codex
 `66bd101fff6f`, Claude Code Ripe `4b9d30f79532`, OpenCode
 `411eff73f026`, and Crush `2af939d8e900`
-**Last verified:** 2026-07-29
+**Snapshot:** 2026-07-29
 
 > **Ownership:** source-backed evidence for one explicit bounded headless Goal
 > process contract. This report does not own current behavior or execution
 > order. Root [`migration/PLAN.md`](../../PLAN.md) owns promotion.
+
+[对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Frozen Question](#frozen-question) · [Current Eino-Agent Boundary](#current-eino-agent-boundary) · [Reference Evidence](#reference-evidence)
 
 ## Conclusion
 

@@ -11,6 +11,10 @@
 > [`G11 contract`](../plans/g11-tui-frame-integrity/README.md), and live order
 > belongs in [`PLAN.md`](../PLAN.md).
 
+[验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Result](#result) · [Historical Follow And Projection Evidence](#historical-follow-and-projection-evidence)
+
 ## Result
 
 G11.A changed no production behavior. It originally froze four facts so later
@@ -177,6 +181,7 @@ The focused test file is
 G11.D2 moves the wide table/sidebar replacement assertion under the
 `TestG11D2` prefix and adds the final-frame matrix/source gate in
 [`display_cell_g11d2_test.go`](../../../internal/tui/display_cell_g11d2_test.go).
+
 G11.D3 adds accepted-width/glyph/tab/control/cache/hitbox/source-owner evidence
 in
 [`display_cell_g11d3_test.go`](../../../internal/tui/display_cell_g11d3_test.go)

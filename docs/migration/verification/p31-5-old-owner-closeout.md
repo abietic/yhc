@@ -9,6 +9,10 @@
 > projections, standalone isolation, exact queued-input cancellation,
 > entrypoint labels, and the retained WorkBoard reader floor.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p31-5-old-owner-closeout.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

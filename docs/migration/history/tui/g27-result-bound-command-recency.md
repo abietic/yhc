@@ -10,6 +10,10 @@
 > in [`commands.md`](../../../architecture/capabilities/commands.md); executable
 > order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## User Problem
 
 Command-palette Enter previously recorded a selection in process-local Recent

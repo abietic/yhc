@@ -1,22 +1,23 @@
-# Isolated Benchmark Verification
+# 隔离评测并解释失败原因
 
 **Status:** current
-**Last verified:** 2026-11-08
 
-> **Ownership:** operator admission, network isolation and terminal classification for the opt-in Harbor evaluator
+**Last verified:** 2026-12-20
 
-The bounded evaluator uses a separate, disconnected container to grade copied
-agent artifacts. This policy belongs to the evaluation controller; it does not
-change `QueryEngine`, tool guidance or ordinary agent execution. The standard
-Harbor CLI does not automatically install this policy.
+> **Ownership:** 配置可选的 Harbor 评分环境，区分任务得分与独立验证结果。
 
-## Configure the evaluator
+先看评分环境有没有完成，再解释分数。评测控制器把交付物复制到独立、断网的容器里评分。普通 Harbor CLI 不会自动启用该策略，交互式使用 YHC 也不依赖它。
+
+例如，模型提交了补丁，但验证容器未能启动。这时即使有任务结果文件，也要先检查容器启动与隔离凭据，不能用一个分数代替失败原因。有关每段任务的用量，见[Harbor 核账](benchmark-accounting.md)。
+
+## 配置评测环境
 
 Install the pinned [requirements](../../scripts/terminal_bench/requirements.txt).
 Use `IsolatedVerifierTrial.create(config)` with an environment whose import path
 is `scripts.terminal_bench.harbor_trial:IsolatedDockerEnvironment`, or a subclass
 that preserves its checks. Pass an absolute host-only `verifier_proof_dir` in
 `config.environment.kwargs`. Keep this directory outside container log mounts.
+
 The adapter checks it against every agent and sidecar bind before startup;
 external or opaque volume drivers remain unqualified because they can hide
 host bindings. Proof lookup uses Harbor's actual session IDs, including its
@@ -72,7 +73,7 @@ contract. Keep historical records unchanged and requalify a new entrypoint;
 missing, stale or conflicting proof blocks evaluation acceptance. Keeping a
 container or archive does not authorize resuming the agent.
 
-## Classify closure independently of reward
+## 先判断验证是否完整，再看得分
 
 Call [`classify_trial`](../../scripts/terminal_bench/trial_policy.py) using
 host-owned accounting, native completion, checkpoint, deadline, isolation and
@@ -94,7 +95,7 @@ known. Every outcome keeps `can_resume_agent=false`; joint recovery proof
 and new dispatch admission remain separate requirements. This helper neither
 allocates money nor releases reservations.
 
-## Reproduce offline checks
+## 离线复现
 
 Run the pure classification checks with the system Python. Run the actual
 Harbor factory checks in the virtualenv containing the pinned requirements:

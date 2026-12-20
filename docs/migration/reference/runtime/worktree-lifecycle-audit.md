@@ -7,6 +7,10 @@
 > execution CWD, dirty handoff, cleanup, cancellation, persistence, and
 > recovery; current execution order belongs in `PLAN.md`
 
+[对照研究](../README.md) · [当前文档 · 会话](../../../architecture/state/sessions.md)
+
+[Observable Question](#observable-question) · [Current Eino-Agent Evidence](#current-eino-agent-evidence) · [Cross-Reference Matrix](#cross-reference-matrix)
+
 ## Observable Question
 
 What project-owned contract should govern coding-Agent worktree creation,

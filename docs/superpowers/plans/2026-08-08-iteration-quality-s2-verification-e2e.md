@@ -1,7 +1,6 @@
 # Iteration Quality S2 Verification And E2E Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-08
@@ -12,6 +11,10 @@
 > [Iteration Quality Kernel design](../specs/2026-08-08-iteration-quality-kernel-design.md),
 > consuming the locked interfaces in the
 > [S1 policy and planner plan](2026-08-08-iteration-quality-s1-policy-planner.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-08-iteration-quality-kernel-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Global Constraints](#global-constraints) · [File Structure](#file-structure)
 
 **Goal:** Execute the smallest risk-matched checks during development and a
 complete local merge gate against a committed diff, while adding a hermetic
