@@ -1,30 +1,28 @@
-# 从复现问题到提交修改
+# 第一次提交修改
 
 **Status:** current
 
 **Last verified:** 2026-12-20
 
-> **Ownership:** 为代码、文档、测试和发布维护者选择入口与检查。
+> **Ownership:** 帮贡献者从手头的任务找到要改的文件、能验证结果的测试和提交步骤。
 
-一次改动先回答两个问题。用户在哪个入口遇到了什么结果？用什么证据能看出问题已经解决？例如，拒绝写入的测试应当同时检查请求结果和磁盘内容。
+先看[贡献规则](../../CONTRIBUTING.md)与[仓库约定](../../AGENTS.md)。在仓库根目录运行 `git status --short --branch`，确认当前分支和已有改动。从最新的 `origin/master` 建短期主题分支。如果已有无关的已跟踪改动，请在独立 worktree 操作，保留原工作区。工具链见[从源码启动](../guides/getting-started.md)。
 
-## 开工与提交
+## 这次改什么
 
-1. 读[仓库约定](../../AGENTS.md)与[贡献规则](../../CONTRIBUTING.md)，运行 `git status --short --branch`，保留无关修改。从最新 `origin/master` 建短期主题分支。
-2. 通过[源码地图](../architecture/code-map.md)找到生产调用、实际入口和测试。涉及外部做法时，按[项目方向](../../PROJECT_DIRECTION.md)记录取舍。
-3. 把一个行为、它的回归测试和对应文档放在同一份可独立审核的改动里。运行 `make change-plan` 查看必要检查。
-4. 按[验证流程](verification.md)运行 `make verify-focused`，核对差异与新增文件后提交，再对干净的提交运行 `make verify-merge`。在推送前确认 `make change-evidence-ready` 成功。
+| 任务 | 第一步 | 交给评审的证据 |
+|---|---|---|
+| 修正命令示例 | 按[文档归属](documentation-policy.md)找到读者实际操作的那一页 | 一条可复现的命令、预期输出和[文档检查结果](verification.md#检查文档改动) |
+| 修复运行时行为 | 沿[源码地图](../architecture/code-map.md)找到调用入口，用[回归测试](testing-strategy.md)重现失败 | 修复前后同一场景的差异，包括失败时应当保持不变的状态 |
+| 调整终端或桌面交互 | 区分[自动化测试与实机观察](testing-strategy.md#哪些结论需要真实终端)，再查[桌面打包与验收](desktop-packaging.md) | 实际覆盖的平台、终端模式或可见行为，附清理结果 |
+| 复核一次离线评测 | 从[计量、评分与产物诊断](offline-testing.md)找原始依据 | 测试输入、独立评分结果和仍然缺失的证据 |
 
-## 选择维护入口
+例如，脚本收到 `completed`，文件却没生成。先查[脚本如何读终态](../guides/automation.md)，再跑[写入被拒绝的例子](testing-strategy.md#写入被拒绝后文件仍不存在)。如果工具确实被拒绝，优先澄清示例中的判断条件。如果拒绝后文件仍被写入，就有了要修复的回归。
 
-| 遇到的任务 | 从哪里开始 |
-|---|---|
-| 新增回归、竞争、回放、PTY 或端到端测试 | [测试策略](testing-strategy.md) |
-| 校准离线测试或解释评测报告 | [离线验证与诊断](offline-testing.md) |
-| 修改指南、架构页，或移动历史记录 | [文档归属和校验](documentation-policy.md) · [文档工作流程](../../.agents/skills/write-docs/SKILL.md) |
-| 增加一个已复现的缺口或评估演进方案 | [范围、证据和计划](../migration/README.md) |
-| 打包桌面应用并核验进程生命周期 | [桌面构建与验收](desktop-packaging.md) |
-| 复查公开发布的来源与许可 | [发布审查](../publication/README.md) · [LICENSE](../../LICENSE) · [NOTICE](../../NOTICE) |
-| 核对早期私有目录迁移或恢复档案 | [切换记录与复核条件](public-canonical-cutover.md) |
+准备提交时，按[从差异到提交的验证流程](verification.md)操作。安全问题请走[私密报告渠道](../../SECURITY.md)。
 
-安全问题请走[私密报告渠道](../../SECURITY.md)。公开的复现材料只保留最小示例和脱敏结果，并遵守[行为准则](../../CODE_OF_CONDUCT.md)。
+## 维护项目记录
+
+- 评估外部做法时，先按[项目方向](../../PROJECT_DIRECTION.md)记录取舍。已复现的缺口和已接受的计划各有[记录位置](../migration/README.md)。
+- 公开发布前核对[来源与许可](../publication/README.md)、[LICENSE](../../LICENSE) 和 [NOTICE](../../NOTICE)。追溯早期目录迁移时查[切换记录](public-canonical-cutover.md)。
+- 由 Agent 维护文档时，按[文档工作流程](../../.agents/skills/write-docs/SKILL.md)核对事实和链接。
