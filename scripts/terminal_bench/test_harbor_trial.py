@@ -1,7 +1,11 @@
 """Pinned Harbor's actual create path; no Docker or model calls."""
 
+import asyncio
 import hashlib
+import os
 from pathlib import Path
+import signal
+import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -213,6 +217,69 @@ class ActualTrialCreateTests(unittest.IsolatedAsyncioTestCase):
         return IsolatedDockerEnvironment(environment_dir=self.task / 'environment', environment_name='fixture',
             session_id='digest-fixture__verifier', trial_paths=paths, task_env_config=TaskEnvironment(docker_image=reference),
             network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK), verifier_proof_dir=str(self.root / 'proofs'))
+
+    @unittest.skipUnless(os.name == 'posix', 'requires a POSIX process group')
+    async def test_verifier_cancel_reaps_compose_plugin_holding_stdout(self):
+        env = self.isolated_environment(IMAGE)
+        self.addCleanup(env._isolation_overlay_dir.cleanup)
+        # Model docker and its CLI plugin. Both ignore TERM, and the plugin
+        # keeps the output pipe open even after the launcher has been killed.
+        fixture = """
+import os, signal
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if os.fork() == 0:
+    print(os.getpid(), flush=True)
+signal.pause()
+"""
+        spawn = asyncio.create_subprocess_exec
+        ready = asyncio.get_running_loop().create_future()
+
+        async def launch(*args, **kwargs):
+            self.assertEqual(args[:2], ('docker', 'compose'))
+            self.assertIn('exec', args)
+            client = await spawn(sys.executable, '-c', fixture, **kwargs)
+            plugin = None
+
+            async def cleanup():
+                if plugin is not None and not client.stdout.at_eof():
+                    try:
+                        os.kill(plugin, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                if client.returncode is None:
+                    client.kill()
+                await asyncio.wait_for(client.communicate(), 5)
+
+            self.addAsyncCleanup(cleanup)
+            plugin = int(await asyncio.wait_for(client.stdout.readline(), 5))
+            ready.set_result((client, plugin))
+            return client
+
+        with patch.object(asyncio, 'create_subprocess_exec', launch):
+            task = asyncio.create_task(env.exec('sleep infinity'))
+            client, plugin = await asyncio.wait_for(ready, 8)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 8)
+            self.assertIsNotNone(client.returncode)
+            self.assertTrue(client.stdout.at_eof())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(plugin, 0)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires a POSIX process group')
+    async def test_verifier_deadline_fails_closed_if_exited_leader_left_an_unverified_group(self):
+        env = self.isolated_environment(IMAGE)
+        self.addCleanup(env._isolation_overlay_dir.cleanup)
+        # The leader has exited, but a plugin still holds the pipe open.
+        async def blocked_pipe(input=None):
+            await asyncio.Event().wait()
+
+        client = SimpleNamespace(pid=12345, returncode=0, communicate=blocked_pipe)
+        with patch.object(asyncio, 'create_subprocess_exec', AsyncMock(return_value=client)), \
+                patch.object(os, 'killpg', side_effect=PermissionError('denied')) as send:
+            with self.assertRaisesRegex(PolicyError, 'managed_client_cleanup_unverified'):
+                await asyncio.wait_for(env.exec('sleep infinity', timeout_sec=0.05), 3)
+            send.assert_called_once_with(client.pid, signal.SIGTERM)
 
     async def test_filtered_artifact_directories_keep_source_access_under_private_umask(self):
         import io
