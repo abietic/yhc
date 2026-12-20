@@ -78,9 +78,10 @@ async function digest(file) {
 async function main() {
   assert.equal(process.platform, 'darwin', 'packaged browser acceptance requires a macOS GUI session');
   const args = process.argv.slice(2);
-  const group = args[0];
+  const watchOnly = args[0] === '--signed-in-watch';
+  const group = watchOnly ? '--signed-in' : args[0];
   if (args.length > 1 || (group && !['--live-selection', '--signed-in', '--isolated'].includes(group))) {
-    throw new Error('expected --live-selection, --signed-in, --isolated, or no arguments');
+    throw new Error('expected --live-selection, --signed-in, --signed-in-watch, --isolated, or no arguments');
   }
   const live = group === '--live-selection';
   const isolatedModes = ['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash'];
@@ -111,7 +112,7 @@ async function main() {
       await fsp.mkdir(work, {mode:0o700});
       console.log('Checking ' + mode);
       report.failedCase = mode;
-      const args = {...options, editorPath, root:work, mode, signal:interrupts.signal};
+      const args = {...options, watchOnly, editorPath, root:work, mode, signal:interrupts.signal};
       if (live) {
         const evidence = {profileType:'generated', provider:liveProvider.PROV};
         report.cases[mode] = evidence;

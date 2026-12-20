@@ -99,8 +99,9 @@ function ownedResources(app) {
   return {sample, finish};
 }
 
-async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, signal, receipt, save}) {
+async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, quietBatch, signal, receipt, save}) {
   const tracing = scenario?.name === 'cross-session';
+  const watchOnly = quietBatch || scenario?.checkWatch;
   const manual = noPreview || (tracing && !scenario.automatic);
   let app, main, session, resources, fixture, recovery;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
@@ -122,7 +123,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     const project = path.join(root, 'project');
     for (const dir of ['home','tmp','project','data']) fs.mkdirSync(path.join(root, dir), {mode:0o700});
     if (scenario) {
-      assert.ok(!provider && !suite && (tracing ? !noPreview : noPreview) && !closePreview);
+      assert.ok(!provider && !suite && (tracing && !quietBatch ? !noPreview : noPreview) && !closePreview);
       await scenario.setup?.({root, paths, compiled, signal, receipt, phase});
       phase('local-provider');
       recovery = await require('./scripted-targets.cjs').startScript();
@@ -142,12 +143,13 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
       Object.assign(env, provider);
     }
     const args = ['--user-data-dir=' + path.join(root, 'data'), '--use-mock-keychain'];
+    if (watchOnly) args.push('--watch-only-previews');
     if (manual) args.push('--manual-window-preview');
     app = await _electron.launch({executablePath:paths.executable, args, env, timeout:45000});
     resources = ownedResources(app);
     main = await app.firstWindow({timeout:25000});
     main.setDefaultTimeout(20000);
-    if (tracing) await require('./preview-observer.cjs').observePreviews(app);
+    if (tracing || quietBatch) await require('./preview-observer.cjs').observePreviews(app);
     await app.evaluate(({dialog}, project) => {
       dialog.showOpenDialog = async () => ({canceled:false, filePaths:[project]});
     }, project);
@@ -159,6 +161,11 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     await main.locator('#chat-browser-preview').click();
     await ready('browserUse');
     receipt.browserReady = true;
+    // Keep the original first-frame and Hide barrier even in watch-only mode.
+    if (watchOnly) {
+      const target = await status('browserUse');
+      await main.evaluate(([id, target]) => window.yhcDesktop.browserUse('watch', id, target), [session, target.id]);
+    }
     phase('computer-panel');
     await expandCapability(main, 'computer', receipt);
     let stayedClosed;
@@ -255,6 +262,13 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
       } catch { cleanup.browserDetached = false; }
       try { await drop('chatComputer'); cleanup.windowDetached = true; }
       catch { cleanup.windowDetached = false; }
+      if (quietBatch && receipt.preview) {
+        // Include transient windows, rejected Watch and frame requests through detach.
+        const { traceFor, quietTraceOK } = require('./preview-observer.cjs');
+        try { receipt.preview.trace = await traceFor(app); } catch { /* Fail closed below. */ }
+        receipt.preview.traceVerified = quietTraceOK(receipt.preview.trace);
+        if (!receipt.preview.traceVerified) receipt.failedPhase ??= 'quiet-preview';
+      }
     }
     try {
       await closeElectron(app);

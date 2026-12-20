@@ -59,6 +59,7 @@ let quitAllowed = false;
 let quitDecision = null;
 const floatingPreview = createFloatingPreview({
   manualWindowPreview: app.commandLine.hasSwitch('manual-window-preview'),
+  watchOnly: app.commandLine.hasSwitch('watch-only-previews'),
   BrowserWindow, ipcMain, screen: () => screen, getMainWindow: () => mainWindow,
   assets:path.join(browserRuntime, 'floating-preview'), browserControl, previewFrame, previewInput, releasePreviewInput,
 });
@@ -858,7 +859,7 @@ async function desktopCapability(event, route, action, sessionID, value) {
       return {id, kind, state:'unavailable'};
     }
     if (selected && floating && (action === 'watch' || owner.awaiting === id || floatingPreview.bound(id) || (changeControl && !floatingPreview.watching()))) {
-      await floatingPreview.open(owner, reply, status, action === 'pause' || (action === 'watch' && status.state === 'paused'));
+      await floatingPreview.open(owner, reply, status, action === 'pause' || (action === 'watch' && status.state === 'paused'), action);
     }
     return {id, kind, floating, ...status, ...actions(status.state)};
   }

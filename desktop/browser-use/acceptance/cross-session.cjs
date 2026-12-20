@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { transfer, web, native } = require('./scripted-targets.cjs');
-const { traceFor } = require('./preview-observer.cjs');
+const { traceFor, quietTraceOK } = require('./preview-observer.cjs');
 const { runPreviewScenario } = require('./run-cross-window.cjs');
 const { packageKey } = require('./package-identity.cjs');
 
@@ -16,7 +16,34 @@ const errors = {
   browser_busy: /disconnect the existing legacy connection first$/,
 };
 
-function validateTrace(trace, automatic) {
+function validateTrace(trace, automatic, {quietBatch = false, checkWatch = false} = {}) {
+  if (quietBatch || checkWatch) {
+    assert.ok(!automatic && !(quietBatch && checkWatch));
+    assert.deepEqual(trace.readyInB.map(entry => entry.kind), ['textedit','textedit','preview','preview']);
+    const ids = trace.readyInB.map(entry => entry.generation);
+    assert.ok(ids.every(Number.isSafeInteger));
+    assert.equal(new Set(ids).size, 4);
+    if (quietBatch) assert.ok(quietTraceOK(trace));
+    else {
+      assert.deepEqual(trace.windows.map(row => row.kind), ['preview','computer','textedit']);
+      assert.equal(trace.watchRequests, 3);
+      for (const [i, row] of trace.windows.entries()) {
+        assert.equal(row.owner, i === 2 ? 'B' : 'A');
+        assert.equal(row.action, 'watch');
+        assert.ok(row.replies > 0 && row.renderReady <= row.closed && row.lastRequest <= row.closed);
+        assert.equal(row.focused, false);
+        assert.equal(row.late, 0);
+        assert.equal(row.replyAfterClose, 0);
+      }
+    }
+  } else validateWatching(trace, automatic);
+  assert.equal(trace.unattributedRequest, undefined);
+  assert.deepEqual(trace.denials.map(d => d.reason), [
+    'stale-window', 'browser_changed', 'browser_changed', 'browser_busy', ...Array(4).fill('browser_changed'),
+  ]);
+}
+
+function validateWatching(trace, automatic) {
   assert.equal(trace.unattributedRequest, undefined);
   const a = automatic ? 3 : 2;
   const kinds = [
@@ -47,16 +74,6 @@ function validateTrace(trace, automatic) {
   assert.equal(new Set(live.slice(a).map((w) => w.generation)).size, 4);
   assert.equal(live[1].action === 'watch', !automatic);
   assert.ok(live[1].replies > 0 && live[1].shown !== undefined && live[1].renderReady !== undefined);
-  assert.deepEqual(
-    trace.denials.map((d) => d.reason),
-    [
-      'stale-window',
-      'browser_changed',
-      'browser_changed',
-      'browser_busy',
-      ...Array(4).fill('browser_changed'),
-    ]
-  );
 }
 async function waitFor(fn, limit = 20000) {
   const until = Date.now() + limit;
@@ -68,9 +85,9 @@ async function waitFor(fn, limit = 20000) {
   throw Error('timeout');
 }
 
-async function exercise(ctx, automatic) {
+async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
   const { main, sessionID: A, app, root, port, receipt, phase } = ctx;
-  const t = (receipt.cross = { checks: [], automatic }),
+  const t = (receipt.cross = { checks: [], automatic, quietBatch, checkWatch }),
     browser = 'browserUse',
     nativeRoute = 'chatComputer',
     legacy = 'chatBrowser';
@@ -174,7 +191,7 @@ async function exercise(ctx, automatic) {
       await waitFor(() => viewer.isClosed(), 3000);
     };
     if (automatic) await hideNative();
-    else {
+    else if (!quietBatch) {
       await invoke(nativeRoute, 'watch', n.id);
       await hideNative();
     }
@@ -198,7 +215,7 @@ async function exercise(ctx, automatic) {
     t.visibleAfterResume = true;
     if (automatic) await hideNative();
     const initial = await traceFor(app);
-    assert.equal(initial.windows.length, automatic ? 3 : 2);
+    assert.equal(initial.windows.length, quietBatch ? 1 : automatic ? 3 : 2);
     assert.ok(initial.windows.every((w) => w.closed !== undefined && w.replies > 0));
     const orig = dirs();
     t.originalDirs = orig.size;
@@ -238,6 +255,11 @@ async function exercise(ctx, automatic) {
     t.legacyTextActions = old.supportedActions;
     assert.deepEqual(old.supportedActions, ['observe_document', 'append_text']);
     await present(nativeRoute, old, B);
+    if (checkWatch) {
+      await invoke(nativeRoute, 'watch', old.id, B);
+      await hideNative();
+      await present(nativeRoute, old, B);
+    }
     assert.equal((await invoke(browser, 'status', undefined, B)).state, 'none');
     ok();
     const oldDirs = added(orig);
@@ -331,15 +353,17 @@ async function exercise(ctx, automatic) {
     }
     await select(A);
   }
-  validateTrace(t.trace, automatic);
+  validateTrace(t.trace, automatic, t);
   t.passed = true;
 }
 function main(args) {
-  const automatic = args.length === 1 && args[0] === '--automatic';
-  assert.ok(automatic || args.length === 0, 'only --automatic is supported');
+  assert.ok(!args.length || (args.length === 1 && ['--automatic','--quiet-batch','--check-watch'].includes(args[0])));
+  const automatic = args[0] === '--automatic';
+  const quietBatch = args[0] === '--quiet-batch';
+  const checkWatch = args[0] === '--check-watch';
   return runPreviewScenario({
     name: 'cross-session',
-    automatic,
+    automatic, quietBatch, checkWatch,
     preflight(pkg) {
       assert.ok(packageKey(pkg) && !pkg.modified);
     },
@@ -350,7 +374,7 @@ function main(args) {
         { timeout: 120000 }
       );
     },
-    exercise: (ctx) => exercise(ctx, automatic),
+    exercise: (ctx) => exercise(ctx, {automatic, quietBatch, checkWatch}),
   });
 }
 if (require.main === module)

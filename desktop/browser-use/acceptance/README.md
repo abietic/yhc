@@ -159,6 +159,22 @@ macOS 上，隔离预览的[启动器](../chromium-owner.cjs)为使用临时 Pro
 
 2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
 
+## 复测批量观看边界
+
+以下四组跨会话验收只使用本地脚本和临时目标。先按前文配置 macOS 实包、测试 Chrome、编译工具及原生权限。在仓库根目录运行。
+
+```sh
+node desktop/browser-use/acceptance/cross-session.cjs --quiet-batch
+node desktop/browser-use/acceptance/cross-session.cjs --check-watch
+node desktop/browser-use/acceptance/cross-session.cjs
+node desktop/browser-use/acceptance/cross-session.cjs --automatic
+node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
+```
+
+`--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
+
+真实模型或本地恢复命令可将 `--no-preview` 替换为 `--quiet-batch`，不可叠加。可用 `npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch` 做本地恢复对照。原 `--no-preview` 只限制通用原生窗口的自动预览。各组保留选窗、单次审批、显式截图及业务判据。应用内窗口与帧记录不能证明系统未出现提示。
+
 ## 验收本机网页到授权窗口
 
 这个场景使用 macOS 打包版的 **Open preview** 和 **Use computer**。先在已安装 Desktop 开发依赖的仓库根目录运行两个回归。第一个检查代理拒绝隧道时遇到断连后仍可读取获准页面，第二个检查同批调用中第二张授权卡能否及时操作。

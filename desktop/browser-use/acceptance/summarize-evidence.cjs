@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { packageKey, samePackage } = require('./package-identity.cjs');
+const { quietTraceOK } = require('./preview-observer.cjs');
 const { recoveryVerified } = require('./cross-window-recovery.cjs');
 
 const groups = {
@@ -88,6 +89,7 @@ function inspectRounds(report, planned, record) {
   if (!allTrue(report,'fixtureRemoved','dailyChromePreserved') || report.addedDockTiles !== 0) return 'cleanup';
   if (report.interrupted !== false || report.failedPhase || attempts.some(a=>a.bothMounted !== true)) return 'incomplete';
   if (report.noPreview !== true || report.closePreview || attempts.some(a => !allTrue(a.preview,'neverOpened','stayedClosed'))) return 'preview';
+  if (report.quietBatch && attempts.some(a => a.preview.traceVerified !== true || !quietTraceOK(a.preview.trace))) return 'preview-trace';
   for (const attempt of attempts) {
     const cleanup = attempt.cleanup;
     const missing = ['passed','browserDetached','windowStillReady','windowDetached','fixtureRemoved']
