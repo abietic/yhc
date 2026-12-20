@@ -11,6 +11,10 @@
 > architecture](../../../architecture/runtime/tasks-and-agents.md) and the
 > [TUI architecture](../../../architecture/tui/README.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility](#compatibility) · [Rollback](#rollback)
+
 ## Outcome
 
 P47.4 keeps `QueryEngine.TaskExplorerSnapshot` as the ordered runtime read

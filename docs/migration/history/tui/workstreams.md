@@ -6,6 +6,10 @@
 > **Ownership:** historical T0-T8 and M0-M7 workstream decomposition; not an
 > active plan
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decisions That Remain Architectural](#decisions-that-remain-architectural) · [Historical Verification Standard](#historical-verification-standard)
+
 Active work is owned by [`migration/PLAN.md`](../../PLAN.md). Current architecture
 is in [`architecture/tui/README.md`](../../../architecture/tui/README.md). Full M0-M7 evidence is in the
 [completion report](m0-m7-completion-report.md).

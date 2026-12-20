@@ -7,6 +7,10 @@
 > **Ownership:** G9.E deletion decision, terminal-variability boundary,
 > verification, compatibility, and rollback evidence
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Terminal Variability Boundary](#terminal-variability-boundary) · [PTY And Geometry Evidence](#pty-and-geometry-evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` program now has one complete-table geometry owner.

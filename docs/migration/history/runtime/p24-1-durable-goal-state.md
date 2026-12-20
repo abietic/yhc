@@ -12,6 +12,10 @@
 > [`recovery.md`](../../../architecture/runtime/recovery.md). Executable order
 > belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Restore And Failure Semantics](#restore-and-failure-semantics) · [Evidence](#evidence)
+
 ## User Problem
 
 A saved root Session had no typed, versioned Goal record. Later cross-turn

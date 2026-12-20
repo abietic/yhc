@@ -9,6 +9,8 @@
 > controls, settlement and Session lifecycle fencing, TUI request/result
 > handling, and rollback.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p31-4-fenced-execution-relations.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

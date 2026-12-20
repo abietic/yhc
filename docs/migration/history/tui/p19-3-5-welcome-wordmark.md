@@ -7,6 +7,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, rollback, and
 > program closeout for the completed P19.3.5 welcome-wordmark slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 The welcome `Eino Agent` title now renders the project-owned Revontuli
@@ -87,6 +91,6 @@ palette values, Eno, identity glyphs, spinner motion, Markdown, tool badges,
 semantic static colors, the composer mode border, and the user-message panel.
 
 Current rendering ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#welcome-wordmark).
+[TUI visual design](../../../architecture/tui/visual-design.md#welcome-wordmark).
 The completed fourteen-slice contract is retained at
 [`migration/plans/p19-tui-revontuli-identity.md`](../../plans/p19-tui-revontuli-identity.md).

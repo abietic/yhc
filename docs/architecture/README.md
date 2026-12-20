@@ -1,187 +1,75 @@
-# Current Runtime Architecture
+# 从一条请求读懂 YHC
 
 **Status:** current
-**Last verified:** 2026-12-01
 
-> **Ownership:** Runtime composition, entrypoints, and cross-subsystem boundaries
+**Last verified:** 2026-12-20
 
-## Purpose
+> **Ownership:** 定位对话入口、执行顺序、工具副作用与可恢复状态的实现。
 
-This document is the composition-root map for the runtime that ships today. It
-describes ownership and cross-subsystem call paths. Detailed documents are
-grouped by the kind of change being made, not by an artificial global number.
+以 `yhc exec "读一下 main.go"` 为例。命令行解析输入，`QueryEngine` 管理这段会话，ProjectGraph 组织每一轮模型请求与工具执行。终端和协议客户端消费执行事件。要查包的路径，从[源码地图](code-map.md)开始。
 
-Production traversal has one owner: the project-owned Eino Compose Graph.
-Every new `QueryEngine` session and direct `engine.Query` call enters that
-Graph. Session metadata still pins `project_graph/v1` plus its durable stage
-between turns and across resume. Historical `legacy/v1` and transcripts
-without kernel metadata remain inspectable/exportable but fail closed before a
-model request, tool side effect, session mutation, or transcript rewrite; they
-are never silently reinterpreted through Graph. The Eino ADK evidence adapters
-and the imperative `queryLoop` have both been retired, and there is no fallback
-execution kernel.
+## 哪些入口会运行一轮对话
 
-## Read by task
+| 入口 | 何时执行 | 关键差异 |
+|---|---|---|
+| TUI、Plain、`exec` | 提交用户输入时 | 全屏、逐行和单次进程有不同的交互能力 |
+| `goal run` | 对已有目标显式续跑 | 有自己的继续次数和停止条件 |
+| `serve acp` | 客户端在 ACP 会话中提交请求 | 协议管理会话句柄与授权交互 |
+| `serve app` | 工作台提交新请求时 | 可以先读取已保存的历史，再激活会话 |
+| `sessions`、`config show`、`doctor` | 管理或检查后退出 | 无需向模型提问，部分管理命令会写入本地状态 |
+| `serve mcp` | 直接调度允许提供的工具 | 独立工具服务，没有对话循环 |
 
-| Goal | Start here |
-|---|---|
-| Configure core providers or inspect Cordis progress | [Core module composition · 配置示例与时序图](runtime/core-module-composition.md) · [Cordis 进度](runtime/cordis-progress.md) |
-| Follow one model/tool turn | [`runtime/`](runtime/README.md) |
-| Change permissions, hooks, tools, commands, skills, plugins, or MCP | [`capabilities/`](capabilities/README.md) |
-| Change config, provider routing, entrypoints, onboarding, notifications, or services | [`platform/`](platform/README.md) |
-| Change sessions, transcripts, result offload, or memory files | [`state/`](state/README.md) |
-| Change terminal UI, replay, composer, queue, or terminal lifecycle | [`tui/`](tui/README.md) |
-| Change the Electron workbench, app-server protocol, or browser projections | [`desktop-workbench.md`](desktop-workbench.md) |
-| Trace background Chrome or TextEdit actions, floating preview focus, handoff, or Chromium cleanup | [Desktop 后台网页与原生窗口操作](desktop-computer-use.md) |
-| Change Goal state, continuation, or entrypoint exposure | [`runtime/query-engine.md`](runtime/query-engine.md) and [`platform/entrypoints-and-transports.md`](platform/entrypoints-and-transports.md) |
-| Find the owner for a Go package | [`code-map.md`](code-map.md) |
-| Use the product rather than modify it | [`guides/`](../guides/README.md) |
+[入口与传输](platform/entrypoints-and-transports.md)给出进程级差异。直接调用 [`engine.Query`](../../engine/query.go) 也走同一条 ProjectGraph 执行路径，无需启动 CLI。
 
-## Core vocabulary
-
-| Term | Meaning |
-|---|---|
-| Session | Durable conversation identity, transcript, execution metadata, and optional resumed lineage. |
-| Thread | One leader or child-Agent conversation projection inside a session. |
-| Turn | One submitted input and its model/tool iterations until a terminal decision. |
-| Task | Process-local work item tracked by the active task manager; not synonymous with a model turn or durable Agent transcript. |
-| Agent | Child coding-agent execution with its own identity, lifecycle, transcript, and controls. |
-| Command | Slash-command input resolved before ordinary model submission. |
-| Transcript | Durable conversation records held by the selected session backend. The default stores JSONL directly. The [SQLite plugin](runtime/installed-session-storage.md) commits records to its database and reconstructs a private JSONL projection for the host. |
-| Runtime snapshot | Bounded engine-owned read model derived from events for TUI/ACP consumers. |
-
-## Composition roots
+## 读文件的请求怎样到达磁盘
 
 ```mermaid
-flowchart TD
-    accTitle: Runtime composition roots
-    accDescr: Conversation entrypoints converge on QueryEngine and the ProjectGraph kernel, while the standalone MCP server dispatches tools directly.
-    CLI["yhc root command"] --> TUI["TUI"]
-    CLI --> Plain["plain REPL"]
-    CLI --> Headless["explicit exec / print compatibility"]
-    CLI --> GoalRun["bounded goal run"]
-    CLI --> ACP["ACP server"]
-    CLI --> AppServer["serve app"]
-    CLI --> Admin["version / completion / administration"]
-    TUI --> QE["engine.QueryEngine"]
-    Plain --> QE
-    Headless --> QE
-    GoalRun --> QE
-    ACP --> QE
-    AppServer --> AppSession["appserver session"]
-    AppSession --> QE
-    QE --> Select["validate session-pinned kernel metadata"]
-    Select --> Graph["ProjectGraph kernel"]
-    DirectQ["direct engine.Query caller"] --> Graph
-    Graph --> Canonical["shared canonical lifecycle"]
-    Canonical --> Model["provider runtime + model adapters"]
-    Canonical --> Exec["canonical tool admission and execution"]
-
-    CLI --> MCPServer["independent MCP server"]
-    MCPServer --> Direct["direct registry dispatch"]
+sequenceDiagram
+    accTitle: 从输入到一次读取和回答
+    accDescr: 会话把本轮交给图执行，模型提出读文件请求。工具层检查后返回结果或拒绝，再由本轮处理后续请求与终态。
+    participant U as 调用端
+    participant Q as QueryEngine
+    participant G as ProjectGraph
+    participant M as 模型
+    participant T as 工具执行层
+    U->>Q: 提交输入
+    Q->>G: 核对会话并开始本轮
+    G->>M: 发送上下文与可见工具
+    M-->>G: 提议 Read
+    G->>T: 提交完整的工具调用
+    alt 参数有效且允许读取
+        T-->>G: 文件内容或预览
+    else 策略拒绝
+        T-->>G: 拒绝结果
+    end
+    opt 允许继续请求模型
+        G->>M: 携带工具结果继续请求
+        M-->>G: 生成回答
+    end
+    G-->>Q: 事件与本轮结果
+    Q-->>U: 展示进度或终态
 ```
 
-- The default command chooses TUI or plain REPL; explicit `exec` and root
-  `--print` compatibility use the same headless owner. The dedicated
-  `goal run` process resumes and bounds an existing Goal without slash
-  dispatch. Conversation modes build a `QueryEngineConfig`, create one
-  `QueryEngine`, and submit turns or exact Goal continuations to it.
-- `version` and `completion` initialize no model runtime or `QueryEngine`.
-  `sessions` creates a provider-free administration `QueryEngine` only to host
-  the existing `SessionService`; it enters no model turn or ProjectGraph.
-- `config show`, `doctor`, `mcp {list,get}`, and
-  `plugins {list,validate,reload}` create a separate short-lived inspection
-  host. It reuses the diagnostic, MCP inventory, and prompt-generation owners
-  without constructing a provider runtime, connecting MCP, compiling the
-  Graph, or starting long-lived services.
-- ACP owns one `QueryEngine` per ACP session and translates engine events to
-  protocol notifications.
-- `serve app` owns an authenticated loopback app-server. The same-origin Web UI
-  and the Electron host use its typed projections; a saved session is read as
-  durable history first and its engine is attached only when the user submits a
-  new prompt. Details belong in [Desktop workbench](desktop-workbench.md).
-- `serve mcp` is an independent tool server. It creates a registry and invokes
-  tool executors directly; it does **not** enter `QueryEngine` or ProjectGraph.
-  Its `MCP_PERMISSION_MODE` and `MCPToolHook` are therefore a separate policy
-  surface, not substitutes for QueryEngine rules, hooks, repeated-call guards,
-  recovery, transcripts, or runtime events.
+图中只展示一次工具调用，省略了重试、并行工具和更多轮交互。日志里出现 `Read` 只说明模型提过请求。要证明读到了哪个文件，还要查[工具结果](runtime/model-and-tool-execution.md)和[权限决定](capabilities/permissions.md)。
 
-## Runtime ownership
+1. **准备请求。** [上下文装配](runtime/context-assembly.md)选择本轮材料。[压缩](runtime/compaction.md)与[预算](runtime/budgets-and-limits.md)分别处理内容和额度，不能靠截断界面预览控制实际请求大小。
+2. **提交工具。** 执行层验证参数，检查规划模式与重复调用，再运行前置 hook。如果 hook 改写了参数，权限检查以改写后的最终输入为准。执行成功与失败走各自的后置路径。[工具注册表](capabilities/tool-registry.md)和[hooks](capabilities/hooks.md)解释模型看见的工具与实际调度的差别。
+3. **呈现与恢复。** 引擎先把事件交给状态归并器，再发布给消费者。运行中快照服务于界面，[会话记录](state/transcripts.md)负责跨进程恢复。即使会话因兼容性检查失败而不能续跑，历史记录仍可能允许查看或导出。
 
-| Owner | Current responsibility |
-|---|---|
-| CLI / ACP composition roots | Resolve config and provider for conversation entrypoints, construct registries and managers, choose transport-specific prompts and permissions, or construct provider-free sessions/inspection administration hosts. |
-| `QueryEngine` | Conversation/session state, subsystem lifetime, permission coordination, transcript/checkpoint ownership, durable kernel-version validation, runtime read model, and turn submission. |
-| `Query` / ProjectGraph kernel | The default shared compiled `compose.Graph` owns typed prepare/model/reconcile/tool/finalize traversal for direct calls and every supported Session. Its live runtime is invocation-local and its Compose state is plain reconstructable data. |
-| Canonical round lifecycle | Preparation, model, after-model, tool, and after-tool functions own compact/recovery, model/tool, runtime-input safe points, reinjection, and terminal policy beneath the single Graph traversal. |
-| `tools.Registry` | Complete dispatch inventory, including registered MCP tools. |
-| Model-visible tool projection | Filtered, deterministic view of the registry, recomputed only at query/turn boundaries. |
-| `engine/provider.Runtime` | Provider resolution plus eager main-route and lazy alternate-route creation. |
-| `turnEventEmitter` | Event envelope, reducer application, and ordered publication to consumers. |
+## 按现象找负责的模块
 
-## Canonical ordering contracts
+| 现象或目标 | 先读 | 再核对 |
+|---|---|---|
+| 模型重试、回答中断 | [运行时](runtime/README.md) · [恢复顺序](runtime/recovery.md) | [模型适配](platform/model-providers.md) |
+| 选错模型、缺少命令或工具 | [平台装配](platform/README.md) | [命令、插件与工具](capabilities/README.md) |
+| 新增模块或替换策略 | [核心模块配置](runtime/core-module-composition.md) | [调度策略](runtime/scheduling-policies.md) · [工具分组](runtime/tool-groups.md) |
+| 重启后找不到记录 | [存储与会话](state/README.md) | [可安装的存储后端](runtime/installed-session-storage.md) |
+| 用户看见的状态与实际执行不一致 | [TUI](tui/README.md) · [ACP](platform/acp-adapter.md) | [任务与子代理](runtime/tasks-and-agents.md) |
+| 工作台设置或授权异常 | [工作台交互](workbench-experience.md) | [宿主与服务协议](desktop-workbench.md) |
+| 网页或原生窗口操作中断 | [挂载与接管](desktop-computer-use.md) | [启动依赖与回收](desktop-native-use-dependency-handoff.md) |
 
-### Tool calls
+## 从源码复核
 
-The canonical admission boundary is `engine.executeToolCall`, for both streamed
-and batch-completed tool calls:
-
-1. Parse JSON, resolve the registry entry, coerce semantic scalar types, and run
-   schema plus tool-specific validation.
-2. Apply plan-mode filtering and the query-local repeated-identical-call guard.
-3. Run pre-tool hooks; hook input updates become the permission input.
-4. Apply QueryEngine permission policy. Hook `allow` cannot bypass an explicit
-   deny rule.
-5. Execute the tool, collect tool attachments, optionally offload a large
-   result, and record file state.
-6. Run post-tool or post-tool-failure hooks and build the final tool result.
-
-Lower-level helpers in `engine/execution` do not own this policy.
-
-### Runtime events
-
-`turnEventEmitter` serializes event sources for a submitted turn. It decorates
-the event and applies it to the engine-owned runtime state before sending it to
-the public channel. Consumers therefore observe an event only after its state
-transition has been attempted. Lossless event classes block on publication;
-other classes retain context-cancelled best-effort delivery.
-
-### Pre-model context
-
-The current order is defined by `runCanonicalRoundPreparation`: async-hook messages; compact
-boundary selection; tool-result budgeting; snip, microcompact, and collapse;
-system-context append; optional auto/reactive compaction and reinjection;
-content-replacement budgeting; user-context prepend; API normalization; model
-call. Queue, attachment, memory-prefetch, and skill-prefetch results are added
-after a tool round and enter the next iteration's prepared messages.
-
-## Binary closure and disconnected packages
-
-Package presence is not runtime reachability. The exact `cmd/yhc`
-dependency closure, wiring label, owner, and outside-closure inventory belong
-to [`code-map.md`](code-map.md). In particular, `engine/errors` is now reachable
-through CLI abort classification, while similarly named library packages can
-still remain disconnected. Do not infer production policy from a directory or
-exported type alone; verify a composition-root call path.
-
-## Code references
-
-- [`runRoot`, `runTUI`, and `runPlainREPL`](../../cmd/yhc/cmd/root.go)
-- [`runHeadless`](../../cmd/yhc/cmd/headless.go)
-- [`runServeACP`](../../cmd/yhc/cmd/serve_acp.go)
-- [`runServeMCP`](../../cmd/yhc/cmd/serve_mcp.go)
-- [`QueryEngine`, `QueryEngineConfig`, and `NewQueryEngine`](../../engine/engine.go)
-- [`queryKernelForTurn`](../../engine/query_kernel_selection.go)
-- [`NewSessionAdministrationEngine`](../../engine/session_administration.go) and [`NewInspectionAdministrationEngine`](../../engine/inspection_administration.go)
-- [`Query`](../../engine/query.go), [`queryKernel`](../../engine/query_kernel.go), and [`newProjectGraphQueryKernel`](../../engine/graph_query_kernel.go)
-- [`runCanonicalRoundPreparation`](../../engine/round_lifecycle.go)
-- [`executeToolCall`](../../engine/tool_execution.go)
-- [`turnEventEmitter.Emit`](../../engine/runtime_events.go)
-- [`server/mcp.Serve`](../../server/mcp/server.go)
-
-## Canonical tracking
-
-Migration sequencing belongs in [`migration/PLAN.md`](../migration/PLAN.md),
-open gaps in [`migration/REMAINING.md`](../migration/REMAINING.md), and source
-comparison in [`migration/reference/`](../migration/reference/README.md). This
-document intentionally does not duplicate those trackers.
+- [`QueryEngine.SubmitMessage`](../../engine/engine.go) 接收输入。[`queryKernelForTurn`](../../engine/query_kernel_selection.go) 校验内核标记，[`newProjectGraphQueryKernel`](../../engine/graph_query_kernel.go) 构造执行路径。旧 `legacy/v1` 或缺少内核标记的记录不会自动改用新内核。
+- [`runCanonicalRoundPreparation`](../../engine/round_lifecycle.go) 决定请求准备顺序。[`executeToolCall`](../../engine/tool_execution.go) 负责工具调用准入与执行。
+- [`turnEventEmitter.Emit`](../../engine/runtime_events.go) 处理事件顺序。[真实二进制测试](../../scripts/e2e/harness_test.go)里的 `TestReadEditTest` 和 `TestPermissionRejectedNoWrite` 分别从文件内容核对执行与拒绝路径。

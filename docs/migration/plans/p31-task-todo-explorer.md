@@ -2,13 +2,17 @@
 
 **Status:** historical
 **Execution state:** P31.1a-P31.5 complete; G33 closed
-**Last verified:** 2026-08-01
+**Snapshot:** 2026-08-01
 
 > **Ownership:** completed target contract, historical rollback slices, and
 > verification gates for G33. Root [`migration/PLAN.md`](../PLAN.md) alone
 > decides whether a future slice is executable; current behavior remains owned by
 > [`tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md) and
 > [`architecture/tui/README.md`](../../architecture/tui/README.md).
+
+[设计契约](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Decision](#decision) · [User Outcome and Acceptance](#user-outcome-and-acceptance) · [WorkBoard Contract](#workboard-contract) · [Failure and Recovery Semantics](#failure-and-recovery-semantics)
 
 ## Decision
 
@@ -645,13 +649,17 @@ takes one locked copy of the injected TaskManager and leader Todo scope before
 binding tools, serializes every later QueryEngine-bound Task/Todo read and
 mutation, and snapshots each child's exact Todo scope before child dispatch.
 Production tool contexts never call the package-global stores after that
-binding. The adapter has only two modes: a read-only `legacy` snapshot before
+binding.
+
+The adapter has only two modes: a read-only `legacy` snapshot before
 the authority marker commit and `workboard` after it. The first accepted
 mutation must complete cutover before it changes either view. Children share
 the same pointer; independent roots do not. Direct non-QueryEngine tool
 embeddings and standalone MCP retain only an explicitly non-Session,
 process-local compatibility scope until P31.5 and never create authoritative
-artifacts. Without an adapter, any context that names a durable Session ID
+artifacts.
+
+Without an adapter, any context that names a durable Session ID
 fails before Task/Todo read or mutation. Standalone MCP always binds an opaque
 process scope that cannot equal a transcript Session ID, so a marked Session
 can never acquire a second fallback writer.
@@ -701,7 +709,9 @@ floor.
 Version 2 retains P31.1a's reviewed ceilings: 1,024 WorkItems, 4,096 dependency
 references, 64 KiB per textual or typed-compatibility field, 4 MiB encoded
 record, and 128 retained diagnostics. The immutable backup has the same item,
-field, and encoded-byte ceilings. An over-budget legacy snapshot is never
+field, and encoded-byte ceilings.
+
+An over-budget legacy snapshot is never
 truncated or partially seeded: no marker is written, the requested mutation
 fails with the exact breached limit, and the read-only legacy snapshot remains
 available. Root promotion must accept that fail-closed compatibility
@@ -715,6 +725,8 @@ before executing the first accepted Task/Todo mutation:
 
 ```mermaid
 stateDiagram-v2
+    accTitle: 旧任务数据切换到 WorkBoard
+    accDescr: 先备份和准备新数据，再以持久标记作为生效点。此前失败仍使用旧数据。
     [*] --> Legacy: "no marker"
     Legacy --> Backup: "sync exact legacy snapshot"
     Backup --> Prepared: "sync WorkBoard v2 seed"
@@ -773,7 +785,9 @@ v2 reader, marker handling, adapters, and WorkBoard authority.
 Destructive backup recovery is an explicit Session administration operation,
 available only through the local CLI/session service. It requires the exact
 current Session ID, BoardID, revision, and an acknowledgement that every
-post-cutover mutation will be discarded. It atomically replaces the v2 record
+post-cutover mutation will be discarded.
+
+It atomically replaces the v2 record
 with a fresh BoardID derived from the immutable legacy backup; the existing
 marker remains the reader-floor commit. Failure before rename retains the old
 board, failure after rename retains the recovered board, and recovery never
@@ -811,7 +825,9 @@ Promotion requires one implementation PR to prove:
 
 At snapshot `cf75cd1fd6573ba48a8b788823a13d0e45f9b6b0`, an independent
 re-audit found no unresolved compatibility, Session-lifecycle, cutover,
-recovery, or one-Ready conflict in the frozen contract. Root selects
+recovery, or one-Ready conflict in the frozen contract.
+
+Root selects
 `combine`: preserve exact accepted Task/Todo results and non-Session fallback;
 adapt non-canonical legacy shapes through typed compatibility; combine one
 root-lineage adapter with the Session lifecycle owner and marker-last durable
@@ -896,7 +912,9 @@ P31.2 must not add a durable event-log sidecar. Cold construction, resume,
 fork activation, and restore staging create one synthetic in-memory bootstrap
 input only from an already validated `AuthorityModeWorkBoard` snapshot.
 Bootstrap cannot write the board, emit a tool result, enqueue input, call the
-model, or start, resume, or message an Agent. Unmarked legacy Sessions and
+model, or start, resume, or message an Agent.
+
+Unmarked legacy Sessions and
 standalone MCP remain on the existing compatibility selector and create no
 P31.2 bootstrap, durability label, or replay claim. Their first accepted
 durable Session mutation may enter the new projection only after P31.1b
@@ -918,7 +936,9 @@ owner. After the commit, the prepared swap has no validation, capacity, I/O,
 or ordinary error branch and is not a second writer. If an injected failure or
 panic nevertheless prevents that swap, the adapter records a typed
 `committed_projection_uncertain` quarantine with `retry_safe=false`, returns
-no normal success, and rejects every later mutation in that process. The board
+no normal success, and rejects every later mutation in that process.
+
+The board
 revision remains authoritative; callers and the query loop must not retry the
 operation. A fresh-process bootstrap repairs the read model before dispatch.
 Consumer notification may be lossy only after the reducer swap; the next
@@ -1064,7 +1084,9 @@ legacy writers, alter Agent generations, or lower the P31.1b reader floor.
 
 At snapshot `378691eca8b82449594d83345e35c8141336d91b`, an independent
 review found no unresolved authority, recovery, compatibility, ordering,
-resource-bound, rollback, or one-Ready conflict in the frozen contract. Root
+resource-bound, rollback, or one-Ready conflict in the frozen contract.
+
+Root
 selects `combine`: preserve WorkBoard v2 as the sole durable logical-work
 authority and the current control behavior; adapt runtime observations into
 typed immutable execution generations; combine those owners in one bounded
@@ -1186,11 +1208,15 @@ Ctrl+B requires an explicit compatibility fence. Its list and selected
 execution identity come from the explorer snapshot, but P31.3 does not map the
 old send, pause, resume, abort, output, or stop paths into
 `TaskExplorerAction`. Those controls remain exactly where they are, with their
-existing providers and eligibility checks. An Agent control is visible only
+existing providers and eligibility checks.
+
+An Agent control is visible only
 when the selected execution key exactly equals the current compatibility
 row's `(SourceID, Generation)`; matching Agent ID alone is insufficient.
 Selecting retained `agent-x/g1` while compatibility state has `agent-x/g2`
-therefore exposes no control. Existing local-task output/stop remains a
+therefore exposes no control.
+
+Existing local-task output/stop remains a
 separately labelled compatibility row and is never inferred from a WorkItem.
 Replay-only, retained, overflow-hidden, missing, stale, or otherwise
 explorer-only generations never acquire a compatibility control. P31.4 alone
@@ -1298,7 +1324,9 @@ At snapshot `ec792d987d739539391821089109d4a0df48f306`, the
 current-owner audit and independent second-line review found no remaining
 presentation-owner, generation-reuse, deterministic-selection,
 accessibility, resource-bound, rollback, or one-Ready conflict in the frozen
-contract. Root selects `combine`: preserve the P31.2 selector and existing
+contract.
+
+Root selects `combine`: preserve the P31.2 selector and existing
 runtime, detail, transcript, navigation, and control owners; adapt the current
 interactive task surfaces into one responsive explorer; combine their compact
 activity and sidebar projections; reject new runtime authority, inferred
@@ -2085,7 +2113,9 @@ resource-bound, or one-Ready conflict in the frozen contract.
 Root selects `combine`: preserve WorkBoard v2/v3 durability, immutable links,
 Task/Todo schemas and successful bytes, AgentRunner settlement, the bounded
 runtime reducer, and exact-generation dispatcher. Adapt explicit Session and
-retained execution identity to QueryEngine composition. Combine those durable
+retained execution identity to QueryEngine composition.
+
+Combine those durable
 owners with one per-standalone-server ephemeral Todo authority and TaskManager.
 Reject package-global Task/Todo/Agent state, AppState as a second task owner,
 implicit non-Session fallback, ID/status human control, and standalone Agent
@@ -2183,7 +2213,9 @@ P31.3 could not precede the engine snapshot; its reviewed
 [`root promotion decision`](#p313-root-promotion-decision) and completed
 delivery close that gate. The reviewed
 [`P31.4 root promotion decision`](#p314-root-promotion-decision) accepted the
-forward-only v3 consequence, and completed delivery closes that gate. The
+forward-only v3 consequence, and completed delivery closes that gate.
+
+The
 [`P31.5 promotion audit freeze`](#p315-promotion-audit-freeze) fixed the
 no-global, explicit-standalone, canonical-projection, and entrypoint contract,
 and the reviewed

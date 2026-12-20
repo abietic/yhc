@@ -1,151 +1,87 @@
-# Public Source And Release Boundary
+# 公开源码与发布审查
 
 **Status:** current
+
 **Last verified:** 2026-10-29
 
-> **Ownership:** public-source classification, provenance clearance, privacy
-> review, and clean-root release boundary
+> **Ownership:** 说明哪些文件可以进入公开树，以及如何分开验证来源、隐私、依赖和发布产物。
 
-This directory explains why a tracked file may enter the YHC public source
-tree. It does not authorize a remote change. The release operator must still
-materialize a clean tree, verify that exact tree, obtain explicit approval
-before remote mutation, and obtain a separate approval before changing
-visibility.
+一份可以构建的工作树还需要经过来源和隐私检查，才能成为公开候选。按下表查找证据。历史上的[首次公开审查](root-clearance.md)只能说明当时的候选树。
 
-## What the public tree contains
+| 要确认的事 | 依据 |
+|---|---|
+| 文件归属、第三方条款和映射 | [分类策略](../../quality/publication.yaml) · [公开树范围](#公开树包含什么) |
+| 是否混入本地路径、记录或密钥 | [隐私与依赖检查](#隐私与依赖检查) |
+| 二进制分发需要保留哪些声明 | [原生依赖](#原生依赖的许可声明) · [NOTICE](../../NOTICE) |
+| 哪个提交可作为首次发布的根 | [独立根提交](#首次公开的根提交) |
 
-[`quality/publication.yaml`](../../quality/publication.yaml) classifies every
-tracked path exactly once. A publishable path must be one of:
+先物化候选树，针对相同内容运行检查。准备远程仓库和更改可见性分别需要明确授权。任何一步发现树身份、签名、规则或 CI 结果不符时都应停下复核。
 
-- project-owned original expression;
-- independently expressed, reference-informed material with a current entry in
-  [`docs/migration/manifest.yaml`](../migration/manifest.yaml); or
-- compatible third-party material carrying its retained license and notice
-  evidence.
+## 公开树包含什么
 
-The checker rejects unresolved, rewrite-pending, excluded-but-present,
-unclassified, overlapping, private-operational, or reconstructable material.
-Reference mappings preserve provenance and learning value; they are evidence,
-not a license grant or future design authority.
+[分类策略](../../quality/publication.yaml)要求每个 Git 跟踪的路径恰好归入一类。可发布的内容有三种。
 
-The public tree never copies `.reference`, `.git`, `.eino-agent`, `.yhc`,
-`.claude`, ignored build evidence, local transcripts, credentials, or
-untracked files. YHC builds against the upstream Apache-2.0 ACP Go SDK.
-The Go dependency inventory records its version and license. The Web UI
-distributes Marked 18.0.9 under the MIT License. Its retained license and
-notice are under `internal/webui/assets/vendor/`. The root
-[`NOTICE`](../../NOTICE) records both attributions.
+- 项目自行创作的内容。
+- 参考其他实现后独立编写的内容，在[迁移清单](../migration/manifest.yaml)中保留现行映射。
+- 许可兼容、保留许可文本和声明依据的第三方内容。
 
-`server/appserver/**`, `internal/webui/**`, `desktop/**`, and the desktop serve
-composition file are separately classified as mutually exclusive project-owned
-rules. Marked runtime and retained license/notice paths are separately
-classified as MIT third-party material. The Node dependency policy
-(`quality/node-dependency-licenses.yaml`) is the reviewed source of truth.
-`make node-sbom` deterministically generates CycloneDX evidence below ignored
-`build/publication/` state, matching the Go SBOM boundary; generated reports
-are not public source. In particular,
-`desktop/package-lock.json` is audited by the structured Node lockfile
-validator for exact policy decisions, npm registry `resolved` URLs, and
-integrity values. The generic expression scan still examines all other lockfile
-fields after masking only those validated package fields; the publication URL
-host allowlist contains no npm registry entry and this policy has no directory
-exception for the lockfile.
+尚未确认、等待改写、应排除却仍存在、未分类、同时命中多类、包含私有运维资料或可还原受限原文的内容都无法通过检查。参考映射供追溯来源和学习使用，不能代替许可，也不决定后续设计。
 
-Desktop packages, staged backend binaries, and platform artifacts remain
-ignored local-QA outputs. They are not source-release evidence and this tree
-does not claim that any local package is signed, notarized, or distribution
-ready.
+物化公开树时排除 `.reference`、`.git`、`.eino-agent`、`.yhc`、`.claude`、忽略的构建记录、本地会话、凭据和未跟踪文件。桌面安装包、暂存的后端二进制和平台产物只用于本地验收。仅凭这些产物无法确认签名、公证或分发条件。
 
-## Privacy and dependency gates
+| 组成部分 | 如何记录 |
+|---|---|
+| 上游 Apache-2.0 ACP Go SDK | Go 依赖清单记录版本和许可，根目录 [NOTICE](../../NOTICE) 保留归属说明 |
+| Web UI 随附的 Marked 18.0.9 | 按 MIT 第三方内容单独分类，许可和声明在 `internal/webui/assets/vendor/`，根目录同样保留归属说明 |
+| `server/appserver/**`、`internal/webui/**`、`desktop/**` 与桌面服务装配文件 | 项目自有部分使用互斥规则，Marked 运行时和声明按上行处理 |
 
-The repository scanner reports only path, line, rule identifier, and a digest
-of the matched bytes. Fixed synthetic fixtures and non-secret public examples
-may be accepted only through an exact reviewed tuple in the publication policy.
-The scan fails when such a tuple is missing, duplicated, changed, or stale;
-there are no directory-level or rule-level waivers.
+Node 依赖依据 [Node 许可策略](../../quality/node-dependency-licenses.yaml)复核。`make node-sbom` 在被忽略的 `build/publication/` 下生成可复现的 CycloneDX 清单。Go 清单也保存在这里。两份报告都不进入公开源码。
 
-Release checks also require:
+对 `desktop/package-lock.json`，结构化校验先核对每个包的策略结论、npm 注册表 `resolved` URL 和完整性字段。通用表达式扫描仅遮盖已经校验过的包字段，继续检查其余内容。URL 主机允许列表没有为 npm 注册表放行，锁文件所在目录也没有豁免。
 
-- zero reachable Go vulnerability findings;
-- an exact cross-platform dependency component set;
-- a generated CycloneDX inventory reconciled with reviewed SPDX and NOTICE
-  evidence for every component;
-- a pinned secret scanner that first detects its own constructed canary; and
-- the repository Makefile formatting, lint, test, and build gates.
+## 隐私与依赖检查
 
-`make sbom` writes the current CycloneDX report only below ignored
-`build/publication/` state. `make license-check` regenerates that report and
-passes it explicitly to the fail-closed dependency-license checker. The report
-is build evidence, not public source and not part of publication-tree identity.
-`quality/dependency-licenses.yaml` remains the reviewed source-of-truth for
-license, notice, replacement, and local modification decisions.
+扫描报告只含文件路径、行号、规则 ID 和命中内容的摘要。固定的模拟数据和不含秘密的公开示例必须逐条复核。记录缺失、重复、变化或过期都会导致检查失败。没有针对整个目录或某条规则的豁免。
 
-See [`root-clearance.md`](root-clearance.md) for the candidate review summary
-and reproduction commands.
+例如，把一条命令移到另一篇指南时，可按以下顺序复核。
 
-## Clean-root publication
+1. 执行 `make publication-scan-expression PUBLICATION_ROOT=.`，从报告定位原记录和新位置。
+2. 打开对应源码，核对实际命中内容、规则和用途。只有确认仍是可公开的示例后才更新精确记录。新发现的敏感内容必须先移除。
+3. 重新运行 `make publication-check-policy` 和扫描命令，确认没有失效或未处理的记录。
 
-The public repository starts with one newly created root commit containing
-only the materialized, verified tree. The private source repository keeps its
-complete Git, pull-request, Actions, and artifact history. The clean root does
-not copy those objects merely to preserve blame or commit identifiers.
+发布前还要核对以下结果。
 
-Remote preparation and public visibility are distinct approval boundaries. If
-any repository identity, scan result, signature, ruleset, or exact-root CI
-fact differs at either boundary, the release remains private and stops.
+- Go 漏洞扫描没有可达问题，跨平台依赖组件与已审集合完全一致。
+- CycloneDX 中每个组件都能与已审的 SPDX 标识和 NOTICE 证据对应。
+- 固定版本的密钥扫描器能先检出专门构造的测试样本。
+- Makefile 中的格式、静态检查、测试和构建全部通过。
 
-## Native dependency notices
+`make sbom` 生成 Go 依赖清单。`make license-check` 会重新生成并显式传给许可检查器。报告只作为构建证据，不参与公开树的身份计算。许可、声明、依赖替换与本地修改的判断依据是[已审依赖策略](../../quality/dependency-licenses.yaml)。首次候选的结论与复现命令见[首次公开审查](root-clearance.md)。
 
-Chroma's formatter registry embeds Liberation Mono in the native executable,
-even when YHC selects terminal output. The reviewed scopes are MIT for Chroma
-and OFL-1.1-RFN for the font. The retained
-[`COPYING`](../../third_party/notices/chroma.COPYING) includes both complete
-licenses and the font copyright and reserved-name statements.
-[`provenance`](../../third_party/notices/chroma.PROVENANCE.json) pins the
-upstream version and source digest. Its detector observation remains separate:
-CycloneDX reports OFL-1.1-no-RFN, which does not replace the reviewed scopes.
-The dependency checker admits that raw observation only for the exact reviewed
-Chroma version, requires both scopes and notice retention, and rejects unknown
-license identifiers. The actual SBOM observation must equal the reviewed set;
-another known SPDX identifier or an additional observation requires new review.
+## 首次公开的根提交
 
-Use `make cli-package` for CLI delivery. Each of the four platform ZIP packages
-contains its executable and readable license/provenance files. `make build`
-also refreshes the license sidecars in each platform directory. Distribute the
-whole package rather than extracting a binary and discarding its notices.
-Desktop packaging copies the same two Chroma files into `resources/licenses/`.
-The after-pack verifier checks their exact bytes and digest against the reviewed
-source; file presence alone is insufficient. The notice directory's
-`.gitattributes` retains upstream COPYING line endings during Windows Git
-checkout, including `core.autocrlf=true`; the digest check still rejects CRLF
-conversion or any other byte change. This checkout rule is separately classified
-as project-owned control metadata and grants no permission to other notice files.
-Both delivery entrypoints use Go's
-read-only module resolver with `GOWORK=off` and offline lookup to bind the selected
-Chroma version and reject active replacements. They inspect the actual backend's
-Go build information, reject missing or changed Chroma dependencies and
-replacements, and check both GOOS and GOARCH against the supported package
-architecture. Missing architectures and universal backends are rejected.
-Desktop inspection bootstraps the backend's build Go version with the launcher,
-then selects that exact existing version from PATH or Go's standard toolchain
-module cache. It never requests a toolchain download or disables checksum
-validation, and all inspection commands share a 30-second deadline. Packaging
-therefore needs the actual build toolchain and resolved module metadata in cache;
-an older launcher can use an already cached newer compiler.
+首次公开的仓库从一个全新的根提交开始，只包含已经物化和核验的文件树。原仓库保留完整的 Git、PR、Actions 和产物历史。为了保留 blame 或提交 ID 而复制这些对象，会越过这次发布的文件边界。
 
-Publication outputs retain file-data synchronization and same-directory rooted
-rename promotion, with directory identities revalidated around promotion. Unix
-platforms also synchronize the parent directory and reject synchronization errors.
-Windows verifies and closes the directory handle without issuing the unsupported
-read-only directory flush; this does not provide Unix parent-directory crash
-durability. File write, data-sync, rename and close failures remain fatal on every
-platform, as do unexpected directory inspection and close failures.
+准备远程仓库与更改公开可见性需要分开授权。任何一次核对发现仓库身份、扫描结果、签名、规则集或目标根提交的 CI 结果不符，都要保持私有并停止发布。
 
-`go test ./scripts/publication` checks archive contents, source digest drift,
-license-scope separation, changed detector sets, module and binary version drift,
-replacements, unknown identifiers and unsafe inputs. Desktop tests use real Go
-binary fixtures for each supported package layout. A real Git CRLF-checkout
-regression verifies both license bundling and Windows CLI packaging, including
-rejection without the checkout rule and after license-byte changes. Local
-build and package evidence does not establish code signing, notarization or
-permission to publish a release.
+## 原生依赖的许可声明
+
+即使只输出到终端，Chroma 的格式化器注册表也会把 Liberation Mono 字体嵌入可执行文件。Chroma 按 MIT 审查，字体按 OFL-1.1-RFN 审查。[COPYING](../../third_party/notices/chroma.COPYING) 保留两份完整许可、字体版权和保留名称声明。[来源记录](../../third_party/notices/chroma.PROVENANCE.json)固定上游版本和源码摘要。
+
+CycloneDX 检测到的 OFL-1.1-no-RFN 与人工审查的范围分开记录。检查器只为已审的 Chroma 精确版本接受该观测值，仍要求保留两种许可范围和声明。未知标识符会失败。实际检测集合必须与已审集合一致，即使新增的是已知 SPDX 标识符，也需要重新审查。
+
+### 打包前后分别核对什么
+
+- **CLI** 使用 `make cli-package` 生成四个平台的 ZIP。每份都包含程序、可读的许可和来源文件。`make build` 也会刷新各平台目录中的配套文件。分发时请保留完整包。
+- **桌面** 将同样的两个 Chroma 文件复制到 `resources/licenses/`。打包后按源码逐字节和摘要比对，仅检查存在性不够。
+- **Windows 检出** 由声明目录的 `.gitattributes` 保留上游 COPYING 的换行，即使 `core.autocrlf=true` 也应保留原字节。CRLF 转换及其他改动都会导致摘要检查失败。这条规则单独归为项目控制文件，不授予其他文件任何许可。
+
+两个交付入口都设置 `GOWORK=off`，在离线、只读模式下解析 Go 模块，核对 Chroma 版本并拒绝生效中的替换。检查器还读取实际后端的 Go 构建信息，拒绝缺失或版本不符的依赖和替换，并按目标包核对 GOOS 与 GOARCH。缺少架构信息和通用多架构后端都无法通过。
+
+桌面检查先通过启动器读取后端使用的 Go 版本，再从 PATH 或 Go 标准工具链模块缓存中选择同一版本。检查不会请求下载工具链或关闭校验，所有检查命令共用 30 秒时限。打包前要备齐构建工具链和模块元数据。较旧的启动器可以使用已缓存的较新编译器。
+
+### 写入失败与跨平台差异
+
+发布产物先同步文件数据，再在同一目录内通过重命名替换目标，前后都要验证目录身份。任一平台的写入、数据同步、重命名、关闭失败，以及目录检查和关闭异常，都会终止流程。Unix 还会同步父目录。Windows 验证并关闭目录句柄，跳过不支持的只读目录刷新，因此无法保证与 Unix 相同的父目录崩溃持久性。
+
+`go test ./scripts/publication` 覆盖归档内容、源码摘要、许可范围、检测集合、模块与二进制版本、替换、未知标识符和不安全输入。桌面测试用真实 Go 程序验证各平台布局。真实 Git 换行回归测试涵盖 Windows CLI 打包与许可分发，并检查缺少检出规则或许可字节变化时是否拒绝。上述测试均不授予发布权限。

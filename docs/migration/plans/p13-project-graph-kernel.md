@@ -13,6 +13,10 @@
 > [`migration/STATUS.md`](../STATUS.md); source-backed comparison and evidence belong in
 > [`migration/reference/runtime/query-engine-eino-convergence-audit.md`](../reference/runtime/query-engine-eino-convergence-audit.md).
 
+[设计契约](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+
+[Frozen Program Invariants](#frozen-program-invariants) · [Rejected Controls](#rejected-controls)
+
 This is a frozen historical contract. Present-tense checklist language below
 records the acceptance boundary used during delivery; it is not ready work.
 
@@ -34,16 +38,22 @@ The isolated P13.5b Eino upstream candidate also remains useful feasibility
 evidence, but the project-native decision supersedes it as a promotion gate.
 P13.5c0 replaced the disconnected `BuildQueryGraph` experiment with an
 executable, fixture-only typed Graph kernel, and P13.5c1 bound the canonical
-model-round boundary without changing production selection. P13.5c2 then bound
+model-round boundary without changing production selection.
+
+P13.5c2 then bound
 the canonical tool round and typed after-tool decisions after P17.H0 repaired
 Plan admission and exact plan-file policy. P13.5c3 closed the complete fixture
 inner lifecycle against the durable Plan and entrypoint traces; P13.6a then
 installed the default-off new-session canary without creating a public selector
-or fallback owner. P13.6b retired the now-unused ADK evidence adapters and
+or fallback owner.
+
+P13.6b retired the now-unused ADK evidence adapters and
 renamed the live schedule/decision owner. P16.5d converged the command owners,
 and P13.7 replaced their shared live-input boundary with one durable typed
 coordinator. P13.8 then added durable public-Eino Graph interrupt/resume with
-live authority revalidation. P18.2 worktree ownership/recovery and P13.9a-d
+live authority revalidation.
+
+P18.2 worktree ownership/recovery and P13.9a-d
 foreground/background child ProjectGraph admission, durable generation replay,
 and projection-only TUI compatibility are complete. P13.10a completed cutover
 and full Legacy owner deletion; P13.10b retired the rollout adapter vocabulary,
@@ -394,7 +404,9 @@ metadata, batch membership, and model-ordered settled IDs. Mutexes, channels,
 goroutines, and live contexts are never persisted. Restore validates the
 stable-batch shape, settled-ID model order, and completed-batch prefix; the
 first incomplete safe batch may contain any already settled subset because its
-siblings execute concurrently. Restore rebuilds fresh gates, retains settled
+siblings execute concurrently.
+
+Restore rebuilds fresh gates, retains settled
 membership, and opens only that first incomplete batch. The P13.3 fixture
 caller dispatches only remaining calls; the schedule checkpoint does not store
 completed output bodies and cannot independently make a new full-message
@@ -688,6 +700,8 @@ The candidate contract used different possible names, but it had to:
 
 ```mermaid
 sequenceDiagram
+    accTitle: 工具结果提交后的三条路径
+    accDescr: 完整结果先按顺序持久化。随后才决定继续调用模型、返回消息或保存中断状态。
     participant T as ToolsNode
     participant G as ChatModelAgent graph
     participant D as Project decision hook
@@ -730,7 +744,9 @@ project kernel that returns the compiled
 remain internal, but the dataflow is fixed:
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 一次查询如何在图中继续或结束
+    accDescr: 准备一轮输入后调用模型。有工具时执行后再决定继续、返回或中断。
     S["START"] --> P["prepare round"]
     P --> M["model round"]
     M --> MB{"model decision"}
@@ -778,6 +794,7 @@ P13.5c0 deliberately removes the exported `BuildQueryGraph` and
 entrypoint, or user-documentation contract, and the old signature returns an
 raw Graph rather than the compiled Runnable and cannot express the accepted
 typed result boundary.
+
 Retaining a deprecated wrapper would preserve the disconnected owner and its
 partial-stream branch. Any external experimental importer must move to the
 supported `Query`/`QueryEngine` surface; the project does not publish a
@@ -850,7 +867,9 @@ model-ordered events/results, Bash sibling cancellation, repeated-tool
 protection before permission and execution, canonical exact-scope permission
 coalescing, pre/permission/execution/post hook ordering, context transition,
 AbortController cancel/block settlement with separate wait/execution contexts,
-invocation cancellation, and concurrent Runnable state isolation. Queued calls
+invocation cancellation, and concurrent Runnable state isolation.
+
+Queued calls
 never start after cancellation; running cancel tools receive cancellation and
 running block tools settle naturally. A cross-boundary fixture also proves the
 Graph tool node consumes P17.H0 unchanged: active Plan mode denies Bash before
@@ -880,7 +899,9 @@ pass unchanged through the unexported deterministic Graph selector. A
 concurrent shared-Runnable race fixture proves invocation-local live owners,
 and focused tests prove exact finalization, truncation rejection without tool
 execution, terminal cancellation cleanup, and a 40-tool-round unlimited
-session beyond the former 128-step Graph bound. The default Eino run-step
+session beyond the former 128-step Graph bound.
+
+The default Eino run-step
 ceiling is now `math.MaxInt`; project max-turn, bounded-recovery, cancellation,
 and terminal policies remain the effective limits. Completion evidence is
 retained in
@@ -989,7 +1010,9 @@ emits the corresponding terminal/control events.
 At cutover, the typed project coordinator becomes the single live buffer around
 Graph runs. The `queue.Manager` command path plus its `QueryParams`,
 `QueryEngineConfig`, CLI, ACP, and subagent wiring are removed in the same slice
-or its immediate deletion PR. Dual writes are forbidden. Eino `TurnLoop` may be
+or its immediate deletion PR. Dual writes are forbidden.
+
+Eino `TurnLoop` may be
 reused only if a later fixture proves it can wrap the project Graph without
 reintroducing `ChatModelAgent`/Runner ownership; it is not a required target.
 Persistence and replay tests must prove no lost, duplicated, or reordered input
@@ -1109,6 +1132,7 @@ cancellation, and terminal owner. After it assigns identity and worktree scope,
 the first child message seed, exact Session/Thread/Agent identity, complete
 parent lineage including tool-use causation, worktree CWD,
 `project_graph/v1/foreground_child`, and an fsynced `session-start` boundary.
+
 Later optimistic/terminal AgentRunner snapshots append lifecycle checkpoints
 so QueryEngine Session metadata and the kernel pin survive reconstruction.
 Internal Graph node events retain the same identity and one terminal
@@ -1129,6 +1153,7 @@ effect for a tool round, coordinator-owned permission with exact child/parent
 identity, one terminal generation, restart kernel pin, background
 non-promotion, missing-Agent fail-closed selection, parent cancellation
 translation, and the existing durable worktree cleanup/handoff contract.
+
 The test matrix also proves an existing pin rejects parent-lineage drift before
 executor/model entry and same-path admission uses no-clobber reservation.
 ACP cancellation additionally retains event-stream ownership through producer
@@ -1169,6 +1194,7 @@ marker into the same
 no-clobber pre-executor admission used by foreground children. A new Session
 committed `project_graph/v1/background_child`, exact child/parent/tool lineage,
 worktree CWD, the initial message seed, and `session-start` before model entry.
+
 Retained and evicted asynchronous resume re-established only the process-local
 background intent; durable Session metadata remained kernel authority.
 Existing identity-bearing Legacy children therefore remained Legacy, and an
@@ -1210,7 +1236,9 @@ foreground/background lineage. A child Session
 committed before Agent JSON is discoverable even when the parent checkpoint
 did not yet list its Agent ID. That crash window becomes one
 `aborted + project_graph_orphan` runtime projection, is never registered for
-continuation, and leaves the transcript unchanged. Corrupt or incomplete Agent
+continuation, and leaves the transcript unchanged.
+
+Corrupt or incomplete Agent
 JSON, cross-parent lineage, every candidate in a duplicate-identity set,
 unsupported generation, symlink, and non-regular transcript evidence are
 ignored with deterministic warnings rather than reinterpreted or dispatched.
@@ -1245,7 +1273,9 @@ Switching captures the old draft, scroll, selection, search, detail tab, and
 chat projection before activation. If the old owner has an active permission,
 question, repeated-tool, or Plan dialog, switching detaches and hides that
 presentation. An empty response waiter closes without a decision, while a
-response already submitted remains deliverable exactly once. The switch itself
+response already submitted remains deliverable exactly once.
+
+The switch itself
 neither removes nor suppresses the canonical request nor sends an implicit
 response; returning to the exact owner re-presents the same unresolved request.
 Plan/question response data is frozen at submission, and a late response from
@@ -1272,7 +1302,9 @@ control. P13.10 cutover, deletion, and hardening are complete.
 P13.10a is complete. Direct `Query` and every new root Session now use
 ProjectGraph; the unrestricted durable root stage is `full`. The legacy ReAct
 `queryLoop`, `legacyQueryKernel`, environment canary flag, production Legacy
-selector, and Legacy comparison fixtures are deleted. `legacy/v1`, unpinned,
+selector, and Legacy comparison fixtures are deleted.
+
+`legacy/v1`, unpinned,
 invalid, and unknown durable Sessions retain diagnostic identity but no
 executor: continuation and background-child admission fail before model/tool
 execution, live Session mutation, or transcript rewrite. Existing supported

@@ -1,7 +1,6 @@
 # P49 Goal Default-On And Budget-Optional Execution Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-07
@@ -9,6 +8,10 @@
 
 > **Ownership:** test-first implementation steps for the approved P49
 > default-on, budget-optional Goal and restart-safe provider-attempt repair
+
+[实施步骤](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+
+[Global Constraints](#global-constraints)
 
 **Goal:** Make Goal available by default and let an explicitly created Goal
 run and continue durably without a numeric token budget, while preserving

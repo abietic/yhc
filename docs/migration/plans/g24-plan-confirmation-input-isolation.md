@@ -9,6 +9,10 @@
 > gates. Root [`migration/PLAN.md`](../PLAN.md) alone owns executable order and
 > slice state.
 
+[设计契约](README.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals) · [Geometry Contract](#geometry-contract)
+
 The pre-fix finding and initial repair contract are frozen in
 [`recent-delivery-remediation-audit.md`](../reference/runtime/recent-delivery-remediation-audit.md#repair-contract-g24-confirmation-input-isolation).
 Implemented behavior remains owned by
@@ -40,7 +44,9 @@ viewport while the confirmation frame was visible.
 [`HandleMouse`](https://github.com/abietic/eino-agent/blob/3a35ad0534fa7d8141b6c7a87ac98907a42a3ff1/internal/tui/plan_dialog.go#L474)
 had no confirmation-first branch. Wheel input could scroll the review
 rectangle, while primary clicks could focus the review or feedback editor or
-select an underlying action through geometry published by the Plan frame. The
+select an underlying action through geometry published by the Plan frame.
+
+The
 render path published review geometry before
 [`renderBypassConfirmation`](https://github.com/abietic/eino-agent/blob/3a35ad0534fa7d8141b6c7a87ac98907a42a3ff1/internal/tui/plan_dialog.go#L939)
 and published no dedicated `No` and `Yes` hitboxes.

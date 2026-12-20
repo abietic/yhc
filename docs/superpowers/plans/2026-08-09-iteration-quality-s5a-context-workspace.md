@@ -6,11 +6,15 @@
 
 **Status:** active-plan
 **Created:** 2026-08-09
-**Plan state:** Active; F0 executed and A1 is the current lifecycle slice
+**Plan state at review:** Active; F0 executed and A1 is the current lifecycle slice
 
 > **Ownership:** implementation sequence for the documentation lifecycle and
 > report-only worktree audit accepted by the
 > [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Frozen invariants](#frozen-invariants) · [PR F0: expose a fail-closed evidence assertion](#pr-f0-expose-a-fail-closed-evidence-assertion)
 
 **Goal:** Make plan state and skill ownership truthful and machine-checkable,
 then give maintainers a safe read-only inventory for deciding which Git

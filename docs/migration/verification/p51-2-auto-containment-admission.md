@@ -8,6 +8,10 @@
 > Bash, critical live AllowOnce, durable constraints, final dispatch fencing,
 > and supported Core client projections
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Accepted result](#accepted-result) · [Contract-to-evidence map](#contract-to-evidence-map) · [Commands and observed results](#commands-and-observed-results) · [Failure and skip interpretation](#failure-and-skip-interpretation)
+
 ## Accepted result
 
 P51.2 admits an ordinary canonical built-in Bash invocation without a

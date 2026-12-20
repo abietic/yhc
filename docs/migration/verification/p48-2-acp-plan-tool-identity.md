@@ -7,6 +7,10 @@
 > ACP Plan start, every permission round, and terminal delivery without
 > replacing Plan authorization identity
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-2-acp-plan-tool-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 For one `ExitPlanMode` invocation, the non-empty

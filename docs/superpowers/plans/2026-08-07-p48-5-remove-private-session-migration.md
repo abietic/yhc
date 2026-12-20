@@ -1,13 +1,16 @@
 # Remove Private ACP Session Migration Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-07
 
 > **Ownership:** test-first implementation and closeout steps for P48.5/G46;
 > root migration queue state remains authoritative.
+
+[实施步骤](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Global Constraints](#global-constraints) · [Task 3: Remove current claims and close G46](#task-3-remove-current-claims-and-close-g46)
 
 **Goal:** Remove the unsafe private ACP `_session/export` and `_session/import`
 surface so both methods fail as unknown extensions without side effects.

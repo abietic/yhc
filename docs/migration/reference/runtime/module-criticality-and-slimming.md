@@ -1,13 +1,17 @@
 # Module Criticality and Slimming
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-14
+**Snapshot:** 2026-07-14
 **Result:** P11 audit and P12 disconnected TUI removal complete at this snapshot
 
 > **Ownership:** this report classifies module criticality and proposes bounded
 > slimming experiments and records P11/P12 evidence. Executable scope remains
 > authoritative in [`migration/PLAN.md`](../../PLAN.md), and current implementation facts
 > belong in [`migration/STATUS.md`](../../STATUS.md).
+
+[对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
+
+[Objective Function](#objective-function) · [Recommendations at the Snapshot Boundary](#recommendations-at-the-snapshot-boundary)
 
 ## Objective Function
 

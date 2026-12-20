@@ -7,6 +7,10 @@
 > rollback boundaries for the P17 Plan Mode admission, state, approval,
 > persistence, and cross-entrypoint program
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen State Contract](#frozen-state-contract) · [Verification](#verification)
+
 Root [`migration/PLAN.md`](../../PLAN.md) owns execution order and slice state.
 Current tool and session behavior belongs in
 [`architecture/capabilities/tool-registry.md`](../../../architecture/capabilities/tool-registry.md),
@@ -100,6 +104,8 @@ P17 does not:
 
 ```mermaid
 stateDiagram-v2
+    accTitle: Plan 运行时状态转换
+    accDescr: 处于计划模式时可以请求退出。等待审批和执行已批准的退出操作分属两个阶段。
     [*] --> Inactive
     Inactive --> Active: enter at a safe turn boundary
     Active --> AwaitingApproval: validated Exit request
@@ -154,7 +160,9 @@ the target mode explicitly.
 ## Dependency Graph
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 计划模式的实现依赖
+    accDescr: 先约束工具调用和执行轮次，再实现计划状态、审批、持久化和入口验证。
     H0["P17.H0 fail-closed admission"] --> T["P13.5c2 canonical tool round"]
     T --> S["P17.0 engine-owned Plan state"]
     S --> A["P17.1 structured approval"]

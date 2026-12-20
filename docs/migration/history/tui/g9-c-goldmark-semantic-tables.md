@@ -6,6 +6,10 @@
 > **Ownership:** G9.C delivery decision, compatibility boundary, verification,
 > and rollback evidence
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Safety And Compatibility](#safety-and-compatibility) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Outcome
 
 The `combine` decision replaced the custom renderer's raw pipe-splitting

@@ -9,6 +9,10 @@
 > [`editing.md`](../../../architecture/tui/contracts/editing.md) and
 > [`accessibility.md`](../../../architecture/tui/contracts/accessibility.md).
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Acceptance Evidence](#acceptance-evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P20.R2 completed the presentation half of the reopened G10 repair under the

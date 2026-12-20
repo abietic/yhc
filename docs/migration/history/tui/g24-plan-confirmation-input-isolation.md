@@ -9,6 +9,10 @@
 > confirmation-first keyboard and pointer routing, current-frame-only No/Yes
 > geometry, verification, compatibility, and rollback.
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Scope And Compatibility](#scope-and-compatibility) · [Verification](#verification) · [Rollback](#rollback)
+
 Current behavior belongs in
 [`architecture/tui/README.md`](../../../architecture/tui/README.md). The
 accepted historical contract remains in

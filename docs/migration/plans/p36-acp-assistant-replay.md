@@ -10,6 +10,10 @@
 > reasoning or weakening load settlement. Completion evidence is in
 > [`p36-1-acp-rich-assistant-replay.md`](../history/runtime/p36-1-acp-rich-assistant-replay.md).
 
+[设计契约](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
+
 ## Problem
 
 The Agentic provider path persists a complete assistant message containing

@@ -1,13 +1,16 @@
 # Agent Runtime Instruction Freshness Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-07
 
 > **Ownership:** test-first execution plan for the accepted
 > [Agent Runtime Instruction Freshness design](../specs/2026-08-07-agent-runtime-instruction-freshness-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-agent-runtime-instruction-freshness-design.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[Execution Record](#execution-record) · [File Structure](#file-structure)
 
 **Goal:** Make the repository-root Agent instructions name the current
 production query owners and fail `docs-check` when those stable ownership

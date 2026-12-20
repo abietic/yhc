@@ -1,13 +1,16 @@
 # MCP Environment-Key Identity Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-07
 
 > **Ownership:** test-first implementation and closeout steps for P48.4/G45;
 > root migration queue state remains authoritative.
+
+[实施步骤](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Task 3: Close G45 with platform evidence boundaries](#task-3-close-g45-with-platform-evidence-boundaries)
 
 **Goal:** Give ACP stdio-MCP validation, setup fingerprinting, and child-process
 environment overlay one shared OS-aware key identity.

@@ -11,8 +11,13 @@
 > Root [`migration/PLAN.md`](../PLAN.md) alone owns executable order and slice
 > state.
 
+[设计契约](README.md) · [当前文档 · 对话记录](../../architecture/state/transcripts.md)
+
+[Reader Contract](#reader-contract) · [User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals)
+
 The evidence and reference decision are frozen in
 [`multimodal-input-contract-audit.md`](../reference/runtime/multimodal-input-contract-audit.md).
+
 Current implemented behavior remains owned by
 [`composer.md`](../../architecture/tui/contracts/composer.md),
 [`acp-adapter.md`](../../architecture/platform/acp-adapter.md),
@@ -26,7 +31,9 @@ P30 completed its accepted `combine` decision. P30.0-P30.6 are complete.
 P30.2 was split at its durable-state and rollback boundaries. P30.2a delivered
 the first ref-backed transcript writer and strict reader. P30.2b removed inline
 media from the independent runtime-input ledger and transferred the same refs
-to transcript settlement. P30.2c completed ref-only lifecycle projections,
+to transcript settlement.
+
+P30.2c completed ref-only lifecycle projections,
 independent rich branching, sanitized presentation, private-migration
 rejection, and active-owner manual collection. P30.3-P30.5b delivered
 recovery, TUI, and ACP projection. P30.6 sealed the writer/reader boundary,
@@ -40,6 +47,7 @@ and close each slice. P30.1c owns immediate `UntrustedPromptInput` and
 engine-only `AdmittedPromptInput`; completed P30.2a adds a Session-private
 durable `MediaStore` and ref-backed transcript prompt record for that immediate
 path. Completed P30.2b extends that ownership to the saved-Session rich queue.
+
 Completed P30.2c extends it to ref-only lifecycle projection, independent
 branching, sanitized presentation, and active-owner manual collection.
 Completed P30.3 adds exact-turn loss-bounded historical projection,
@@ -177,7 +185,7 @@ and ACP are the first user-facing rich-input surfaces.
 ## Target Ownership
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Ordered multimodal user turn ownership
     accDescr: TUI and ACP normalize transport data into one prompt input. The engine validates it, stores private media, commits references, then prepares provider parts without creating another agent loop.
     TUI["TUI composer"] --> Adapter["Entrypoint adapter"]
@@ -1126,6 +1134,7 @@ Current evidence is
 [`ModelRegistry.Lookup`](../../../engine/model/registry.go),
 [`messagesToAgentic`](../../../engine/provider/provider.go), and the
 [`P30.0 owner inventory`](../verification/p30-0-multimodal-characterization.md).
+
 The exact ordering, unknown-capability, provider-lowering, and P30.1b
 regressions are pinned by
 [`TestP300FlattenedPromptPrecedesAllImages`](../../../engine/user_input_test.go),
@@ -1187,7 +1196,9 @@ Successful model or mode route mutation advances one engine-owned
 prompt-route generation. The existing first-round model selector, not
 `GetModelName` alone, supplies the prepared model spec. A generation,
 provider, model, capability, ref, or part-order mismatch fails before a model
-call. P30.1c does not prepare an alternate rich route: an existing fallback
+call.
+
+P30.1c does not prepare an alternate rich route: an existing fallback
 attempt may continue for text-only input, but rich input cannot cross to a
 different route without a separately admitted preparation. The separately
 configured `SummaryModel` also has no admitted rich route, so proactive
@@ -2452,6 +2463,8 @@ stream does not retroactively restore or resubmit the draft.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 多模态草稿的提交过程
+    accDescr: 终端把有序内容交给引擎。引擎校验媒体、关联身份和可用能力，再处理提交。
     participant User
     participant App as "TUI App"
     participant Engine as "QueryEngine"
@@ -2724,7 +2737,9 @@ provider bodies, and source image URI never enter an envelope. URI is retained
 only as client-supplied content metadata and is never treated as authority.
 Each metadata envelope is bounded by the existing 16 KiB resource-descriptor
 budget; all text contributed to one durable prompt remains within the existing
-1 MiB prompt-record text budget. Embedded raster blobs share the existing
+1 MiB prompt-record text budget.
+
+Embedded raster blobs share the existing
 20-image, 5 MiB per-image, and 10 MiB aggregate decoded-byte limits. They use
 the same canonical base64, MIME sniffing, dimensions, animation, selected-route
 capability, MediaStore publication, and provider-preparation owners as ordinary
@@ -2774,6 +2789,7 @@ The existing prompt-record inventory, message paging, branch/fork, lifecycle
 boundary, sanitized presentation/export, private migration rejection, delete,
 and reachability collection owners must understand the new kinds. A branch
 mints child refs for every embedded blob exactly as it does for an image.
+
 Sanitized surfaces may expose bounded kind/MIME/dimension descriptors but no
 URI, text content, bytes, base64, private ID/ref, or digest unless that surface
 already owns ordinary user-message content. Resume restores model context
@@ -2795,7 +2811,9 @@ Wire union and required-field failures use ACP invalid params with the original
 protocol block index. Audio and selected-route unsupported/unknown results use
 the existing structured unsupported-input category. Engine media/admission
 reason codes map back to the originating ACP block even when one embedded blob
-expands at the provider boundary. Persistence, closed-session, cancellation,
+expands at the provider boundary.
+
+Persistence, closed-session, cancellation,
 and delivery failures retain their existing runtime categories. Every error
 contains bounded kind/index/reason/capability facts only; it never contains
 prompt text, embedded text, URI, image data, bytes, base64, path, media ID/ref,

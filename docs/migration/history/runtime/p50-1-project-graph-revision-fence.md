@@ -8,6 +8,8 @@
 > **Ownership:** completion record for P50.1/G48; current permission behavior
 > belongs in [`permissions.md`](../../../architecture/capabilities/permissions.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
 ## Outcome
 
 ProjectGraph now rejects an external effective-policy revision introduced

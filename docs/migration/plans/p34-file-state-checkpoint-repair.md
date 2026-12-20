@@ -9,6 +9,10 @@
 > when its incremental transcript append fails after a successful file tool.
 > Root [`PLAN.md`](../PLAN.md) alone owns live execution order.
 
+[设计契约](README.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
+
+[Outcome](#outcome) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
+
 ## Outcome
 
 P34.1 is complete. Read, Edit, and Write still update the cumulative

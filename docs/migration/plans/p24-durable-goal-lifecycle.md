@@ -10,10 +10,15 @@
 > persisted Goal execution. Root [`migration/PLAN.md`](../PLAN.md) alone owns
 > executable order and slice state.
 
+[设计契约](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+
+[User Outcome](#user-outcome) · [Scope And Non-Goals](#scope-and-non-goals) · [Durable Continuation Contract](#durable-continuation-contract) · [Verification Matrix](#verification-matrix)
+
 Comparative evidence is frozen in
 [`durable-goal-lifecycle-audit.md`](../reference/runtime/durable-goal-lifecycle-audit.md)
 and the focused
 [`headless-goal-execution-audit.md`](../reference/runtime/headless-goal-execution-audit.md).
+
 Current query, session, runtime-input, and budget behavior remains owned by
 [`query-engine.md`](../../architecture/runtime/query-engine.md),
 [`sessions.md`](../../architecture/state/sessions.md),
@@ -26,7 +31,9 @@ service, checkpoint sampling, and cold-normalization boundary. P24.2a then
 completed ordered Goal lifecycle projection, exact root/descendant identity,
 root active time, pending completion intent, and blocker enforcement. P24.2b
 completed the transcript-backed exact provider ledger, one root/child
-admission gate, usage coverage, recovery, and budget transitions. Their
+admission gate, usage coverage, recovery, and budget transitions.
+
+Their
 delivery evidence is
 [`p24-1-durable-goal-state.md`](../history/runtime/p24-1-durable-goal-state.md)
 and
@@ -34,15 +41,20 @@ and
 plus
 [`p24-2b-goal-provider-accounting.md`](../history/runtime/p24-2b-goal-provider-accounting.md).
 P24.3 has now completed the feature-disabled durable continuation item/cursor
-lifecycle. Its evidence is
+lifecycle.
+
+Its evidence is
 [`p24-3-durable-goal-continuation.md`](../history/runtime/p24-3-durable-goal-continuation.md).
 P24.4 completed the off-by-default saved-root TUI command/tool/progress and
 dedicated continuation consumer. Its evidence is
 [`p24-4-tui-goal-workflow.md`](../history/runtime/p24-4-tui-goal-workflow.md).
+
 P24.5a completed the matching saved-root Plain command/tool/progress consumer
 with one stdin broker and visible dedicated continuation. Its evidence is
 [`p24-5a-plain-goal-consumer.md`](../history/runtime/p24-5a-plain-goal-consumer.md).
-P24.5b completed the first explicit bounded headless Goal consumer. Its
+P24.5b completed the first explicit bounded headless Goal consumer.
+
+Its
 evidence is
 [`p24-5b-bounded-headless-goal.md`](../history/runtime/p24-5b-bounded-headless-goal.md).
 P24.5c is complete. P24.6 closed the default-on promotion decision as
@@ -122,6 +134,8 @@ P24 does not:
 
 ```mermaid
 flowchart TB
+    accTitle: 目标状态由谁修改
+    accDescr: 用户、协议和模型操作进入引擎的目标管理逻辑，持久化后再交给各入口显示。
     User["user or negotiated client"] --> Action["typed Goal action"]
     Model["root model Goal tools"] --> Action
     Action --> Owner["QueryEngine Goal transition owner"]
@@ -187,7 +201,9 @@ A nil `TokenBudget` represents a saved paused draft only; every `active` Goal
 has a positive value. `StatusReason` is bounded, non-secret user-facing text.
 The pending-completion fields are an intent bound to one turn and objective
 revision, never completion proof by themselves. `BlockerTurnIDs` retains at
-most the three distinct IDs needed by the guard. `UsageLedgerRevision` is a
+most the three distinct IDs needed by the guard.
+
+`UsageLedgerRevision` is a
 cursor over transcript lifecycle usage records, not a second usage store.
 `PendingUsageAdmission` contains only stable Goal/objective, Session/thread/
 Agent/generation, turn, route, and call-attempt identity plus its admission
@@ -303,6 +319,7 @@ The token budget is a continuation/provider-admission threshold based on
 reported usage, not a prepaid billing ceiling: one already admitted provider
 call can finish above the threshold because its authoritative usage arrives
 after the response. The UI and machine-readable result state this explicitly.
+
 To bound that overshoot, the first release permits at most one unaccounted
 Goal-bound provider call across the root and descendants. Once a committed
 record reaches the cap, all queued but unadmitted Goal calls stop and no new
@@ -391,6 +408,8 @@ different payload fails closed.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 目标续跑的持久化顺序
+    accDescr: 本轮结束后先核对目标并持久化。续跑输入写入队列后，由空闲入口领取。
     participant Turn as "ProjectGraph turn"
     participant Goal as "QueryEngine Goal owner"
     participant Transcript as "Transcript and Session checkpoint"
@@ -537,7 +556,9 @@ identity cannot authorize Goal accounting or recovery.
 assistant message. `conversationHistory` then feeds committed assistant
 messages into `UsageSummary`, whose provider-reported counts are process-local
 session totals. Lifecycle transcript boundaries persist only cumulative
-snapshots. A retry, fallback, compaction call, child generation, or crash
+snapshots.
+
+A retry, fallback, compaction call, child generation, or crash
 therefore has no append-only identity that proves whether one exact Goal-bound
 provider request was admitted, charged, duplicated, or left ambiguous.
 `TestUsageSummaryDistinguishesKnownZeroFromMissingMetadata`,
@@ -631,7 +652,9 @@ At promotion, the production runtime-input union contained `user_prompt`,
 `permission_decision`, and `stop`. `RuntimeInputCoordinator.EnqueueBounded`
 already persists an idempotent item before publishing its generic signal,
 recovers processing items to pending, and removes transcript-delivered
-identities. `ClaimNextRuntimeItem` is production-wired to TUI, Plain, and ACP
+identities.
+
+`ClaimNextRuntimeItem` is production-wired to TUI, Plain, and ACP
 and currently delegates idle selection to the generic coordinator.
 `SubmitRuntimeItem` turns every non-permission item into an ordinary prompt
 whose initial transcript commit settles delivery.

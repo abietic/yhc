@@ -8,6 +8,10 @@
 > rollback, and verification evidence for recovering useful behavior from the
 > pre-reset P19/TUI workspace
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[User Problem](#user-problem) · [Compatibility And Safety](#compatibility-and-safety) · [Verification](#verification) · [Rollback](#rollback)
+
 ## User Problem
 
 Resetting the integration checkout to `origin/master` removed useful

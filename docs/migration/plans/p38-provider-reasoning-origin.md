@@ -14,6 +14,10 @@
 > delivery evidence is in
 > [`p38-0-provider-reasoning-origin.md`](../history/runtime/p38-0-provider-reasoning-origin.md).
 
+[设计契约](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Problem](#problem) · [Accepted owner and compatibility](#accepted-owner-and-compatibility) · [Required deterministic evidence](#required-deterministic-evidence) · [Rollback](#rollback)
+
 ## Problem
 
 The durable assistant message retains Agentic OpenAI reasoning text and its
@@ -101,7 +105,9 @@ invalid for reuse and do not make the Session unreadable.
 The binding has its own `assistant-origin-binding/v1` codec. Its payload digest
 is lowercase hexadecimal SHA-256 over the complete `schema.Message` JSON value
 after the internal logical ID is assigned and before the containing record is
-written. The optional origin sidecar is outside those bytes. The implementation
+written. The optional origin sidecar is outside those bytes.
+
+The implementation
 must use one private versioned encoder, include every Message JSON field, sort
 map keys deterministically, reject values it cannot encode canonically, and
 freeze golden bytes for populated legacy and current fields. The digest is an

@@ -8,6 +8,10 @@
 > and deletion fences, and the retained rollback floor. P31.5 owns old-owner
 > deletion and cross-entrypoint closeout.
 
+[交付档案](../README.md) · [同项验证](../../verification/p31-4-fenced-execution-relations.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
+
+[Outcome](#outcome) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P31.4 completed the accepted `combine` slice. WorkBoard remains the durable

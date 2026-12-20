@@ -6,6 +6,10 @@
 > **Ownership:** G11.F1 compatibility-owner deletion, residual source
 > classification, focused evidence, compatibility, and rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Classified Production Boundary](#classified-production-boundary) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Outcome
 
 The accepted G11 `combine` program's `project-native` deletion slice removes
@@ -49,7 +53,9 @@ Fixed-width Lip Gloss composition is centralized behind
 `contentRenderStyleWidth`, which projects origin-sensitive tabs with the
 selected profile before delegating styling, padding, borders, and compatibility
 wrapping. It remains an explicit renderer adapter until Lip Gloss accepts
-`DisplayCellProfile` directly. Other classified selectors are streaming
+`DisplayCellProfile` directly.
+
+Other classified selectors are streaming
 statistics, attachment thresholds, composer/Vim rune offsets, semantic word
 selection, low-level profile iterator policy, Bubbles textarea adapters, or
 rendered-widget row accounting. Every allowlist entry names its current owner,

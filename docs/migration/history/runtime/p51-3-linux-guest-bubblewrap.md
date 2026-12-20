@@ -7,6 +7,8 @@
 > **Ownership:** completion record for prompt-approved Linux Guest containment;
 > current behavior belongs in architecture and operator documentation
 
+[交付档案](../README.md) · [同项验证](../../verification/p51-3-linux-guest-bubblewrap.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+
 ## Outcome
 
 Linux amd64/arm64 `workspace-write` Guest Bash now uses the fixed

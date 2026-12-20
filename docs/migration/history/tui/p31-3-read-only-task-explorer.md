@@ -8,6 +8,10 @@
 > rollback boundary. P31.4 owns durable execution-link admission and
 > engine-declared mutation controls.
 
+[终端档案](README.md) · [同项验证](../../verification/p31-3-read-only-task-explorer.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility And Identity Fence](#compatibility-and-identity-fence) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P31.3 completed the accepted `combine` slice without moving runtime or durable

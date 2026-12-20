@@ -8,6 +8,10 @@
 > harness executable. The accepted implementation and rollback contract are in
 > [`p43-real-repository-evaluation.md`](../plans/p43-real-repository-evaluation.md).
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p43-0-real-repository-evaluation.md) · [当前文档 · 测试策略](../../contributing/testing-strategy.md)
+
+[Result](#result) · [Reproduce](#reproduce)
+
 ## Result
 
 P43.0 is ready because one test-only prototype now drives the public headless

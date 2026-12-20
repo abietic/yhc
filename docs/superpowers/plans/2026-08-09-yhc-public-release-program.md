@@ -30,6 +30,10 @@ scanners, CycloneDX SBOM, and repository-owned publication tooling.
 > [YHC Public Release And Identity Migration Design](../specs/2026-08-09-yhc-public-release-design.md).
 > Each leaf plan owns its named implementation surface.
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Terminal Evidence](#terminal-evidence) · [Task 3: Implement Identity And Compatibility](#task-3-implement-identity-and-compatibility)
+
 ## Terminal Evidence
 
 | Boundary | Verified result |
@@ -99,7 +103,7 @@ post-bootstrap protected workflow remains usable.
 ## Locked Plan Graph
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: YHC public release implementation dependency graph
     accDescr: Publication inventory begins first. Core identity then enables state and protocol compatibility. Final readiness gates all code before clean-root assembly, remote bootstrap, visibility promotion, and public acceptance.
     A["Initial publication inventory"] --> B["Core identity"]

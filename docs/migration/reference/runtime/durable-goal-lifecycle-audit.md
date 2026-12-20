@@ -6,11 +6,15 @@
 `411eff73f026`, Crush `2af939d8e900`, Grok Build `a5727c596045`,
 official ACP v1 plus `github.com/coder/acp-go-sdk` v0.13.5, and current
 official Codex documentation
-**Last verified:** 2026-07-29
+**Snapshot:** 2026-07-29
 
 > **Ownership:** source-backed evidence for persisted Goal state, automatic
 > continuation, budget, recovery, and entrypoint behavior. This report does
 > not own current Eino-Agent behavior or executable order.
+
+[对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Research Boundary](#research-boundary) · [Current Eino-Agent Evidence](#current-eino-agent-evidence) · [Grok Build Boundary](#grok-build-boundary)
 
 ## Conclusion
 
@@ -287,7 +291,9 @@ runtime guarantee.
 Codex's Goal budget is also post-accounting rather than a provider-admission
 quota. `state/src/runtime/goals.rs:499-610` adds reported usage and then changes
 status; its tests at `:1183-1251` continue charging already in-flight usage
-after the Goal becomes `budget_limited`. No Goal-specific reservation or
+after the Goal becomes `budget_limited`.
+
+No Goal-specific reservation or
 remaining-budget check was found before provider entry. One admitted turn can
 therefore overshoot, and the snapshot does not prove that child/subagent usage
 is aggregated into the root thread's Goal. Those are explicit divergence and

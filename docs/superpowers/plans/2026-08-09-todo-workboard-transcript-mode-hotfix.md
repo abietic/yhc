@@ -1,7 +1,6 @@
 # Todo And WorkBoard Transcript Mode Hotfix Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Last verified:** 2026-08-09
@@ -9,6 +8,10 @@
 
 > **Ownership:** executable test-first steps for the approved
 > [Todo and WorkBoard transcript mode hotfix design](../specs/2026-08-08-todo-workboard-transcript-mode-hotfix-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-08-todo-workboard-transcript-mode-hotfix-design.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Global Constraints](#global-constraints)
 
 **Goal:** Repair legacy private transcript roots for Todo/Task persistence, describe `TodoWrite` as trusted durable runtime state, and prevent Darwin Guest Bash from modifying `.eino-agent` control-plane files.
 

@@ -30,6 +30,10 @@ and existing permission/memory/TUI oracles.
 > from the [YHC public-release design](../specs/2026-08-09-yhc-public-release-design.md).
 > Session bundles, cron, and worktrees are owned by the state-continuity plan.
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 运行入口](../../architecture/platform/entrypoints-and-transports.md)
+
+[Task 4: Migrate User And Project Memory](#task-4-migrate-user-and-project-memory) · [Task 6: Verify The Plain-State Safety Envelope](#task-6-verify-the-plain-state-safety-envelope)
+
 ## Global Constraints
 
 - Canonical defaults write only under `.yhc` or `~/.yhc`. Legacy defaults are

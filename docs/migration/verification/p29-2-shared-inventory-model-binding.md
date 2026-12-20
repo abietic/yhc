@@ -7,6 +7,10 @@
 > selector, model-control transaction, Session binding, recovery guard,
 > compaction, fork/export/listing, and entrypoint projection behavior.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p29-2-shared-inventory-model-binding.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Reproduction](#reproduction) · [Boundary](#boundary)
+
 ## Result
 
 P29.2 maps the promoted contract to production behavior:

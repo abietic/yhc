@@ -7,10 +7,14 @@
 
 **Status:** active-plan
 **Created:** 2026-08-13
-**Plan state:** Active; implementation complete, final committed-tree and physical acceptance remain
+**Plan state at review:** Active; implementation complete, final committed-tree and physical acceptance remain
 
 > **Ownership:** executable, test-first delivery sequence for the accepted
 > [YHC Desktop Workbench Forward-Port design](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+
+[Rollback and failure boundaries](#rollback-and-failure-boundaries)
 
 **Goal:** Deliver a usable YHC-native Desktop workbench without publishing the
 private source branch history, bypassing canonical session admission, or

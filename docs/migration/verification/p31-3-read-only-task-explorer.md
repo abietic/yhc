@@ -8,6 +8,8 @@
 > explorer, responsive projections, exact-generation compatibility fence,
 > bounded rendering, PTY lifecycle, and source-owner boundaries.
 
+[验证索引](README.md) · [同项交付结果](../history/tui/p31-3-read-only-task-explorer.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

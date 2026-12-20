@@ -27,6 +27,10 @@ moves, repository publication scanner, and focused CLI/build/TUI tests.
 > [YHC public-release design](../specs/2026-08-09-yhc-public-release-design.md).
 > State import and ACP/MCP protocol behavior are explicitly out of scope.
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[Global Constraints](#global-constraints) · [Task 6: Close Core Identity](#task-6-close-core-identity)
+
 ## Global Constraints
 
 - Canonical product is `YHC — Yet Hooked on Coding`; canonical module and

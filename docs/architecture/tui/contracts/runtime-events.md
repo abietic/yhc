@@ -1,4 +1,4 @@
-# Runtime Event and Snapshot Contract
+# 从事件到可重放的快照
 
 **Status:** current
 
@@ -7,6 +7,10 @@
 **Ownership:** `engine.QueryEngine` owns event identity and publication;
 [`RuntimeStateStore`](../../../../engine/runtime_state.go) owns bounded
 runtime truth; `internal/tui.App` owns presentation state.
+
+一条权限请求到达时，先查事件所属的会话、线程、回合与序号，再核对 `RuntimeStateStore` 的状态，最后看界面收到的更新。如果快照已经正确而界面还在等待，应优先检查订阅和选择逻辑，避免为刷新画面重新发起工具调用。
+
+[事件顺序](#identity-and-ordering) · [事件分类](#event-families-and-delivery) · [状态归并](#reducer-contract) · [重放](#replay) · [等待授权](#attention-and-permissions)
 
 ## Boundary
 
@@ -19,7 +23,9 @@ An active root Goal binds the emitter after turn admission. Turn start,
 permission/foreground-child wait boundaries, and turn finish use
 `EventGoalLifecycle`; ordinary events on the same root or descendant carry the
 same immutable Goal identity. External Goal transitions apply through the same
-decorator/reducer without granting a transport mutation authority. TUI consumes
+decorator/reducer without granting a transport mutation authority.
+
+TUI consumes
 the reducer-owned snapshot; Plain renders bounded lifecycle lines from the
 same lossless events. A negotiated ACP Goal session captures the last lifecycle
 event for its private update notification, while the dedicated headless Goal
@@ -46,7 +52,9 @@ Engine-owned worktree transitions are out-of-band: the lifecycle service first
 commits a durable record revision, then
 [`reduceWorktreeLifecycleTransition`](../../../../engine/worktree_lifecycle.go)
 assigns the owner Agent/session/thread envelope and applies the same canonical
-sequence/reducer boundary. Agent launch now consumes that same service: Ready
+sequence/reducer boundary.
+
+Agent launch now consumes that same service: Ready
 is reduced before child model entry, and terminal Removed, Retained, or
 CleanupFailed state follows the durable record revision. Foreground,
 background-notification, and TaskOutput views carry a bounded Agent handoff;
@@ -128,7 +136,9 @@ Attempt-owned assistant, stream, and uncommitted tool events carry the same
 attempt identity. After a switch-eligible overload and constructable alternate
 are confirmed, the engine emits `discarded`, then an exact tombstone only for
 retractable output, then the next `started` event before dispatch. A switched
-attempt does not also emit terminal `failed`. The reducer removes only the
+attempt does not also emit terminal `failed`.
+
+The reducer removes only the
 tombstoned attempt's matching live/message projection; ChatView separately
 clears the exact assistant, thinking, tool index, active tool, and progress
 owners. The TUI projects one warning only from a safe later `started` event;
@@ -162,7 +172,9 @@ permission resolution may settle terminal-with-attention state. A duplicate
 same-turn terminal is tolerated for the existing structured-output path.
 Out-of-band worktree lifecycle events may precede child launch or interleave
 with the parent turn; they advance their owner thread sequence and projection
-without seizing or clearing an active user turn. Decoration reconciles its
+without seizing or clearing an active user turn.
+
+Decoration reconciles its
 local sequence cache with the shared store because the child QueryEngine may
 advance the same thread between parent-owned service transitions.
 The process-local Agent `backgrounded` transition follows the same sequence
@@ -250,7 +262,9 @@ The primary snapshot independently bounds WorkItems, execution generations,
 links, and attention to 128 rows, caps inline text at 512 runes, and exposes
 100-row terminal archive pages. WorkExecutionLinks are exact BoardID,
 WorkItem ID, Agent ID, and generation tuples; missing or stale targets remain
-explicit rather than inferred. `QueryEngine` declares exact inspect, switch,
+explicit rather than inferred.
+
+`QueryEngine` declares exact inspect, switch,
 send, cancel-input, pause, resume, cancel, and continue capabilities from the
 current board and execution facts. A legacy Session without authoritative
 WorkBoard state gets only exact-generation read-only transcript/navigation
@@ -266,15 +280,20 @@ Goal lifecycle events are likewise projection only. Durable root Goal state
 and descendant binding live in Session metadata; replay, restore, snapshot
 reads, and TUI rendering cannot mutate Goal state or enqueue work. Session
 restore installs the latest durable Goal snapshot directly and synthesizes no
-event or sequence. P24.2b adds `usage_recorded`,
+event or sequence.
+
+P24.2b adds `usage_recorded`,
 `usage_admission_released`, `usage_limited`, and `budget_limited` phases plus
 detached coverage and pending-admission fields. Those diagnostics contain
 durable identity only and grant no provider, budget, or mutation capability.
+
 The reducer accepts all four phases after checking their logical-turn identity
 and phase-specific evidence: settled usage has no pending admission, a budget
 limit has a reached non-zero cap, and usage limitation retains the matching
 pending admission and `pending` coverage. Child usage may settle after the root
-terminal or while another root turn runs. These out-of-band diagnostics update
+terminal or while another root turn runs.
+
+These out-of-band diagnostics update
 only the Goal snapshot and ordered event projection; they do not reopen a
 terminal, clear a live message, take over the active turn, or change Agent
 execution state. A missing thread starts idle rather than inventing a running
@@ -336,7 +355,9 @@ If the view being left owns an active permission, question, repeated-tool, or
 Plan dialog, [`suspendThreadAttentionPresentation`](../../../../internal/tui/thread_attention.go)
 hides the modal, detaches its sender, and closes the empty Bubble Tea response
 channel. A response already buffered by the dialog remains deliverable exactly
-once; navigation cannot withdraw it. Otherwise the request stays in
+once; navigation cannot withdraw it.
+
+Otherwise the request stays in
 `threadAttentionStore`, remains absent from the suppressed set, and is
 presented again only when its exact owner becomes active. Submitted
 Plan/question data and stack ownership remain bound to that request, so a late
@@ -405,7 +426,7 @@ dialog.
 The canonical permission route is:
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Permission presentation routes
     accDescr: Live coordinator requests and durable ProjectGraph requests converge on one owner-scoped TUI attention store; typed responses return only to their original engine owner.
     PC["PermissionCoordinator"] --> AD["App permission adapter"]

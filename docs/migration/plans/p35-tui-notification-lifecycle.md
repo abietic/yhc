@@ -7,7 +7,11 @@
 
 > **Ownership:** completed atomic contract for Bubble Tea-owned notification
 > delivery, redraw, and TTL expiry. Current behavior belongs to the
-> [TUI architecture](../../architecture/tui/README.md#notification-lifecycle).
+> [TUI architecture](../../architecture/tui/README.md#通知生命周期).
+
+[设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
 
 ## Problem
 

@@ -9,26 +9,30 @@
 > `projectGraphQueryKernel` plus its protected checkpoint sidecar for the
 > single production traversal, durable HITL, and child execution
 
+一个会话可以接收多次输入。每次提交都要核对已保存的内核标记，再决定能否开始新的一轮。下表从可观察的结果定位实际执行点。
+
+[验证行为](#behavior-verification-guidance) · [持久目标](#durable-goal-state-and-projection) · [执行流程](#runtime-flow) · [查询图](#project-graph-kernel-boundary) · [异常与约束](#invariants-and-edge-cases)
+
+## 快速定位
+
+| 你在找什么 | 先读哪里 | 失败时的结果 |
+|---|---|---|
+| 一条根消息如何开始 | 本页“Which boundary owns a conversation” | 不支持的 kernel pin 在模型或工具前失败 |
+| 工具、模型和事件的顺序 | [model and tool execution](model-and-tool-execution.md) | 以终态和持久化记录为准 |
+| 已保存会话如何继续 | [sessions](../state/sessions.md) | 准入或恢复失败时不重写 transcript |
+| 输入排队或取消 | [input queue](input-queue.md) | 不把旧的投影当成新的提交 |
+
 ## Which boundary owns a conversation
 
-`QueryEngine` is the production conversation boundary. It owns long-lived
-session state and subsystem instances; each `SubmitMessage` creates a turn event
-stream and invokes ProjectGraph. Every new root Session pins
-`project_graph/v1` with the unrestricted `full` stage, while resume validates
-the durable version rather than reinterpreting history. Historical
-`legacy/v1` and unpinned transcripts remain discoverable, inspectable, and
-exportable, but continuation fails before model/tool execution or transcript
-mutation. Child execution adds two internal ProjectGraph stages:
-synchronous `RunAgent` pins
-`foreground_child`, while a new asynchronous `RunAgentBackground` Session pins
-`background_child`. Neither stage is root-selectable. Async continuation
-honors a supported ProjectGraph pin; a retired or unpinned child fails
-admission, while a foreground child resumed through `SendMessage` remains on
-its foreground Graph pin. The host selects a traversal provider for the admitted ProjectGraph stage.
-Direct `Query` accepts the same runtime profile. See the [configuration and turn diagrams](core-module-composition.md). TUI, plain, headless,
-ACP, and child Agents use the `QueryEngine` boundary. See
-[`architecture/runtime/README.md`](README.md) for the runtime index and
-[`architecture/README.md`](../README.md) for entrypoints.
+`QueryEngine` 保存跨轮状态，`SubmitMessage` 为一次输入建立事件流。根会话固定使用 `project_graph/v1` 的 `full` 阶段，恢复前验证持久化标记。旧 `legacy/v1` 和缺少标记的记录可检查或导出，继续请求会在执行模型、调用工具或改写记录前被拒绝。
+
+| 执行入口 | 阶段 | 如何继续 |
+|---|---|---|
+| TUI、Plain、Headless、ACP 和工作台的根会话 | `full` | 使用原来的会话标记 |
+| `RunAgent` | `foreground_child` | `SendMessage` 保留该子会话的标记 |
+| `RunAgentBackground` | `background_child` | 只接受受支持的子会话标记 |
+
+子会话的阶段由宿主选择。直接调用 `Query` 也使用运行时配置中的遍历实现。详见[模块选择与时序](core-module-composition.md)。
 
 ## Behavior verification guidance
 
@@ -37,7 +41,9 @@ child prompts share the behavior-verification policy owned by
 [`prompt_builder.go`](../../../engine/context/prompt_builder.go). For changes
 to behavior, it asks for requirement-to-check mapping, supported non-default
 configuration checks, intermediate-state and progress checks for concurrency,
-and explicit verified/failed/unverified reporting. Checks derive expected
+and explicit verified/failed/unverified reporting.
+
+Checks derive expected
 results from the user contract rather than the changed implementation.
 This guides model behavior; it does not mechanically prove task completion,
 automatically start another model, or override custom root prompts. Existing
@@ -92,7 +98,9 @@ One logical Goal turn may cross several ProjectGraph query turns while waiting
 for permission. The waiting terminal remains the final publication for that
 query turn but retains the Goal turn and its excluded wait interval; the
 targeted permission decision rebinds the same Goal identity without counting
-as steering. A successful or failed final terminal checkpoints
+as steering.
+
+A successful or failed final terminal checkpoints
 `RootActiveTimeMillis`, emits `turn_finished` immediately before terminal, and
 then releases process-local ownership. Foreground child waits and human
 permission waits do not accrue root time. A terminal checkpoint failure emits
@@ -123,7 +131,9 @@ stream, the engine checkpoints one pending admission containing exact
 Goal/objective, root and executing Session/thread/Agent generation, logical
 Goal turn/round, logical request ID, model attempt ID and index, model profile,
 retry index, and provider-call identity. Settlement matches that complete v2
-identity exactly. The provider call ID is also the Claude request correlation
+identity exactly.
+
+The provider call ID is also the Claude request correlation
 ID. A final cumulative provider usage snapshot is
 normalized once, appended and fsynced in the Goal transcript ledger, then
 applied to `TokensUsed`, `UsageLedgerRevision`, coverage, and any
@@ -133,7 +143,9 @@ A proven pre-dispatch failure may release the admission. Once dispatch may
 have occurred, missing or invalid usage, corrupt/conflicting recovery
 evidence, or uncertain ledger durability makes the Goal `usage_limited` and
 blocks every later root or child admission. Recovery applies an exact flushed
-record once or fails closed on an unresolved pending admission. The main
+record once or fails closed on an unresolved pending admission.
+
+The main
 round, retry/fallback seam, compaction, permission classifier/explainer, tool
 summary, and WebFetch AI helper use the same capability. The advisory
 permission reviewer and long-session background models do not run under an
@@ -146,7 +158,9 @@ remaining capacity, settled provider accounting, no pending
 completion intent, and no human or child wait. Terminal aftercare writes one
 immutable continuation cursor in the complete Goal checkpoint, then
 idempotently enqueues the matching deterministic
-`RuntimeItemGoalContinuation` at `PriorityLater`. The cursor binds the exact
+`RuntimeItemGoalContinuation` at `PriorityLater`.
+
+The cursor binds the exact
 Goal, objective and state revisions, root scope, predecessor turn and
 terminal, budget and usage ledger, continuation ordinal, runtime revision, and
 checkpoint/next-turn identity. A checkpoint failure creates neither cursor nor
@@ -158,7 +172,9 @@ publishes no generic transport signal, and public `SubmitRuntimeItem` cannot
 turn it into a prompt. P24.4 adds a separate coalesced Goal notification plus
 gated `QueryEngine` claim/submission methods. P24.5a extends the same
 capability from saved-root TUI to saved-root Plain without changing the
-generic selectors. P24.5b adds the only headless consumer through its distinct
+generic selectors.
+
+P24.5b adds the only headless consumer through its distinct
 bounded `headless-goal` composition identity. P24.5c adds an ACP consumer only
 when the connection negotiates private Goal version 1 and the Goal capability
 is enabled. Production composition roots default that capability to enabled
@@ -173,7 +189,9 @@ budget eligibility (an absent budget is unlimited), Plan and permission
 exclusion, cancellation, and pending
 user input. Pause, edit, clear, budget change, cancellation, or explicit user
 input checkpoints a permanent rejection before the coordinator item is
-rejected and settled. A transcript receipt settles an admitted item before any
+rejected and settled.
+
+A transcript receipt settles an admitted item before any
 provider call; the Goal cursor then records `delivered`. Recovery uses the
 cursor, queue ledger, rejection, and transcript receipt together: an exact
 pending or admitting cursor recreates at most the same item, while delivered,
@@ -199,6 +217,7 @@ create, edit, pause, resume, clear, or budget authority to the model.
 P24.5c exports `ApplyGoalControl` as a typed optimistic adapter over that same
 transition service. ACP supplies exact expected Goal identity and revision;
 the adapter serializes with TUI/Plain controls and returns only detached state.
+
 An exact `_eino/goal/continue` request uses the existing dedicated
 claim/submission APIs and canonical ACP event/permission driver. It drains the
 producer before reading durable truth and never calls `SubmitMessage`.
@@ -208,11 +227,15 @@ revision plus durable continuation receipt/rejection remain replay authority.
 The TUI consumes the dedicated wake only while idle and renders reducer-owned
 status. Plain instead owns one process-lifetime `plainInputBroker`: it is the
 only `ReadString` caller, and both idle input plus permission/Plan interaction
-consume its typed line/EOF results. The Plain idle driver drains completed
+consume its typed line/EOF results.
+
+The Plain idle driver drains completed
 input, then checks exact ProjectGraph permission ownership, then rechecks
 input immediately before the dedicated Goal claim. It prints a bounded
 `[Goal continuation]` attribution and lifecycle progress through one writer;
-the internal continuation prompt is never presented as user input. EOF,
+the internal continuation prompt is never presented as user input.
+
+EOF,
 `/exit`, or context cancellation calls the existing engine stop owner, which
 durably pauses an active Goal and retires an unadmitted cursor before exit.
 Supported production composition roots enable the feature by default and leave
@@ -223,7 +246,9 @@ The dedicated `headless-goal` entrypoint resumes one exact saved Session,
 inspects durable Goal state, and consumes only
 `ClaimNextGoalContinuation`/`SubmitGoalContinuation`. It drains a whole
 canonical turn, then re-reads `GoalSnapshot`; a completed query turn is never
-treated as Goal completion. A required positive continuation bound limits
+treated as Goal completion.
+
+A required positive continuation bound limits
 process work, while the existing Goal token budget and provider ledger remain
 the execution authority. The process emits one versioned text or JSON result
 and exits `0` only for durable `complete`. Ordinary `exec` and `-p` remain
@@ -268,7 +293,9 @@ background services, MCP connections, and owned agent runners.
 `queryWithKernel` initializes the query-local repeated-call guard and
 dependencies, calls ProjectGraph, then emits completed command-lifecycle events
 after the terminal decision. Public `Query` and `QueryEngine` both resolve the
-selected traversal provider, which defaults to the shared compiled `projectGraphQueryKernel`. The deleted imperative traversal has
+selected traversal provider, which defaults to the shared compiled `projectGraphQueryKernel`.
+
+The deleted imperative traversal has
 no compatibility executor.
 `runCanonicalRoundPreparation`,
 `runCanonicalModelRound`, `runCanonicalAfterModelRound`,
@@ -282,7 +309,9 @@ owners used by Graph traversal.
 The canonical model node also owns one process-local model-attempt coordinator.
 It freezes complete-request admission and reasoning intent, classifies
 same-route retry versus overload-only profile switching, and emits bounded
-attempt events. A successful switch disposes the old attempt as `discarded`,
+attempt events.
+
+A successful switch disposes the old attempt as `discarded`,
 optionally retracts only its exact TUI projection, then starts the admitted
 alternate. These events are reduced runtime facts, not Compose state, Session
 metadata, transcript history, or another traversal owner. See the

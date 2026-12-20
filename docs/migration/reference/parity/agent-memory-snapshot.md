@@ -1,7 +1,7 @@
 # Agent Memory Snapshot Parity Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-12
+**Snapshot:** 2026-07-12
 **Result:** P8 adaptation complete at this snapshot
 
 > **Ownership:** This report owns reference comparison and accepted adaptation
@@ -9,6 +9,10 @@
 > [`architecture/state/memory-directory.md`](../../../architecture/state/memory-directory.md);
 > closeout evidence belongs in
 > [`migration/history/runtime/p1-p8.md`](../../history/runtime/p1-p8.md).
+
+[对照研究](../README.md) · [当前文档 · 记忆目录](../../../architecture/state/memory-directory.md)
+
+[Observable Question](#observable-question) · [Reference Contract](#reference-contract) · [Acceptance Criteria](#acceptance-criteria) · [Non-Goals](#non-goals)
 
 ## Observable Question
 

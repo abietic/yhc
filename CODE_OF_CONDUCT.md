@@ -1,5 +1,7 @@
 # Contributor Covenant Code of Conduct
 
+[Contribution guide](CONTRIBUTING.md) · [Enforcement](#enforcement) · [Enforcement guidelines](#enforcement-guidelines)
+
 ## Our Pledge
 
 We as members, contributors, and leaders pledge to make participation in our

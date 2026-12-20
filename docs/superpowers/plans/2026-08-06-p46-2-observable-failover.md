@@ -1,13 +1,16 @@
 # P46.2 Observable Attempt Discard and Switch Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-06
 
 > **Ownership:** test-first implementation steps for the accepted P46.2/G37
 > failed-attempt disposal and cross-entrypoint fallback-visibility slice
+
+[实施步骤](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Task 3: Pin the Unix terminal boundary](#task-3-pin-the-unix-terminal-boundary) · [Task 4: Close G37 and the P46 repair](#task-4-close-g37-and-the-p46-repair)
 
 **Goal:** Make every successful overload switch observable as one explicit
 failed-attempt disposal followed by one safe fallback notice, without changing

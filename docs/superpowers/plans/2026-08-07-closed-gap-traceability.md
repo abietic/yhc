@@ -1,13 +1,16 @@
 # Closed Gap Traceability Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-07
 
 > **Ownership:** test-first execution plan for the accepted
 > [Closed Gap Traceability design](../specs/2026-08-07-closed-gap-traceability-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-closed-gap-traceability-design.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[Execution Record](#execution-record) · [File Structure](#file-structure)
 
 **Goal:** Make every closed root Gap directly discoverable from its historical
 closeout, enforce one canonical owner, and reject overlap with unresolved Gap

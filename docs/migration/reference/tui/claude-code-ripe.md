@@ -9,6 +9,10 @@ tasks, local agents, transcript navigation, and terminal performance
 > **Ownership:** time-scoped Claude Code Ripe TUI evidence; current eino-agent
 > behavior lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Research Boundary](#research-boundary) · [Costs and Risks](#costs-and-risks) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+
 ## Executive Summary
 
 `claude-code-ripe` is the strongest reference for a complete interactive
@@ -55,6 +59,8 @@ claim that every line is user-interface code.
 
 ```mermaid
 flowchart TD
+    accTitle: Claude Code Ripe 终端渲染路径
+    accDescr: 输入和事件进入终端渲染层，组件状态与布局共同形成最终输出。
     Input["Terminal input and events"] --> Ink["Custom Ink-like renderer"]
     Ink --> REPL["REPL.tsx coordinator"]
     REPL --> Store["AppState external store"]

@@ -11,6 +11,10 @@
 > executable order and remaining gaps belong in
 > [`PLAN.md`](../../PLAN.md) and [`REMAINING.md`](../../REMAINING.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Decision
 
 P27 completed under `combine`:

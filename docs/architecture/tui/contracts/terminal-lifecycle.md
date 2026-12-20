@@ -1,4 +1,4 @@
-# Terminal Capability and Lifecycle Contract
+# 终端能力、退出与恢复
 
 **Status:** current
 
@@ -10,6 +10,8 @@ owns normal terminal modes; `restoreTerminalCapabilitiesCmd` owns observed
 focus reset, repaint, and virtual-cursor restart after terminal reacquisition;
 `TerminalOutput` owns final application writes; `PanicRecovery` is a defensive
 fallback.
+
+验证退出路径时，把正常退出、取消、运行错误和 panic 分开。检查程序结束后 shell 能否继续接收输入，光标和屏幕模式是否恢复。再测一次外部编辑器返回，这条路径需要重新取得终端并重绘。PTY 可以检查协议序列，真实字体和显示效果另行验收。
 
 ## Detection and Activation
 
@@ -110,7 +112,9 @@ through standard and wide layouts in a single PTY. Real `SIGWINCH` resizes
 occur during an active streaming projection; primary SGR mouse reports consume
 the App-published pill coordinates; a theme switch and no-color reprojection
 force later frames; and the capture requires alternate-screen, mouse-tracking,
-cursor, repaint, exit, and parent-output markers in lifecycle order. This is
+cursor, repaint, exit, and parent-output markers in lifecycle order.
+
+This is
 byte/lifecycle evidence only. The separately labelled physical-grid diagnostic
 requires a controlling terminal plus explicit terminal/version/font/fallback
 metadata and does not turn a PTY capture into a font-rendering claim.

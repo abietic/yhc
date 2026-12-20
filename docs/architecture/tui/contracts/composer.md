@@ -1,4 +1,4 @@
-# Structured Composer Contract
+# 从输入草稿到提交快照
 
 **Status:** current
 
@@ -6,6 +6,12 @@
 
 **Ownership:** `internal/tui` owns one mutable active-draft projection;
 `QueryEngine` owns accepted prompt and queued-input truth.
+
+粘贴一段日志后，用户还可以移动光标、附上图片或撤销修改。提交时，界面把当时的文字和结构化内容作为一份快照交给引擎。排查丢字或重复发送，先对照提交时的快照和接收结果，再检查返回时的草稿是否仍属于同一条对话。
+
+[编辑与撤销](editing.md) · [运行中的输入](busy-queue.md) · [历史记录](#persistence-and-sanitization)
+
+[编辑与同步](#editing-and-reconciliation) · [命令参数](#command-arguments) · [输入建议](#next-prompt-ghost) · [输入来源](#input-sources) · [提交顺序](#ordered-submission) · [旁路提问](#side-questions)
 
 ## Model
 
@@ -71,7 +77,9 @@ Detailed editing behavior is owned by [`editing.md`](editing.md).
 Command-name completion reads the engine command registry and matches canonical
 names and aliases. Tab accepts the selected row, or the first row when none is
 selected, as `/name ` without submitting. The trailing space closes command-name
-completion and opens the available argument candidates. The engine command
+completion and opens the available argument candidates.
+
+The engine command
 registry owns advisory choices, positional/subcommand metadata, runtime model
 and effort values, MCP names, session IDs, and explicitly declared path sources.
 The TUI queries these asynchronously; directory and session requests debounce
@@ -82,7 +90,9 @@ arguments and display-only hints never imply a filesystem source.
 projects one candidate result into both the popup and inline ghost. Up/Down
 changes the selected preview without changing the draft. Tab accepts the
 selected or first candidate as one undoable edit; Right Arrow accepts a ghost
-only at the end of the draft. Enter accepts an explicitly selected row without
+only at the end of the draft.
+
+Enter accepts an explicitly selected row without
 execution; with no selected row it retains ordinary submission semantics.
 Completed arguments close their candidates. Escape dismisses candidates, the
 free-text suggestion prompt, or a pending request and preserves the draft until
@@ -98,7 +108,9 @@ changes hide or cancel completion; mismatched late results are discarded.
 
 Ctrl+Space explicitly requests a free-text argument suggestion when metadata
 permits it. It never runs automatically while typing and never predicts closed
-choices such as model selectors or effort levels. The engine's
+choices such as model selectors or effort levels.
+
+The engine's
 [`GenerateCommandArgumentSuggestion`](../../../../engine/command_argument_suggestion.go)
 uses the shared tool-free auxiliary provider boundary with a four-second
 deadline, bounded command metadata and prefix, strict JSON output, prefix
@@ -112,7 +124,9 @@ composer shows `Command.ArgumentHint()` in gray after the cursor. This display
 projection is clipped to the available cells and is hidden during history
 recall, modal ownership, cursor movement into the text, or actual argument
 entry. It never changes text, cursor, undo, structured elements, or submission
-bytes. Tab, Right Arrow, and Enter cannot accept argument placeholders.
+bytes.
+
+Tab, Right Arrow, and Enter cannot accept argument placeholders.
 Selecting a parameterized command in the command palette opens an isolated
 form. The engine's [`DescribeOperation`](../../../../engine/commands/operation.go)
 projects argument types, required/default values, static choices, and branch
@@ -139,7 +153,9 @@ a separate submit. Editing, cancelling, or staging does not record Recent.
 fences the engine, registry, thread view, leader thread, and draft revision.
 Confirmation rechecks the definition token, actual arguments, and current
 availability; a stale form cannot overwrite another draft or invoke a reloaded
-definition. Runtime dispatch still owns final permission and phase checks.
+definition.
+
+Runtime dispatch still owns final permission and phase checks.
 Regression evidence is in
 [`command_palette_form_test.go`](../../../../internal/tui/command_palette_form_test.go)
 and the real CLI
@@ -173,6 +189,7 @@ cancel the request; a late result that misses any fence is discarded.
 With an empty ordinary leader draft, the existing `chat:argumentSuggest`
 action (`Ctrl+Space` by default) explicitly requests a next-prompt suggestion.
 With a slash-command argument it retains its argument-completion behavior.
+
 The manual path displays progress and a bounded explanation when the request
 is suppressed, empty, filtered, timed out, cancelled, failed, or invalidated
 by a route change. Automatic post-turn requests remain quiet when they produce
@@ -351,6 +368,7 @@ substring search over labels, names, source paths/IDs and human type labels,
 bounded to the first 4096 bytes of each metadata field. It never scans text or
 image payloads, including paste bodies. Enter or Esc leaves search focus while
 retaining the query; Up/Down leaves search focus and moves the selection.
+
 Tab/Shift+Tab cycles All, Files (whole and ranges), Output, Skills, MCP
 resources, Pasted text, Images and Diffs. Type and search intersect. Empty matches
 have a distinct empty state. Search input normalizes line breaks/tabs to
@@ -359,7 +377,9 @@ spaces and removes unsafe terminal controls.
 Outside search focus, `s` cycles Draft, Tokens high (descending), and Tokens
 low (ascending). Sorting applies only to the filtered projection, reusing the
 draft-wide numeric cache. Equal estimates retain draft order; pending and
-unavailable estimates stay last in either direction. Images participate with
+unavailable estimates stay last in either direction.
+
+Images participate with
 their explicitly generic estimate. Selection and marks keep stable element
 identity across sorting and load-driven reordering. The draft, submission
 order, original rune ranges and undo history do not change. Configured undo
@@ -379,7 +399,9 @@ each exact label and at most one following unowned space, then rebases
 remaining elements and the cursor once. This preserves distinct payloads
 behind identical labels. One ordinary composer undo record retains the entire
 original rich draft for a batch; image bytes remain in the existing
-reachability-owned draft-media table. Undo uses the configured chat binding
+reachability-owned draft-media table.
+
+Undo uses the configured chat binding
 outside search focus and clears marks. Enter outside search returns to the
 highlighted reference; Esc closes the manager and Ctrl+C closes even from
 search, without submitting. Query, filter, sort and marks reset on open and are
@@ -389,7 +411,9 @@ The dialog accepts ordinary editable live drafts only. Pending admission/image
 loading, external editing, history search, shell/command input and replay-only
 views cannot open it. Modal keys and paste do not reach the composer, and a
 stacked permission dialog retains input ownership. Pending key chords reset
-when the manager opens, closes, or loses modal ownership. Thread switching removes
+when the manager opens, closes, or loses modal ownership.
+
+Thread switching removes
 the manager before capturing/restoring the next view. Every mutation rechecks
 the active thread, input owner and reference integrity. Only transient search,
 navigation, selection and derived token counts stay in the dialog; session view
@@ -403,7 +427,9 @@ existing `compact.EstimateTokenCount` UTF-8 byte heuristic (roughly bytes/4),
 excluding shared message/transport overhead. File, Skill, MCP and output
 estimates include the visible reference and the complete escaped JSON context
 envelope; paste estimates preserve the full raw text, including boundary
-whitespace. The encoder is shared with
+whitespace.
+
+The encoder is shared with
 submission in [`composer_elements.go`](../../../../internal/tui/composer_elements.go).
 Preview clipping never reduces the count. Images use the existing generic
 media weight, marked `*` with a legend; their provider-specific cost remains
@@ -420,7 +446,9 @@ a fresh cache. No payload copy is retained in the cache or sidecar.
 reads model capacity and the latest main-loop provider input usage under one
 lock, without provider resolution or transcript I/O. The active validated
 binding's window is authoritative, including missing metadata; an unbound
-legacy model may use only a known capability-table value. The panel shows
+legacy model may use only a known capability-table value.
+
+The panel shows
 attachment share of that window, retaining values above 100%. Last input is a
 separate measured fact; unknown values are unavailable, while a reported zero
 remains zero. Child views do not reuse the leader's capacity or measured usage.
@@ -429,7 +457,9 @@ At 80% of a known window, the panel warns that attachment estimates alone are
 near capacity. At 100% it shows an at/over-capacity alert. Thresholds use
 unrounded counts; rounded display percentages do not select the warning tier.
 Partial totals retain that qualification in the warning and may warn when
-their known estimates already reach a threshold. Generic image weights remain
+their known estimates already reach a threshold.
+
+Generic image weights remain
 estimates. Filtering cannot hide a draft-wide warning; load, removal and undo
 refresh it. An unknown window produces no threshold assertion, and absence of
 a warning does not establish that the next request fits. Last input is never
@@ -494,10 +524,11 @@ Prompt-recall history is separate from transcript truth.
 skill, MCP, and image elements into bounded visible references. Image history
 includes an explicit non-restorable label and no bytes or path.
 
-`saveHistoryEntry` writes the sanitized string to both
-`~/.claude/history.jsonl` through `engine/history.Manager` and the legacy
-project-local `.eino-agent/history`. New JSONL files request mode `0600`; the
-legacy file requests `0644`. Neither path repairs an existing file's mode.
+[`saveHistoryEntryAt`](../../../../internal/tui/history.go) validates the
+sanitized entry and attempts to save it through `engine/history.Manager`
+to `~/.claude/history.jsonl` and through the canonical project store to
+`.yhc/history`. Recall uses project-scoped JSONL entries first and falls back
+to the local plain-text file. It does not merge both lists.
 
 Pending leader input follows [`busy-queue.md`](busy-queue.md). The TUI
 rebuilds a bounded sanitized descriptor preview from engine truth; no separate
@@ -534,7 +565,9 @@ The cross-entrypoint program and remaining ACP work are owned by
 as idle input. The registry owns availability metadata and a typed UI action;
 [`side_question.go`](../../../../engine/side_question.go) owns immutable capture,
 one pending/running slot, bounded snapshots, and monotonic reducer transitions.
-Opening the editor and replaying presentation dispatch nothing. A confirmed
+Opening the editor and replaying presentation dispatch nothing.
+
+A confirmed
 question captures at most 32 KiB of recent textual conversation/runtime data;
 media, reasoning, full tool schemas, and uncaptured file contents are excluded.
 The panel identifies clipping and the capture time.
@@ -558,7 +591,9 @@ and blocked/missing models fail before dispatch.
 projects engine snapshots and drops stale delivery after engine/thread changes.
 Escape closes only this modal and cancels its auxiliary request. Answer Enter
 re-reads the current engine snapshot and adds literal context to a normal
-message draft through the existing undoable paste path. It preserves existing
+message draft through the existing undoable paste path.
+
+It preserves existing
 text and attachments; it does not submit, steer, interrupt, or enqueue main
 work. A command/shell draft must be changed to normal input first. Palette
 Recent is recorded only after a matching successful answer, not editor open,

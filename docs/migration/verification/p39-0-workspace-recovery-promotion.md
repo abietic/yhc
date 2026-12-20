@@ -6,6 +6,10 @@
 **Ownership:** test-only recovery reference model; no production writer or
 `/rewind` handler
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p39-0-workspace-recovery-contract.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
+
+[Result](#result) · [Reproduce](#reproduce) · [Frozen Recovery Boundary](#frozen-recovery-boundary)
+
 ## Result
 
 At this promotion snapshot, P39.0 became the sole `Ready` slice. A

@@ -2,7 +2,7 @@
    Revontuli — eino-agent TUI redesign demo
    Shared styles for all demo pages.
    The CSS custom properties below mirror the accepted design
-   reference and current implementation accents (see ../README.md §4).
+   reference at review (see ../../README.md).
    ============================================================ */
 
 :root {
@@ -385,3 +385,39 @@ table.tokens td code { background: none; padding: 0; }
   display: inline-flex; gap: 8px; align-items: center;
   background: var(--bg2); border-radius: 7px; padding: 4px 10px;
 }
+
+/* Keep the original mockups intact and identify their review date. */
+.archive-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .4rem 1rem;
+  margin-block: 1rem 1.75rem;
+  padding-block: .8rem;
+  border-block: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .875rem;
+}
+.archive-note strong { color: var(--fg); }
+.archive-note a, .lede a { color: var(--aurora-sky); text-underline-offset: .2em; }
+.wrap a:focus-visible { outline: 2px solid var(--aurora-sky); outline-offset: 3px; }
+.split > * { min-width: 0; }
+@media (max-width: 640px) {
+  .wrap { padding: 1rem; overflow-wrap: anywhere; }
+  .nav { flex-wrap: wrap; }
+  .nav .brand { flex-basis: 100%; }
+  .term, .split, .screen { max-width: 100%; }
+  .wrap table { display: block; overflow-x: auto; }
+}
+
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: .75rem;
+  left: .75rem;
+  padding: .5rem 1rem;
+  background: var(--bg1);
+  color: var(--fg);
+  transform: translateY(-180%);
+}
+.skip-link:focus { transform: none; }

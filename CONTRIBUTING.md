@@ -1,18 +1,12 @@
 # Contributing to YHC
 
-Thanks for improving YHC — Yet Hooked on Coding. The public project lives at
-https://github.com/abietic/yhc.
+从[贡献指南](docs/contributing/README.md)选择测试与验证路径。安全漏洞请[私密报告](SECURITY.md)，避免在公开 issue 中披露细节。
 
 ## Before opening an issue or pull request
 
-Use the issue forms and pull-request template. Do not include passwords, API
-keys, access tokens, private repository contents, or other secrets in issues,
-pull requests, logs, fixtures, screenshots, or commits.
+Use the issue forms and pull request template in the [public repository](https://github.com/abietic/yhc). For a bug, include a minimal reproduction, the expected and observed results, the YHC version and the affected entrypoint. Remove credentials, tokens, private paths and repository contents from logs, test data, screenshots and commits.
 
-Read the [Code of Conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md),
-and [contributor guide](docs/contributing/README.md). Security vulnerabilities
-belong in the private reporting channel described in SECURITY.md, not in a
-public issue.
+Read the [Code of Conduct](CODE_OF_CONDUCT.md) and the [security policy](SECURITY.md). Follow the [source and notice policy](docs/publication/README.md) for any reference-informed work. A source mapping documents provenance and grants no copying rights.
 
 ## Contribution requirements
 
@@ -33,19 +27,19 @@ third-party terms that apply to the material.
 
 ## Development and verification
 
-Keep each pull request focused. Preserve unrelated work already in the working
-tree. Add or update focused tests for observable behavior, and run the required
-local gates before requesting review:
+Start from the current `origin/master` on a topic branch. Keep the change focused and preserve unrelated work. Include focused regression tests and update the [documentation that owns the behavior](docs/contributing/documentation-policy.md).
 
-~~~bash
-make fmt
-make lint
-make test
-make build
-make docs-check
-~~~
+```sh
+make change-plan
+make verify-focused
+```
 
-For source-mapping policy and publication evidence, follow
-[docs/publication/README.md](docs/publication/README.md). A source mapping is
-evidence, not permission to copy expression; it must remain accurate and must
-not replace the rights and provenance affirmations above.
+Review the full diff including new files and commit only the intended paths. On the clean commit, run the remaining [verification steps](docs/contributing/verification.md).
+
+```sh
+make verify-merge
+make change-evidence
+make change-evidence-ready
+```
+
+In the pull request, state which entrypoints changed, what you tested and which environments still need verification. Separate local checks from CI, live-provider checks and physical UI acceptance.

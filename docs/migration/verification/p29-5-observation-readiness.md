@@ -9,6 +9,10 @@
 > outcome is the
 > [`P29.5 Defer Decision`](../plans/p29-model-portfolio-routing.md#p295-defer-decision).
 
+[验证索引](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Evidence Boundary](#evidence-boundary) · [Reproduction](#reproduction) · [Limitations](#limitations)
+
 ## Result
 
 P29.5 is not measurement-ready. Current production execution emits a safe,
@@ -20,7 +24,9 @@ cost rates.
 
 A bounded one-machine structural check found ordinary cumulative provider-usage
 snapshots but no durable, aggregate-capable record that joins the complete
-model-attempt, failure, and latency dimensions for this repository. The bounded
+model-attempt, failure, and latency dimensions for this repository.
+
+The bounded
 runtime ring retains only a subset of those dimensions. That check opened owned
 configuration and transcript files while projecting only field presence and
 aggregate counts; it emitted and retained no prompt, response, credential,

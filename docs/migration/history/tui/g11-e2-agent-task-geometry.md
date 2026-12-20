@@ -7,6 +7,10 @@
 > projection, transient centered geometry, full-screen Task Panel projection,
 > focused evidence, compatibility, and rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Content Boundary](#content-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` slice extends the App-selected immutable

@@ -1,7 +1,6 @@
 # Non-Blocking Reviewer Audit Dispatcher Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-08
@@ -12,6 +11,10 @@
 
 > **Ownership:** test-first delivery plan for P50.3, the third repair accepted
 > by the [Permission Runtime Remediation Design](../specs/2026-08-07-permission-remediation-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-permission-remediation-design.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Global Constraints](#global-constraints) · [Task 5: Close P50.3 without promoting reviewer enforcement](#task-5-close-p503-without-promoting-reviewer-enforcement)
 
 **Goal:** Ensure reviewer-audit storage latency, failure, panic, or shutdown
 cannot block or alter permission classification, prompting, settlement, or

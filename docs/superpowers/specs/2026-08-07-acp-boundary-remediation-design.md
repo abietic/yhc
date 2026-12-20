@@ -11,6 +11,10 @@
 > gaps by [`REMAINING.md`](../../migration/REMAINING.md), and accepted execution
 > order by [`PLAN.md`](../../migration/PLAN.md)
 
+[设计说明](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Repair 4: Give MCP Environment Keys One OS Identity](#repair-4-give-mcp-environment-keys-one-os-identity) · [Verification and Completion Boundary](#verification-and-completion-boundary) · [Non-Goals](#non-goals)
+
 This document lets an ACP maintainer decide what must change, what must remain
 stable, and how each repair can be verified independently. It must be refreshed
 if the ACP SDK binding, session lifecycle, permission identity, canonical tool

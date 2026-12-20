@@ -6,6 +6,10 @@
 > **Ownership:** reproducible evidence that ACP admission, setup fingerprints,
 > and stdio process overlay share one OS-aware environment-key identity
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 `engine/mcp.CanonicalEnvironmentKey` maps Windows names to uppercase and keeps

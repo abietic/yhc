@@ -6,6 +6,10 @@
 > **Ownership:** G11.D3 delivery result, shared jump-pill render/hitbox
 > geometry, cache identity, verification, compatibility, and rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Shared Rendering And Hit Testing](#shared-rendering-and-hit-testing) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` slice extends the App-selected immutable

@@ -32,6 +32,10 @@ tests, and Makefile gates.
 > It consumes the statepath/import foundation and does not redesign runtime
 > traversal.
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[Task 6: Run State Continuity Acceptance](#task-6-run-state-continuity-acceptance)
+
 ## Global Constraints
 
 - Canonical transcript root is `<project>/.yhc/transcripts` and canonical
@@ -286,7 +290,9 @@ Closeout reused transcript recovery and WorkBoard `Store.Inspect` as the owner
 validators, so those WorkBoard files required no production change. The
 transaction adds a bounded exact-file-set prepare seam, durable journal/marker
 phases, no-replace promotion, catalog serialization, and recovery from the
-journal-owned stage/target union without reopening legacy state. Every declared
+journal-owned stage/target union without reopening legacy state.
+
+Every declared
 failure point, the concurrent winner/catalog cases, focused package and race
 suites, `make fmt`, `make lint`, `make test`, `make build`, and
 `make docs-check` passed. `make lint-new` still reports the ten existing
@@ -365,7 +371,9 @@ Closeout added a read-only, preconstruction admission seam for startup,
 headless, sessions CLI, TUI, ACP resume, and ACP load. Interactive TUI and the
 explicit session migration command can attest and import, then re-enter the
 ordinary canonical path; noninteractive callers receive only the typed session
-ID projection. Admission verifies the complete journal, marker, file manifest,
+ID projection.
+
+Admission verifies the complete journal, marker, file manifest,
 and catalog commit before the default `.yhc` bundle can resume, while preserving
 existing explicit non-default transcript stores. Focused and race suites,
 `make fmt`, `make lint`, `make test`, `make build`, and `make docs-check` passed,
@@ -431,7 +439,9 @@ provider-free `cron` migration owner performs strict read-only inspection,
 projects only status/count, requires stopped-producer attestation, treats an
 unknown PID as live, and holds an exact task/lock snapshot across a bounded
 stability interval before the generic no-replace importer may promote the task
-file. Legacy bytes, modes, mtimes, and lock ownership remain untouched.
+file.
+
+Legacy bytes, modes, mtimes, and lock ownership remain untouched.
 Focused package and race suites, the same-store no-replace regression, all four
 Makefile gates, and `make docs-check` passed. Independent review reported no
 findings; Windows and Linux builds passed, with native Windows filesystem
@@ -495,7 +505,9 @@ Closeout moved only newly created records, trees, and branches to `.yhc` and
 `yhc/worktree/`. Legacy discovery now uses pinned, bounded record reads and an
 explicit `ReadOnlyGit` boundary; it projects only record IDs plus
 `active`/`dirty`/`unavailable`/`terminal`, never calls recovery or cleanup, and
-exposes no CLI `apply` handler. Only `Removed` is terminal: independent review
+exposes no CLI `apply` handler.
+
+Only `Removed` is terminal: independent review
 identified that `Failed` may follow a successful `git worktree add`, so both
 missing and live failed records fail closed as `unavailable`. Focused and race
 suites, all four Makefile gates, and `make docs-check` passed. `make lint-new`
@@ -553,7 +565,9 @@ timestamps and canonical owner files are mutable after commit, so admission
 now keeps journal/marker identity immutable while revalidating current
 transcript and WorkBoard state through their owners. The canonical catalog is
 read twice through its pinned private store, which rejects non-`0600`, linked,
-or replaced files. Focused tests, race tests, `make fmt`, `make lint`,
+or replaced files.
+
+Focused tests, race tests, `make fmt`, `make lint`,
 `make test`, `make build`, `make docs-check`, `make test-contract`,
 `make test-e2e`, `git diff --check`, and an independent remediation re-review
 passed on the final Task 6 diff. Publication Readiness later resolved the

@@ -14,6 +14,10 @@
 > lifecycle, recovery, TUI, and ACP expansion remains in
 > [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
 
+[交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
+
+[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Lifecycle Boundary](#lifecycle-boundary) · [Verification](#verification)
+
 ## Outcome
 
 One immediate ordered text/image turn submitted to a saved Session now commits
@@ -68,7 +72,9 @@ Publication uses create-exclusive staging, bounded copy and validation,
 file sync and close, no-clobber blob installation or exact existing-blob
 verification, blob-directory sync, atomically replaced manifest, and
 manifest-directory sync. Fixed striped in-process locking preserves concurrent
-distinct writes without an unbounded lock registry. A caller input copy is
+distinct writes without an unbounded lock registry.
+
+A caller input copy is
 cleared after use. Deterministic seams cover every file operation, transcript
 append/flush, and deletion mutation boundary. Failure yields no visible ref and
 cleans staging state; a crash may retain only an unreachable immutable orphan.
@@ -118,7 +124,9 @@ git diff --check
 The end-to-end fixture uses a legal image larger than five million bytes,
 asserts a small transcript with no inline payload or digest, starts a fresh
 engine, and proves exact text/image/text order and detail on the next provider
-call. Separate fixtures prove lifecycle checkpoint and rewrite preservation;
+call.
+
+Separate fixtures prove lifecycle checkpoint and rewrite preservation;
 corrupt/missing/unknown records fail before provider or runtime mutation;
 unsafe sidecars cannot escape or write outside the store; every injected
 publish/flush fault yields either no prompt or one fully resolvable prompt;

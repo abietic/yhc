@@ -6,6 +6,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, and rollback for
 > the completed P19.3.4 user-message panel slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 Every visible row of a user message now begins with the project-owned teal
@@ -74,4 +78,4 @@ theme propagation, palette values, mascot, glyph, spinner, Markdown, tool
 badges, semantic static colors, and the composer mode border.
 
 Current rendering ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#user-message-panel).
+[TUI visual design](../../../architecture/tui/visual-design.md#user-message-panel).

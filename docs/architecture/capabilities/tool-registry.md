@@ -5,7 +5,14 @@
 
 > **Ownership:** `tools.Registry` for dispatch; QueryEngine and `AssembleToolPool` for model visibility
 
+> Tool Pool 决定模型看到什么，registry 和执行链决定调用能否运行。隐藏工具不会授予或撤销执行权限。
+
+[构建工具池](#assembly-contract) · [注册与执行](#registration-and-execution) · [配置读写](#shared-config-tool) · [边界情况](#invariants-and-edge-cases) · [后台命令](#background-command-feedback)
+
 ## Current Tool Boundary
+
+例如，`AllowedNames` 可以让模型本轮看不到 Bash，但直接伪造一个 Bash 调用也必须先在
+registry 解析，再经过参数、Plan、hook 和权限检查。可见性过滤不是安全边界。
 
 The runtime tool registry and the model-visible tool list are deliberately
 different objects:
@@ -39,7 +46,9 @@ For each selected tool, `AssembleToolPool` includes host-owned `ToolImpl.Prompt`
 instructions in that tool's model-visible description. It evaluates callbacks
 outside the registry lock after pool filtering and decorates a copy of the
 schema, so refresh does not duplicate instructions or mutate dispatch metadata.
-Instructions already present in the description are not repeated. The model
+Instructions already present in the description are not repeated.
+
+The model
 receives the instructions with the tool schema through the shared QueryEngine
 path, including child Agents; this does not add a checker or another model call.
 Tools without a registered prompt keep their existing descriptions. The Read
@@ -56,12 +65,16 @@ built-ins, and Goal visibility before tool instructions are evaluated. Child
 prompt assembly also applies Plan filtering first. While Plan is Active, the
 model sees only the explicit exploration and clarification allowlist,
 TodoWrite for process-local planning state, Write/Edit for the plan-file
-capability, and Exit. Bash, Agent/background, ordinary project mutators,
+capability, and Exit.
+
+Bash, Agent/background, ordinary project mutators,
 unknown dynamic/MCP tools, and Enter fail closed. The same decision runs again
 at execution, where Write/Edit must target the exact absolute session/Agent
 plan file and cannot use prefix, traversal, cross-session, or symlink aliases.
 Registry entries remain available for dispatch validation; Plan filtering does
-not unregister them. Active state comes from
+not unregister them.
+
+Active state comes from
 `QueryEngine.PlanState`, not a transport-local flag. A committed Enter/Exit
 therefore changes the model projection only when `RefreshTools` runs at the
 next completed-round boundary; a denied, failed, or cancelled transition does
@@ -89,7 +102,9 @@ Restore validates the whole snapshot before creating a fresh owner. It rejects
 changed bytes, noncanonical/outside paths, links, mixed file owners and special
 mode bits. Partial-only entries remain unable to edit. Restored owners recheck
 file bytes before granting Edit/Write read credit, including after later
-observations. Source timestamps are not reused as evidence. Ordinary filesystem
+observations.
+
+Source timestamps are not reused as evidence. Ordinary filesystem
 tools retain their existing external-actor race boundary between validation and
 mutation; this does not make writes descriptor-pinned transactions. See the
 [cold-recovery guide](../../guides/workspace-session-cold-recovery.md) for the
@@ -101,7 +116,9 @@ explicit launch and authority boundaries.
 installs the built-in baseline first, then atomically adds enabled Go module
 contributions. A `RuntimeModule.Tools` callback returns one complete `[]ToolImpl`
 batch and the module's `Name` is that batch's owner. Every CLI, ACP and
-conversation host obtains its registry from this boundary. A child Agent borrows
+conversation host obtains its registry from this boundary.
+
+A child Agent borrows
 its parent's registry and MCP manager. Each model round reapplies the child's
 launch scope and the native visibility rules to the current inventory. SDK
 callers passing an explicit `QueryEngineConfig.ToolRegistry` supply a fully
@@ -131,7 +148,9 @@ Go module canonical names and aliases share one namespace. An exact collision
 rejects the whole module assembly. Built-in names and the reserved `mcp__`
 prefix are also protected case-insensitively. The host assigns `module:<name>`
 and origin `app`; its linked Go implementation declares the schema, handler
-and effects. Package MCP servers supply their remote name and schema. The
+and effects.
+
+Package MCP servers supply their remote name and schema. The
 manager qualifies the name and assigns MCP origin, capabilities and connection
 owner. If a refresh collides, that connection's previous rows are retired;
 other owners keep their tools. `Registry.Get` rejects disabled
@@ -142,6 +161,7 @@ registered/enabled state, implementation, and the current capability
 generation. Register, unregister, enable, disable, contract application, and
 implementation update advance that generation. Aliases resolve to the
 canonical implementation and share enable/disable/unregister behavior.
+
 Immediately before a permission-bound execution, QueryEngine acquires an exact
 requested/canonical/generation lease. Registry mutations wait until the lease
 is consumed at dispatch, so a disable, unregister, alias replacement, or
@@ -155,7 +175,9 @@ Dynamic MCP rows use the same generation and lease boundary. One connection
 generation owns one complete registry contribution through
 `ReplaceOwnedTools`; refresh replaces that owner's full set, reconnect removes
 the retired owner and adds the new owner in one commit, and close removes only
-the exact owner. The registered implementation captures an exact SDK session
+the exact owner.
+
+The registered implementation captures an exact SDK session
 target. Replacement after permission but before lease acquisition fails the
 generation check; replacement after lease acquisition waits for dispatch or
 cancellation, and the dispatched implementation cannot re-resolve to a newer
@@ -165,7 +187,9 @@ EnterWorktree and ExitWorktree are reserved unavailable names, not default
 tools. `Registry.Register` rejects either name as a primary name or alias, so
 they cannot reappear in model-visible or dispatch inventory through a custom
 registry. The final model-visible projection also removes caller-supplied
-reserved schemas when an SDK supplies tools without a registry. Canonical
+reserved schemas when an SDK supplies tools without a registry.
+
+Canonical
 admission recognizes old transcript calls before input parsing, hooks,
 permissions, or execution. The exported Go constructors are compatibility
 stubs with no Git or process-CWD behavior; supported worktree isolation
@@ -193,6 +217,7 @@ Both backends keep the existing query/domain schema, result limit, and final
 allow/block filtering. DeepSeek summaries are preferred over short snippets;
 page bodies are not requested. Queries beyond its 128-character limit, empty
 results, known HTTP failures, and unbudgeted transport failures use DuckDuckGo.
+
 The bearer key goes only to the fixed official HTTPS endpoint; paid redirects
 and automatic retries are disabled. Cancellation reaches both requests and
 prevents starting a fallback after cancellation. The primary gets at most ten
@@ -203,7 +228,9 @@ The default registry serves ordinary CLI/TUI, headless, ACP, child Agent, and
 standalone MCP dispatch; no benchmark-only search implementation is installed.
 QueryEngine supplies its existing usage scope during canonical tool execution.
 A budgeted invocation without a matching request-price route uses the free
-backend before paid admission. An ambiguous paid response under a cost/token
+backend before paid admission.
+
+An ambiguous paid response under a cost/token
 budget retains its liability and stops execution instead of issuing a fallback.
 Request units and native-currency reservation semantics are owned by
 [`budgets-and-limits.md`](../runtime/budgets-and-limits.md). WebFetch continues
@@ -213,7 +240,9 @@ WebFetch downloads use the caller's cancellation, a 30-second HTTP timeout,
 and a 5 MB body limit. Response media metadata and byte signatures select
 text extraction before either raw output or a model summary. HTML and XHTML
 are converted to readable text. JSON, XML, and other textual responses retain
-their source markup and whitespace. Text PDFs reuse Read's local Poppler
+their source markup and whitespace.
+
+Text PDFs reuse Read's local Poppler
 extraction and optional `pages` range, with at most 20
 pages per request; PDFs over 10 pages require an explicit range. The existing
 byte offsets address extracted text within that selection. PDF extraction
@@ -234,11 +263,13 @@ Foreground `BashTool` formats captured results through
 long script is not repeated in full. Stdout and stderr each have a 10,000-byte
 preview budget, including truncation notices. Oversized previews retain the head and
 tail without splitting valid UTF-8, so final test summaries remain visible.
+
 The combined result stays within 30,000 bytes and preserves the existing
 nonzero-exit, timeout, and cancellation markers. Commands up to 512 bytes keep
 their existing echoed text.
 On a timeout or cancellation, Bash keeps the output it already captured and
 reports the interruption in the final progress event.
+
 If the persistent shell exits before its terminal record, Bash returns a tool
 error with a bounded preview of the captured command output. An exit code
 requires a complete terminal record from the shell.
@@ -250,7 +281,9 @@ Non-empty text `Read` windows retain their numbered content and append a bounded
 `Partial Read` notice when the selected window omits lines. The notice gives
 the actual displayed range and total line count, including default-window and
 hard-limit truncation. The input `offset` is zero-based, `line` is a one-based
-centering target, and displayed line numbers start at one. Complete windows
+centering target, and displayed line numbers start at one.
+
+Complete windows
 omit the notice. Within the existing per-line truncation limit, text after the
 line-number prefix preserves source tabs and spaces so it can be copied into
 an exact `Edit.old_string`. Read does not expand tabs for terminal layout;
@@ -262,7 +295,9 @@ Read sends PNG, JPEG and static WebP files through the existing supplemental
 attachment collector instead of formatting binary bytes as text. The active
 model must accept images and the entrypoint must provide a collector. The tool
 checks decoded dimensions before decoding pixels, limits each file to 5 MiB and
-25 million pixels, and takes MIME type from the bytes. Original encoded bytes
+25 million pixels, and takes MIME type from the bytes.
+
+Original encoded bytes
 remain in the canonical attachment. Pass `preserve_image_encoding: true` when
 exact pixel values matter to skip YHC's automatic transport image conversion.
 The selected provider still applies its own image processing.
@@ -275,7 +310,9 @@ Edit and overwriting Write require complete read/write state. On Linux and
 macOS, Read can combine numbered pages and UTF-8 byte ranges from long lines within one guard owner and
 session, thread, and Agent identity. An explicit owner also supports standalone
 calls without a runtime identity. Each range must come from the same file bytes.
-Read announces when the ranges cover every line. If text is still missing,
+Read announces when the ranges cover every line.
+
+If text is still missing,
 Edit and Write can identify the next line page or byte offset to read. The
 write tools verify the file against that evidence before modifying it. This path uses the existing
 4 MiB file verification bound. Shell reads supply no read credit. Incomplete
@@ -316,6 +353,7 @@ Both `setting/value` and legacy `action/key/value` forms are supported for the
 shared allowlist. Only `permissions.defaultMode` and `provider.baseURL` alias
 `permission_mode` and `api_base_url`. `null` removes an override. List/get
 return scoped values, provenance and revision, never unknown file fields.
+
 An explicit stale revision is rejected without retry. Without a revision,
 the adapter reads a snapshot and performs the same compare-and-set write.
 Credentials, rule arrays, hooks, compaction and memory are rejected without
@@ -327,7 +365,7 @@ Config does not read, migrate, delete or redirect to that store or its old
 `YHC_CONFIG_DIR` override. The explicit `SettingsMigrationSpec` retains its
 historical serialized format, not an automatic runtime-defaults migration.
 Examples and recovery guidance are in the
-[configuration guide](../../guides/configuration-and-providers.md#model-config-tool).
+[configuration guide](../../guides/configuration-and-providers.md#用-config-工具修改设置).
 
 ## Invariants and edge cases
 
@@ -402,6 +440,7 @@ Background Bash exposes a bounded preview of recent captured output through
 on request and leave the completed result available. `BashOutput` consumes the
 completed-result preview once. Terminal state remains visible on later reads
 and survives an optional regex filter. Invalid filters leave output available.
+
 Records belong to one process-local ShellManager identity. `KillShell` and
 `KillAll` terminate the owned shell generations and discard their background
 records. Canceling a background launch prevents it from starting a replacement

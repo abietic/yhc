@@ -9,6 +9,10 @@
 > in [`sessions.md`](sessions.md); the bounded live reducer/read model belongs
 > in [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md).
 
+想知道清空上下文后为什么仍能导出早期消息，先看最后一条重置或压缩记录。它决定下一轮从哪里取上下文，前面的审计记录可以继续保留。
+
+[记录类型](#record-kinds) · [写入与恢复](#write-and-recovery-semantics) · [任务文件](#workboard-sidecars-and-private-roots) · [私有媒体](#session-private-media) · [用量记录](#provider-usage-ledger)
+
 ## Authority Boundary
 
 The recorder uses JSONL to encode the audit for production turns. The default
@@ -32,21 +36,29 @@ to that projection. A version-1 `user-prompt` record keeps an immediate
 text/image turn ordered without inline bytes. Version 2 extends the strict
 union with ResourceLink, embedded text, embedded safe-raster blob, and bounded
 standard annotations while preserving one logical durable part per protocol
-block. Its owning Session MediaStore must resolve every ordinary-image or
+block.
+
+Its owning Session MediaStore must resolve every ordinary-image or
 embedded-blob ref before that user message enters the active projection.
 Metadata remains last-wins across the complete audit.
 The recorder also retains process-local exact bindings from each materialized
 message object to its owning prompt record. P30.3 consumes those bindings to
-prove historical turn identity. `LoadFullContext` also returns the exact final
+prove historical turn identity.
+
+`LoadFullContext` also returns the exact final
 active prompt-record/message-index bindings after strict ref materialization.
 P30.5b consumes only those bindings to recover cloned neutral logical replay
 parts; neither path guesses from content, provider shape, or message position.
 Every newly written physical record also carries an additive
-`entry_id {version,id}`. `LoadFull.Entries` preserves physical source order and
+`entry_id {version,id}`.
+
+`LoadFull.Entries` preserves physical source order and
 returns that stable identity together with an exact-byte transcript revision.
 Legacy records remain byte-for-byte untouched: readers derive an explicit
 source/ordinal/timestamp/kind/payload fallback identity that is valid only for
-the revision in which it was observed. If the opened file cannot be read to
+the revision in which it was observed.
+
+If the opened file cannot be read to
 completion, the revision stays empty and legacy cursor validation fails closed.
 Versioned Agent completion receipts are embedded in the exact parent
 model-facing message. Lifecycle boundaries may remove that message from active
@@ -57,7 +69,9 @@ same `LoadFull.Entries` plus revision. It keeps the exact
 `MessageEntryIdentity` for the lifecycle-selected active context, deep-clones
 each returned message, validates logical assistant and tool identity/outcome,
 and attaches cloned neutral prompt parts only when an exact final active
-prompt-record binding selects that user message. The record selects Text,
+prompt-record binding selects that user message.
+
+The record selects Text,
 ResourceLink, Image, embedded text, or embedded blob; the materialized
 provider message only supplies already-validated canonical media bytes after
 its complete shape matches the record. The snapshot rejects the whole load
@@ -113,7 +127,9 @@ flowchart TD
 The file-state map records only whether a path was read, edited, or written.
 It contains no file bytes, digest, mode, or rollback authority. An ordinary
 append checkpoint flushes a successfully appended incremental snapshot, while
-lifecycle boundaries carry a complete snapshot. The incremental writer reports
+lifecycle boundaries carry a complete snapshot.
+
+The incremental writer reports
 an append failure to the exact QueryEngine turn after the recorder call
 returns. That turn keeps a concurrency-safe repair requirement until one
 complete `state-checkpoint` commits current messages, replacements, file state,
@@ -245,7 +261,9 @@ QueryEngine's Task and Todo compatibility surfaces persist WorkBoard authority
 beside transcripts. Adapter construction performs a read-only inspection
 first. When inspection successfully identifies legacy authority, the
 mutation-capable adapter creates a missing transcript root or identity-pins an
-existing real directory and tightens it to `0700` before becoming usable. The
+existing real directory and tightens it to `0700` before becoming usable.
+
+The
 adapter binds that secured directory identity into its Store; first cutover
 and artifact root-open revalidate it. Symlinks, non-directories, replacement
 between inspection and preparation, replacement before first cutover, and
@@ -267,7 +285,9 @@ non-regular components, uses `0700` directories and `0600` files, and
 revalidates root/subroot identity across publication and read boundaries.
 Blob publication is create-exclusive staging, file sync, no-clobber install or
 exact existing verification, directory sync, then synced atomic manifest
-replacement. Ref materialization reuses the same strict complete-raster
+replacement.
+
+Ref materialization reuses the same strict complete-raster
 predicate as initial admission. Lifecycle checkpoints and explicit transcript
 rewrites preserve ref identity and overlay the materialized message only while
 loading, so they cannot duplicate media inline.
@@ -275,7 +295,9 @@ loading, so they cannot duplicate media inline.
 Delete owns the inverse containment contract: it preflights the complete
 expected tree without following links, rejects unknown entries or replacement
 races before mutation, removes the transcript first, then ordinary sidecars,
-then the media tree. The optional P31.1a
+then the media tree.
+
+The optional P31.1a
 `<session-id>.workboard-shadow-v1.json` is one exact regular-file sidecar:
 delete validates its identity/path object, never follows a link, and reports
 whether it was removed. The file is comparison evidence only; transcript load,
@@ -288,7 +310,9 @@ record. The engine stores and syncs media before committing a ref-only queue
 item, resolves and re-admits every ref before marking the exact item processing,
 then appends and syncs the same-ref transcript prompt before settlement. The
 queue item ID remains the claim/settlement identity, while the prompt turn ID is
-the exact user-event and transcript identity. A separate bounded
+the exact user-event and transcript identity.
+
+A separate bounded
 `runtime_item_id` on the prompt record lets restart recovery remove a processing
 item already covered by the append-only transcript and return only uncovered
 work to pending. New runtime writers cannot persist inline image bytes; valid
@@ -322,7 +346,9 @@ portability.
 ordinary assistant responses. A lifecycle record carries a cumulative
 version-1 `UsageSummary`; replay replaces the accumulator with that snapshot before
 adding later ordinary responses, so compacted messages cannot double-count
-older model calls. New LLM compaction boundary markers retain the compaction
+older model calls.
+
+New LLM compaction boundary markers retain the compaction
 call's usage and declare that usage was expected. That compaction usage remains
 part of cumulative accounting but is not treated as the active post-compact
 context: the current-input field stays unavailable until the next main-loop
@@ -332,7 +358,9 @@ Coverage is explicit. `ResponsesWithoutMetadata` records model responses that
 lack provider metadata, including an otherwise empty assistant response, while
 synthetic API-error messages are excluded. `LegacyBoundariesWithoutUsage` marks an old
 lifecycle snapshot that contains usage-relevant assistant content but no
-cumulative usage. An unsupported future snapshot version discards its
+cumulative usage.
+
+An unsupported future snapshot version discards its
 uninterpretable numbers and carries that version forward as a coverage gap. A
 fully empty ledger may therefore report a known zero, but
 partial/corrupt/legacy histories become stale or unavailable in diagnostics.
@@ -350,7 +378,9 @@ cached prompt tokens`; missing or invalid usage is never estimated as zero.
 The root Goal checkpoint owns the usage cursor and aggregate. It durably writes
 a pending admission before provider entry, appends the exact usage record
 after the final cumulative stream snapshot, then checkpoints the new aggregate
-and clears only that matching admission. Duplicate identical physical records
+and clears only that matching admission.
+
+Duplicate identical physical records
 count once by ledger revision; conflicting duplicates, unauthorized future
 revisions, corrupt records, and a pending admission without an exact record
 fail closed. A sync error after the Goal record may be visible is
@@ -360,11 +390,15 @@ replay decides whether the exact record survived.
 P24.3 reuses ordinary message persistence as the delivery receipt for one
 internal Goal continuation. The Goal checkpoint first owns the immutable
 continuation cursor; the adjacent runtime-input ledger owns pending,
-processing, rejected, and settled delivery state. After the private admission
+processing, rejected, and settled delivery state.
+
+After the private admission
 revalidates that exact cursor, the engine records one system-generated
 user-role message carrying `runtime_item_id` and typed Goal metadata. That
 transcript commit settles the coordinator item before any provider call, then
-the Goal checkpoint advances the cursor to `delivered`. A crash between those
+the Goal checkpoint advances the cursor to `delivered`.
+
+A crash between those
 two writes is safe: `RuntimeItemDeliveryCoverage` finds the transcript receipt,
 recovery pauses the Goal, settles any remaining item, and never redelivers.
 Permanent user/control supersession takes the opposite path: the Goal cursor
@@ -391,6 +425,7 @@ ephemeral worktree and survive clean removal.
 Agent metadata beside that transcript owns terminal completion publication.
 The runner first persists terminal status, generation, monotonically advancing
 terminal sequence, deterministic completion ID, and exact notification payload.
+
 Only then may the parent coordinator collect it. Parent transcript receipt is a
 separate authority: missing receipt permits at-least-once redelivery at the next
 safe parent boundary; present or unknown-version receipt blocks reinjection for
@@ -432,11 +467,13 @@ inert aborted replay and does not synthesize a completion.
 The completed immediate and queued ref-backed media-record boundaries and
 accepted lifecycle expansion are owned by
 [`P30 Cross-Entrypoint Multimodal Input`](../../migration/plans/p30-cross-entrypoint-multimodal-input.md).
+
 The original legal-writer/oversized-reader mismatch and complete persistence
 owner map remain reproduced in
 [`P30.0 multimodal characterization`](../../migration/verification/p30-0-multimodal-characterization.md);
 valid legacy transcript and runtime-input records may still contain inline image
 bytes, but new saved rich writers are ref-only.
+
 P30.6 completion evidence and the owner source gate are retained in
 [`P30.6 multimodal program closeout`](../../migration/history/runtime/p30-6-multimodal-program-closeout.md).
 P30.1b validates legacy image bytes before transcript mutation and omits caller

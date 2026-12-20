@@ -11,6 +11,10 @@
 > ACP provider/replay interoperability belongs in
 > [`REMAINING.md`](../../REMAINING.md).
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+
 ## Decision
 
 P23.5 completed the P23 **`combine`** boundary:
@@ -44,7 +48,9 @@ Every dynamic registry row has an opaque manager/server owner.
 `tools/list_changed` replaces one server generation against a frozen global
 generation or removes its complete old generation. Unexpected connection
 close first closes the exact monitored SDK session and owned transport, then
-removes stale rows. Active reconnect stages the prepared client under the
+removes stale rows.
+
+Active reconnect stages the prepared client under the
 manager lock before checking liveness and publishing, so a pre-publication
 exit removes the old owner generation and a post-check exit cannot lose its
 identity-bound cleanup callback. Project-configured servers retain their
@@ -129,7 +135,9 @@ diagnostic skipped. The full ACP race suite completed after focused
 Darwin/Linux process-tree, reconnect-publication, project-tolerance, registry,
 and lifecycle race repetitions. `make lint-new` reported zero current issues;
 its warning referenced a deleted temporary worktree rather than current
-source. Both documentation checks validated 194 Markdown files and 2,796
+source.
+
+Both documentation checks validated 194 Markdown files and 2,796
 local links; the manifest and ledger classified all 1,884 reference files.
 An independent second-line review returned `ADMISSION: ACCEPT` after its two
 initial lifecycle findings were repaired and retested.

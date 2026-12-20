@@ -12,6 +12,10 @@
 > evidence is in
 > [`p37-1-project-graph-permission-settlement-chain.md`](../history/runtime/p37-1-project-graph-permission-settlement-chain.md).
 
+[设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Reproduced Failure](#reproduced-failure) · [Delivered Contract](#delivered-contract) · [Scope And Non-goals](#scope-and-non-goals)
+
 ## Outcome
 
 P37.1 is complete. A ProjectGraph resume batch now settles ordinary permission

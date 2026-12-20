@@ -8,6 +8,10 @@
 > rollback boundaries for the P14 foreground-detach, child-completion,
 > durable-transcript, and multi-Agent TUI program
 
+[设计契约](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Decision](#decision) · [Frozen Program Invariants](#frozen-program-invariants)
+
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Current runtime and TUI facts belong in
 [`architecture/runtime/tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md)
@@ -80,7 +84,9 @@ The accepted P14 product gaps are now closed:
 ## Dependency Graph
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 后台子任务和交互的实现顺序
+    accDescr: 从单一运行内核出发，先定义脱离前台的动作，再处理持久状态和交互。
     K["P13.10 one kernel owner"] --> D["P14.0 explicit detach"]
     D --> C["P14.1 durable completion delivery"]
     C --> E["P14.2a durable entry identity"]

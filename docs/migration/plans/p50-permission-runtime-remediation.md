@@ -10,6 +10,10 @@
 > belongs in [`queue.yaml`](../queue.yaml); task-level test-first steps belong
 > in [`docs/superpowers/plans/`](../../superpowers/plans/README.md).
 
+[设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Current Evidence](#current-evidence) · [Shared Invariants](#shared-invariants)
+
 ## Outcome
 
 Repair three independently observable permission-runtime defects before any
@@ -61,7 +65,9 @@ latency samples.
 
 [`QueryEngine.recordPermissionReviewAudit`](../../../engine/permission_review.go)
 now attempts only non-blocking admission to an engine-owned capacity-128
-single-writer dispatcher. The retained
+single-writer dispatcher.
+
+The retained
 [`TestP503BlockingAuditSinkDoesNotBlockPermissionPath`](../../../engine/permission_review_test.go)
 holds the first eligible-record write on a channel and proves legacy allow and
 deny, reviewer launch and event order, structured prompt settlement, and

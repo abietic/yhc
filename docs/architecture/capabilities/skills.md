@@ -7,7 +7,12 @@
 > binding, invocation, and query-time prefetch. Plugin discovery and whether
 > plugin skills reach bootstrap belong in [`plugins.md`](plugins.md).
 
+> Skill 按根目录优先级加载，worktree 和恢复会重新选择项目来源。它的内容只进入提示上下文，加载不执行脚本，也不授予工具权限。
+
 ## Current Boundary
+
+例如，父项目中的未提交 skill 不会随 worktree child 进入模型上下文，child 只重载其
+自己的项目目录。找不到 bundle 时调用按普通缺失 skill 失败，加载器不会猜测相邻文件。
 
 Skills are engine-bound runtime data. `NewQueryEngine` accepts an injected
 `SkillRegistry` or loads defaults for its CWD, registers a Skill tool bound to
@@ -59,7 +64,7 @@ flowchart LR
 ## Symbol Flow
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Skill discovery and runtime use
     accDescr: User and project skill files enter the engine registry, explicit Skill tools, child-Agent reload, and bounded best-effort prefetch.
     Files["user/project skill Markdown"] --> Registry["SkillRegistry"]
@@ -137,7 +142,9 @@ or treat skipped malformed files as a healthy empty registry.
 one in-memory skill snapshot into the shared TUI/Plain command registry. Each
 user-invocable skill has a canonical `/skill:<name>` command and an unqualified
 `/<name>` alias when no core, plugin, removed command, or qualified skill already
-owns that name. `skill:` is reserved for this projection; static and plugin
+owns that name.
+
+`skill:` is reserved for this projection; static and plugin
 registrations in that namespace fail validation. Static commands retain
 precedence for short aliases. Discovery and dispatch use
 the same projection; handlers capture the skill bytes shown by that snapshot.
@@ -157,7 +164,9 @@ Declared `args` can additionally provide `choices`, `completion`, and `suggest`.
 Choices and the existing default are advisory candidates; they do not add enum
 validation or change required/default substitution. `completion` accepts only
 the built-in sources `files`, `directories`, `models`, `efforts`, `mcp`, and
-`sessions`; unknown source names are rejected while parsing. No source executes
+`sessions`; unknown source names are rejected while parsing.
+
+No source executes
 a skill-supplied script. `suggest: true` permits an explicitly requested
 free-text recommendation only when that argument has no choices or dynamic
 source. Skills with no declared args permit the same manual recommendation for

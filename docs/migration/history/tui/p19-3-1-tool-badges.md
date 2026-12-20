@@ -6,6 +6,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, and rollback for
 > the completed P19.3.1 tool-category badge slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 Known rich tool-history labels now render through one semantic badge boundary
@@ -74,4 +78,4 @@ P19.0.0-P19.3.0 remain the safe owners for live theme propagation, palette
 values, mascot, glyph, spinner, and Markdown identity.
 
 Current rendering ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#rendering-and-layout).
+[`architecture/tui/README.md`](../../../architecture/tui/README.md#渲染与布局).

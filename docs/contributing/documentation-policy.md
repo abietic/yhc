@@ -1,24 +1,17 @@
-# Documentation Policy
+# 文档归属、写作与维护
 
 **Status:** current
-**Last verified:** 2026-07-17
 
-> **Ownership:** information architecture, document lifecycle, naming, code
-> references, and documentation closeout rules for the whole repository
+**Last verified:** 2026-12-20
 
-## Purpose
+> **Ownership:** 确定一个事实应写在哪里、何时失效，以及怎样安全拆页、改名和验证。
 
-The documentation system should let a reader answer one question without
-traversing the migration diary:
+假设调整了 `exec` 的退出码。先在[脚本指南](../guides/automation.md)给出输入、输出和失败处理，在[入口架构](../architecture/platform/entrypoints-and-transports.md)说明谁生成终态，再补对应测试。首页只需链接到示例。过去版本的测试记录仍保留原结论。
 
-- How do I use the product?
-- How does the current implementation work?
-- What is verified, unresolved, or accepted next?
-- Why was a decision made?
-- How can I reproduce its evidence?
-
-Each fact has one owner. Other documents link to that owner instead of copying
-volatile counts, active-state prose, or long implementation narratives.
+- 新增内容，先选[归属](#source-of-truth-map)和[状态](#lifecycle-and-status-vocabulary)。
+- 描述当前行为，沿生产调用核对[源码引用](#code-reference-contract)，说明[接入程度](#production-wiring-labels)。
+- 拆分超长页面时，按[移动步骤](#safe-document-moves)更新所有入站链接，尤其是节标题锚点。
+- 发布前用[检查清单](#review-checklist)核对命令、图示与链接。
 
 ## Source-of-truth map
 
@@ -241,10 +234,14 @@ machine-enforced lifecycle contract: each non-README plan appears exactly once
 in its explicit table. `Executed` and `Historical` rows require
 `**Status:** historical`; `Active`, `Ready`, `Queued`, `Draft`, `Accepted`, and
 `Accepted-design` rows require `**Status:** active-plan`; any other prefix is
-rejected. Only `Accepted` and `Accepted-design` plans must declare REQUIRED
+rejected.
+
+Only `Accepted` and `Accepted-design` plans must declare REQUIRED
 SUB-SKILL in the document's first top-level blockquote. The checker ignores
 fenced examples, nested blockquotes, ordinary prose, and later top-level
-blockquotes. A live required block needs at least one canonical `$skill-name`
+blockquotes.
+
+A live required block needs at least one canonical `$skill-name`
 token (a Markdown code span may wrap it), and every token must resolve at
 `.agents/skills/<skill>/SKILL.md`. Bare or malformed lookalikes, extra dollar
 signs, legacy `superpowers:*`, and any repo-local skill name elsewhere in the

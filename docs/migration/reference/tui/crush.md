@@ -9,6 +9,10 @@ composer, sessions, permissions, tool renderers, and Agent tool presentation
 > **Ownership:** time-scoped Crush TUI evidence; current eino-agent behavior
 > lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Research Boundary](#research-boundary) · [Verification Strategy](#verification-strategy) · [Costs and Risks](#costs-and-risks) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+
 ## Executive Summary
 
 Crush is the most directly applicable implementation reference for
@@ -46,6 +50,8 @@ important claim below was checked against the referenced production source.
 
 ```mermaid
 flowchart TD
+    accTitle: Crush 服务到界面的更新
+    accDescr: 会话、消息、权限和工具服务发布事件，界面接收更新并重绘。
     Services["Session, message, permission, MCP, LSP services"] --> Brokers["Typed pubsub brokers"]
     Brokers --> Program["program.Send tea.Msg"]
     Program --> UI["Single top-level UI.Update"]

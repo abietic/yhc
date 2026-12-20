@@ -7,11 +7,13 @@
 > input around ProjectGraph invocations; the transcript owns
 > successful model-visible delivery.
 
-## Current Coordinator Contract
+用户在工具运行期间补一句“先别修改”，当前工具仍会执行到安全点。定位这条输入何时生效，要分别查接收、领取和写入对话的记录。具体交互见[忙碌时的输入选择](../tui/contracts/busy-queue.md)。
+
+## 输入从接收到交付
 
 The query runtime no longer uses `engine/queue.Manager`. User input, steering,
 Agent messages, terminal Agent notifications, asynchronous hook rewakes,
-explicit stop controls, and the P24.3 Goal continuation payload share
+explicit stop controls, and the Goal continuation payload share
 one versioned `RuntimeItem` union and one durable ledger next to the session
 transcript.
 
@@ -27,7 +29,9 @@ Ordered rich input is now part of this durable contract.
 `QueryEngine.EnqueuePromptInput` admits text, image, resource-link, embedded
 text, and embedded-blob parts in caller order, stores media in the
 session-private `MediaStore`, and persists only opaque media references in a
-versioned `promptrecord.Record`. `QueuedPromptSnapshot` is a detached,
+versioned `promptrecord.Record`.
+
+`QueuedPromptSnapshot` is a detached,
 non-dispatchable projection for editing and display. Restart, edit, claim, and
 execution reconstruct the exact ordered prompt from that durable record and
 fail closed on missing, corrupt, or mismatched media. The older simple-text
@@ -60,7 +64,7 @@ process-local fallback.
   strategy context.
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Runtime input delivery
     accDescr: Producers persist a scoped item before a Graph safe point injects it, the transcript confirms delivery, and the ledger item settles.
     Producer["TUI / async hook / Agent outbox"] --> Persist["Durable RuntimeItem enqueue"]
@@ -137,7 +141,9 @@ race, so an idle or late Cancel cannot stop the next prompt.
 Goal continuations remain outside generic transport behavior. They do not wake
 `SubscribeRuntimeItems` and cannot be returned by `ClaimNextRuntimeItem` or
 Graph safe-point collection. A separate Goal notification surfaces an already
-pending or newly enqueued exact item to one enabled idle TUI. The TUI gives
+pending or newly enqueued exact item to one enabled idle TUI.
+
+The TUI gives
 ordinary pending input and permission resumption precedence, claims through
 `ClaimNextGoalContinuation`, and submits through `SubmitGoalContinuation`.
 Final admission rechecks the exact Goal cursor plus Plan, permission,

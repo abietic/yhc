@@ -8,6 +8,10 @@
 > transport, Bubble Tea update ownership, deterministic idle TTL settlement,
 > teardown, pure rendering, and unchanged entrypoint scope.
 
+[验证索引](README.md) · [同项交付结果](../history/tui/p35-1-tui-notification-lifecycle.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

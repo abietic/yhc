@@ -7,6 +7,10 @@
 > active main-route control, additive Session binding, recovery admission, and
 > safe entrypoint/session projections.
 
+[交付档案](../README.md) · [同项验证](../../verification/p29-2-shared-inventory-model-binding.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Security And Compatibility](#security-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P29.2 completed the frozen `combine` slice. `engine/provider.Runtime` now owns

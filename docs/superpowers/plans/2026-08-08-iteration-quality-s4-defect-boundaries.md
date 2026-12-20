@@ -1,7 +1,6 @@
 # Iteration Quality S4 Defect And Boundary Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-08
@@ -13,6 +12,10 @@
 > consuming [S1 policy/planning](2026-08-08-iteration-quality-s1-policy-planner.md),
 > [S2 verification/E2E](2026-08-08-iteration-quality-s2-verification-e2e.md),
 > and [S3 context/workflow](2026-08-08-iteration-quality-s3-context-workflow.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-08-iteration-quality-kernel-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Global Constraints](#global-constraints) · [File Structure](#file-structure)
 
 **Goal:** Stop new module-boundary erosion, make long-running defect discovery
 bounded and reproducible, and turn historical investigation patterns into one

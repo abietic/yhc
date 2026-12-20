@@ -1,7 +1,6 @@
 # P47.3 Exact Thread Navigation Target Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-07
@@ -10,6 +9,10 @@
 > **Ownership:** test-first execution plan for the accepted
 > [`P47.3`](../../migration/plans/p47-task-explorer-remediation.md#p473-exact-thread-navigation-target)
 > slice and G40 closure
+
+[实施步骤](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Frozen Contract](#frozen-contract)
 
 **Goal:** Make Ctrl+T switch availability, engine application, and TUI
 activation consume one exact current child identity instead of rebinding a

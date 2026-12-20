@@ -5,7 +5,13 @@
 
 > **Ownership:** Engine-scoped MCP client manager; independent `server/mcp` composition root
 
+> YHC 既可作为 MCP client 连接外部 server，也可作为独立 MCP server 对外提供工具。两条路径共用工具概念，进程、会话与权限边界各自独立。
+
 ## Current MCP Boundaries
+
+例如，项目配置的 MCP server 会由会话中的 `MCPToolManager` 连接并投影为
+`mcp__server__tool`。同名的 `yhc serve mcp` 不复用那条连接，它在 stdio 上只暴露
+本地可执行工具。连接失败应在 client 路径报告，不能把 server 路径描述成降级替代。
 
 There are two distinct MCP roles:
 
@@ -100,7 +106,9 @@ Both direct and registered MCP calls return server text in the tool message.
 For an image-capable model, each valid PNG, JPEG, or static WebP has a
 numbered marker at its original block position. The next model request also
 receives a supplemental message with locally generated tool and call labels
-and the images in order. The runtime limits each result to 20 images and
+and the images in order.
+
+The runtime limits each result to 20 images and
 5 MiB of image files in total, and validates each decoded raster. A text-only
 route, invalid image, or missing attachment collector yields an omission
 reason. Transcript writes keep the source label and omit the pixels. After
@@ -132,7 +140,9 @@ are a filtered projection assembled at safe query/turn boundaries; see
 non-executable, and `IsPlanModeTransition` entries before registering tools
 with the MCP SDK. The Plan exclusion is independent of names, so a custom
 executable alias cannot fabricate an interactive Enter/Exit approval on a
-surface with no QueryEngine. A registered call applies only the server-local
+surface with no QueryEngine.
+
+A registered call applies only the server-local
 permission policy, pre/post hook interface, and direct execution.
 `server/mcp.Serve` reads `MCP_PERMISSION_MODE` exactly once before registry
 construction. Empty and exact lowercase `open` select the open typed policy;

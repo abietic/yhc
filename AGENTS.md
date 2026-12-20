@@ -2,6 +2,8 @@
 
 默认用中文回复，除非用户明确要求英文。先从用户问题、可观察契约和当前源码出发；不要把计划、注释、参考仓库或生成状态当作已实现能力。
 
+定位实现先查[源码地图](docs/architecture/code-map.md)，复现用户操作查[使用指南](docs/guides/README.md)，提交前按[验证流程](docs/contributing/verification.md)核对证据。
+
 ## Product and architecture
 
 This repository is an independent Go/Eino coding agent. Read

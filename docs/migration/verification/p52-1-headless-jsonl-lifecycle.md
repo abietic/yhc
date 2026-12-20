@@ -7,6 +7,10 @@
 > **Ownership:** reproducible local evidence for the versioned bounded
 > headless lifecycle stream and its compatibility boundary
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p52-1-headless-jsonl-lifecycle.md) · [当前文档 · 脚本接口](../../guides/automation.md)
+
+[Accepted result](#accepted-result) · [Contract-to-evidence map](#contract-to-evidence-map) · [Focused commands and observed result](#focused-commands-and-observed-result) · [Failure interpretation](#failure-interpretation)
+
 ## Accepted result
 
 The public headless composition root emits version-1 JSONL lifecycle records

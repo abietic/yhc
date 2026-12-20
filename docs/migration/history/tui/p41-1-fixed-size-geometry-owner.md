@@ -10,6 +10,10 @@
 > closure. Current behavior belongs in the
 > [TUI architecture](../../../architecture/tui/README.md).
 
+[终端档案](README.md) · [同项验证](../../verification/p41-1-fixed-size-geometry-promotion.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P41.1 replaced the remaining Lip Gloss fixed-size layout seam with one
@@ -56,7 +60,9 @@ behavior are unchanged.
 
 The deterministic matrix closes both promotion mismatches: bordered and padded
 tabs expand at their actual non-zero origin, and the asymmetric-padding Indic
-fixture no longer exceeds the selected profile width. Additional fixtures cover
+fixture no longer exceeds the selected profile width.
+
+Additional fixtures cover
 post-Unicode-15 scalars, Indic conjuncts, VS15/VS16, ZWJ emoji, lone and paired
 regional indicators, combining-only input, narrow/wide ambiguous policy,
 widths 1/2/3/4/8/10/20, full and one-sided borders, natural and fixed height,

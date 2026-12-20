@@ -10,6 +10,10 @@ extracted, and what happens when output is malformed?
 > boundary; current behavior lives in
 > [`permissions.md`](../../../architecture/capabilities/permissions.md)
 
+[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[2026-07-26 revalidation](#2026-07-26-revalidation) · [Scope](#scope) · [Parity Matrix](#parity-matrix)
+
 ## 2026-07-26 revalidation
 
 This file remains the 2026-07-12 acceptance snapshot; it is not current-source

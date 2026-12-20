@@ -1,125 +1,80 @@
-# Getting Started
+# 从源码启动，到第一次读代码
 
 **Status:** current
-**Last verified:** 2026-10-05
 
-> **Ownership:** prerequisites, build outputs, first provider setup, and first run
+**Last verified:** 2026-12-20
 
-## Prerequisites
+> **Ownership:** 在源码目录验证安装，在目标项目中提交一次可核对的请求。
 
-- Go 1.27.0, as declared by `go.mod`.
-- An API key for one supported provider.
-- A terminal for the default full-screen TUI.
+先验证本地程序，再配置模型。这样即使第一条请求失败，也能区分构建、选路和网络问题。示例使用 POSIX shell。
 
-## Run from source
+## 1. 在 YHC 仓库检查工具链
 
-Set a provider-specific key in the environment, then start the TUI:
+准备 Git、Make 和 [go.mod](../../go.mod) 指定的 Go 1.27.0。第一次编译需要能获取依赖，检查版本无需模型凭据。
 
-```bash
-export ANTHROPIC_API_KEY='replace-me'
-go run ./cmd/yhc
-```
-
-Run one non-interactive prompt with the explicit `exec` command:
-
-```bash
-go run ./cmd/yhc exec "summarize this repository"
-```
-
-`-p`/`--print` remains a compatibility route. For scripts, `exec` also accepts
-stdin and can emit one stable JSON result or a JSONL lifecycle stream:
-
-```bash
-printf '%s\n' 'inspect the failing tests' | go run ./cmd/yhc exec -
-go run ./cmd/yhc exec --output-format json "summarize this repository"
-go run ./cmd/yhc exec --output-format jsonl "summarize this repository"
+```sh
+go version
 go run ./cmd/yhc version --output-format json
+go run ./cmd/yhc doctor
 ```
 
-Machine output uses exit `0` for completion, `1` for runtime failure, `2` for
-usage/validation, and `130` for cancellation. JSONL emits ordered lifecycle
-events and one final result record. Diagnostics stay on stderr.
+能看到 `schema_version`、`go_version`、`os` 和 `arch` 就说明命令已启动。`doctor` 单独报告模型路由和凭据。在空白环境里，即使 `doctor` 的退出码为 0，`provider.route` 也可能显示 `fail`，`provider.credential` 会跳过。先完成构建，选好模型后再查这两项。独立检查进程没有活动会话，`session.transcript` 显示 `skipped` 属正常情况。
 
-Do not put a real key in shell history. Environment variables are preferable to
-`--api-key`, which may be visible in a process listing. `/login` reports masked
-environment-key status and setup help; it is not an interactive key writer.
+## 2. 选择工作目录
 
-## Build binaries
+只想在本仓库试用可以继续用 `go run ./cmd/yhc`。要操作其他项目，先在这里执行 `make build`。把对应目录放入当前 shell 的 `PATH`，再进入目标项目。
 
-```bash
-make build
-```
-
-`make build` produces four platform binaries; it does not create `./yhc`:
-
-```text
-build/linux-amd64/yhc
-build/darwin-amd64/yhc
-build/darwin-arm64/yhc
-build/windows-amd64/yhc.exe
-```
-
-For example, on Apple silicon:
-
-```bash
-./build/darwin-arm64/yhc --help
-```
-
-## Supported providers
-
-| Provider aliases | Default model | API-key variables, in priority order |
-|---|---|---|
-| `anthropic`, `claude` | `claude-sonnet-4-6` | `ANTHROPIC_API_KEY` |
-| `openai` | `gpt-4o` | `OPENAI_API_KEY` |
-| `google`, `gemini` | `gemini-2.5-flash` | `GOOGLE_API_KEY`, `GEMINI_API_KEY` |
-| `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
-| `glm`, `zhipu`, `zai` | `glm-5.3-flash` | `ZAI_API_KEY`, `ZHIPUAI_API_KEY` |
-| `kimi`, `moonshot` | `kimi-k3` | `MOONSHOT_API_KEY`, `KIMI_API_KEY` |
-| `qwen`, `dashscope` | `qwen-max` | `DASHSCOPE_API_KEY`, `QWEN_API_KEY` |
-| `ark`, `volcengine` | `doubao-1.5-pro-32k` | `ARK_API_KEY` |
-
-`PROV_API_KEY` is the generic, higher-priority key override for all providers.
-Select explicitly when several provider keys are present:
-
-```bash
-export PROV=openai
-export OPENAI_API_KEY='replace-me'
-go run ./cmd/yhc --model gpt-4o
-```
-
-## Add project defaults
-
-Create `.claude/settings.json` in the project:
-
-```json
-{
-  "provider": "openai",
-  "model": "gpt-4o",
-  "max_turns": 0,
-  "permission_mode": "default"
-}
-```
-
-Then run from that project directory. Use `--provider-preflight` when you want
-startup to test credentials and connectivity before accepting a prompt:
-
-```bash
-go run ./cmd/yhc --provider-preflight
-```
-
-## Next
-
-- [Configuration and providers](configuration-and-providers.md)
-- [Interaction modes and commands](interaction-modes-and-commands.md)
-- [Permissions and safety](permissions-and-safety.md)
-
-## Maintainer reference
-
-| Concern | Source |
+| 系统 | [构建产物](../../Makefile) |
 |---|---|
-| Build outputs | [`Makefile`](../../Makefile) |
-| Cobra flags and mode selection | [`root.go`](../../cmd/yhc/cmd/root.go) |
-| Headless input/output contract | [`headless.go`](../../cmd/yhc/cmd/headless.go) |
-| Shared version identity | [`buildinfo.go`](../../internal/buildinfo/buildinfo.go) |
-| Provider defaults | [`provider_detect.go`](../../engine/model/provider_detect.go) |
-| Architecture | [Platform](../architecture/platform/README.md) |
+| Linux x86-64 | `build/linux-amd64/yhc` |
+| macOS Apple 芯片 | `build/darwin-arm64/yhc` |
+| macOS Intel | `build/darwin-amd64/yhc` |
+| Windows x86-64 | `build/windows-amd64/yhc.exe` |
+
+例如在 Apple 芯片的 Mac 上，下面两行让本终端优先使用刚构建的版本。其他系统按表替换目录。
+
+```sh
+export PATH="$PWD/build/darwin-arm64:$PATH"
+yhc version --output-format json
+```
+
+之后的指南都用 `yhc` 表示这个二进制。会话文件和项目级配置与启动目录有关。只在可信项目启动，检查已有的 hooks 和 MCP 配置。
+
+## 3. 发送前核对端点和凭据
+
+示例选择 OpenAI。通过现有密钥管理方式向当前 shell 注入 `OPENAI_API_KEY`，避免在命令行或项目文件里写入密钥。其他模型见[提供方与优先级](configuration-and-providers.md)。
+
+```sh
+export PROV=openai
+yhc config show --output-format json
+yhc doctor
+```
+
+这两条检查都不发送模型请求。发出真实代码前，确认以下两项。
+
+- 核对 `result.provider`、`result.model` 和 `result.endpoint` 的 `value` 与 `source`，确认模型与端点符合预期。
+- 确认 `result.credential_configured.value` 是 `true`，并查看同一对象的 `source`。如果设置过 `PROV_API_KEY`，它会优先于服务专用的密钥变量。此时 `doctor` 中的 `provider.route` 和 `provider.credential` 都应通过。
+
+有一项不符，先[排查配置来源](troubleshooting.md)。本地检查通过后，仍需一次实际请求才能确认服务可用。
+
+## 4. 用可以自己检查的问题试一次
+
+在 YHC 仓库根目录运行。此处开始使用模型服务，可能产生费用。
+
+```sh
+yhc exec --tools Read --max-provider-calls 3 \
+  '只读 cmd/yhc/main.go。收到中断信号时，哪个 context 被取消？给出函数名。'
+```
+
+对照 [main](../../cmd/yhc/main.go) 检查回答。入口调用 `signal.NotifyContext` 创建 `ctx`，再把它交给 `cmd.ExecuteContext`。如果三次调用内没有完成，先看错误和用量，别把部分输出当成通过。
+
+`--tools Read` 限定可见的内置工具。外部 MCP 工具和已配置的 hooks 仍需单独核对，见[权限边界](permissions-and-safety.md)。
+
+## 5. 回到同一段对话
+
+```sh
+yhc sessions list --limit 5
+yhc
+```
+
+在交互终端输入 `/resume` 选择会话，再追问“失败时是谁设置退出码？”。没有交互终端时，用[脚本入口](automation.md)或[会话管理](sessions-and-transcripts.md)。如果找不到刚才的记录，先核对启动目录和存储设置。

@@ -9,6 +9,10 @@
 > [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md); Agent transcript
 > durability belongs in [`transcripts.md`](../state/transcripts.md).
 
+任务列表中的一项工作可能经历多次执行。排查“旧结果覆盖了新任务”时，先核对 WorkItem 标识，再对照 Agent 和执行代次。历史输出可以查看，不能据此结算另一代工作。
+
+[任务归属](#authoritative-runtime-owners) · [继承关系](#子代理怎样继承会话依赖) · [结果验证](#verification-and-terminal-results) · [工作树](#worktree-lifecycle-boundary) · [读取 Agent 目录](#会话插件怎样读取-agent-目录)
+
 ## Authoritative Runtime Owners
 
 | Concern | Current owner | Notes |
@@ -46,7 +50,9 @@ The mutation-capable `LogicalWorkAdapter` first asks the read-only Store to
 inspect the exact Session artifacts. Only a successful legacy result may
 prepare the transcript root: a missing directory is created privately and an
 existing real directory is identity-pinned before its mode is tightened to
-`0700`. The secured identity is then bound to the Store and revalidated by the
+`0700`.
+
+The secured identity is then bound to the Store and revalidated by the
 first cutover and artifact root-open path, so a same-path replacement cannot
 receive WorkBoard files. Invalid committed or prepared authority fails before
 repair, while `Store.Inspect` itself never creates or chmods filesystem state.
@@ -62,16 +68,22 @@ Task records use typed compatibility fields alongside canonical WorkItems.
 Todo stores `content`, `status`, and `activeForm` under the exact
 `(SessionID, AgentID)` partition; an all-complete replacement clears only the
 legacy active view while retaining durable evidence. Resume and fork restore
-the WorkBoard. P31.2 now bootstraps a process-local full-snapshot reducer from
+the WorkBoard.
+
+P31.2 now bootstraps a process-local full-snapshot reducer from
 an already validated authoritative record and joins its WorkItems with ordered
 execution generations in one bounded `TaskExplorerSnapshot`. Production
-Agent launch may carry an explicit WorkItem reference. `AgentRunner` reserves
+Agent launch may carry an explicit WorkItem reference.
+
+`AgentRunner` reserves
 the exact generation, the engine commits an immutable WorkExecutionLink under
 the WorkBoard lock, and only then may launch metadata, child admission,
 runner installation, and executor dispatch proceed. Unlinked launches retain
 their existing behavior. Ctrl+T presents one WorkItem-first mixed list over
 the selector; Ctrl+B and `/team` retain their execution-oriented projections;
-activity and wide-sidebar summaries use the same snapshot. `/team` preserves
+activity and wide-sidebar summaries use the same snapshot.
+
+`/team` preserves
 its all-sub-agent read-only semantics
 because the runtime has no separate TeamID relation. `/tasks` formats that
 same canonical view without mutation controls. Task Explorer mutation reaches
@@ -90,7 +102,9 @@ P47.4 adds a panel-local mixed-row projection without moving engine ownership:
 WorkItems retain their snapshot order, exact execution generations retain
 theirs, and Ctrl+T joins the two groups in that order with textual kind.
 Selection restoration accepts only exact WorkItem or execution composite keys;
-it never uses title, owner, ThreadID, or position as identity. P47.5 keeps the
+it never uses title, owner, ThreadID, or position as identity.
+
+P47.5 keeps the
 same cached projection and adds exact filter predicates, search conjunction,
 explicit focus, one binding/hint descriptor, truthful disabled-action text,
 and stale-invalidated mouse geometry consumed before chat. P47.6 deep-copies
@@ -103,7 +117,9 @@ P47.7 extends only exact execution rows with lazy transcript, output, and
 lineage tabs. Transcript retains the generation-bound cursor reader. Output
 and lineage use `AgentExecutionDetail`, which rejects historical rebinding,
 skips nonterminal output files reused by continuation, and revalidates exact
-identity after bounded terminal-output I/O. Bubble Tea request generations bind
+identity after bounded terminal-output I/O.
+
+Bubble Tea request generations bind
 selection, Session, thread, tab, and cursor; selection, filter, tab, refresh,
 replacement, duplicate, out-of-order, or closed-panel results fail closed.
 Rendering consumes only reducer-owned cached results and never invokes a
@@ -117,6 +133,7 @@ P31.1a's optional version-1 shadow remains comparison-only. P31.1b adds
 separate exact v2 authority, marker, and immutable-backup artifacts; it never
 promotes or restores the shadow. Before marker visibility the adapter owns one
 read-only legacy snapshot and cuts over before the first accepted mutation.
+
 After marker visibility, every durable Session requires the v2 reader. No
 QueryEngine-bound, direct, or standalone Task/Todo/Agent path may fall back to
 package globals. Direct embeddings must construct and bind explicit owners;
@@ -124,46 +141,55 @@ each standalone MCP `Serve` receives a fresh ephemeral Todo authority and
 TaskManager and exposes only the Task/Todo compatibility allowlist.
 
 ```mermaid
-flowchart LR
-    accTitle: WorkBoard, Agent, and worktree ownership
-    accDescr: Task and Todo compatibility inputs converge on the authoritative WorkBoard, while AgentRunner and QueryEngine coordinate child execution and worktrees.
-    TaskTools["Task* tools"] --> TM["tools.TaskManager compatibility facade"]
-    TodoTool["TodoWrite"] --> Adapter["workboard.LogicalWorkAdapter"]
-    Binding["Session task binding at startup or restore"] --> TM
+flowchart TD
+    accTitle: 逻辑任务与执行如何关联
+    accDescr: Task 和 Todo 输入汇合到 WorkBoard。AgentRunner 保留执行代次，执行器把这一代与工作项关联，子会话独立运行。
+    Start["启动或恢复会话"] --> TM["tools.TaskManager"]
+    Task["Task 系列工具"] --> TM
+    Todo["TodoWrite"] --> Adapter["LogicalWorkAdapter"]
     TM --> Adapter
-    Adapter --> Board["Session WorkBoard v2/v3"]
-    Board --> Projection["process-local WorkBoard projection"]
-    AgentTool["Agent tool"] --> AR["tools.AgentRunner"]
-    AR -->|"reserve exact generation"| Exec
-    Exec -->|"admit immutable link"| Adapter
-    QE["parent QueryEngine"] --> WTS["engine/worktree.Service"]
-    QE --> Exec["engine.SubAgentExecutor binding"]
-    AR --> WTS
-    AR --> Mode{"AgentRunner entrypoint"}
-    Mode -->|"RunAgent"| FG["ProjectGraph foreground_child"]
-    Mode -->|"RunAgentBackground"| BG["ProjectGraph background_child"]
-    QE -->|"DetachAgent(ID, generation)"| AR
-    FG -->|"backgrounded wait outcome"| QE
-    FG --> Exec
-    BG --> Exec
-    Exec --> Child["child QueryEngine"]
-    AR --> Completion["durable terminal snapshot + CompletionID"]
-    Completion --> Input["RuntimeInputCoordinator"]
-    Input --> Receipt["parent transcript receipt"]
-    WTS --> Durable["versioned project-local records"]
-    WTS --> WTEvents["worktree lifecycle events"]
-    TM --> Events["task lifecycle events"]
-    AR --> Events2["Agent lifecycle/progress"]
-    Events --> ReadModel["RuntimeStateStore"]
-    Events2 --> ReadModel
-    WTEvents --> ReadModel
-    Projection --> Explorer["TaskExplorerSnapshot"]
-    ReadModel --> Explorer
-    Explorer --> TUI["Ctrl+T, Ctrl+B, /team, sidebar"]
-    Explorer --> TasksCommand["/tasks read-only text"]
-    AR --> ChildJSONL["child transcript JSONL"]
-    ChildJSONL --> Selector["AgentTranscriptPage"]
-    ReadModel --> Selector
+    Agent["Agent 工具"] --> AR["tools.AgentRunner"]
+    AR -->|"保留执行代次"| Exec["SubAgentExecutor"]
+    Exec -->|"关联工作项"| Adapter
+    Exec --> Child["子 QueryEngine"]
+    Adapter --> Board["会话 WorkBoard"]
+```
+
+**执行与回执。** 前台和后台执行都要保留代次。脱离前台后，父会话依靠持久完成记录识别交付。工作树有单独的生命周期。
+
+```mermaid
+flowchart TD
+    accTitle: 执行方式、工作树和完成回执
+    accDescr: 父引擎可按身份与代次将执行转入后台。运行结束后，完成标识通过输入协调器进入父会话记录。
+    Parent["父 QueryEngine"] -->|"DetachAgent 绑定 ID 和代次"| Runner["AgentRunner"]
+    Parent --> Worktree["worktree.Service"]
+    Runner --> Worktree
+    Worktree --> Record["项目内的版本化记录"]
+    Runner --> Foreground["RunAgent · foreground_child"]
+    Runner --> Background["RunAgentBackground · background_child"]
+    Foreground --> Execute["SubAgentExecutor"]
+    Background --> Execute
+    Foreground -->|"转入后台后结束等待"| Parent
+    Runner --> Done["终态快照和 CompletionID"]
+    Done --> Pending["RuntimeInputCoordinator"]
+    Pending --> Receipt["父会话 transcript 回执"]
+```
+
+**界面与输出。** 查看任务概览时读取逻辑任务和运行时状态。查看某一代的详细输出时，再读取对应子会话的记录。
+
+```mermaid
+flowchart TD
+    accTitle: 任务概览和子会话记录的读取路径
+    accDescr: 任务、Agent 和工作树事件更新运行时快照。任务浏览器还读取 WorkBoard，子会话详情按选择读取记录。
+    Tasks["任务事件"] --> Store["RuntimeStateStore"]
+    Agents["Agent 进度和生命周期"] --> Store
+    Roots["工作树事件"] --> Store
+    Board["WorkBoard 进程内视图"] --> Overview["TaskExplorerSnapshot"]
+    Store --> Overview
+    Overview --> TUI["Ctrl+T、Ctrl+B、/team 和侧栏"]
+    Overview --> Command["/tasks 文本"]
+    Store --> Detail["AgentTranscriptPage"]
+    Log["子会话 JSONL"] --> Detail
 ```
 
 ## 子代理怎样继承会话依赖？
@@ -218,7 +244,9 @@ Only a child query with `TerminalCompleted` is a successful execution.
 `TerminalMaxTurns`, missing terminal events, and runtime/model errors return
 errors; cancellation retains aborted status. If the child produced findings
 before stopping, `SubAgentExecutor` returns partial output and messages together
-with the error. `AgentRunner` persists available output/history before its
+with the error.
+
+`AgentRunner` persists available output/history before its
 terminal completion record. Foreground Agent tool errors include partial
 findings, and background notifications carry both failure status and findings;
 restart delivery uses that same durable completion record. A successful child
@@ -471,7 +499,7 @@ not create an `engine/tasks.AgentTask`.
 A、B 两个仓库都可以有 `.claude/agents/reviewer.md`。从 A 恢复到 B 后，`/agents reviewer` 和模型看到 B 的 `description`，下一次启动的子代理使用 B 的正文和工具约束。默认先加载内置、再加载用户目录 `~/.claude/agents`，最后按从外到内的顺序加载项目目录。
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: 项目 Agent 定义的装配和使用
     accDescr: 宿主或已链接模块选择目录。会话发布验证后的角色定义，供命令、编辑器、模型和执行器读取。每次执行在准入时固定自己的定义。
     Source["当前项目目录或模块指定目录"] --> Catalog["当前会话的 Agent 定义"]

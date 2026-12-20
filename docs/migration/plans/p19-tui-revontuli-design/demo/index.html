@@ -7,31 +7,35 @@
 <link rel="stylesheet" href="assets/demo.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the design examples</a>
 <div class="wrap">
 
-  <nav class="nav">
+  <nav class="nav" aria-label="P19 design pages">
     <span class="brand">✦ Revontuli</span>
-    <a href="index.html" class="on">Overview</a>
+    <a href="index.html" class="on" aria-current="page">Overview</a>
     <a href="components.html">Components</a>
     <a href="dynamics.html">Dynamics</a>
     <a href="mascot.html">Mascot — Eno</a>
     <a href="themes.html">Themes &amp; tokens</a>
   </nav>
 
-  <h1>Revontuli <span style="color:var(--subtle);font-weight:400">/ eino-agent TUI redesign</span></h1>
-  <p class="lede">
-    <em>Revontuli</em> is Finnish for the aurora — folklore says a fox sweeping snow with its tail
-    lit the northern lights. This proposal replaces the borrowed Claude Code identity
-    (orange <code>#D77757</code>, the Clawd mascot, the <code>✻</code> glyph) with an aurora
-    gradient system and a new mascot: <strong>Eno, the aurora fox</strong>.
-  </p>
+  <aside class="archive-note">
+    <strong>P19 design archive · July 2026</strong>
+    <span>These mockups show the proposal at review.</span>
+    <a href="../README.md#review-disposition">Review decisions</a>
+    <a href="../../../../architecture/tui/visual-design.md">Current TUI behavior</a>
+  </aside>
+
+  <main id="main">
+  <h1>Revontuli <span style="color:var(--subtle);font-weight:400">/ terminal design study</span></h1>
+  <p class="lede">Explore the P19 terminal design through two versions of the same screen. Compare the welcome panel and the conversation below, then open <a href="components.html">Components</a> to see how individual elements fit together. The proposal paired an aurora palette with <strong>Eno, the aurora fox</strong>.</p>
 
   <!-- ============ BEFORE / AFTER ============ -->
   <h2>Before / after <span class="tag">the core problem</span></h2>
   <div class="split">
     <div>
       <div class="term">
-        <div class="term-titlebar"><span class="dots"><i></i><i></i><i></i></span> current — claude skin</div>
+        <div class="term-titlebar"><span class="dots"><i></i><i></i><i></i></span> earlier interface</div>
         <div class="screen" style="line-height:1.4"><span style="color:#D77757"> ▐▛<span style="background:#000">███</span>▜▌
 ▝▜<span style="background:#000">█████</span>▛▘
   ▘▘ ▝▝</span>
@@ -97,6 +101,7 @@
     file-by-file implementation map — lives in this design package's <code>README.md</code>.
   </div>
 
+  </main>
 </div>
 </body>
 </html>

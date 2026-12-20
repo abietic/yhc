@@ -7,21 +7,28 @@
 <link rel="stylesheet" href="assets/demo.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the design examples</a>
 <div class="wrap">
 
-  <nav class="nav">
+  <nav class="nav" aria-label="P19 design pages">
     <span class="brand">✦ Revontuli</span>
     <a href="index.html">Overview</a>
     <a href="components.html">Components</a>
     <a href="dynamics.html">Dynamics</a>
     <a href="mascot.html">Mascot — Eno</a>
-    <a href="themes.html" class="on">Themes &amp; tokens</a>
+    <a href="themes.html" class="on" aria-current="page">Themes &amp; tokens</a>
   </nav>
 
+  <aside class="archive-note">
+    <strong>P19 design archive · July 2026</strong>
+    <span>These mockups show the proposal at review.</span>
+    <a href="../README.md#review-disposition">Review decisions</a>
+    <a href="../../../../architecture/tui/visual-design.md">Current TUI behavior</a>
+  </aside>
+
+  <main id="main">
   <h1>Themes &amp; tokens</h1>
-  <p class="lede">Two truecolor themes plus a 16-color ANSI fallback, all driven by one semantic
-  token set. The token architecture in <code>theme.go</code> is kept — palettes, semantic mapping,
-  <code>EINO_THEME</code> override — only the values (and three new mascot fields) change.</p>
+  <p class="lede">Compare Polar Night, Daybreak and the 16-color ANSI fallback by role. The proposal kept the semantic mapping and <code>EINO_THEME</code> override in <code>theme.go</code> and introduced new colors for the mascot. The swatches below show the original design values.</p>
 
   <h2>The aurora ramp</h2>
   <div class="gradbar"></div>
@@ -117,6 +124,7 @@
     <li>The six-slot theme registry grows: <code>polar-night</code> (new default), <code>daybreak</code>, ±ansi. Legacy <code>dark/light</code> names alias to the new pair for one release, with <code>aubergine</code>/<code>snowy</code> re-evaluated or retoned.</li>
   </ul>
 
+  </main>
 </div>
 </body>
 </html>

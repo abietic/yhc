@@ -6,6 +6,10 @@
 > **Ownership:** G11.B delivery result, transition and hydration evidence,
 > compatibility consequences, verification, and rollback boundary
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Projection And Interaction Boundary](#projection-and-interaction-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` slice replaces `ChatView.follow` plus

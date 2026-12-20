@@ -1,7 +1,6 @@
 # P47.6 Snapshot Detail Structure Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-07
@@ -10,6 +9,10 @@
 > **Ownership:** test-first execution plan for the accepted
 > [`P47.6`](../../migration/plans/p47-task-explorer-remediation.md#p476-snapshot-detail-structure)
 > slice and partial G41 closure
+
+[实施步骤](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Frozen Contract](#frozen-contract)
 
 **Goal:** Give the mixed Ctrl+T explorer bounded, explicit `overview` and
 `activity` detail tabs that consume only its cached snapshot, without pulling

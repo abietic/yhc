@@ -8,7 +8,9 @@
 > conversation authority belongs in [`transcripts.md`](transcripts.md);
 > file-state snapshots used by resume are a separate transcript feature.
 
-## Current Flow
+模型看到一段 Bash 输出的开头和结尾时，先查捕获阶段是否保存了完整内容，再查预览中的引用。磁盘文件仍在和进程内索引可用是两件事，重启后尤其要核对。
+
+## 写入与读取路径
 
 `QueryEngine` creates one `storage.ResultStorage` rooted at
 `<transcript-dir>/<session-id>/tool_results`. Tool execution calls
@@ -35,7 +37,7 @@ storage paths. This adds no aggregate disk quota, model call or transcript-index
 reconstruction.
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Large tool-result offload
     accDescr: Generic large results are offloaded after execution. Bash can retain complete output before its own preview. Both use session files and a process-local index.
     Tool["tool output"] --> Check["ResultStorage.ShouldStore"]
@@ -107,7 +109,9 @@ reconstructed across process resume.
 `A/host` 恢复到 `B/target` 后，下一次工具调用把完整结果写入 `B/target/tool_results/`。历史消息里的文件路径仍指向 A。子代理使用自己的记录目录和会话 ID。
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 大结果如何归入正确的会话
+    accDescr: 启动或恢复时先绑定记录目录与会话 ID，再由同一回合的句柄保存结果全文。
     New[启动或创建子会话] --> Bind[按记录目录和会话 ID 绑定]
     Resume[恢复目标身份] --> Bind
     Bind --> Turn[回合取得本次句柄]

@@ -8,6 +8,10 @@
 > **Ownership:** renderer-side ordering between native workspace selection,
 > live-session creation, active-session selection, and background hydration
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+
+[Problem](#problem) · [State and interaction contract](#state-and-interaction-contract) · [Deterministic regression evidence](#deterministic-regression-evidence) · [Rollback and claim boundary](#rollback-and-claim-boundary)
+
 ## Problem
 
 The native picker and app-server already bind the selected directory to the

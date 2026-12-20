@@ -1,36 +1,20 @@
-# Product Evolution Guideline
+# 如何评估和验收一次演进
 
 **Status:** current
-**Last verified:** 2026-07-17
 
-> **Ownership:** product-evolution scope, reference-evidence levels, workflow,
-> and definition of done for tracked slices
+**Last verified:** 2026-12-20
 
-Documentation ownership, naming, lifecycle, and iteration closeout rules are
-defined in
-[`documentation-policy.md`](../contributing/documentation-policy.md).
+> **Ownership:** 定义参考文件的分类、实现状态和各入口必须提供的证据。
 
-## 1. Product objective
+先写一条能在 YHC 上复现的用户场景。例如“恢复会话后，上一轮工具返回的字符串是否逐字保留”。沿[会话实现](../architecture/state/sessions.md)确认生产入口和存储路径，再看测试如何区分原始结果与摘要。
 
-The normative project objective and decision hierarchy live in
-[`PROJECT_DIRECTION.md`](../../PROJECT_DIRECTION.md). This tracker preserves
-the useful results of the original Claude Code migration while supporting
-multi-reference and project-native evolution.
+```sh
+go test ./scripts/e2e -count=1 -run '^TestSessionResumePreservesExactToolResult$' -v
+```
 
-Claude Code Ripe remains the broadest compatibility baseline, especially where
-its observable lifecycle protects user work. It is not the sole specification
-or an automatic backlog. Accepted work should improve:
+这个用例覆盖特定的 CLI 恢复路径。若提议也覆盖 ACP，需要额外观察协议回放。比较外部实现前先读[项目方向](../../PROJECT_DIRECTION.md)，区分采纳决定、文件范围和行为验证。
 
-- provider portability through Eino and provider capability adapters;
-- configuration and local setup;
-- native terminal usability and presentation;
-- ACP, MCP, and other server protocol integration.
-
-Work may preserve Claude behavior, adapt it, combine it with another design,
-or implement a project-native contract. Every choice remains accountable for
-user-visible consequences, compatibility, safety, and verification.
-
-## 2. Scope classifications
+## Scope classifications
 
 Every Claude Code Ripe file tracked by `manifest.yaml` must eventually receive
 exactly one ledger classification. This is reference-accounting scope, not the
@@ -55,7 +39,7 @@ classify a difficult feature as excluded merely to improve the percentage. A
 project-native feature normally lives in architecture and planning documents;
 it does not need a synthetic Claude manifest entry.
 
-## 3. Implementation statuses
+## Implementation statuses
 
 Scope and implementation status are separate axes.
 
@@ -76,7 +60,7 @@ The following are not sufficient for `done`:
 - compilation and ordinary unit tests alone;
 - a historical implementation-plan checkbox.
 
-## 4. Evidence requirements
+## Evidence requirements
 
 Each status claim should identify current implementation evidence first. A
 reference-derived proposal or report should additionally identify its reference
@@ -91,22 +75,11 @@ second product-roadmap schema:
 5. relevant reference source and tests, when a comparison is part of the claim;
 6. adoption decision and known compatibility consequences.
 
-Prefer symbol references over line numbers because line numbers become stale.
-Examples:
+Prefer stable symbols to line numbers. For the example above, link the
+[session restore path](../../engine/session_restore.go), the caller and the
+test by name. Record the provider and process boundary used in the run.
 
-```yaml
-reference:
-  - path: src/query.ts
-    symbols: [query]
-implementation:
-  - path: engine/query.go
-    symbols: [QueryLoop]
-tests:
-  - engine/query_tool_calls_test.go
-entrypoints: [tui, headless, acp]
-```
-
-## 5. Required workflow for an evolution slice
+## Required workflow for an evolution slice
 
 1. Select the `Ready` slice from `PLAN.md`; use `queue.yaml` to distinguish
    hard dependencies, promotion gates, and risk priority.
@@ -123,7 +96,8 @@ entrypoints: [tui, headless, acp]
    partial when other supported entrypoints require it.
 8. Add focused tests plus compatibility scenarios when the decision preserves,
    adapts, or combines reference behavior.
-9. Run `make fmt`, `make lint`, `make test`, and `make build`.
+9. Use the [verification workflow](../contributing/verification.md) to select
+   focused checks and verify the clean commit.
 10. Update `manifest.yaml`, `STATUS.md`, and the owning architecture document
    only when their evidence changed.
 11. Commit implementation, tests, and status changes in minimal-purpose units.
@@ -138,7 +112,7 @@ go run ./scripts/migration_manifest.go check
 The sync command preserves reviewed fields. New files are deliberately added as
 `pending_review`/`not_started`; this is not a claim that they belong in scope.
 
-## 6. Provider adaptation rules
+## Provider adaptation rules
 
 - Core runtime code must consume provider-neutral capabilities.
 - Context-window resolution is provider-neutral. Known models use verified
@@ -153,7 +127,7 @@ The sync command preserves reviewed fields. New files are deliberately added as
   tools, thinking, caching, usage, limits, and errors; Anthropic product APIs do
   not automatically belong in scope.
 
-## 7. TUI and protocol rules
+## TUI and protocol rules
 
 - Preserve or improve accepted user workflows; do not copy React component
   structure.
@@ -171,7 +145,7 @@ The sync command preserves reviewed fields. New files are deliberately added as
   current TUI ownership and data flow, and the TUI contracts for stable
   behavioral boundaries.
 
-## 8. Progress calculation
+## Progress calculation
 
 Report these independently:
 
@@ -187,7 +161,7 @@ Reference inventory size, line count, and command count are descriptive only.
 When confidence is low, state the evidence boundary rather than increasing
 precision.
 
-## 9. Documentation ownership
+## Documentation ownership
 
 - `manifest.yaml` owns exhaustive classifications, mappings, and evidence.
 - `STATUS.md` owns current verified human-readable state.
@@ -200,5 +174,4 @@ precision.
 
 The full update matrix and freshness rules are in
 [`documentation-policy.md`](../contributing/documentation-policy.md). Link to
-the owning document instead of
-copying volatile counts or milestone prose.
+the owning document instead of copying volatile counts or milestone prose.

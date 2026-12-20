@@ -10,6 +10,12 @@
 > in [`REMAINING.md`](../REMAINING.md) and the linked architecture documents.
 > This intake changes no runtime behavior.
 
+[设计契约](README.md) · [执行队列](../PLAN.md) · [待复查的问题](../REMAINING.md)
+
+[Outcome](#outcome) · [Documentation And Closeout](#documentation-and-closeout)
+
+这里保留当时的九项取舍与重启条件。只有执行队列中的 `Ready` 条目可以启动。P44 仍需补充独立审核器的实测证据。
+
 ## Outcome
 
 All nine reproduced gaps received an explicit intake decision. Seven gaps
@@ -17,7 +23,9 @@ entered accepted P38-P43 programs. P38.0 is complete and closed G34, P40.1 is
 complete and closed G12, P41.1-P41.2 are complete and closed G25-G26, and
 P42.0 completed its behavior-preserving identity seam while G28 remains open.
 P43.0 completed its reusable opt-in baseline and closed G29 after a separate
-disposable-repository promotion. P39.0 completed its test-backed recovery
+disposable-repository promotion.
+
+P39.0 completed its test-backed recovery
 characterization contract after its own disposable-workspace promotion; the
 closeout does not close G2 or accept a writer. No slice became ready
 automatically from another closeout.
@@ -164,7 +172,9 @@ writer is accepted.
 The disposable-workspace matrix now satisfies this gate and promotes P39.0 as
 the sole `Ready` slice. The versioned test-only reference state binds snapshot
 ID, Session, turn, canonical root identity, and exact before/after path bytes,
-digest, existence, and mode. It restores only when the current path still
+digest, existence, and mode.
+
+It restores only when the current path still
 matches the recorded post-mutation state, rejects external edits, symlinks, and
 root replacement without overwriting them, leaves the Git index unchanged,
 and reports deterministic per-path completion precisely enough to resume after
@@ -410,7 +420,9 @@ P42.0 completed under the detailed
 contract names per-platform primitive families, unsupported/degraded matrices,
 immutable policy identity, entrypoint wiring, process classes, and
 deterministic escape tests. P42.0 adds only the behavior-preserving immutable
-identity and disabled-adapter seam. Completion evidence is
+identity and disabled-adapter seam.
+
+Completion evidence is
 [`p42-0-execution-policy-snapshot.md`](../history/runtime/p42-0-execution-policy-snapshot.md).
 Later enforcement needs filesystem,
 network, environment/credential, resource, cancellation, descendant, startup,
@@ -475,7 +487,9 @@ process tool. It reports OS process/network containment, recovery, and TUI,
 Plain, ACP, and standalone-MCP coverage as not evaluated. The delivered P43.0
 implementation is one standalone command under `scripts/evaluation`, one
 versioned fixture/report schema, deterministic failure lifecycle, and one
-opt-in local invocation outside required CI and release gates. The exact
+opt-in local invocation outside required CI and release gates.
+
+The exact
 contract is
 [`p43-real-repository-evaluation.md`](p43-real-repository-evaluation.md), and
 the reproduction is

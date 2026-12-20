@@ -7,6 +7,10 @@
 > comparison shadow, failure isolation, Session-sidecar deletion, and rollback
 > boundary. P31.1b still owns any authoritative cutover.
 
+[交付档案](../README.md) · [同项验证](../../verification/p31-1a-reversible-workboard-shadow.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
+
+[Outcome](#outcome) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P31.1a completed the first `combine` slice without replacing current
@@ -52,7 +56,9 @@ The frozen compatibility fixture runs with the observer disabled and enabled.
 Focused domain, codec, stable-ID, partition, graph, budget, corrupt-record,
 identity/version, private-directory, failure-stage, replacement, concurrency,
 root/child isolation, baseline resume, activation disable, and deletion-race
-tests pass. Focused race tests and all repository, documentation, manifest,
+tests pass.
+
+Focused race tests and all repository, documentation, manifest,
 format, lint, test, and build gates are recorded in
 [`p31-1a-reversible-workboard-shadow.md`](../../verification/p31-1a-reversible-workboard-shadow.md).
 An independent persistence/concurrency review found and closed stale-shadow

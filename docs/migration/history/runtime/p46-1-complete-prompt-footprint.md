@@ -10,6 +10,8 @@
 > the accepted remaining repair belongs in
 > [`p46-model-failover-repair.md`](../../plans/p46-model-failover-repair.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
 ## Outcome
 
 `runCanonicalModelRound` now passes one grouped immutable request to the

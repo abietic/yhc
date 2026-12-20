@@ -12,6 +12,10 @@
 > [`PLAN.md`](../PLAN.md); current behavior belongs in
 > [`plugins.md`](../../architecture/capabilities/plugins.md).
 
+[设计契约](README.md) · [当前文档 · 插件](../../architecture/capabilities/plugins.md)
+
+[Outcome](#outcome) · [Supported boundary](#supported-boundary) · [Non-goals](#non-goals)
+
 ## Outcome
 
 A configured plugin may contribute prompt bytes only from the plugin directory

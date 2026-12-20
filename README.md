@@ -1,103 +1,41 @@
-# YHC — Yet Hooked on Coding
+# YHC · Yet Hooked on Coding
 
-A Go-based coding-agent runtime built on the
-[Eino](https://github.com/cloudwego/eino) framework. It preserves proven Claude
-Code capabilities, combines verified patterns from other mainstream coding
-agents, and develops project-owned runtime and workflow contracts.
+YHC 是用 Go 和 [Eino](https://github.com/cloudwego/eino) 构建的编程助手。可以在终端里让它定位一处调用、审阅补丁、运行测试，也可以把一次任务接进脚本，或回到桌面工作台继续之前的对话。
 
-YHC is an independent product, not a 1:1 port. See
-[`PROJECT_DIRECTION.md`](PROJECT_DIRECTION.md) for the product objective,
-reference roles, and adoption rules.
+[开始使用](docs/guides/getting-started.md) · [工作台](docs/guides/desktop-workbench.md) · [命令与快捷键](docs/guides/interaction-modes-and-commands.md) · [故障排查](docs/guides/troubleshooting.md) · [文档地图](docs/README.md)
 
-## Status
+## 先跑一次本地检查
 
-The original Claude Code structural migration, the P1-P12 depth program, and
-the TUI M0-M7 modernization program are complete at their recorded verification
-snapshots. P13, a staged Eino ADK kernel convergence program, is the accepted
-next evolution track; it has not yet changed the production query authority.
+在仓库根目录用 [go.mod](go.mod) 指定的 Go 1.27.0 工具链运行。首次构建可能下载 Go 依赖，下面两条命令都不调用模型。
 
-Use the documentation owners instead of counts copied into this README:
-
-- [current verified status](docs/migration/STATUS.md);
-- [unresolved implementation gaps](docs/migration/REMAINING.md);
-- [accepted execution order](docs/migration/PLAN.md).
-
-## What It Provides
-
-- an imperative, streaming query engine with tool projection, stable tool
-  scheduling, compaction, recovery, permission, hook, and event boundaries;
-- built-in file, shell, search, planning, task, Agent, MCP, LSP, skill, memory,
-  and worktree capabilities;
-- durable transcripts and sessions plus process-local runtime projections;
-- Bubble Tea TUI, plain/headless CLI, ACP server, and standalone MCP server
-  entrypoints;
-- an authenticated loopback Desktop workbench that replays saved history before
-  activating a conversation runtime;
-- provider-neutral model resolution through Eino provider adapters.
-
-For package-by-package ownership and production-wiring labels, use the
-[production code map](docs/architecture/code-map.md). For end-to-end behavior,
-start with the [architecture guide](docs/architecture/README.md).
-
-## Requirements
-
-- Go 1.27.0
-
-## Quick Start
-
-Follow [Getting Started](docs/guides/getting-started.md) for the current build
-artifact paths, provider credentials, first interactive run, and non-interactive
-modes. Configuration and provider precedence are documented separately in
-[Configuration And Providers](docs/guides/configuration-and-providers.md).
-For the packaged Electron workbench and its local-QA boundary, use the
-[Desktop workbench guide](docs/guides/desktop-workbench.md).
-
-## Development
-
-```bash
-# Start from the protected trunk
-git switch master
-git pull --ff-only
-git switch -c feat/<topic>
-
-# Once per clone: block accidental direct pushes to master
-make setup-git-hooks
-
-# Before pushing code
-make fmt
-make lint
-make test
-make build
-make docs-check
+```sh
+go run ./cmd/yhc version --output-format json
+go run ./cmd/yhc doctor
 ```
 
-Push the short-lived branch, open a pull request into `master`, and merge only
-after the required CI check passes. Use squash merge and delete the branch after
-merging. Keep one independently reviewable behavior change per PR; evolution
-work tracked in `docs/migration/PLAN.md` should normally correspond to one
-accepted slice.
+第一条输出构建信息，第二条检查本地配置并跳过网络探测。尚未配置模型时，即使 `doctor` 返回 0，`provider.route` 也可能显示 `fail`，`provider.credential` 显示 `skipped`。先按[模型配置指南](docs/guides/configuration-and-providers.md)设置凭据。
 
-CI runs Makefile formatting, test, cross-platform build, and incremental v2
-lint gates; local development retains the full v1 `make lint` baseline. The
-versioned pre-push hook is a local guard, not access control: server-side branch
-protection requires PRs, the `Required gates` check, linear history, and
-resolved conversations.
+## 让它读一段真实代码
 
-## Documentation
+下面以已设置 `OPENAI_API_KEY` 为例。先运行 `PROV=openai go run ./cmd/yhc config show`，核对模型和服务端点。确认无误后，在可信项目里运行下面的命令。提示和读取到的代码可能发送给所选模型服务并产生费用。
 
-- [`docs/README.md`](docs/README.md) — role- and task-oriented documentation home
-- [`docs/guides/README.md`](docs/guides/README.md) — user workflows and operational examples
-- [`docs/architecture/README.md`](docs/architecture/README.md) — current implementation and subsystem map
-- [`docs/migration/README.md`](docs/migration/README.md) — status, gaps, accepted plans, evidence, and history
-- [`docs/publication/README.md`](docs/publication/README.md) — public-source clearance, provenance, and release boundaries
-- [`docs/contributing/README.md`](docs/contributing/README.md) — documentation and verification rules
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — contribution, rights, and provenance requirements
-- [`SECURITY.md`](SECURITY.md) — confidential vulnerability reporting
-- [`PROJECT_DIRECTION.md`](PROJECT_DIRECTION.md) — product objective and reference-adoption rules
-- [`AGENTS.md`](AGENTS.md) — project conventions and decision constraints for coding agents
+```sh
+go run ./cmd/yhc exec --provider openai --tools Read \
+  '读取 cmd/yhc/main.go，指出哪个函数决定退出码，并给出依据。'
+```
 
-## License
+想追问时，运行 `go run ./cmd/yhc` 进入交互终端，用 `/resume` 选择刚才的会话。`--tools` 只筛选内置工具，外部 MCP 服务和 hooks 另有配置。先了解[授权和进程隔离](docs/guides/permissions-and-safety.md)，再让助手修改文件。
 
-YHC project-owned code and documentation are licensed under
-[Apache-2.0](LICENSE). Bundled third-party material retains its own license and
-notice obligations; see [NOTICE](NOTICE).
+| 接下来的任务 | 入口 |
+|---|---|
+| 在自己的仓库运行 | [构建二进制并切换工作目录](docs/guides/getting-started.md) |
+| 把结果交给脚本 | [读取 JSON、JSONL 和退出码](docs/guides/automation.md) |
+| 继续、分叉、导出或删除会话 | [会话操作](docs/guides/sessions-and-transcripts.md) |
+| 连接 IDE 或提供工具服务 | [ACP、MCP 与其他入口](docs/guides/interaction-modes-and-commands.md) |
+| 追踪一次请求或修改实现 | [运行链路](docs/architecture/README.md) · [源码地图](docs/architecture/code-map.md) · [贡献流程](CONTRIBUTING.md) |
+
+## 项目与许可
+
+[项目方向](PROJECT_DIRECTION.md) 说明设计取舍。[演进记录](docs/migration/README.md) 分开维护现状、已知缺口与后续工作。[安全报告](SECURITY.md) 使用私密渠道。
+
+项目自有代码和文档采用 [Apache-2.0](LICENSE)。随附的第三方内容保留各自的许可和声明，见 [NOTICE](NOTICE)。准备分发源码或二进制包时，按[发布审查指南](docs/publication/README.md)核对来源、依赖和随包声明。

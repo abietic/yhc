@@ -15,6 +15,10 @@
 > [`transcripts.md`](../../architecture/state/transcripts.md), and
 > [`p42-host-execution-containment.md`](../../migration/plans/p42-host-execution-containment.md)
 
+[设计说明](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[User Problem](#user-problem) · [Observable Contract](#observable-contract) · [Verification](#verification) · [Rollback](#rollback)
+
 ## User Problem
 
 `TodoWrite` is admitted without an ordinary permission prompt, but its first

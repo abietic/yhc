@@ -8,6 +8,10 @@
 > generations, complete owned registry publication, permission and execution
 > pinning, lifecycle convergence, entrypoint preservation, and G5 closure.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p33-1-mcp-live-tool-generation.md) · [当前文档 · MCP](../../architecture/capabilities/mcp.md)
+
+[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

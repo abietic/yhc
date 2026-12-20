@@ -9,6 +9,8 @@
 > selector, cold bootstrap, compatibility adapter, failure isolation, and
 > source-owner boundaries.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p31-2-canonical-explorer-snapshot.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

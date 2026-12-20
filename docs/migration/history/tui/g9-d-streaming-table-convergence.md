@@ -6,6 +6,10 @@
 > **Ownership:** G9.D delivery decision, visible streaming behavior,
 > verification, compatibility, and rollback evidence
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Container And Failure Boundary](#container-and-failure-boundary) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Outcome
 
 The `combine` decision made
@@ -72,6 +76,7 @@ The stable-prefix/active-table benchmark re-renders only the mutable tail
 beside a 7,100-byte committed prefix. The full Markdown render and incremental
 benchmarks remain in the same measured order as the G9.C baseline; benchmark
 values are machine observations rather than portable pass/fail thresholds.
+
 Focused tests, the complete `internal/tui` suite, and full package race
 validation passed before repository closeout. Narrow vertical fallbacks are
 also characterized at widths 1, 2, 9, and 10 with empty fields and ANSI/OSC

@@ -5,6 +5,8 @@
 
 > **Ownership:** 内置工具目录与运行时配置共同决定哪些工具在各入口注册。
 
+排查工具缺失，依次检查内置组是否启用、工具是否注册、是否进入当前模型的可见列表。实际调用还要经过[授权判断](../capabilities/permissions.md)。
+
 每个受信 Go 宿主都编译同一份工具目录。`plugin_profile.modules` 选择目录中的内置能力组，第三方工具仍由其自己的模块注册。
 
 ```json
@@ -24,7 +26,7 @@
 可通过 `yhc plugins disable yhc.tools.web` 或 `enable` 修改没有同名历史包的组。旧配置若已安装同名包，CLI 保持包优先。此时在 `plugin_profile.modules` 中显式写入 `"yhc.tools.web": false` 才是该内置组的配置入口。
 
 ```mermaid
-flowchart LR
+flowchart TD
   accTitle: 工具目录的装配与共享
   accDescr: 主会话和子代理共享注册表，独立 MCP 服务从自己的注册表中选取允许导出的工具。
   S[plugin_profile.modules] --> P[RuntimeProfile]

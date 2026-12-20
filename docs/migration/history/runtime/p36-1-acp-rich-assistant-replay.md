@@ -11,6 +11,10 @@
 > compatibility-retained contract is
 > [`p36-acp-assistant-replay.md`](../../plans/p36-acp-assistant-replay.md).
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Outcome](#outcome) · [Verification Evidence](#verification-evidence) · [Adjacent Gap And Rollback](#adjacent-gap-and-rollback)
+
 ## Outcome
 
 ACP v1 can reopen the provider-rich assistant shape produced by the current
@@ -52,7 +56,9 @@ Focused Session and ACP fixtures cover ordered text bytes and one logical ID,
 empty persisted text parts, reasoning-only messages with and without tool
 calls, restored continuation context, durable immutability, rollback-mode ID
 omission, privacy, and fail-before-first-update image/audio/video/unknown/
-nil/mixed/mismatch cases. Existing ordinary assistant, rich-user, tool,
+nil/mixed/mismatch cases.
+
+Existing ordinary assistant, rich-user, tool,
 delivery-failure, active-conflict, Resume, and lifecycle suites remain the
 compatibility baseline. The complete Session/ACP race suite passed with an
 explicit 20-minute package timeout; the ACP package required 700.719 seconds,
@@ -76,6 +82,7 @@ A real Zed `1.13.1+stable.332.00bd72e7838f4b875a913cd112b47a0ebe1ca62b`
 restart used the exact Darwin arm64 candidate binary with SHA-256
 `1afaee30c3b362db693f1b0ebb4e9cd72e6a9051061265692a62d55ea57f7227`, an
 isolated project, Zed data directory, Agent home, and deterministic provider.
+
 After a complete application exit, the method trace was exactly
 `initialize -> session/load -> session/prompt`; no `session/resume` occurred.
 Load delivered the same six text parts under one assistant ID before its

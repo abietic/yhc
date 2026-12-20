@@ -12,6 +12,10 @@
 > [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md).
 > Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Outcome](#outcome) · [Runtime Contract](#runtime-contract) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 ACP clients may opt into one private version-1 Goal protocol without changing

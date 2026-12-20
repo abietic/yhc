@@ -9,6 +9,10 @@
 > interrupt admission, TodoWrite permission/state hardening, and iteration
 > closeout-gate reliability
 
+[交付档案](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
+
+[Outcome](#outcome) · [Preserved Invariants](#preserved-invariants) · [Non-Goals](#non-goals) · [Evidence](#evidence)
+
 ## Outcome
 
 Three independently reviewable fixes closed the iteration without changing the

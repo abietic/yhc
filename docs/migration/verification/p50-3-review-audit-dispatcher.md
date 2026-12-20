@@ -6,6 +6,10 @@
 > **Ownership:** reproducible evidence that reviewer-audit storage is outside
 > permission authority and bounded QueryEngine shutdown
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 Each QueryEngine configured with a reviewer-audit sink owns one capacity-128

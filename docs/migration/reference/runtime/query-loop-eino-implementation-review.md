@@ -13,6 +13,10 @@ Eino pinned `v0.9.12`, latest stable Eino `v0.9.13`
 > reproduced unresolved gaps belong only in
 > [`migration/REMAINING.md`](../../REMAINING.md).
 
+[对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Question and evidence boundary](#question-and-evidence-boundary) · [Defects, risks, and missing proof](#defects-risks-and-missing-proof) · [Review acceptance checklist](#review-acceptance-checklist)
+
 The cross-program classification and plan-coverage review for P12-P21 lives in
 [`p12-p21-eino-adoption-review.md`](p12-p21-eino-adoption-review.md). This
 document remains scoped to the production Query Loop and P13 boundary. The
@@ -115,7 +119,9 @@ release notes.
 ## Current responsibility split
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 框架机制与项目执行约定
+    accDescr: 图、流与中断由 Eino 提供。适配层衔接项目的顺序、权限、记录和恢复要求。
     subgraph Framework["Eino framework mechanics"]
         G["Compose Graph<br/>nodes, edges, branches"]
         I["Invoke + local state"]
@@ -252,6 +258,8 @@ This sequence expresses dependency and risk, not accepted delivery order.
 
 ```mermaid
 flowchart LR
+    accTitle: 模型边界替换前的验证顺序
+    accDescr: 先固定多模态兼容用例，再根据无损转换证据决定能否替换。
     A["R0: freeze provider-boundary<br/>multimodal conformance tests"] --> B{"Lossless classic → Agentic<br/>conversion proven?"}
     B -- no --> B1["Fix conversion and normalization<br/>without changing wider message owner"] --> B
     B -- yes --> C["R1: Eino v0.9.13<br/>dependency-only canary"]

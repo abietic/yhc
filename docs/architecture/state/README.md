@@ -1,36 +1,35 @@
-# State Architecture
+# 状态 · 重启后能找回什么
 
 **Status:** current
-**Last verified:** 2026-08-07
 
-> **Ownership:** change-oriented index for sessions, transcripts, large results, and memory files
+**Last verified:** 2026-12-20
 
-Use this group when changing durable conversation state, replay/resume, large tool-result storage, or model-visible memory files. State stores have different authorities and retention rules.
+> **Ownership:** 区分可继续的会话、历史记录、界面偏好、文件变更与长期记忆。
 
-## Change routes
+排查恢复问题先查数据由谁写入。终端草稿还在，不能证明上一条工具已经执行。消息能够重放，也不能证明还能继续请求模型。
 
-| Change | Start here | Required cross-check |
+```mermaid
+flowchart TD
+    accTitle: 持久状态的读取与继续路径
+    accDescr: SessionService 选择一个会话来源，transcript 提供可验证的历史，QueryEngine 只在准入成功后恢复可继续的运行时。
+    Catalog["Session catalog"] --> Service["SessionService"]
+    Transcript["JSONL 或已安装后端"] --> Service
+    Service --> Check["准入与完整性检查"]
+    Check -->|"通过"| Engine["QueryEngine 恢复"]
+    Check -->|"失败"| Refusal["明确拒绝或只读检查"]
+    Engine --> Projection["TUI / ACP 投影"]
+```
+
+目录索引只负责定位。`SessionService` 解析来源后，需要校验记录和内核版本才能继续。执行回放本身不会重新派发工具调用。
+
+| 要回答的问题 | 持久来源 | 核对入口 |
 |---|---|---|
-| Session listing, metadata, resume | [sessions](sessions.md) | [transcripts](transcripts.md), [runtime services](../platform/runtime-services.md) |
-| WorkBoard recovery or owned-artifact cleanup | [sessions](sessions.md) | [tasks and agents](../runtime/tasks-and-agents.md), [entrypoints and transports](../platform/entrypoints-and-transports.md) |
-| Durable messages/events, ordered prompt records, media references, and file snapshots | [transcripts](transcripts.md) | [query engine](../runtime/query-engine.md), [input queue](../runtime/input-queue.md) |
-| Oversized tool-result persistence | [large tool results](large-tool-results.md) | [model and tool execution](../runtime/model-and-tool-execution.md) |
-| Project/user memory prompt files | [memory directory](memory-directory.md) | [context assembly](../runtime/context-assembly.md), [runtime services](../platform/runtime-services.md) |
+| 哪个会话能继续 | 会话身份、执行元数据与来源 | [发现、恢复、分叉和删除](sessions.md) |
+| 清空后为何还有旧消息 | 消息、生命周期边界及媒体引用 | [对话记录](transcripts.md) · [存储后端](../runtime/installed-session-storage.md) |
+| 待发送输入去了哪里 | 输入记录与实际交付记录 | [输入队列](../runtime/input-queue.md) |
+| 如何找回完整的长输出 | 会话下的独立输出文件 | [工具结果存储](large-tool-results.md) |
+| 工作区文件能否恢复 | 完整的 Write/Edit 捕获与恢复凭据 | [带确认的恢复](../tui/contracts/sessions.md#guarded-file-restore) |
+| 为什么另一个会话知道项目约定 | 项目、用户、团队或 Agent 记忆 | [记忆目录](memory-directory.md) |
+| 能否恢复滚动和界面状态 | `.view.json` 中允许保存的显示数据 | [终端恢复](../tui/contracts/sessions.md) |
 
-## Authority boundaries
-
-- Prompt history in `engine/history` is a TUI navigation feature; it is not the session transcript.
-- The active runtime appends file-state records through the engine cache and
-  transcript recorder. Complete state-checkpoint repair preserves and validates
-  the selected file-state projection, so resume can reconstruct the cache after
-  a repaired tail. This is recovery, not rollback: the disconnected
-  [`FileTracker`](../../../engine/filehistory/tracker.go) is still not
-  constructed or exposed by `QueryEngine`, and `/rewind` remains unavailable.
-- Ordered rich prompts persist versioned prompt records plus opaque references
-  into a session-private media store. Transcript/session services own replay,
-  fork, export, retention, and exact artifact cleanup; runtime snapshots are
-  only bounded live projections.
-- Large tool results are stored out of band and referenced from the conversation; they are not another transcript authority.
-- Long-session memory extraction writes context inputs for future turns. It does not rewrite transcript history.
-
-When changing state, define the writer, reader, path/identity key, retention policy, resume behavior, and failure semantics before changing the schema.
+不要混用输入历史、对话记录与工作区变更日志。比如 `/clear` 影响后续模型上下文，同时保留历史文件，也不会自动回滚代码。

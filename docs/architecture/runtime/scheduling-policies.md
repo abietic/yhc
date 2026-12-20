@@ -5,6 +5,8 @@
 
 > **Ownership:** `core.scheduling` 决定同优先级输入的次序与子代理准入。队列持有交付记录，AgentRunner 持有执行与取消。
 
+要让用户输入排在后台通知之前，改队列排序规则。要判断一次输入是否已经送达，查[输入协调器](input-queue.md)的记录。排序策略本身没有提交消息的权限。
+
 从仓库根目录安装[示例包](../../../examples/plugins/interactive-scheduling/plugin.json)，为新会话选择策略。
 
 ```sh

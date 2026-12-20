@@ -2,10 +2,14 @@
 
 **Status:** historical
 **Slice state:** complete
-**Last verified:** 2026-07-26
+**Snapshot:** 2026-07-26
 
 > **Ownership:** G11.B `ChatView` follow-state transitions, unseen-baseline
 > semantics, pill presentation model, hitbox contract, tests, and rollback
+
+[设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Problem](#problem) · [Transition Contract](#transition-contract) · [Acceptance Tests](#acceptance-tests) · [Rollback](#rollback)
 
 ## Problem
 

@@ -8,6 +8,10 @@
 > and composition roots. Test-only target helpers do not claim that a
 > production model portfolio or `RouteIdentity` exists.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p29-0-route-characterization.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Current Limitation Versus Target Fixture](#current-limitation-versus-target-fixture) · [Reproduction](#reproduction)
+
 ## Result
 
 P29.0 changes no production behavior. Its fixtures prove:

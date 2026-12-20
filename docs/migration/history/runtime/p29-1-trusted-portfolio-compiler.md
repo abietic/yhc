@@ -8,6 +8,10 @@
 > Durable selection, manual inventory/switching, role execution, and failover
 > execution remain owned by later P29 slices.
 
+[交付档案](../README.md) · [同项验证](../../verification/p29-1-trusted-portfolio-compiler.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Security And Compatibility](#security-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P29.1 completed the frozen `combine` slice. User settings can now define

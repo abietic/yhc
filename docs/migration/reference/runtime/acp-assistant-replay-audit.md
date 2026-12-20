@@ -14,6 +14,10 @@ TypeScript SDKs
 > accepted implementation contract belongs in
 > [`p36-acp-assistant-replay.md`](../../plans/p36-acp-assistant-replay.md).
 
+[对照研究](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Reproduced Current Boundary](#reproduced-current-boundary) · [Protocol and Capability Boundary](#protocol-and-capability-boundary) · [Comparative Evidence](#comparative-evidence)
+
 ## Decision
 
 Use `combine`: preserve the current transcript, immutable Session snapshot,
@@ -23,7 +27,9 @@ assistant presentation and provider-continuation material.
 
 P36.1 accepts only the provider-rich shape current production already creates:
 public text duplicated in `Message.Content` and ordered text output parts,
-optionally interleaved with private reasoning parts. The text parts must
+optionally interleaved with private reasoning parts.
+
+The text parts must
 concatenate byte-for-byte to `Message.Content`. ACP replays only those text
 parts as ordered `agent_message_chunk` updates under the persisted logical
 message ID. Reasoning text, signatures, encrypted continuation material, and
@@ -51,6 +57,8 @@ reasoning summaries, and arbitrary provider-specific output unions.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 旧版 ACP 回放在何处中止
+    accDescr: 已保存的助手内容进入只读快照，旧加载路径识别到不支持的类型后在发送首条更新前失败。
     participant Provider as "Agentic provider"
     participant Engine as "QueryEngine"
     participant Transcript as "Session transcript"

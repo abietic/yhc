@@ -31,6 +31,10 @@ gates, and a separate local clone.
 > and post-public acceptance from the
 > [YHC public-release design](../specs/2026-08-09-yhc-public-release-design.md).
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Phase And Stop-Point Matrix](#phase-and-stop-point-matrix) · [Task 8: Establish The Separate Canonical Clone And Close Out](#task-8-establish-the-separate-canonical-clone-and-close-out)
+
 ## Global Constraints
 
 - Do not start until every other YHC leaf plan is complete, the private
@@ -334,7 +338,9 @@ Compare the repository-owned payload digest and `PUBLICATION_MANIFEST.json`
 against the signed local root. Keep the Git commit SHA separate from the
 content-tree digest. The Step 1 commit/ref-target intersections, empty public
 tag set, and parentless public root are the executable proof; do not require
-zero blob-ID intersection. When `publication-check-tree` runs at the root of
+zero blob-ID intersection.
+
+When `publication-check-tree` runs at the root of
 the current clean source checkout, it excludes only that root's `.git`
 metadata from the payload digest and accepts ordinary clone directory modes
 that grant the owner `rwx` while granting no group/other write bit. Detached

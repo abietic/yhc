@@ -3,18 +3,24 @@
 **Status:** historical
 **Execution state:** P23.H0-P23.5 are complete
 **Created:** 2026-07-26
-**Last verified:** 2026-07-28
+**Snapshot:** 2026-07-28
 
 > **Ownership:** accepted observable contract and ordered implementation
 > slices for ACP safety, conformance, and IDE presentation. Root
 > [`migration/PLAN.md`](../PLAN.md) remains the only execution-order owner.
+
+[设计契约](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+
+[User Problem](#user-problem) · [Non-Goals](#non-goals) · [Canonical Event Contract](#canonical-event-contract) · [Acceptance Matrix](#acceptance-matrix)
 
 ## User Problem
 
 The program began with an ACP entrypoint whose protocol projection was too
 stateless to represent complete tool input, command discovery, tool failure, or
 durable history correctly. It also advertised load without replay and silently
-dropped baseline/resource inputs. P23.H0-P23.3 have closed deletion,
+dropped baseline/resource inputs.
+
+P23.H0-P23.3 have closed deletion,
 capability-truth, SDK/tool-lifecycle, assistant-identity, and command-discovery
 boundaries without widening MCP or ACP v2 scope. P23.4a provided the immutable
 replay and restore-staging primitives; P23.4b consumed them for truthful load
@@ -37,7 +43,9 @@ This contract is accepted under `combine`. Root PLAN selected and completed
 P23.H0 because it closed an ACP-reachable filesystem containment defect. Root
 PLAN then selected and completed P23.4a after current source proved that load
 staging could not abort without writing durable state and that ordinary resume
-lost the physical identity required for replay validation. Its completion
+lost the physical identity required for replay validation.
+
+Its completion
 satisfied P23.4b's prerequisite. P23.4b then completed durable conversation
 replay, delivery-before-commit registration, truthful capability
 advertisement, and bounded durable-plus-active listing. P23.5 completed
@@ -103,7 +111,9 @@ message-ID assumptions.
 ## Target Ownership
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: ACP 客户端与引擎之间的消息
+    accDescr: 运行事件与历史回放分别投影给客户端。新请求、取消与授权回答传回引擎。
     Provider["Provider stream"] --> Engine["QueryEngine"]
     Engine --> RuntimeEvents["Canonical runtime events"]
     RuntimeEvents --> Live["ACP live projector"]
@@ -302,7 +312,9 @@ and sequence, never assistant content.
 P23.3 accepts the pinned extension under the existing `combine` decision and
 must add an exact raw-JSON golden plus the pinned Go SDK round trip. A client
 that ignores the optional field still receives the same ordered
-`agent_message_chunk` bytes but does not gain stable grouping. Message IDs and
+`agent_message_chunk` bytes but does not gain stable grouping.
+
+Message IDs and
 command notifications have independent rollback flags; disabling message IDs
 omits the field without disabling or rewriting assistant content. Any SDK
 upgrade, client rejection, field removal, or wire-shape change reopens the
@@ -370,7 +382,9 @@ An initial snapshot failure removes the newly registered active session and
 joins its hooks through the existing `Session.close`/`QueryEngine.Close`
 boundary. A failed new session must remove only its newly owned durable
 artifacts through the existing session-deletion owner; a failed fork closes
-the child before using the existing owned-fork rollback. A newly restored
+the child before using the existing owned-fork rollback.
+
+A newly restored
 load/resume session is closed and unregistered but retains its durable session;
 normal close may write its ordinary checkpoint. An already-active load/resume
 session remains active. Non-persisting restore staging is deliberately not
@@ -446,7 +460,9 @@ its exact `transcript.MessageEntryIdentity`; a legacy record identity remains
 valid only for the snapshot revision. Returned message facts are deep copies
 or are exposed through clone-on-read accessors:
 mutating the caller's result cannot mutate another item, a subsequent
-snapshot, engine state, or persisted bytes. The read path never opens an
+snapshot, engine state, or persisted bytes.
+
+The read path never opens an
 append writer, repairs an identity, checkpoints, compacts, or rewrites the
 transcript. Any corruption, duplicate durable identity, an orphan tool result,
 a duplicate tool-call ID, or an unsettled/unknown tool outcome fails the whole
@@ -457,7 +473,9 @@ It suppresses the target-session checkpoint currently written by normal
 resume. Before commit, abort releases owned runtime resources without invoking
 checkpoint persistence or any transcript write/sync path and is idempotent.
 Commit is a one-way transition to the ordinary engine lifecycle; after commit,
-normal `QueryEngine.Close` persistence remains unchanged. Aborting a committed
+normal `QueryEngine.Close` persistence remains unchanged.
+
+Aborting a committed
 or ordinary engine fails closed rather than silently weakening persistence.
 Cancellation before or during snapshot construction returns no partial value.
 Abort runs bounded cleanup independently of the failed load request's canceled
@@ -484,13 +502,17 @@ Logical message identity is assigned before live delivery and persisted with
 the durable message. A legacy record without that field uses the
 revision-bound durable message identity as a deterministic fallback. ACP's
 optional v1 `messageId` field requires UUID format: reuse a valid persisted
-logical UUID; a present non-UUID logical ID fails the whole load. Only an
+logical UUID; a present non-UUID logical ID fails the whole load.
+
+Only an
 absent logical ID derives UUIDv5 from a versioned privacy-safe tuple. A modern
 row uses `(session ID, persisted entry version/ID, message index)`; a legacy
 row uses `(session ID, physical record ordinal, message index)`.
 Snapshot revision validates the legacy ordinal but is not UUID input. The
 snapshot may expose the read-only ordinal needed by this projection without
-changing the durable schema. Namespace and tuple encoding are covered by wire
+changing the durable schema.
+
+Namespace and tuple encoding are covered by wire
 goldens. No path, timestamp, private message bytes, payload digest, transcript
 revision digest, or content hash enters the UUID. Tool calls reuse a non-empty
 persisted engine call ID; a legacy missing ID uses
@@ -530,7 +552,9 @@ Session listing reuses one `engine/session` bounded selector rather than adding
 an ACP page cache or cursor registry. ACP captures an immutable active-session
 overlay under the existing session-registry lock; the selector merges it with
 durable candidates, de-duplicates by stable session identity, applies one
-deterministic order and page/scan bound, and encodes `nextCursor`. Cursor
+deterministic order and page/scan bound, and encodes `nextCursor`.
+
+Cursor
 identity includes a versioned canonical query fingerprint plus durable
 candidate and active-overlay generation. Malformed, cross-query, replaced, or
 stale cursors fail closed. This preserves visibility of a newly active session
@@ -567,7 +591,9 @@ with a project-config server is not silently replaced or treated as
 equivalent; the request fails without exposing either configuration. Tool
 names exist only after initialize plus `tools/list`; the complete discovered
 set is then checked against every other candidate and the current registry
-before any manager or registry publication. A discovered collision aborts all
+before any manager or registry publication.
+
+A discovered collision aborts all
 prepared clients. Configuration acceptance is not tool-invocation authority.
 Every projected tool retains
 `ToolOriginMCP`, dynamic/network capability facts, and the existing P28
@@ -720,7 +746,9 @@ the v1 shape; current method, parameter, project-unsupported, handler, and
 cancellation errors are pinned by numeric code and data; typed prompt
 responses wait for prior notifications; and an SDK-level golden records exact
 assistant bytes, fragmented/interleaved repeated starts, progress replacement,
-completed-on-error, delivery failure, and session isolation. The additive
+completed-on-error, delivery failure, and session isolation.
+
+The additive
 `CanonicalProjectionEvent` has a closed versioned assistant/tool union and is
 deliberately ignored by the current ACP projector, so P23.1 changed no client
 output.
@@ -858,7 +886,9 @@ Every completed slice updates the narrow current owner in
 the affected ACP gap entries in [`REMAINING.md`](../REMAINING.md), and current
 facts in [`STATUS.md`](../STATUS.md). P23.2 closed G18, P23.3 closed G19,
 P23.4a narrowed G16, P23.4b closed G16 plus the bounded-listing part of G17,
-and P23.5 closed G17. G20 retains provider byte provenance, provider-rich
+and P23.5 closed G17.
+
+G20 retains provider byte provenance, provider-rich
 durable replay, and cross-shape real-client rendering. This contract is now
 historical; P23.5 delivery evidence is in
 [`p23-5-transactional-stdio-mcp.md`](../history/runtime/p23-5-transactional-stdio-mcp.md).

@@ -8,6 +8,10 @@
 > and the G31 adoption recommendation. Accepted execution order belongs in
 > [`migration/PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Snapshot Boundary](#snapshot-boundary) · [Current Source Evidence](#current-source-evidence)
+
 The original portfolio comparison below remains the P29 program baseline. The
 [`P29.3 production role-call addendum`](#p293-production-role-call-addendum)
 updates the current-project side at snapshot

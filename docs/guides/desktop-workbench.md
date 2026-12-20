@@ -1,431 +1,137 @@
-# Desktop Workbench
+# 在桌面工作台继续项目
 
 **Status:** current
-**Last verified:** 2026-12-01
 
-> **Ownership:** how an operator builds, starts, uses, and recovers the local
-> YHC Electron workbench. Runtime and protocol detail belong to the
-> [Desktop workbench architecture](../architecture/desktop-workbench.md).
+**Last verified:** 2026-12-20
 
-## Outcome
+> **Ownership:** 启动本机应用、选择工作区、继续对话，以及排查队列与后端中断。
 
-The Desktop workbench puts session navigation beside the conversation, with
-Activity, Tasks and Changes available on demand. It starts a loopback YHC app-server, keeps the renderer out
-of direct filesystem and process access, and sends normal coding turns through
-the existing `QueryEngine` only after the user submits a prompt. While one Turn
-is active, the same composer can durably queue later text prompts without
-interrupting it.
+## 从源码启动
 
-Use **Tools** in the composer to open **Browser**, **Computer**, **Goal** or
-**Browser control**. Availability depends on the host and session. Press Esc
-inside the tools area to collapse it. Connected targets and active goals keep
-their status visible. Closing the controls leaves the connection and draft
-intact. Use **Disconnect** to release a connected target.
+准备好 Go、Node.js 和 npm，在仓库根目录运行 `make desktop-dev`。首次启动可能需要下载依赖。仅查看已有记录时可以先停在首页。提交模型请求前，确认当前提供方、工作区和工具权限。
 
-The Home screen is a safe starting view: it shows shared defaults and recent
-sessions without creating an empty session or calling a provider. On Desktop,
-review shared settings or open the existing secure credential flow first, then
-choose a workspace when you explicitly start work. The Web companion can show
-host-managed guidance but cannot manage local credentials or choose a native
-workspace.
+1. 选择 **New session**，在系统窗口中选择一个可信目录，或从列表打开已保存的对话。
+2. 先核对最后一轮结果。打开已有对话只加载保存的记录，不调用模型。按 **Send** 继续时，应用才会尝试激活会话并提交请求。如果旧模型配置已失效，激活可能失败。
+3. 试着发送“只阅读 README，指出构建命令的出处”。请求可能计费。看 **Activity** 里的进度，需要确认时核对对话中的操作卡片。
+4. 回合运行时，发送按钮变为 **Queue**。要补充文字，点 **Queue** 后确认条目已入队。用 **Remove** 移除尚未开始的条目，用 **Cancel** 请求取消正在执行的回合。
 
-The default Desktop renderer is the full workbench. To browse saved sessions
-in a read-only window, run `yhc plugins select desktopRenderer yhc.sessions`
-and restart Desktop. Restore the workbench with
-`yhc plugins select desktopRenderer yhc.workbench` and restart. The browser
-client keeps its workbench. See the [presentation profile example](../architecture/runtime/core-module-composition.md#切换终端和桌面界面).
-
-To show the selected session’s workspace, ID, status and model, install the
-[Session facts example](../../examples/plugins/session-facts/plugin.json) with
-`yhc plugins install ./examples/plugins/session-facts` from the repository root.
-Keep the workbench open. **Session facts** appears in the inspector on the next
-refresh, normally within a few seconds. Run `yhc plugins disable session-facts`
-to remove it from the open Desktop and paired browser workbenches. See the
-[panel lifecycle](../architecture/runtime/core-module-composition.md#给工作台增加会话面板).
-
-## Prerequisites
-
-- macOS 13 (Ventura) or later for the Intel and Apple Silicon Desktop builds.
-  Electron 44 no longer supports macOS 12 (Monterey).
-- Go and Node/npm compatible with this repository's lockfile.
-- A provider configuration that can run YHC tool calls. Environment-derived
-  configuration may be used; the Desktop provider dialog can store a replacement
-  profile only when operating-system secure storage is available.
-- A local working directory to select as the workspace.
-
-The provider dialog intentionally refuses to change a profile while live
-Desktop sessions exist. Close them first so one process cannot silently mix
-provider credentials or routing inside an active conversation.
-
-Wait for workspace selection/creation to finish before opening provider setup;
-new creation is disabled during a provider save. If failed workspace creation
-is followed by a successful credential save, the restarted backend opens the
-native picker again. Choose the workspace anew; cancelling creates no session.
-A failed credential save keeps its error and does not reopen the picker. A
-successful creation clears only its earlier creation-error banner, preserving
-new unrelated errors and notices in existing conversations.
-
-On macOS, starting with no saved provider profile does not probe Keychain or
-request secure-storage approval. Saving the first profile or opening an
-existing encrypted profile may still require normal Keychain interaction and
-fails closed when encryption or decryption is unavailable. An unsigned QA build
-is not suitable evidence for that prompt or identity boundary.
-
-## Build and start
-
-For development, build and stage the host backend and launch Electron:
-
-```bash
-make desktop-dev
+```mermaid
+flowchart TD
+    accTitle: 桌面查看历史与继续工作的分界
+    accDescr: 选中历史可直接阅读。第一次发送才需要激活，运行中的后续输入可以排队。激活失败时先修正设置。
+    Pick["选择已保存对话"] --> View["查看记录"]
+    View --> Send{"按下 Send"}
+    Send -->|否| View
+    Send -->|是| Attach{"激活成功"}
+    Attach -->|否| Check["检查配置与工作区"]
+    Attach -->|是| Run["执行新回合"]
+    Run -->|"运行中点 Queue"| Queue["后续文字排队"]
+    Run -->|"本轮结束"| Result["核对本轮结果"]
 ```
 
-For the local packaged-app smoke path:
+## 在输入框旁打开工具
 
-```bash
-make desktop-package
+点 **Tools**，根据当前会话和宿主选择 **Browser**、**Computer**、**Goal** 或 **Browser control**。例如，要共享登录中的标签页，选择 [Browser → Use Chrome](chrome-extension-sessions.md)。要操作一个原生窗口，选择 [Computer → Use computer](../../desktop/native-use/README.md)。
+
+在工具区按 Esc 会收起控件并保留草稿。已连接的目标和正在执行的目标任务仍显示状态。需要结束共享时点 **Disconnect**。
+
+## 按任务查找
+
+[修改共享设置](#修改共享设置) · [处理任务和队列](#发送排队与取消) · [语音与朗读](#录制草稿与朗读回答) · [后端中断](#后端意外退出) · [故障排查](#故障排查)
+
+配对 Web 客户端可用 `yhc serve app --web` 启动。工作台共用会话界面，选择本机目录或管理凭据要回到桌面宿主。打包与进程测试见[桌面验收](../contributing/desktop-packaging.md)。
+
+## 启动前检查
+
+- macOS 的 Intel 和 Apple 芯片构建要求 macOS 13 或更新版本。共享原生窗口还要满足[额外条件](../../desktop/native-use/README.md)。
+- 使用与本仓库兼容的 Go、Node.js 和 npm，准备一个可信工作目录。要实际调用工具，还需要支持工具调用的模型配置。
+- 可通过启动环境提供模型凭据。桌面凭据配置依赖系统加密存储。首次没有已保存的配置时，启动不会主动读取钥匙串。首次保存或读取已有加密配置时可能出现系统授权提示。
+
+要更换提供方配置，先关闭活动会话并等待目录选择完成。保存期间不能创建工作区。若创建失败后成功保存了凭据，后端重启后会重开目录选择器。取消选择不会创建会话。凭据保存失败时先处理报错。
+
+## 只读浏览与扩展面板
+
+只想列出已有会话时，可以选择内置只读窗口。下面两条命令分别用于切换和还原，运行其中一条后重启桌面应用。浏览器端继续使用完整工作台。
+
+```sh
+yhc plugins select desktopRenderer yhc.sessions
 ```
 
-The package command creates a local artifact under `desktop/dist/`.
-`app.asar` contains only the seven declared Desktop host files, while the WebUI
-tree and platform backend under `resources/` must match the staged source bytes
-exactly. Unix backends must remain executable. `resources/licenses/` retains
-the YHC and Marked material plus the license and Chromium third-party
-collection from the exact pinned Electron runtime. Packaging fails when any of
-these contracts is incomplete, unsafe, or divergent. CI repeats the unpacked
-assembly for Linux x64 without uploading it as a release artifact. The output
-is still ignored QA evidence, not proof of code signing, notarization, or
-release readiness.
-
-CI also assembles, verifies, and launches native unpacked outputs on macOS
-Intel, macOS Apple Silicon, and Windows x64 runners. All three rows verify
-bounded bootstrap, preload, bundled-backend identity, and graceful shutdown;
-both macOS rows additionally verify last-window restoration. None of these rows
-creates, signs, uploads, or validates final installer media.
-
-`desktop/package.json` is the Desktop version source. Its canonical version has
-no `v` prefix. The supported Desktop Make targets depend on that manifest and
-inject its version into the staged Go backend; on startup, Electron rejects a
-backend that reports a different or malformed identity. Once connected, the
-sidebar footer shows the accepted version, short commit, and `dirty` marker
-when applicable. This is an accidental-mismatch guard, not proof that a binary
-is authentic or signed.
-
-On a Linux x64 host with `xvfb-run`, the normal-shutdown unpacked lifecycle gate
-is:
-
-```bash
-make desktop-unpacked-lifecycle-smoke-linux-amd64
+```sh
+yhc plugins select desktopRenderer yhc.workbench
 ```
 
-It uses a fresh HOME/XDG profile with no inherited provider credentials,
-launches the packaged renderer, crosses preload IPC to identify the bundled
-backend, closes the window, and requires both the app and that backend process
-to exit. To exercise the packaged Linux unexpected-exit path separately, run:
+要在检查器显示项目、会话 ID、状态和模型，在仓库根目录执行 `yhc plugins install ./examples/plugins/session-facts`。等待下一次刷新后查找 **Session facts**。用 `yhc plugins disable session-facts` 从打开的桌面与配对 Web 窗口撤下该面板。参见[插件清单](../../examples/plugins/session-facts/plugin.json)、[界面选择](../architecture/runtime/core-module-composition.md#切换终端和桌面界面)和[面板生命周期](../architecture/runtime/core-module-composition.md#给工作台增加会话面板)。
 
-```bash
-make desktop-unpacked-crash-containment-smoke-linux-amd64
-```
+## 修改共享设置
 
-The crash target verifies the backend executable and Linux process start time,
-immediately rechecks that identity, and only then sends `SIGKILL` to that PID.
-This is a best-effort pre-signal guard, not an atomic pidfd guarantee. It
-requires Electron and the renderer to remain alive, the fixed restart guidance
-and checked entry controls to stay disabled, and `app:get-info` to return no
-accepted bootstrap throughout an 11-second observation window. The app must
-then close normally without accepting a replacement bootstrap during that
-window. All local Linux lifecycle targets keep Chromium's sandbox enabled. The
-hosted Linux CI job uses their dedicated `-ci` variants, which opt into
-`--no-sandbox`; those runs therefore do not validate the production OS
-sandbox or physical UI behavior.
+在侧栏选择 **Settings**，或按 Cmd/Ctrl + 逗号。这里和 TUI 的 `/settings`、CLI 的 `yhc config settings` 使用同一个设置服务。凭据单独管理，保存设置不会测试模型连接。
 
-To exercise the same unexpected exit while a real attached turn has emitted
-unfinished assistant text, run:
+1. 选择 **User defaults**。要覆盖某个工作区，先打开该项目的活动会话，再选 **Workspace overrides**。
+2. 查看已存值、生效值和来源。切换分类或搜索不会丢失未保存的输入。命名 profile 从宿主目录中选择。改用显式模型时，需要确认移除冲突配置。
+3. 要重新继承，点 **Reset override** 或 **Use user default**。数值 0 和布尔值 false 也是有效覆盖。误操作可用 **Undo reset** 撤销。
+4. 点 **Save changes** 才写入文件。版本冲突时保留草稿，核对其他人的改动后再 **Reload**。放弃未保存的编辑需要确认。
 
-```bash
-make desktop-unpacked-active-turn-crash-smoke-linux-amd64
-```
+| 设置 | 何时生效 |
+|---|---|
+| 默认模型、提供方、回合上限与授权模式 | 新会话。输入框附近的模型、推理档位和访问控件只改变当前会话 |
+| 主题与低动效 | 界面可预览生效值 |
+| `prompt_suggestions` | 控制是否允许请求建议，保存时不会主动发起请求 |
+| 凭据 | 优先使用宿主环境和已有配置。桌面保管的密钥只在提供方和端点一致时复用，Web 端仅显示宿主配置说明 |
 
-This gate starts a smoke-owned loopback Responses provider, uses the packaged
-backend to create one canonical completed session inside an isolated HOME and
-workspace, then launches Desktop with only that fixture provider environment.
-Desktop discovers the saved session through its normal catalog, and the first
-new prompt uses the production attach path. The gate waits until the provider
-has opened the second stream and the public app snapshot reports a non-empty
-AppServer active turn plus exactly one sentinel assistant message with its own
-non-empty runtime turn ID and `completed: false`. It then applies the same
-identity-checked backend kill and requires the partial assistant text,
-session labels, and submitted prompt to remain visible while interactions and
-backend-dependent controls stay unavailable. No `terminal` or `turn.finished`
-event may appear, the loopback provider must receive exactly one seed and one
-active request, and the 11-second no-restart observation still applies. The
-fixture does not read host provider credentials or claim compatibility with an
-arbitrary OpenAI-compatible endpoint.
+浏览器编辑器接受不超过 `9007199254740991` 的非负十进制整数。超出范围时，使用终端或 CLI 更改，再重新加载，避免四舍五入。可改字段见[持久默认值](configuration-and-providers.md#编辑持久默认值)。
 
-On an Intel macOS host with an unlocked GUI session, run:
+### 保存权限规则
 
-```bash
-make desktop-unpacked-lifecycle-smoke-darwin-amd64
-```
+按当前显示范围添加或移除规则，点 **Save** 一次提交。工作区范围由选中的活动会话决定。这里不能替代对话中正在等待的授权或 Plan 审批。
 
-On an Apple Silicon macOS host, the corresponding unsigned unpacked-app gate
-is:
+| 结果 | 如何处理 |
+|---|---|
+| 取消、放弃或版本校验被拒绝 | 本次批量修改没有提交，核对当前版本 |
+| 网络故障或等待超过 15 秒 | 写入结果未知。保留草稿，显式 **Reload** 读取新版本，避免盲目重复提交 |
+| `runtime_reload_failed` | 文件可能已写入，当前运行时未加载。先检查保存结果再处理加载问题 |
 
-```bash
-make desktop-unpacked-lifecycle-smoke-darwin-arm64
-```
+## 发送、排队与取消
 
-It starts the exact `YHC.app/Contents/MacOS/YHC` executable with a fresh
-`--user-data-dir`, verifies the packaged renderer and frozen preload bridge,
-and observes the bundled backend in the app's isolated process group. It then
-uses the browser-level graceful-close command and requires both the app and the
-original backend process to disappear normally. Darwin process identity is a
-best-effort `ps` observation of PID, process group, start time, state, and
-resolved command path; it is not an atomic kernel ownership guarantee. A locked
-or unavailable GUI session cannot satisfy this gate.
+在工作区内选择模型、推理档位和授权模式。发送后可以继续输入，迟到的回复只会清空当时提交且未被修改的草稿。普通发送失败时先核对活动记录，再决定是否重发。
 
-The stronger macOS window-restoration gates used by both native CI rows are:
+运行、等待或停止期间，按钮会切换为 **Queue**。队列接受的是后续文本。相同的入队请求可凭接收记录重试，避免重复安排。列表按服务端版本更新，旧响应不能覆盖较新的队列。
 
-```bash
-make desktop-unpacked-window-reopen-smoke-darwin-amd64
-make desktop-unpacked-window-reopen-smoke-darwin-arm64
-```
+需要决定时，使用对应的授权、提问、计划或重复调用卡片。直接发送一段 JSON 无法替代这些操作。
 
-It first closes only the last renderer window and confirms that renderer target
-is gone while the original app and backend stay alive. It then launches the
-same app again, requires the short-lived second process to exit normally, and
-requires the primary process to expose one newly bootstrapped renderer with a
-different target identity. A final browser-level close must still end the
-original app and backend normally.
+### 查看任务与子对话
 
-Both macOS rows remain automation evidence: they do not exercise Finder/Dock
-launch, foreground focus, native picker interaction, secure-storage prompts,
-signing, notarization, or a physical display acceptance scenario.
+在已激活的会话中打开 **Tasks**，刷新工作项和 Agent 执行记录。只有执行会话和线程身份完整时才能打开详情。终态输出预览上限为 64 KiB。
 
-On a Windows x64 host, run both native unpacked lifecycle gates with:
+**Open conversation** 每次最多读取 32 条消息，显示窗口最多保留 256 条。查看子对话不会切换父会话或改变草稿、光标和撤销历史。遇到仅供回放、尚未派发、信息不完整或读取期间目标发生变化的记录，回到任务页刷新。
 
-```powershell
-make desktop-unpacked-native-smokes-windows-amd64
-```
+### 检查 MCP 与网页连接
 
-It starts the exact `desktop/dist/win-unpacked/YHC.exe` with an isolated user
-profile, verifies the packaged renderer, frozen preload bridge, and bundled
-`resources\bin\yhc.exe` process identity, then uses the browser-level graceful
-close and requires both original process identities to retire. A second launch
-rechecks that backend's PID, UTC creation time, and normalized executable before
-terminating only the backend. It requires one backend-exit notification, fixed
-Offline guidance, disabled controls, no replacement backend for 11 seconds,
-and a normal Electron close. Failure cleanup
-queries fresh `Win32_Process` PID, UTC creation time, executable path, and the
-visible parent-child tree before invoking `taskkill /PID ... /T /F`. Missing or
-changed identity, an unknown descendant executable, or an unowned backend fails
-closed. The final identity checks and `taskkill` operations remain separate, so
-these are best-effort PID-reuse guards rather than an atomic Windows
-process-handle or Job Object ownership guarantee.
+MCP 面板只显示当前会话的服务、工具、诊断和版本。需要增删或重连时，按[扩展配置](extensions-mcp-skills-plugins.md)修改并核对会话生命周期。验收开发页面可用[隔离浏览器](../../desktop/browser-use/README.md)。已有登录态的页面参见[Chrome 操作](chrome-extension-sessions.md)。
 
-The Windows row is native automation evidence, not proof of Start-menu launch,
-foreground focus, file-picker interaction, installer behavior, Authenticode,
-SmartScreen reputation, or physical UI acceptance. It does not exercise macOS
-window restoration.
+### 补全命令与请求建议
 
-Run `make desktop-check` for deterministic Node/unit and syntax checks. The
-browser-only transport can also be started explicitly with:
+| 操作 | 结果 | 是否请求模型 |
+|---|---|---|
+| 空闲时输入 `/mod`，按 Tab 补全 | 插入 `/model ` 并展示参数候选 | 否 |
+| 在空草稿中点 **Suggest next step** | 生成一条临时建议 | 是，可能计费 |
+| 对建议点 **Use** | 填入草稿，可编辑或撤销，不会自动发送 | 否 |
+| 检查草稿后点 **Send** | 提交草稿 | 本地命令如 `/help` 不调用模型，普通提示会请求模型，可能计费 |
 
-```bash
-yhc serve app --web
-```
+方向键预览命令，Tab 插入所选项或首项。只有选中了行，Enter 才会插入，否则保留换行。Esc 关闭菜单，Cmd/Ctrl+Enter 发送。输入法组字时暂停补全。Chromium 下补全可以作为一次原生编辑撤销或重做，兼容路径不保证撤销历史。
 
-## Edit shared defaults
+查看未激活的历史、回合进行中或等待决定时无法补全。旧建议会在输入、切换会话或运行状态改变后失效。规划模式、等待决定或目标用量尚未结算时无法请求建议。若会话启动时已关闭建议，重新启用后要新建会话。
 
-Open **Settings** in the sidebar or press Cmd/Ctrl+comma. Desktop and the Web
-companion use the same Go settings service as TUI `/settings` and CLI
-`yhc config settings`. Credentials remain separate; the editor neither returns
-keys nor tests a provider connection.
+### 让目标持续执行
 
-1. Choose **User defaults**, or **Workspace overrides** when a live session is
-   open. Project scope is resolved from that session, not a page-supplied path.
-2. The editor starts with model settings. Filter by category or search across
-   categories; changing filters preserves field nodes and unsaved edits.
-3. Inspect the stored value, effective value and source before editing. A model
-   profile is selected from the host's catalog, never typed into an empty list.
-   Switching between a profile and explicit model overrides requires a
-   confirmation before one revision-bound save removes conflicting overrides.
-   A non-editable blocking setting must be changed outside this editor.
-4. **Reset override** / **Use user default** stages a deletion, including for
-   stored false or zero values. **Undo reset** restores the prior draft. No
-   file changes until **Save changes**.
-5. A concurrent-write conflict preserves the draft and requires an explicit
-   **Reload**; YHC does not silently overwrite another writer. Leaving a dirty
-   editor also requires confirmation.
+在空闲的活动会话中打开 **Tools → Goal**，填写目标，可以附带正的 token 预算，再点 **Create and start**。暂停、恢复、继续、修改预算和清除是独立操作。目标版本有变化时先重新加载，清除需要确认。
 
-Model, provider, turn limit and permission defaults apply to new sessions;
-the model/effort/access controls beside the composer still change only the
-current session. Theme and reduced-motion preferences preview their effective
-values in the current interface. Saving `prompt_suggestions` does not itself
-generate or send a prompt.
+- 活动回合中点 **Pause** 会请求取消，最终状态以运行时收尾结果为准。其他修改要求会话空闲且没有待审批计划。
+- 目标已保存但首轮未启动时，重新加载后再判断是否显式继续。面板显示目标与用量状态，不会为上游调用预留费用。
 
-Enter integer fields using nonnegative decimal digits, at most
-`9007199254740991` in this browser editor. Invalid input stays in the draft and
-disables Save with field-specific guidance. If a stored or effective integer
-exceeds that browser-safe range, use TUI/CLI to change it and Reload; the form
-does not display or save a rounded value. The shared Go setting range is unchanged.
+## 录制草稿与朗读回答
 
-On normal-height windows, only the settings body scrolls. Short windows fall
-back to scrolling the whole dialog so an invalid field remains reachable.
-Credential guidance is a native expandable section near model settings;
-Desktop can open its existing secure-profile dialog after confirming any
-discarded draft, while Web only shows host-side guidance.
-
-The Desktop vault is a fallback, not a second defaults store: shared routing
-and existing host credentials take precedence, and a saved key is reused only
-for the same provider and endpoint. Opening a workspace lets the runtime
-resolve that configuration; missing vault metadata alone does not block it.
-
-### Edit permission rules deliberately
-
-Use the permission-rules section only with the scope shown by Settings. A
-workspace scope requires the selected live session; no path can be entered or
-chosen here. Build an add/remove batch with the typed controls, then select
-**Save** to submit its revision-bound changes.
-
-**Cancel** and **Discard** do not submit a write; a revision or validation
-rejection leaves the batch unapplied. A timeout or network failure is
-indeterminate: Desktop and Web abort the request after 15 seconds, including
-a stalled response body. The editor keeps the exact draft but disables editing
-and saving until an explicit **Reload** reads a fresh revision; cancelling its
-discard confirmation preserves the draft, and a late response cannot clear it. A
-`runtime_reload_failed` diagnostic means the rule file may already be committed
-but the current runtime did not reload it; it is not evidence that the save was
-rolled back. YHC will not use this editor to answer a pending permission or
-Plan-approval interaction.
-
-See [configuration](configuration-and-providers.md#edit-persistent-defaults)
-for the nine-field whitelist and [experience boundaries](../architecture/workbench-experience.md)
-for ownership and verification limits.
-
-## Use a session
-
-1. Select **New session** and choose a workspace in the native picker.
-2. The host exchanges the selected path for an opaque workspace handle; the
-   page never receives the path. Choose model, reasoning, and permission mode
-   before the first turn if desired.
-3. Type a request and send it. The center panel renders assistant Markdown,
-   code, lists, tables, and safe links; untrusted HTML and unsafe URL schemes
-   are not injected into the page.
-4. While that Turn is running, waiting, or stopping, the button reads
-   **Queue**. Submit later text prompts there. Accepted items appear below the
-   composer in execution order. **Remove** cancels an item only while it is
-   still pending; once processing starts, use the normal active-Turn **Cancel**
-   control instead. A failed or uncertain queue request keeps the draft so the
-   same admission can be retried safely, including after the active Turn has
-   already ended: the durable admission receipt acknowledges the original
-   request without running it twice. Queue updates carry a server revision, so
-   a late response cannot replace a newer list or clear text typed for a later
-   attempt.
-5. Use the right Activity panel to follow meaningful lifecycle changes such as
-   a turn, tool, task, Agent, or waiting interaction. It is deliberately not a
-   raw streaming-event log.
-6. When a decision is needed, use the card in the conversation: permissions,
-   questions, Plan approval, and repeated-tool calls each have their own typed
-   controls. Do not answer one kind of card by pasting JSON into chat.
-
-### Inspect tasks without controlling them
-
-Open **Tasks** only while the selected session is live. Refresh reads that
-session's work items and Agent executions; it does not attach saved history or
-control an Agent. Open an execution only when its full execution session and
-thread identity are available. Its terminal-output preview is limited to 64 KiB.
-That is the only explicitly requested full-output payload; shown metadata text
-is independently bounded.
-
-**Open conversation** reads the selected child transcript in pages of at most
-32 messages, within a total 256-item display window. It does not switch the
-parent session or alter its draft, cursor selection, or Undo history. If the
-execution is replay-only, pre-dispatch, incomplete, or has changed since the
-read began, return to Tasks and refresh instead of assuming a different Agent's
-data is equivalent.
-
-### View current MCP availability
-
-The MCP panel reports the selected live session's current servers, exposed
-tools, diagnostics, and revision. It is read-only: use the normal shared
-configuration and session lifecycle to change MCP setup. This screen neither
-authorizes a connection nor toggles, reconnects, refreshes, or restarts a
-server at runtime.
-
-For local Web UI acceptance, the [browser-use setup](../../desktop/browser-use/README.md)
-connects a fresh Chromium window to one approved development origin. Its
-operator can choose its private control directory in the Desktop sidebar, use
-**Take over** to pause the agent and **Return control** to resume. The terminal
-commands operate on the same session.
-
-An ordinary Send awaiting its admission reply does not prevent further typing.
-The reply clears only its untouched original draft. Later edits remain in their
-own session, even when edited back to the same text. Failure keeps the current
-draft; this does not introduce ordinary-Send retry idempotency. Closing a durable
-session similarly retains the latest draft when its reply arrives, without
-restoring already-cleared text or letting an old Send reply clear saved work.
-
-### Insert a command without running it
-
-In an idle live session, type `/` to browse commands admitted by the app-server.
-Up/Down previews a candidate without changing the draft. Tab inserts the
-selected or first candidate; Enter inserts only after selecting a row. Clicking
-a row also inserts it. Escape dismisses the list and preserves the draft.
-Cmd/Ctrl+Enter retains Send; ordinary Enter remains a newline when no row is
-selected. Input-method composition suspends the menu.
-
-For example, completing `/mod` inserts `/model `, then shows model candidates.
-Arguments and quoting share TUI's command registry. In Chromium, each accepted
-candidate is one native edit: Cmd/Ctrl+Z restores the prior draft and the
-platform Redo shortcut reapplies it. Neither sends a turn. The compatibility
-fallback still inserts text but does not guarantee undo history.
-
-Completion is unavailable in detached history or while a turn or decision is
-pending. It does not scan paths, enumerate session IDs or call a model. Only a
-later explicit Send executes the draft.
-
-### Suggest a next step explicitly
-
-For an empty draft in a live idle session, **Suggest next step** requests one
-ephemeral candidate through the current provider/model. This can incur model
-charges; there is no automatic Desktop/Web request. **Use** inserts one
-undoable draft edit, never a turn. Review it and send separately, or dismiss it.
-Typing and session/runtime changes invalidate old results rather than
-overwriting your draft.
-
-The shared `prompt_suggestions` preference disables these requests. Re-enabling
-a session that started disabled requires creating a new session. The request
-is unavailable during pending decisions, Plan mode or unfinished Goal accounting.
-
-### Run a Goal with explicit lifecycle controls
-
-In an idle live session, open **Tools → Goal**, enter an objective and optionally a
-positive token budget, then choose **Create and start**. Token and active-time
-accounting, plus usage coverage, remain owned by the existing Goal runtime;
-the panel projects its supported Goal state. Pause, Resume, Continue, budget edits, and Clear are separate
-revision-bound actions; a changed Goal requires reload rather than a blind
-retry. Clearing always asks for confirmation.
-
-While a Goal turn is active, Pause requests immediate cancellation; runtime
-aftercare owns final status. Other lifecycle mutations require idle state and
-no pending Plan approval. A saved
-transition can report that its initial turn did not start; reload and choose an
-explicit continuation if appropriate. The Desktop panel does not display or
-reserve upstream provider cost; headless cost-reservation flags do not create a
-Desktop cost control.
-
-When you quit while turns are active, choose **Quit and stop turns** only when
-you are ready to interrupt them. Normal shutdown is usually immediate, but YHC
-allows a running local backend 17 seconds to finish bounded cleanup and, if
-necessary, another three seconds after forced termination. Electron exits only
-after it observes that backend exit. If that cannot be confirmed, the app stays
-open and asks you to try quitting again. This protects the latest durable write;
-it does not turn an interrupted model response into a completed turn.
-
-## Record a draft or read an answer aloud
-
-Desktop speech uses the standalone DeepSeek API. Both actions are off by default.
-Set the variables before launching the Electron process and restart it after changes.
+桌面语音调用独立的 DeepSeek API，默认关闭。启动 Electron 前按需设置开关，修改后重启。录音或回答内容会发给相应的服务，可能计费。
 
 ```bash
 export YHC_DESKTOP_RECORD_DRAFT=1  # Enable microphone recording and transcription
@@ -434,16 +140,9 @@ export YHC_DESKTOP_SPEECH_PRICE_CARD="$PWD/desktop-speech-prices.json"
 export YHC_DESKTOP_SPEECH_MAX_COST=1
 ```
 
-Set either switch to `0` to disable that action. Supply a DeepSeek key in
-`YHC_DESKTOP_SPEECH_API_KEY` or `DEEPSEEK_API_KEY` in the launch environment.
-The maximum cost is shared by both actions for the lifetime of the local
-app-server, in the price card's currency. Restarting the app-server starts a
-new budget. YHC reserves cost before each call and pauses speech when billing
-is uncertain. The limit is a local estimate based on the supplied rates.
+将任一开关设为 `0` 可关闭对应功能。从启动环境提供 `YHC_DESKTOP_SPEECH_API_KEY` 或 `DEEPSEEK_API_KEY`。两项功能共用本地 AppServer 生命周期内的预算，币种取自价目表。重启后重新计数，调用前预留费用，计费不确定时暂停语音功能。
 
-Save an `upper_bound` price card at the configured path. This example uses the
-public CNY list prices checked on 2026-11-21. Check the published rates before
-using it. [DeepSeek prices](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+下面是带日期的 `upper_bound` 价目表格式示例。实际使用前请对照[服务商价目表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)更新费率，保存到上面的路径。本地估算不能替代账单。
 
 ```json
 {
@@ -459,87 +158,38 @@ using it. [DeepSeek prices](https://api-docs.deepseek.com/zh-cn/quick_start/pric
 }
 ```
 
-- **Record draft** asks for microphone permission on first use. The recording
-  stays in memory until **Stop and transcribe** or the 60-second limit. The resulting
-  text is appended to the current draft. Review it and use the normal **Send**
-  or **Queue** control. **Cancel recording** discards the pending recording.
-- **Read aloud** sends the visible answer text to DeepSeek only when clicked.
-  The button appears when Desktop can identify the final answer of a successfully
-  completed turn. **Stop reading** cancels audio generation or stops playback.
+- 首次使用 **Record draft** 需要麦克风权限。录音保留在内存，点 **Stop and transcribe** 或录满 60 秒时会调用语音服务，可能计费。转写文字只追加到草稿。先检查，再发送或排队。**Cancel recording** 丢弃待处理录音。
+- 成功完成一轮且能识别最终回答时才显示 **Read aloud**。点击后将可见回答发送给语音服务，**Stop reading** 取消生成或停止播放。
+- 切换会话会取消未完成的语音动作。音频使用后丢弃，已插入的文字按普通草稿处理。
 
-Switching sessions cancels the pending speech action. Audio stays in memory
-and is discarded after use. The transcript text follows the existing draft
-behavior after insertion.
+## 后端意外退出
 
-## Recover from an unexpected backend stop
+看到 **Backend stopped unexpectedly. Restart YHC to reconnect.** 时，消息、活动记录和草稿仍可查看。旧进程的许可请求、问题、计划审批和取消控件不能在新进程中继续使用。
 
-If the local backend stops unexpectedly, Desktop remains open and shows
-**Backend stopped unexpectedly. Restart YHC to reconnect.** Existing messages,
-Activity history, and drafts remain visible, but every backend-dependent action
-is disabled. A pending permission, question, Plan approval, repeated-tool
-decision, or Cancel control cannot be reused against a replacement process.
+完全退出并重新打开 YHC。刷新页面、打开 Web 或重新配置提供方都不会重启后端。重新打开保存的会话，对照最后一条持久记录检查实际进度，再决定是否发送新指令。中断前屏幕上出现的流式文字可能还没有写入记录，旧回合不会自动继续。
 
-Close YHC and open it again. Do not use Provider setup, Open Web, or a page
-reload as a backend restart mechanism; this release intentionally exposes no
-in-app restart control. On the next launch, the app validates a fresh backend
-and rediscovers durable sessions. Select the saved session to inspect its
-transcript, then submit a new prompt only when you want to attach it again.
+## 关闭窗口与退出应用
 
-The old active turn is not resumed automatically. Text that was visible only as
-an unfinished stream may differ from the last durable transcript checkpoint,
-and Desktop does not relabel that partial projection as a completed, cancelled,
-or failed turn.
+macOS 上关闭最后一个窗口会保留应用和本地后端。从 Dock 激活 YHC，或再次启动同一个应用，可恢复最小化窗口或创建新窗口。要结束后端，使用 **Quit YHC**。
 
-## Close and restore the macOS window
+有活动请求时，**Quit and stop turns** 会中断它们。后端最多有 17 秒清理时间，必要时强制终止后再等待 3 秒。无法确认进程退出时，应用保持打开并提示重试。中断不会把未完成的回复变成完整结果。
 
-On macOS, closing the last YHC window does not quit the app or stop its local
-backend. Activate YHC from the Dock or launch the same app again to restore one
-window. An existing minimized window is restored and focused; when the old
-window has closed, the primary app creates and loads a new one against the same
-accepted backend.
+## 重新打开旧会话
 
-Use **Quit YHC** when you intend to stop the backend. Window restoration is not
-backend recovery: if the backend has already stopped unexpectedly, relaunch the
-complete app as described above rather than expecting a new window to replace
-the failed process.
+打开已有会话先读历史。若旧格式记录的 **Send** 不可用，停止所有可能继续写入的旧进程，选择 **Import and continue**。导入保留旧文件，不发送草稿。等待目录刷新和校验通过，再决定是否发送。
 
-## Reopen saved work safely
+## 故障排查
 
-Selecting a saved session first loads its durable transcript and renders chat
-history. It does not resume the model runtime or contact a provider merely
-because the row was opened.
-
-For a canonical saved session, the first new prompt attaches the exact durable
-session and starts the turn. For a legacy-only row, **Send** remains disabled:
-choose **Import and continue** only after every older agent process that could
-write the session has stopped. Import leaves the legacy bytes
-unchanged and does not send the draft. Desktop first refreshes the catalog and
-requires the row to pass canonical admission; only a later explicit **Send**
-attaches it.
-
-This avoids accidental continuation while browsing old conversations, but an
-old session can still fail at first send if its saved model/provider
-configuration is no longer valid.
-
-## Troubleshooting
-
-| Symptom | Action |
+| 现象 | 处理 |
 |---|---|
-| Provider setup appears before a first session | Supply a supported provider profile, then retry the deferred workspace selection. |
-| An unsigned macOS build requests repeated Keychain approval | Use a consistently signed build for provider-profile acceptance. The unpacked lifecycle smoke intentionally uses an empty isolated profile and does not validate Keychain prompts. |
-| A saved session fails when first sent | Read the safe turn error, then choose a compatible provider/model or create a new session. The app cannot infer that one provider's credential or HTTP dialect is safe for another. |
-| Legacy history cannot continue | Stop every older producer, then use **Import and continue**. A failed import keeps history and the draft available for retry and does not modify the legacy bytes. |
-| A decision card has no actionable control | Reload session state. The server fails closed when it cannot project a safe typed interaction. |
-| A queued prompt can no longer be removed | It has already started or is no longer pending. Use **Cancel** only if it is the active Turn; otherwise refresh the Session snapshot. |
-| Desktop says queued work needs attention | Automatic idle draining stopped after a durable claim failed. Remove the exact still-pending row if it is no longer wanted, or correct an execution setting and retry that update; either successful mutation explicitly re-enables draining. Reloading alone does not claim the item. |
-| Desktop reports that the backend stopped unexpectedly | Close and reopen the complete YHC app. Existing projected history and drafts remain read-only until a fresh backend passes bootstrap; the interrupted turn and its old decisions are not resumed. |
-| Desktop app will not start | Run `make desktop-check`, then rebuild and stage the paired backend with `make desktop-dev`. A `YHC_BIN` override or stale staged binary whose version does not match the Electron shell is intentionally rejected. |
+| 选择目录前出现模型配置窗口 | 提供支持的配置，再选择目录。未签名构建反复请求钥匙串权限时，需要用签名身份一致的构建验证 |
+| 能读历史，第一次发送却失败 | 核对已保存的模型、凭据和端点，必要时新建会话 |
+| 交互卡片没有可用操作 | 重新加载会话状态，避免用普通消息冒充决定 |
+| 无法移除排队项 | 检查是否已开始处理。仅在它是当前活动回合时使用 **Cancel** |
+| 队列提示需要处理 | 自动领取已停止。移除不再需要的待处理项，或修正执行设置并重试更新。刷新本身不会领取任务 |
+| 应用无法启动 | 运行 `make desktop-check` 后用 `make desktop-dev` 重建。检查 `YHC_BIN` 指向的程序与桌面端版本是否匹配 |
 
-The app-server uses loopback authentication and does not make a remote provider
-compatible by itself. Endpoint-specific tool schemas, provider credentials,
-network policy, signing, notarization, and remote CI are separate boundaries.
-
-## Maintainer references
+## 维护入口
 
 - [`serve_app.go`](../../cmd/yhc/cmd/serve_app.go) composes `yhc serve app`.
 - [`server.go`](../../server/appserver/server.go) owns loopback protocol;

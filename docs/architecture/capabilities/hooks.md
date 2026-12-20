@@ -5,7 +5,13 @@
 
 > **Ownership:** `engine/hooks.Executor`, with canonical QueryEngine/ProjectGraph lifecycle integration
 
+> Hook 参与工具生命周期，不能绕过权限。阻断结果、超时、取消和子进程回收都由调用阶段决定。
+
 ## Current Hook Lifecycle
+
+一次正常工具调用依次经过 pre-tool hook、权限、工具执行和 post-tool hook。pre-tool
+shell hook 返回 `2` 时调用停止，其他非零结果会作为失败附件而不是伪装成成功。取消或
+超时会沿 hook 运行器的上下文传播，等待中的 shell 后代也要被清理。
 
 The hook executor combines programmatic hooks and configured shell hooks for
 prompt, tool, compact, session, turn, notification, agent, stop, and async
@@ -84,6 +90,8 @@ Suppose project A configures a pre-tool hook for `Read`, and B has no hook file.
 
 ```mermaid
 sequenceDiagram
+    accTitle: 切换项目时何时替换 hooks
+    accDescr: 先加载目标项目的配置。普通恢复或分阶段提交会替换原配置，中止则丢弃候选配置。
     participant S as Session
     participant L as Profile loader
     participant E as Session hook executor

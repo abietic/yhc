@@ -11,6 +11,10 @@
 > quality gaps after S1-S4 without claiming remote CI, product-module
 > deepening, or complete defect prevention
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Reader outcome](#reader-outcome) · [S5C: measure before optimizing hooks and tests](#s5c-measure-before-optimizing-hooks-and-tests) · [Failure and rollback boundaries](#failure-and-rollback-boundaries)
+
 ## Reader outcome
 
 A maintainer reading this design can decide which S5 slice is safe to execute,
@@ -66,7 +70,7 @@ and the evidence assertion is merged. Within each program, arrows are hard
 dependencies, not a second product queue.
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: S5 implementation dependency topology
     accDescr: Written approval admits three local programs. Documentation cleanup precedes semantic checking and worktree audit. Durable regression tests precede the broader real-binary and PTY scenarios. Metrics precede any hook optimization decision.
     Review["Written design approval"] --> F0["F0: require ready evidence"]

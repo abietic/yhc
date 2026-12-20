@@ -30,6 +30,10 @@ Dependabot, CodeQL, Markdown governance files, and Makefile gates.
 > governance, publication tooling, and the final content gate for the
 > [YHC public-release design](../specs/2026-08-09-yhc-public-release-design.md).
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-09-yhc-public-release-design.md) · [当前文档 · 发布审查](../../publication/README.md)
+
+[Global Constraints](#global-constraints) · [Task 8: Materialize And Scan The Final Candidate](#task-8-materialize-and-scan-the-final-candidate)
+
 ## Global Constraints
 
 - Run Tasks 1-2 before identity or clean-room edits. Rerun Tasks 3-8 after the
@@ -330,7 +334,9 @@ Do not use `@latest`. Gitleaks v8.30.1 is excluded because its directory
 scanner has a confirmed [silent-detection regression](https://github.com/gitleaks/gitleaks/issues/2170);
 `secret-check` must prove
 the pinned binary with a deterministic provider-token canary before scanning
-the candidate. Both go-licenses v1.6.0 and v2.0.1 misclassify standard-library
+the candidate.
+
+Both go-licenses v1.6.0 and v2.0.1 misclassify standard-library
 packages under this Go 1.26.5 module, so they are not accepted as release
 oracles. Add
 `prepare-publication-tools`, `vuln-check`, `secret-check`,

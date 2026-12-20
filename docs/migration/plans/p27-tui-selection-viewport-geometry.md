@@ -9,6 +9,10 @@
 > Root [`migration/PLAN.md`](../PLAN.md) alone owns executable order and slice
 > state.
 
+[设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Invariants](#frozen-invariants)
+
 The source and reference evidence is frozen in
 [`selection-viewport-geometry-audit.md`](../reference/tui/selection-viewport-geometry-audit.md).
 Current implemented behavior remains owned by
@@ -19,7 +23,9 @@ delivery evidence is
 P27 is accepted under a `combine` decision. P27.1 completed the immutable
 final-frame projection and migrated its geometry/action consumers on
 2026-07-28. P27.2 then completed exact extraction and interaction semantics on
-2026-07-28. A current-source and reference refresh then froze P27.3's payload,
+2026-07-28.
+
+A current-source and reference refresh then froze P27.3's payload,
 timeout, routing, cardinality, result, and construction-root contracts. P27.3
 completed the typed serialized clipboard owner on 2026-07-28, closed G30, and
 returned root [`migration/PLAN.md`](../PLAN.md) to intake with no `Ready`
@@ -42,6 +48,7 @@ At the frozen pre-fix snapshot, when the chat was scrolled away from follow
 mode, [`ChatView.Render`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1410)
 subtracted one row from the transcript budget and prepended a sticky prompt to
 the final frame.
+
 [`viewportPosToItemPoint`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L212),
 [`ItemPointToViewportRow`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L273), and
 [`visibleContentHeight`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L302)
@@ -127,7 +134,9 @@ lifecycle remains authoritative.
 No state crosses into QueryEngine or durable session ownership.
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 从屏幕坐标到选择与复制
+    accDescr: 鼠标行号经过聊天区和视口映射，命中目标决定动作或文本提取范围。
     Screen["screen mouse row"] --> AppRect["App chat rectangle"]
     AppRect --> Projection["ChatView final-frame projection"]
     Render["ChatView.Render"] --> Projection
@@ -558,6 +567,7 @@ terminal write.
 ID, source caller, and pending bit before returning the command. While that
 request is pending, any of the four callers receives a local
 “clipboard copy already in progress” warning and starts no second command.
+
 The service also serializes delivery defensively, but no App command may wait
 in an unbounded clipboard queue. A result clears state and projects feedback
 only when its request ID matches the pending request. Program-context
@@ -634,7 +644,9 @@ for all four callers. They also prove exact 262,144/262,145-byte boundaries,
 base64 length, fixed argv/stdin, SSH suppression, Wayland/X11 priority,
 Windows routing, tmux/screen/direct wrappers, one in-flight request, stale
 result rejection, caller-local selection clearing, two-second timeout, and
-redacted errors. PTY fixtures verify that renderer output and OSC 52 use one
+redacted errors.
+
+PTY fixtures verify that renderer output and OSC 52 use one
 `TerminalOutput`, do not interleave, preserve failure-driven shutdown and
 restore, and compare the direct, tmux, and screen packets against the literal
 byte strings frozen above, including tmux precedence and the two distinct

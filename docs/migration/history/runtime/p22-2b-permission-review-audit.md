@@ -12,6 +12,10 @@
 > [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Decision And Authority](#decision-and-authority) · [Record And Correlation Boundary](#record-and-correlation-boundary) · [Verification](#verification) · [Compatibility, Rollback, And Next State](#compatibility-rollback-and-next-state)
+
 ## Decision And Authority
 
 P22.2b was delivered under the **`combine`** decision:

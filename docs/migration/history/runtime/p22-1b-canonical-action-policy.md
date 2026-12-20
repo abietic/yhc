@@ -12,6 +12,10 @@
 > [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Decision](#decision) · [Canonical Action And Capability Boundary](#canonical-action-and-capability-boundary) · [Entrypoint And Compatibility Evidence](#entrypoint-and-compatibility-evidence) · [Compatibility, Exclusions, And Rollback](#compatibility-exclusions-and-rollback)
+
 ## Decision
 
 P22.1b was delivered under the **`combine`** decision:
@@ -104,7 +108,9 @@ No cross-process file-lock guarantee was added.
 Final dispatch rebuilds the descriptor and compares canonical input, complete
 resolved-path/containment facts, capability generation, selection, runtime,
 Plan, and policy identity. Replacing an approved directory with a symlink to an
-outside target is rejected. The registry then supplies one read lease that
+outside target is rejected.
+
+The registry then supplies one read lease that
 verifies requested/canonical identity and generation at the dispatch
 linearization point; concurrent disable, unregister, alias replacement, or
 implementation update cannot cross it.
@@ -165,10 +171,14 @@ git diff --check
 An independent security/concurrency audit first found that settlement masked
 unrelated policy drift and that registry mutation could cross the final
 generation check. The accepted fixes admit only the exact grant-owned policy
-transition and add the execution lease. A final reviewer then found that
+transition and add the execution lease.
+
+A final reviewer then found that
 resolved path facts were absent from the binding; the accepted fix binds the
 complete `PathResolution` and containment result, and the symlink-ancestor
-regression passed repeatedly. Full-suite validation subsequently exposed two
+regression passed repeatedly.
+
+Full-suite validation subsequently exposed two
 concurrency defects rather than suppressing them as flakes: settings
 read-merge-write could lose one exact ACP grant, and process-global Agent
 description updates could advance an unrelated registry generation. The

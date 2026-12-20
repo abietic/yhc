@@ -7,6 +7,10 @@
 > envelope; permission behavior and remaining host authority have separate
 > owners
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 TUI, Plain, headless, headless Goal, and ACP resolve one immutable matrix before

@@ -12,6 +12,10 @@
 > [`interaction-modes-and-commands.md`](../../../guides/interaction-modes-and-commands.md).
 > Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Outcome](#outcome) · [Input And Admission Contract](#input-and-admission-contract) · [Capability Boundary](#capability-boundary) · [Evidence](#evidence)
+
 ## Outcome
 
 Saved-root Plain now exposes the same off-by-default engine-owned `/goal`,

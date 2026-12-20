@@ -1,7 +1,6 @@
 # P47.7 Lazy Execution Detail Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-07
@@ -10,6 +9,10 @@
 > **Ownership:** test-first execution plan for the accepted
 > [`P47.7`](../../migration/plans/p47-task-explorer-remediation.md#p477-lazy-execution-detail)
 > slice and final G41 closure
+
+[实施步骤](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Frozen Contract](#frozen-contract)
 
 **Goal:** Add bounded, lazy `transcript`, `output`, and `lineage` tabs to an
 exact Ctrl+T execution without performing I/O for cached `overview` or

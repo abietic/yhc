@@ -11,6 +11,10 @@
 > [`tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md) and
 > [`architecture/tui/README.md`](../../architecture/tui/README.md).
 
+[设计契约](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
+
+[Decision](#decision) · [Current Evidence](#current-evidence) · [Frozen Invariants](#frozen-invariants)
+
 ## Decision
 
 P47 adopts a staged `combine` design:

@@ -6,7 +6,7 @@
 **Reference snapshots:** Codex `66bd101fff6f`; Claude Code Ripe
 `4b9d30f79532`; OpenCode `411eff73f026`
 
-> **Ownership:** this document records current-source evidence, repair
+> **Ownership:** current-source evidence, repair
 > recommendations, atomic implementation boundaries, and promotion gates. It
 > does not declare runtime behavior complete, assign a P-number, or make a
 > slice executable. Reproduced gaps belong in
@@ -14,6 +14,10 @@
 > slice belong in [`PLAN.md`](../../PLAN.md), current facts belong in
 > [`STATUS.md`](../../STATUS.md), and delivered evidence belongs in
 > [`history/`](../../history/README.md).
+
+[对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
+
+[Result](#result) · [Evidence Boundary](#evidence-boundary) · [Repair Contract: G27 Result-Bound Recent Commands](#repair-contract-g27-result-bound-recent-commands) · [Exclusions](#exclusions)
 
 ## Result
 
@@ -253,7 +257,9 @@ snapshot and dispatch, strict-dispatch rejection, action-application failure,
 cancellation, terminal without result, duplicate result delivery, batched and
 single-event delivery, two consecutive same-name commands with different
 `queryID` values, successful local and engine execution, replay without a live
-pending record, and a same-text manual submission. Only the matching
+pending record, and a same-text manual submission.
+
+Only the matching
 successful palette submission appears once in Recent. No command registry,
 durable event schema, command semantics, persistence, or cross-entrypoint
 discovery behavior changes.
@@ -337,7 +343,9 @@ attempts, symlink/mount boundaries, descendant cleanup, cancellation, timeout,
 resource exhaustion, network denial, credential non-projection, supported
 CLI/TUI/ACP/child entrypoints, a complete permission-mode × envelope-profile
 orthogonality matrix, proof that bypass never upgrades host authority, and
-truthful degraded-mode diagnostics. Rollback must restore the prior
+truthful degraded-mode diagnostics.
+
+Rollback must restore the prior
 unsandboxed execution adapter only through explicit danger-full-access
 configuration with a compatibility warning.
 

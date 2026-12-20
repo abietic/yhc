@@ -8,6 +8,10 @@
 > rollback boundaries for the P18 Agent worktree containment,
 > lifecycle service, handoff, cleanup, and recovery program
 
+[设计契约](README.md) · [当前文档 · 会话](../../architecture/state/sessions.md)
+
+[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen State Contract](#frozen-state-contract) · [Verification](#verification)
+
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Current Agent ownership belongs in
 [`architecture/runtime/tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md)
@@ -78,6 +82,8 @@ P18 does not:
 
 ```mermaid
 stateDiagram-v2
+    accTitle: 工作树生命周期
+    accDescr: 创建经过校验后才进入可用状态。失败和后续清理是独立状态。
     [*] --> Creating
     Creating --> Ready: create and validate
     Creating --> Failed: create/cancel/error
@@ -144,7 +150,9 @@ effective child CWD.
 ## Dependency Graph
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 工作树支持的实施依赖
+    accDescr: 收紧全局工具后引入工作树生命周期服务，再接入使用它的入口。
     H0["P18.H0 contain global tools"] --> S["P18.0 lifecycle service"]
     S --> A["P18.1 Agent binding and handoff"]
     A --> R["P18.2 recovery and cleanup"]

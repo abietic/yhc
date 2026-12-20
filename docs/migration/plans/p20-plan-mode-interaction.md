@@ -9,9 +9,14 @@
 > Plan-file authorization, Plan approval interaction, further-planning
 > editing, external-editor restoration, and supported-entrypoint convergence
 
+[设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[User Outcome](#user-outcome) · [Current Reproduction And Evidence](#current-reproduction-and-evidence) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Ownership And State Contract](#frozen-ownership-and-state-contract)
+
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Comparative evidence is frozen in
 [`migration/reference/runtime/plan-mode-interaction-permission-audit.md`](../reference/runtime/plan-mode-interaction-permission-audit.md).
+
 Current permission ownership belongs in
 [`architecture/capabilities/permissions.md`](../../architecture/capabilities/permissions.md);
 TUI editing and terminal behavior belong in
@@ -49,7 +54,9 @@ The P17 engine lifecycle, exact Plan-file capability, reviewed-byte identity,
 bounded review viewport, shared feedback editor, and external-editor terminal
 reacquisition remain verified baselines. The original P20.4 closeout did not
 prove that adapters obtained the required second bypass confirmation, and its
-tests encoded single-action approval on TUI and ACP. P20.2 tests likewise
+tests encoded single-action approval on TUI and ACP.
+
+P20.2 tests likewise
 proved editor geometry and semantic token propagation without asserting the
 final caret cell. P20.R1 repaired the authorization findings, P20.R2 repaired
 the final visible caret, and P20.R3 found that the TUI confirmation state was
@@ -87,6 +94,7 @@ Focused engine/TUI/plain/ACP tests, affected race suites, and an independent
 permission review close P20-F8/P20-F9. Final-cell terminal emulation,
 normalized goldens, a real PTY capture, layout/Unicode state checks, affected
 race tests, and an independent accessibility/theme review close P20-F10.
+
 P20.R3 additionally proves the confirmation frame is visible and requires a
 distinct choice after external-editor terminal reacquisition. The original
 reproduction and cross-reference decision are recorded in the
@@ -125,6 +133,8 @@ P20 does not:
 
 ```mermaid
 stateDiagram-v2
+    accTitle: 进入和退出 Plan 模式
+    accDescr: 安全边界上保存原模式。审批、放弃和恢复分别决定是否应用新模式。
     [*] --> Inactive
     Inactive --> Active: Enter at a safe turn boundary / save ReturnMode
     Active --> AwaitingApproval: validated Exit request / park one owner
@@ -159,6 +169,8 @@ target mode to bypass typed confirmation.
 
 ```mermaid
 stateDiagram-v2
+    accTitle: 计划审批界面的焦点
+    accDescr: 在审阅、动作和反馈之间切换。外部编辑器返回时恢复先前焦点和草稿。
     [*] --> Review
     Actions --> Review: Tab
     Review --> Actions: Tab
@@ -333,7 +345,9 @@ Additional rules:
 ## Historical Baseline And Active Repair Slices
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 审批交互的交付顺序
+    accDescr: 先固定权限优先级，再接入有类型的审批决定、反馈和各入口。
     H0["P20.H0 exact Plan capability precedence"] --> S0["P20.0 typed approval and reviewed bytes"]
     S0 --> S1["P20.1 explicit review/action viewport state"]
     S1 --> S2["P20.2 shared feedback editor and styles"]
@@ -717,7 +731,9 @@ Required deterministic acceptance:
 Focused tests must replace—not preserve—the current assertions that one TUI or
 ACP selection is already confirmed. The cross-entrypoint matrix also proves
 zero generic grants, exactly-once settlement, no duplicate protocol call ID,
-and no model/tool execution before the second confirmation. ACP assertions
+and no model/tool execution before the second confirmation.
+
+ACP assertions
 must prove request two uses a different transport `ToolCallId`, while the
 eventual typed decision retains the original Plan request ID, revision, and
 reviewed digest. A fixture where request one consumes nearly all of the

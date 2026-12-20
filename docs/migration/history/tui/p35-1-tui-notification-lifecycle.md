@@ -8,6 +8,10 @@
 > delivery, Bubble Tea-owned redraw and TTL expiry, G8 closure, and unchanged
 > non-TUI notification behavior.
 
+[终端档案](README.md) · [同项验证](../../verification/p35-1-tui-notification-lifecycle.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Compatibility and Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P35.1 completed the accepted `combine` contract and closed G8. Interactive

@@ -1,7 +1,6 @@
 # Iteration Quality S1 Policy And Planner Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Created:** 2026-08-08
@@ -10,6 +9,10 @@
 
 > **Ownership:** first executable stage of the accepted
 > [Iteration Quality Kernel design](../specs/2026-08-08-iteration-quality-kernel-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-08-iteration-quality-kernel-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+
+[Global Constraints](#global-constraints) · [File Structure](#file-structure)
 
 **Goal:** Add one strict, versioned quality policy and one read-only planner
 that turn a concrete Git diff into deterministic module, risk, owner-document,

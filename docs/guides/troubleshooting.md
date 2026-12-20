@@ -1,132 +1,65 @@
-# Troubleshooting
+# 从症状定位失败
 
 **Status:** current
-**Last verified:** 2026-07-15
 
-> **Ownership:** symptom-oriented diagnosis for supported entrypoints and known current limitations
+**Last verified:** 2026-12-20
 
-## `./yhc`: no such file
+> **Ownership:** 先用本地检查缩小范围，再决定是否需要网络请求、修改配置或恢复文件。
 
-`make build` writes platform-specific paths under `build/`. Run the matching
-binary, for example:
+先在出问题的工作目录里运行这三条命令。它们不会发送模型请求。若程序还没装进 `PATH`，在源码根目录把 `yhc` 换成 `go run ./cmd/yhc`。
 
-```bash
-./build/darwin-arm64/yhc --help
+```sh
+yhc version --output-format json
+yhc config show
+yhc doctor
 ```
 
-Or bypass the build artifact while developing:
+## 还没发出请求就失败
 
-```bash
-go run ./cmd/yhc --help
+| 现象 | 核对 | 下一步 |
+|---|---|---|
+| 找不到 `./yhc` | `make build` 按平台输出 | 选[对应目录](getting-started.md)，用 `yhc version` 核对实际版本 |
+| `provider.route` 失败 | 是否选中了预期提供方与模型 | 用 `PROV=openai yhc config show` 检查单次覆盖效果 |
+| `provider.credential` 缺失 | 看凭据状态和来源，不打印密钥 | 查[提供方环境变量](configuration-and-providers.md) |
+| `config show` 报错 | `doctor` 会分别检查用户、项目和本地配置 | 修正报错文件里的 JSON 或值类型 |
+| 改了设置仍用旧模型 | 运行 `yhc config settings --scope project`，再看 `config show` | 检查环境覆盖、启动参数和当前会话，持久设置通常在新会话生效 |
+| `session.transcript` 或网络检查被跳过 | 独立诊断没有活动会话，也不联网 | 进入会话运行 `/doctor`。如需联网验证，先确认端点再启用 `--provider-preflight` |
+
+## 工具没有运行
+
+```mermaid
+flowchart TD
+    accTitle: 工具不可用的排查顺序
+    accDescr: 先查工具是否出现。不可见时查内置列表或 MCP 连接，可见时查权限和执行环境，最终核对工作区。
+    Seen{"当前会话能看到工具吗"} -->|"否"| Src{"来源"}
+    Src -->|"内置"| Filter["检查 --tools 和禁用规则"]
+    Src -->|"外部"| Conn["检查 /mcp 与连接状态"]
+    Seen -->|"是"| Grant{"调用是否获准"}
+    Grant -->|"否"| Policy["检查规则、模式和交互要求"]
+    Grant -->|"是"| Exec["查执行错误与文件实际变化"]
 ```
 
-## Provider could not be determined
+- `exec` 不能回答授权弹窗。先在交互终端确认具体请求，再按[规则与隔离](permissions-and-safety.md)缩小允许范围。即使授权成功，Bash 也可能因宿主不支持所需的沙箱而无法启动。
+- `yhc mcp list` 只检查配置。`unprobed` 表示未探测。会话内用 `/mcp` 看连接，修改配置后重新启动。内置工具列表和外部 MCP 工具分别管理。
+- 插件命令缺失时，运行 `yhc plugins validate`。核对 `plugin.json` 的名称、命令路径和冲突。修正后在原会话执行 `/reload-plugins`。另起进程执行 `yhc plugins reload` 不会刷新原会话。见[扩展示例](extensions-mcp-skills-plugins.md)。
 
-Select one provider and inspect only the variables relevant to it:
+## 列出会话时报状态迁移错误
 
-```bash
-export PROV=openai
-export OPENAI_API_KEY='replace-me'
-go run ./cmd/yhc --provider-preflight -p "reply with ok"
-```
+如果 `yhc sessions list` 返回 `state migration is unsafe`，先核对当前工作目录、用户状态目录以及进程是否有权访问这些位置。目录权限受限、路径不符合安全要求或旧状态不完整都需要分别排查。仅凭这个错误无法判断会话是否丢失。
 
-If several provider keys are exported, `PROV` or `--provider` removes
-auto-detection ambiguity. A provider-qualified model such as
-`--model openai:gpt-4o` can select both fields. `/login`, `/settings`, and
-`/doctor` provide interactive diagnostics, but never paste unmasked keys into a
-bug report.
+在同一项目和用户环境下，通过正常授权的终端重新运行只读列表。列表成功且为空时，再核对是否选中了不同的存储后端。若明确提示旧会话需要导入，按[旧版会话检查](sessions-and-transcripts.md#旧版会话提示需要导入)处理。不要为修复列表错误直接清空目录。
 
-## A local setting has no effect
+## 有输出，但结果不对
 
-The production CLI/ACP roots use only user and project `settings.json` for
-provider/model/UI/max-turn fields. `settings.local.json` is currently loaded for
-permission rules, not those general fields. Move the field to project settings
-or use a flag/environment variable, then restart.
-
-## Headless denies a tool
-
-This is expected when an invocation reaches the missing interactive prompt.
-Choose one:
-
-1. Add a narrow allow rule, such as `Bash(go test ./...)`.
-2. Restrict model-visible built-ins with `--tools`.
-3. Use `-y` only inside a trusted isolation boundary.
-
-Workspace `Read`, `Grep`, and `Glob` paths can be allowed deterministically even
-without `-y`. See [Permissions and safety](permissions-and-safety.md).
-
-## No tools are visible
-
-Check whether `--tools ''` was supplied or a blanket deny rule hides the tool.
-Use `/status` and `/permissions` in an interactive mode. `--tools` names are
-built-in registry names; MCP tools are added separately after connection.
-
-## An MCP server or tool is missing
-
-- Use the JSON key `mcpServers` in `.mcp.json` or `mcp_servers.json`.
-- Confirm the configured command exists in `PATH`.
-- Run `/mcp`; then try `/mcp restart NAME`.
-- Remember that one connection failure is silently skipped so startup can
-  continue. Run the server command directly to inspect its own stderr.
-- Restart the engine if a server's tool list changed. Manager refresh updates
-  its dynamic list but does not re-register the first-class registry entries.
-
-## A plugin command is missing
-
-- Confirm the layout is `.claude/plugins/DIRECTORY/plugin.json` or the user-level
-  equivalent.
-- Ensure the manifest `name` and each command `name` are non-empty.
-- Run `/reload-plugins` and inspect its error.
-- Invoke `/PLUGIN:COMMAND`. `/plugin` is registered, but currently prints only
-  static help; it does not list, install, or uninstall plugins. Directory
-  configuration plus `/reload-plugins` remain the operational management path.
-- Only prompt commands are production-wired. Plugin skills/hooks/MCP declarations
-  will not appear through current bootstrap.
-
-## Resume cannot find a session
-
-- Run from the project whose `.eino-agent/transcripts/` directory contains the
-  session JSONL.
-- Verify the session ID from the exit hint, `/sessions list`, or
-  `yhc sessions list`.
-- `YHC_SESSION_CATALOG` relocates only the root catalog, not transcripts.
-- If the JSONL is partially corrupt, the loader skips malformed lines and uses
-  recoverable entries; inspect warnings before continuing destructive work.
-
-## `/undo` or `/rewind` did not restore what you expected
-
-`/undo` is unavailable and returns before mutating the conversation because no
-durable reversible-history contract exists. `/rewind` has no production
-`FileTracker` and cannot restore files. Use git or another backup system for
-file recovery.
-
-## Terminal behavior is degraded
-
-Use `/terminal` in the TUI. `TERM=dumb`, non-TTY stdin/stdout, SSH, and terminal
-capability detection can disable interactive features. Switch to `--plain` for
-line-oriented operation; set `YHC_DISABLE_MOUSE=1` if mouse tracking
-interferes with selection.
-
-## Diagnostics map
-
-| Diagnostic | Answers |
+| 现象 | 判断依据 |
 |---|---|
-| `/doctor` | Stable-ID checks for settings files, provider route/credential presence, transcript, tools, and permissions; connectivity is explicitly skipped |
-| `/status` | Source-derived provider, model, tools, usage coverage, transcript, and session state |
-| `/context` | Active message/tool contributors plus known provider input usage and model window |
-| `/usage` | Persisted provider token totals and missing-metadata coverage; no generic money estimate |
-| `/config` | Redacted effective provider/config values, per-field source, and precedence; removed `/settings` returns migration guidance without invoking `/config` |
-| `/terminal` | TTY and capability degradation |
-| Removed `/bug` | Explicitly reports that no project-owned delivery channel exists; use the project issue or support channel |
-| `--provider-preflight` | Startup provider credential/connectivity check |
+| 脚本拿到半条回答 | 检查[退出码和 JSONL 终态](automation.md)，再核对已发生的工具写入 |
+| 提示超限或用量未知 | 区分[调用次数、token、预留](invocation-limits.md)与[跨进程计量](invocation-usage-checkpoints.md) |
+| 会话列表为空 | 回原项目执行 `yhc sessions list`，核对当前后端、目录索引和[旧记录导入](sessions-and-transcripts.md) |
+| 清空对话后文件仍变了 | `/clear` 只改变上下文。用 `git diff` 查看磁盘，用 `/changes` 核对[可恢复的记录](terminal-context.md#预览并恢复文件) |
+| 终端布局或鼠标异常 | 在 TUI 用 `/terminal` 检查能力。试 `yhc --mouse=false` 或 `yhc --plain` |
+| 工作台断开 | 先核对已保存历史和活动状态，再按[工作台恢复流程](desktop-workbench.md)操作，避免重复发送 |
 
-Standalone `serve mcp` logs tool calls through the standard logger on stderr.
+报告问题时附版本、入口、最小复现、错误码、期望和实际结果。删去密钥、私有路径与对话内容。涉及漏洞时走[私密报告渠道](../../SECURITY.md)。
 
-## Maintainer reference
-
-| Concern | Source |
-|---|---|
-| CLI errors and headless rendering | [`root.go`](../../cmd/yhc/cmd/root.go), [`headless.go`](../../cmd/yhc/cmd/headless.go) |
-| Diagnostics commands | [`diagnostics.go`](../../engine/diagnostics.go), [`cmd_diagnostics.go`](../../engine/commands/cmd_diagnostics.go), [`registry.go`](../../engine/commands/registry.go) |
-| MCP initialization | [`mcp_tool.go`](../../tools/mcp_tool.go), [`config.go`](../../engine/mcp/config.go) |
-| Architecture | [Runtime](../architecture/runtime/README.md) |
+[诊断实现](../../cmd/yhc/cmd/diagnostics_extensions.go)区分配置清单与运行中的服务，[对应测试](../../cmd/yhc/cmd/diagnostics_extensions_test.go)覆盖配置损坏和不启动外部进程的检查。

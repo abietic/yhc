@@ -8,6 +8,10 @@
 > current-view compatibility, and rollback boundary. P31.3 owns any Task
 > Explorer presentation.
 
+[交付档案](../README.md) · [同项验证](../../verification/p31-2-canonical-explorer-snapshot.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
+
+[Outcome](#outcome) · [Publish And Recovery Boundary](#publish-and-recovery-boundary) · [Execution And Selector Boundary](#execution-and-selector-boundary) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P31.2 completed the accepted `combine` slice without creating another durable

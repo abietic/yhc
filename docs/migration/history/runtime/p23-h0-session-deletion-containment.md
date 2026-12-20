@@ -12,6 +12,10 @@
 > [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+
 ## Decision
 
 P23.H0 was delivered under the **`combine`** decision:

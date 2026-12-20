@@ -13,6 +13,10 @@
 > and P37 by
 > [`p37-concurrent-exact-permission-settlement.md`](../../migration/plans/p37-concurrent-exact-permission-settlement.md)
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Cross-Repair Invariants](#cross-repair-invariants) · [Delivery Order And Rollback](#delivery-order-and-rollback) · [Verification Boundary](#verification-boundary)
+
 ## Outcome
 
 Repair three defects before host containment becomes an Auto Permission input:

@@ -7,6 +7,10 @@
 > projection, shared final-row/outer-rectangle geometry, Plan hitbox evidence,
 > verification, compatibility, and rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Placement And Interaction Contract](#placement-and-interaction-contract) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` slice extends the App-selected immutable

@@ -1,7 +1,6 @@
 # Reviewer Attempt-Latency Denominator Implementation Plan
 
-> **Historical use:** Retained as completed implementation evidence; do not
-> execute this checklist as current work.
+> **Historical use:** This checklist records the implementation at closeout.
 
 **Status:** historical
 **Completed:** 2026-08-08
@@ -11,6 +10,10 @@
 
 > **Ownership:** test-first delivery plan for P50.2, the second repair accepted
 > by the [Permission Runtime Remediation Design](../specs/2026-08-07-permission-remediation-design.md)
+
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-permission-remediation-design.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+
+[Task 3: Prove report and CLI compatibility](#task-3-prove-report-and-cli-compatibility) · [Task 4: Close P50.2 as a measurement correction only](#task-4-close-p502-as-a-measurement-correction-only)
 
 **Goal:** Make reviewer p50/p95 and sample count describe only events for which
 the reviewer was actually attempted and a terminal result was retained.

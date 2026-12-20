@@ -7,6 +7,10 @@
 > candidates against the complete frozen input footprint before route
 > construction or dispatch
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Contract](#contract) · [Commands](#commands)
+
 ## Contract
 
 The production canonical model round supplies normalized messages after

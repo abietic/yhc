@@ -8,6 +8,10 @@
 > with the current production query owner; current runtime behavior remains
 > owned by the [Query Engine architecture](../../architecture/runtime/query-engine.md)
 
+[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 架构索引](../../architecture/README.md)
+
+[Outcome](#outcome) · [Frozen Contract](#frozen-contract) · [Implementation Boundary](#implementation-boundary) · [Verification And Failure Behavior](#verification-and-failure-behavior)
+
 ## Outcome
 
 Root Agent instructions must describe `QueryEngine` as the conversation and

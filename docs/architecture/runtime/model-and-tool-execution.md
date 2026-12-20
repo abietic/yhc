@@ -8,6 +8,10 @@
 > `engine.executeToolCall` for tool admission; `engine/execution` for provider,
 > stream, retry, and concurrency mechanics
 
+如果响应流在工具名之后、参数结束之前中断，界面上可能已有调用片段。先查模型轮是否交出了完整调用，再查工具轮的准入结果。只有后者进入实际调度。
+
+[工具顺序](#canonical-tool-order) · [模型路径](#model-path) · [流式提交](#streamed-turn-commit-boundary) · [工具轮](#project-graph-canonical-tool-round) · [计划切换](#plan-transition-commit-boundary)
+
 ## Why classification and execution are separate
 
 The production execution boundary is split intentionally. The model round
@@ -20,7 +24,7 @@ converge at `engine.executeToolCall`.
 ## Canonical tool order
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Canonical tool admission and execution order
     accDescr: A committed tool call passes reserved-name admission, validation, Plan and repeated-call guards, hooks, permission, execution, persistence, and post-processing before its result is published.
     Input["tool call JSON"] --> Retired["reserved-name admission"]
@@ -60,7 +64,9 @@ Detailed behavior:
 It applies the stateful content-replacement budget,
 prepends user context, normalizes API messages, freezes the current
 model-visible tool projection, system prompt, provider options, and
-process-local reasoning intent. Before route construction, the attempt
+process-local reasoning intent.
+
+Before route construction, the attempt
 coordinator estimates the complete immutable prompt footprint: normalized
 messages, system prompt, and the detached JSON form of every tool schema,
 including serializable `ToolInfo.Extra`. This estimate is only context
@@ -70,7 +76,9 @@ admission; it is neither billing nor output-token reservation.
 the project attempt coordinator and select a constructable admitted alternate.
 The exact reasoning intent remains frozen; an alternate that cannot lower that
 effort is skipped before dispatch instead of receiving a cleared or guessed
-value. Once an alternate is constructable, the old attempt emits `discarded`,
+value.
+
+Once an alternate is constructable, the old attempt emits `discarded`,
 an exact tombstone follows only for offered retractable TUI output, and the
 next attempt emits `started` before provider dispatch. The switched attempt
 does not also emit terminal `failed`. Full route, budget, visibility, and
@@ -112,7 +120,9 @@ messages. `runCanonicalModelRound` constructs exactly one stream collector with
 `DeferExecution: true`: it tracks cumulative calls and terminal classification,
 emits the same model-ordered rejection results for truncated/cancelled turns,
 but has no execution, permission, hook, progress, scheduling, or interrupt
-callback. Only the Graph tool node can execute the committed set. Rejected
+callback.
+
+Only the Graph tool node can execute the committed set. Rejected
 calls still traverse the
 after-tool safe point so their assistant/error history, runtime-input claim, and next
 model request retain the frozen canonical trace. Provider/stream errors remain a live
@@ -140,7 +150,9 @@ registration completed by the model boundary is visible without storing the
 registry in Graph state. Stable adjacent-safe batches, serial barriers,
 bounded concurrency, Bash sibling cancellation, repeated-call tickets,
 permission coordination, hooks, attachments, offload, file state, progress,
-and context transitions keep their current owners. Results remain rich
+and context transitions keep their current owners.
+
+Results remain rich
 `toolExecutionOutcome` values keyed by stable call ID until
 `decideAfterToolRound` validates the complete model-ordered round and selects
 continue, successful return, or non-durable interrupt.
@@ -164,7 +176,7 @@ modifier at the accepted-result boundary.
 The ordering is:
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Plan transition commit boundary
     accDescr: Only an accepted canonical tool result can commit QueryEngine Plan state, after which the tool result and typed transition event are published before the next round refreshes tools.
     Result["canonical Tool result accepted"] --> Commit["commit QueryEngine PlanState + active context"]
@@ -176,7 +188,9 @@ flowchart LR
 The QueryEngine transition method validates active-turn ownership, current
 phase, target mode, request identity, and external safe-boundary access. A
 transition error rewrites the matching Tool result as an error and publishes no
-Plan event. For `cancel`-behavior tools, cancellation already observable under
+Plan event.
+
+For `cancel`-behavior tools, cancellation already observable under
 the scheduler lock wins even if a non-cooperative executor then returns
 success; its modifier is discarded. `block`-behavior tools may still settle
 naturally. Canonical interrupt selection always classifies Plan transitions as
@@ -195,6 +209,7 @@ This project-owned boundary runs beneath the single production ProjectGraph.
 Eino Compose owns Graph execution mechanics, but it does not own Plan
 phase, approval identity, permission semantics, event order, or persistence.
 The versioned session checkpoint stores only the durable Plan value fields.
+
 Cold AwaitingApproval normalizes to Active; a same-process request remains
 Awaiting only when reducer and coordinator identities both match. The restored
 exact file identity is carried through `ToolUseContext` into Write/Edit,

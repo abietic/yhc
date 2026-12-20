@@ -6,6 +6,10 @@
 > **Ownership:** delivery evidence, compatibility boundary, and rollback for
 > the completed P19.3.0 Markdown palette and cache-identity slice
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+
 ## Outcome
 
 Markdown headings, inline code, quotes, and horizontal rules now use the
@@ -75,4 +79,4 @@ Markdown colors. P19.0.0-P19.2.2 remain the safe owner for live style
 propagation, palette values, mascot, glyph, and spinner identity.
 
 Current Markdown and theme ownership is documented in
-[`architecture/tui/README.md`](../../../architecture/tui/README.md#markdown-theme-boundary).
+[TUI visual design](../../../architecture/tui/visual-design.md#markdown-theme-boundary).

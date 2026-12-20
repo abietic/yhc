@@ -5,6 +5,10 @@
 
 > **Ownership:** historical reference-to-Go evidence map; not an active plan
 
+[终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
+
+[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
@@ -369,30 +373,42 @@ semantic identity/version/finalization, rich/raw/height behavior, optional
 capabilities, and legacy adapters beneath the existing O(viewport) cache.
 M4.2 is complete. Every dedicated renderer and the generic fallback expose
 bounded compact/rich output plus complete expanded/raw/transcript forms where
-relevant. The Bash family is now migrated: Bash, BashOutput, and KillShell share
+relevant.
+
+The Bash family is now migrated: Bash, BashOutput, and KillShell share
 one dedicated strategy with foreground/background semantics, explicit textual
 status, head/tail collapse, full transcript output, and a tested generic
 fallback. Read/Grep/Glob are now migrated as well: Read retains highlighted
 head/tail content, search rows expose result counts and truncation, full
 projections keep all stored output, and Explore groups retain stable nested
-IDs. Edit/Write/diff are now migrated too: normal history bounds semantic diff
+IDs.
+
+Edit/Write/diff are now migrated too: normal history bounds semantic diff
 rows, expanded and transcript views retain full hunks, and soft guard/no-op
 results are labeled `not applied`. Agent/nested trace is migrated too: parent
 rows expose the child lifecycle and lineage, retain only bounded recent
 activity, navigate to the canonical detail view, keep child-aware animation,
 and provide complete raw/transcript metadata without embedding the full child
-conversation. MCP is migrated too: first-class and legacy calls resolve to one
+conversation.
+
+MCP is migrated too: first-class and legacy calls resolve to one
 server/tool identity, compact arguments redact credential-shaped keys, normal
 JSON/content-block output is structured and bounded, protocol failures and
 large responses are explicit, and expanded/raw/transcript forms retain the
-complete stored payload. Plan/task/todo is migrated too: plan transitions and
+complete stored payload.
+
+Plan/task/todo is migrated too: plan transitions and
 approval states hide boilerplate without losing plan evidence; task CRUD/list/
 retrieval calls expose IDs, dependencies, lifecycle, and bounded output; Todo
 shows ratio, active form, and ordered check-state. Historical Agent calls named
-`Task` still use the Agent renderer. WebFetch/WebSearch is migrated too: Fetch
+`Task` still use the Agent renderer.
+
+WebFetch/WebSearch is migrated too: Fetch
 distinguishes redirects, AI fallback, truncation and HTTP/network failure;
 Search preserves query/filter/source evidence through bounded safe links; both
-sanitize remote terminal controls and retain complete full projections. The
+sanitize remote terminal controls and retain complete full projections.
+
+The
 completion audit classifies all 41 defaults, pins the 19 generic defaults,
 redacts compact credentials, bounds normal line/column work with explicit
 omission, and keeps unknown dynamic tools plus complete full projections.

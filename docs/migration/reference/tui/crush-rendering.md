@@ -11,6 +11,10 @@
 > [`migration/history/tui/workstreams.md`](../../history/tui/workstreams.md), and
 > [`migration/STATUS.md`](../../STATUS.md).
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[1. Crush Overview](#1-crush-overview) · [8. Logic Mapping to Eino-Agent](#8-logic-mapping-to-eino-agent)
+
 The original research used Crush to identify efficient Go rendering patterns.
 Claude Code Ripe supplies broader workflow compatibility evidence, while Crush
 supplies Go-native rendering evidence. Neither automatically defines the target;

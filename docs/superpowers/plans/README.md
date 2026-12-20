@@ -1,15 +1,26 @@
 # Implementation Plan Index
 
 **Status:** active-plan
-**Last verified:** 2026-08-19
+**Last verified:** 2026-12-20
 
 > **Ownership:** discoverability and lifecycle routing for task-level
 > implementation plans
+
+从对应设计找到任务级验收步骤。表中 `Active` 和 `Ready` 是当时记录的状态。今天可执行的事项以[执行队列](../../migration/PLAN.md)为准。需要判断某个行为是否存在，请回查[当前实现](../../architecture/README.md)。
+
+- [工作区切换的复核条件](../../contributing/public-canonical-cutover.md)涵盖清单、目录与回退。历史命令不能作为修改当前机器的授权。
+- [验证与提交](../../contributing/verification.md)解释如何为今天的差异重新选择检查。
+- [交付档案](../../migration/history/README.md)按主题保留当时的结论和证据。
 
 | Plan | Owning accepted contract | State |
 |---|---|---|
 | [`2026-08-16-public-canonical-cutover-recovery.md`](2026-08-16-public-canonical-cutover-recovery.md) | [Public YHC Canonical Cutover design](../specs/2026-08-15-public-canonical-cutover-design.md#recovery-manifest-and-archive-promotion) | Active; implementation committed on a topic branch and live cutover pending |
 | [`2026-08-16-public-canonical-cutover-operations.md`](2026-08-16-public-canonical-cutover-operations.md) | [Public YHC Canonical Cutover design](../specs/2026-08-15-public-canonical-cutover-design.md) | Ready; Desktop remains deferred and archive promotion remains preflight-gated |
+| [`2026-08-09-iteration-quality-s5a-context-workspace.md`](2026-08-09-iteration-quality-s5a-context-workspace.md) | [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Active; F0 executed, followed by A1-A3 |
+| [`2026-08-09-iteration-quality-s5b-regression-oracles.md`](2026-08-09-iteration-quality-s5b-regression-oracles.md) | [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready after executed F0; B1 is the first regression slice |
+| [`2026-08-09-iteration-quality-s5c-measurement-readiness.md`](2026-08-09-iteration-quality-s5c-measurement-readiness.md) | [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready after executed F0; C1 is the first measurement slice |
+| [`2026-08-13-desktop-session-creation-activation.md`](2026-08-13-desktop-session-creation-activation.md) | [Desktop Session Creation Activation design](../specs/2026-08-13-desktop-session-creation-activation-design.md) | Active; implementation and focused verification complete, committed-tree and physical acceptance remain |
+| [`2026-08-13-yhc-desktop-workbench-forward-port.md`](2026-08-13-yhc-desktop-workbench-forward-port.md) | [YHC Desktop Workbench Forward-Port design](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md) | Active; implementation complete, final committed-tree and physical acceptance remain |
 | [`2026-08-13-untracked-sbom.md`](2026-08-13-untracked-sbom.md) | [Untracked SBOM design](../specs/2026-08-13-untracked-sbom-design.md) | Historical; implemented and locally verified 2026-08-13 |
 | [`2026-08-09-yhc-public-release-program.md`](2026-08-09-yhc-public-release-program.md) | [YHC Public Release And Identity Migration design](../specs/2026-08-09-yhc-public-release-design.md) | Historical; completed 2026-08-11 |
 | [`2026-08-09-yhc-publication-readiness.md`](2026-08-09-yhc-publication-readiness.md) | [YHC publication boundary, security gates, and governance](../specs/2026-08-09-yhc-public-release-design.md#public-content-boundary) | Executed and retained as closeout evidence |
@@ -18,9 +29,6 @@
 | [`2026-08-09-yhc-state-continuity.md`](2026-08-09-yhc-state-continuity.md) | [YHC session, cron, and worktree continuity rules](../specs/2026-08-09-yhc-public-release-design.md#state-owners-migrate-their-own-artifacts) | Historical; completed 2026-08-11 |
 | [`2026-08-09-yhc-protocol-compatibility.md`](2026-08-09-yhc-protocol-compatibility.md) | [YHC ACP and MCP compatibility contract](../specs/2026-08-09-yhc-public-release-design.md#acp-selects-one-goal-namespace-per-connection) | Historical; completed 2026-08-11 |
 | [`2026-08-09-yhc-clean-root-cutover.md`](2026-08-09-yhc-clean-root-cutover.md) | [YHC repository topology, promotion, and public acceptance](../specs/2026-08-09-yhc-public-release-design.md#repository-topology-and-cutover) | Historical; completed 2026-08-11 |
-| [`2026-08-09-iteration-quality-s5a-context-workspace.md`](2026-08-09-iteration-quality-s5a-context-workspace.md) | [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Active; F0 executed, followed by A1-A3 |
-| [`2026-08-09-iteration-quality-s5b-regression-oracles.md`](2026-08-09-iteration-quality-s5b-regression-oracles.md) | [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready after executed F0; B1 is the first regression slice |
-| [`2026-08-09-iteration-quality-s5c-measurement-readiness.md`](2026-08-09-iteration-quality-s5c-measurement-readiness.md) | [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready after executed F0; C1 is the first measurement slice |
 | [`2026-08-09-todo-workboard-transcript-mode-hotfix.md`](2026-08-09-todo-workboard-transcript-mode-hotfix.md) | [Todo and WorkBoard transcript mode hotfix design](../specs/2026-08-08-todo-workboard-transcript-mode-hotfix-design.md) | Executed and retained as closeout evidence |
 | [`2026-08-08-iteration-quality-s1-policy-planner.md`](2026-08-08-iteration-quality-s1-policy-planner.md) | [Iteration Quality Kernel design](../specs/2026-08-08-iteration-quality-kernel-design.md) | Executed; strict policy, read-only planner, and initial evidence schema |
 | [`2026-08-08-iteration-quality-s2-verification-e2e.md`](2026-08-08-iteration-quality-s2-verification-e2e.md) | [Iteration Quality Kernel design](../specs/2026-08-08-iteration-quality-kernel-design.md) | Executed; diff-bound focused and merge evidence, advisory coverage, and deterministic real-binary E2E |
@@ -48,8 +56,6 @@
 | [`2026-08-07-closed-gap-traceability.md`](2026-08-07-closed-gap-traceability.md) | [Closed Gap Traceability design](../specs/2026-08-07-closed-gap-traceability-design.md) | Executed and retained as closeout evidence |
 | [`2026-08-06-p46-2-observable-failover.md`](2026-08-06-p46-2-observable-failover.md) | [`P46.2`](../../migration/plans/p46-model-failover-repair.md#p462-observable-attempt-discard-and-switch) | Executed and retained as closeout evidence |
 | [`2026-08-06-p46-1-complete-prompt-footprint.md`](2026-08-06-p46-1-complete-prompt-footprint.md) | [`P46.1`](../../migration/plans/p46-model-failover-repair.md#p461-complete-prompt-footprint-admission) | Executed and retained as closeout evidence |
-| [`2026-08-13-desktop-session-creation-activation.md`](2026-08-13-desktop-session-creation-activation.md) | [Desktop Session Creation Activation design](../specs/2026-08-13-desktop-session-creation-activation-design.md) | Active; implementation and focused verification complete, committed-tree and physical acceptance remain |
-| [`2026-08-13-yhc-desktop-workbench-forward-port.md`](2026-08-13-yhc-desktop-workbench-forward-port.md) | [YHC Desktop Workbench Forward-Port design](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md) | Active; implementation complete, final committed-tree and physical acceptance remain |
 
 Boundary enforcement and deep defect discovery are implemented. Overall S4
 product-module acceptance remains open until an accepted `Ready` product

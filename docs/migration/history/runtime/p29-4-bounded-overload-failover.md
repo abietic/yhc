@@ -8,6 +8,10 @@
 > request, ordered profile attempts, shared budgets, exact entrypoint
 > commitment, attempt-scoped usage, and failed-output disposal boundary.
 
+[交付档案](../README.md) · [同项验证](../../verification/p29-4-bounded-overload-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Entrypoints, Usage, And Compatibility](#entrypoints-usage-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
+
 ## Outcome
 
 P29.4 completed the frozen `combine` slice. `runCanonicalModelRound` now owns

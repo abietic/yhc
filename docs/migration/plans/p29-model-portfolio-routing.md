@@ -10,6 +10,10 @@
 > ordered atomic slices, promotion gates, and rollback boundaries. Root
 > [`migration/PLAN.md`](../PLAN.md) alone owns executable order and slice state.
 
+[设计契约](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals) · [Configuration Contract](#configuration-contract)
+
 The source and reference evidence is frozen in
 [`model-portfolio-routing-audit.md`](../reference/runtime/model-portfolio-routing-audit.md).
 Current implemented behavior remains owned by
@@ -23,21 +27,25 @@ characterization and contract-fixture slice. At snapshot
 promotion and security review. P29.1 then completed its frozen
 compiler/runtime boundary; delivery evidence is
 [`p29-1-trusted-portfolio-compiler.md`](../history/runtime/p29-1-trusted-portfolio-compiler.md).
+
 At snapshot `14bea1257c377f2e82d98ddc107086d25d058022`,
 P29.2 passed its separate inventory, persistence, recovery, security, and
 compatibility review and became the sole `Ready` slice for implementation.
 P29.2 then completed the frozen boundary; delivery evidence is
 [`p29-2-shared-inventory-model-binding.md`](../history/runtime/p29-2-shared-inventory-model-binding.md).
+
 At snapshot `a7d457e06c85f386392dcc932cea4da9024c7e05`, P29.3 passed
 its separate role-call, recovery, security, and compatibility promotion
 review. P29.3 then completed capability-admitted role routing; delivery
 evidence is
 [`p29-3-capability-admitted-role-routing.md`](../history/runtime/p29-3-capability-admitted-role-routing.md).
+
 At snapshot `acb3cc99e5ec0c292eb2640174645b581e9a7742`, P29.4 passed
 its separate production-owner, taxonomy, budget, entrypoint, Eino-mechanism,
 and rollback review. P29.4 then completed that frozen boundary; delivery
 evidence is
 [`p29-4-bounded-overload-failover.md`](../history/runtime/p29-4-bounded-overload-failover.md).
+
 P29.5 completed its evidence/decision gate with an explicit
 [`defer`](#p295-defer-decision). No adaptive-health successor was accepted.
 Completed P26.1 supplies the single complete-stream-before-tool and
@@ -432,7 +440,7 @@ TUI/plain/headless and ACP project the same engine inventory and state.
 Standalone MCP remains outside the flow.
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Model portfolio ownership and runtime flow
     accDescr: User-owned accounts and project-authorized selection compile into one immutable snapshot used by metadata admission, provider clients, QueryEngine, TUI, plain/headless, and ACP.
     User["user settings and explicit input"] --> Compiler["config PortfolioCompiler"]

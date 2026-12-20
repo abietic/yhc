@@ -7,6 +7,10 @@
 > **Ownership:** reproducible evidence for the prompt-approved Linux Guest
 > bubblewrap subset and its explicit exclusion from automatic Bash admission
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-3-linux-guest-bubblewrap.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Accepted result](#accepted-result) · [Contract-to-evidence map](#contract-to-evidence-map) · [Failure and skip interpretation](#failure-and-skip-interpretation) · [Reproduction](#reproduction)
+
 ## Accepted result
 
 P51.3 adds a Linux amd64/arm64 `workspace-write` Guest adapter around the fixed
@@ -14,7 +18,9 @@ P51.3 adds a Linux amd64/arm64 `workspace-write` Guest adapter around the fixed
 read roots read-only and workspace/temp roots writable, overlays existing
 denied roots read-only, unshares user/PID/IPC/network namespaces, drops all
 capabilities, and installs a seccomp filter that denies socket operations and
-`io_uring_setup`. A real pre-binding probe exercises allowed access, outside
+`io_uring_setup`.
+
+A real pre-binding probe exercises allowed access, outside
 read/write denial, TCP/UDP denial, and descendant confinement. Missing binary,
 root drift, malformed policy, or failed probe produces an unavailable Guest;
 there is no ambient fallback.

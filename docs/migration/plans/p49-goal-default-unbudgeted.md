@@ -9,6 +9,10 @@
 > promotion evidence for the completed default-enabled, budget-optional Goal
 > and restart-safe provider-attempt admission repair
 
+[设计契约](README.md) · [同项验证](../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+
+[Decision](#decision) · [Observable Contract](#observable-contract) · [Atomic Implementation Boundary](#atomic-implementation-boundary) · [Deterministic Acceptance Evidence](#deterministic-acceptance-evidence)
+
 ## Decision
 
 Make Goal discoverable by default and let an explicitly created Goal execute
@@ -245,7 +249,9 @@ Use the P49-capable binary to pause active Goals and settle or fail closed every
 pending admission and continuation first. Confirm that no Goal work remains in
 flight and persist that quiescent Goal state, then set and persist
 `goal.enabled: false` in configuration, verify the capability is unavailable,
-and only then start the older binary. The rollback must not delete Session or
+and only then start the older binary.
+
+The rollback must not delete Session or
 transcript evidence. Disabling the capability first is invalid because it also
 removes the Goal controls needed to quiesce work. If that happens, disabled
 startup must dispatch nothing; restore the P49 binary, explicitly re-enable the

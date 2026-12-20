@@ -9,6 +9,10 @@
 > staged implementation contract. This report does not schedule execution;
 > accepted order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decision](#decision) · [Reference Evidence](#reference-evidence) · [Target Contract](#target-contract)
+
 ## Decision
 
 Use a **`combine`** decision:
@@ -96,6 +100,8 @@ Current source still has two table owners:
 
 ```mermaid
 flowchart TD
+    accTitle: 表格在流式输出期间的处理
+    accDescr: 先判断输入是否完整，再选择临时显示或完整表格渲染。
     Source["Markdown source"] --> Stream{"Streaming state"}
     Stream -->|"stable or mutable fragment"| Glamour["Glamour table rendering"]
     Glamour --> Repair["fixTableAlignment"]
@@ -148,7 +154,9 @@ ownership from parsed semantics through final cells.
 ### One semantic owner
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 表格的解析与显示几何
+    accDescr: 原始 Markdown 进入语法树，表格按列与显示宽度转换为可见行。
     Source["canonical Markdown source"] --> AST["Goldmark AST"]
     AST --> Table["semantic table and inline nodes"]
     Table --> Runs["styled logical runs"]
@@ -357,7 +365,9 @@ profile. [`renderTable`](../../../../internal/tui/table_render.go) selects the
 profile once and passes it through sizing, wrapping, padding, overflow, and
 fallback. [`fixTableAlignment`](../../../../internal/tui/markdown.go) retains
 its temporary post-render role but now measures and truncates through the same
-profile. The independent G9 oracle reports exact border equality for all 15
+profile.
+
+The independent G9 oracle reports exact border equality for all 15
 cases, including the three original mismatches. Wrapped SGR and OSC 8 state is
 closed before table borders and replayed on continuation lines.
 

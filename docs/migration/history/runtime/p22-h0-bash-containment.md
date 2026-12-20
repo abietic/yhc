@@ -12,6 +12,10 @@
 > [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Decision
 
 P22.H0 was delivered under the **`combine`** decision:

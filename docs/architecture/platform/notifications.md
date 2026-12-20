@@ -1,66 +1,51 @@
 # Notifications
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-20
 
-> **Ownership:** This file owns engine notification dispatch and its CLI/TUI
-> adapters. The TUI App owns toast insertion, expiry, rendering, and replay
-> exclusion after adapter delivery; that lifecycle is documented by the
-> [`TUI notification owner`](../tui/README.md#notification-lifecycle). Agent
-> completion commands are a separate event surface.
+> **Ownership:** engine notification dispatch and CLI/TUI adapters. The TUI owns toast insertion, expiry and rendering after delivery. Agent-completion commands are a separate event surface.
 
-## Current Flow
+Notifications are best-effort projections of engine events. They do not change turn settlement. A completed turn with no visible alert normally means the entrypoint did not install a handler, its focus policy suppressed an external handler, or that handler failed.
 
-`NotificationManager` fan-outs one notification to supported handlers. The CLI
-bootstrap installs terminal bell and OS handlers. TUI mode also installs an
-in-app adapter and suppresses external interruption handlers while terminal
-focus policy disallows them.
+## Delivery keeps handlers independent
 
-```text
-QueryEngine turn completion
-  -> notify.NotifyCompletion
-  -> NotificationManager.Send
-     -> TerminalBellHandler (focus policy permits)
-     -> OSNotifyHandler      (focus policy permits)
-     -> tuiNotifyAdapter     (TUI only)
+```mermaid
+flowchart LR
+    accTitle: Completion notification delivery
+    accDescr: QueryEngine emits a completion notification. The manager sends it to installed handlers and continues after an individual handler failure.
+    Q["QueryEngine completion"] --> N["notify.NotifyCompletion"]
+    N --> M["NotificationManager.Send"]
+    M --> B["terminal bell"]
+    M --> O["OS notification"]
+    M --> T["TUI toast adapter"]
 ```
 
-`Send` snapshots its handler list under a lock, skips unsupported handlers,
-continues after handler errors, and returns the first error. `Disable` makes it
-a no-op. `SetMinLevel` stores a field, but `Send` does not currently consult
-that field; callers must not assume notification-type filtering is active.
+`NotificationManager.Send` snapshots its handler list under a lock, skips an
+unsupported handler, continues after errors and returns the first error. `Disable`
+makes delivery a no-op. `SetMinLevel` only stores a value. `Send` does not
+currently filter by that value.
 
-## Handler Boundary
-
-| Handler | Delivery | External policy |
+| Handler | Observable delivery | Policy |
 |---|---|---|
-| `TerminalBellHandler` | BEL on stdout when stdout is a character device | gated |
-| `OSNotifyHandler` | `notify-send` on Linux or `osascript` on macOS | gated |
-| `LogHandler` | append-only file logger | not gated |
-| `tuiNotifyAdapter` | maps engine type/urgency to TUI toast severity | not gated |
+| `TerminalBellHandler` | BEL on stdout when stdout is a character device | focus-gated |
+| `OSNotifyHandler` | `notify-send` on Linux or `osascript` on macOS | focus-gated |
+| `LogHandler` | append-only log entry | not focus-gated |
+| `tuiNotifyAdapter` | maps engine type and urgency to a toast severity | TUI only, not focus-gated |
 
-The production engine currently emits a completion notification after a turn.
-The error and permission convenience functions exist, but no production engine
-call site invokes them.
+The engine currently emits the completion notification. Error and permission
+convenience emitters are available but have no production engine caller. A
+model-fallback warning intentionally bypasses this manager and is projected as a
+safe `EventModelAttempt` notice by TUI, Plain/Headless or ACP. Its contract lives
+in [model providers](model-providers.md#bounded-overload-failover).
 
-A model-fallback warning is deliberately outside `NotificationManager`.
-Entrypoints project one safe `EventModelAttempt` notice through TUI toast,
-Plain/Headless stderr, or ACP `_session/status`; the detailed boundary belongs
-to [`model-providers.md`](model-providers.md#bounded-overload-failover) and the
-[`runtime-event contract`](../tui/contracts/runtime-events.md).
+## Code references
 
-## Code References
-
-| Symbol | Evidence |
-|---|---|
-| notification and handler contracts | [`engine/notify/notify.go`](../../../engine/notify/notify.go), [`engine/notify/notify.go`](../../../engine/notify/notify.go) |
-| manager fan-out | [`engine/notify/notify.go`](../../../engine/notify/notify.go), [`engine/notify/notify.go`](../../../engine/notify/notify.go) |
-| convenience emitters | [`engine/notify/notify.go`](../../../engine/notify/notify.go) |
-| CLI handlers and `tuiNotifyAdapter` | [`cmd/yhc/cmd/root.go`](../../../cmd/yhc/cmd/root.go) |
-| completion call site | [`engine/engine.go`](../../../engine/engine.go) |
-| TUI insertion, expiry scheduling, and rendering | [`App.Update` and `reconcileNotificationExpiry`](../../../internal/tui/app.go), [`NotificationStack`](../../../internal/tui/notifications.go) |
-
-## Example
+| Boundary | Code reference | Why it matters |
+|---|---|---|
+| contracts and fan-out | [`notify`](../../../engine/notify/notify.go) | Defines handler capability and error behavior. |
+| entrypoint adapters | [`root.go`](../../../cmd/yhc/cmd/root.go) | Installs CLI and TUI handlers. |
+| completion event | [`QueryEngine`](../../../engine/engine.go) | Emits the current production notification. |
+| toast lifecycle | [`App.Update`](../../../internal/tui/app.go) and [`NotificationStack`](../../../internal/tui/notifications.go) | Owns TUI projection after delivery. |
 
 ```go
 mgr := notify.NewNotificationManager()
@@ -68,3 +53,6 @@ mgr.AddHandler(&notify.OSNotifyHandler{})
 mgr.SetExternalPolicy(func() bool { return appIsUnfocused })
 notify.NotifyCompletion(mgr, sessionID, "Turn completed")
 ```
+
+The example requests delivery. An unavailable OS command is a handler error and
+does not undo the completed turn.

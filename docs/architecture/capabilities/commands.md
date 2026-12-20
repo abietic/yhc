@@ -3,17 +3,13 @@
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** This file owns current slash-command registration, discovery,
-> dispatch, typed action application, and entrypoint filtering. Executable
-> process flags, stdin/stdout, exit codes, and administration subcommands belong
-> in [`entrypoints-and-transports.md`](../platform/entrypoints-and-transports.md).
-> Plugin discovery and contribution
-> wiring belong in [`plugins.md`](plugins.md); future command-product changes
-> belong in [`migration/PLAN.md`](../../migration/PLAN.md) and the accepted
-> P21 is closed; its delivery evidence is retained in
-> [`migration/history/runtime/p21-command-surface-simplification.md`](../../migration/history/runtime/p21-command-surface-simplification.md).
+> **Ownership:** 斜杠命令的注册、发现、入口过滤与执行。进程参数见[命令行入口](../platform/entrypoints-and-transports.md)，扩展来源见[插件](plugins.md)。
 
-## Current Answer
+[注册规则](#registry-contracts) · [各入口如何展示](#entrypoint-projection) · [旧名称兼容](#removed-compatibility-catalog) · [执行限制](#execution-and-safety-controls) · [变更历史命令](#captured-history-commands)
+
+## 命令为何能搜到却不能执行
+
+用户在空闲时打开命令面板，选中命令后会话可能已开始工作。派发时必须重新检查当前阶段、入口和能力。旧名称如果只保留迁移说明，直接输入也只返回提示。
 
 Every `QueryEngine` owns one `commands.Registry`. Its canonical record now
 declares identity, category, primary/secondary discovery tier, display order,
@@ -24,16 +20,19 @@ entrypoint classifies local ownership, `Registry.Dispatch` is the only strict
 parse, validation, live phase/capability revalidation, cancellation, and
 execution boundary; the test-only `CommandDispatcher` has been removed.
 
-The registry contains 45 executable compiled core commands, plus the two
-TUI/plain prompts in the embedded pack. Removed-command tombstones reserve
+The registry combines compiled commands with bundled TUI/plain prompts. Removed-command tombstones reserve
 canonical names and aliases without making them executable or discoverable.
 Static and contextual projections are checked in the
-[catalog tests](../../../engine/commands/p21_catalog_test.go). Contextual discovery may narrow those sets. During an active TUI
+[catalog tests](../../../engine/commands/p21_catalog_test.go). Contextual discovery may narrow those sets.
+
+During an active TUI
 turn only `/agent`, `/team`, `/keybindings`, `/queue`, and the explicitly requested
 `/btw`, `/changes`, and `/recap` remain reachable; other entrypoints expose no active-turn slash
 projection. `/effort` is omitted when the active resolved provider/model does
 not support the exact request field, and `/copy` is omitted without an
-interactive clipboard-capable TUI. One engine command executor now
+interactive clipboard-capable TUI.
+
+One engine command executor now
 applies each engine-owned runtime/session action exactly once after validating
 its typed payload. It emits one losslessly delivered `EventCommandResult` that
 TUI, plain, headless, and ACP project without repeating the mutation; bounded
@@ -78,7 +77,9 @@ flowchart TB
 rejects unterminated quotes and trailing escapes, preserves quote boundaries
 in `CommandContext.Args`, populates the live engine context, checks entrypoint
 plus the same typed phase and runtime-capability rules used by discovery,
-invokes `ValidateArgs`, and only then calls the context-aware handler. Dispatch
+invokes `ValidateArgs`, and only then calls the context-aware handler.
+
+Dispatch
 rebuilds the effective entrypoint environment and re-evaluates the rules from
 its current context; it does not authorize execution from an earlier discovery
 snapshot. Cancellation is checked before handler execution and the same
@@ -91,6 +92,7 @@ snapshot. Active and removed names reject exact unqualified collisions in both
 directions before any candidate is installed. Removed canonical names and old
 aliases also reserve the unqualified dynamic namespace, while a qualified
 configured plugin name such as `plugin:bug` remains independent.
+
 `ResolveForContext`, `GetForContext`, and
 `ListForContext` resolve runtime availability while `Get`, `GetFor`, `List`,
 and `ListFor` retain active static inspection. `GetRemoved` and `ListRemoved`
@@ -104,6 +106,7 @@ and returns one complete candidate with a functional digest.
 `ReplacePromptCommandGeneration` performs the final core/name/alias collision
 checks and swaps command map, order, revision, digest, sources, and diagnostics
 under one registry lock. Their content executes as `ActionPrompt` model input.
+
 A rejected candidate leaves the complete previous generation live. Core static
 commands have precedence over the unqualified bundled pack; configured plugins
 remain qualified as `<plugin>:<command>`. Detailed help renders each command's
@@ -132,11 +135,14 @@ and MCP arguments are rejected before manager side effects.
 availability requires the saved-root Goal capability and excludes Plan.
 Bare `/goal` reads the detached state; explicit objective, edit, pause, resume,
 clear, and positive-budget forms carry typed intent into the same Goal
-transition owner. `/goal OBJECTIVE` becomes active immediately and emits its
+transition owner.
+
+`/goal OBJECTIVE` becomes active immediately and emits its
 initial turn even without a budget; an explicit resume can also reactivate a
 paused nil-budget Goal. Ordinary headless, dedicated headless Goal, ACP,
 administration, child/review, ephemeral, disabled, and standalone MCP contexts
 never discover or execute the slash command.
+
 An explicitly enabled ACP Session may instead expose the negotiated private
 Goal v1 extension. That protocol surface calls the same engine transition and
 continuation owners but never enters slash discovery or dispatch; see
@@ -194,7 +200,9 @@ name, alias, and description. Configured prompt commands default to secondary;
 dynamic palette rows retain source and trust attribution. Recent state belongs
 only to one `CommandPalette`, is newest-first and deduplicated. Palette Enter
 revalidates the contextual snapshot and creates App-owned process-local
-provenance instead of recording eagerly. Engine-owned selections bind that
+provenance instead of recording eagerly.
+
+Engine-owned selections bind that
 provenance to the exact live TUI `queryID`; single and batched result wrappers
 commit once only after a matching successful typed result has passed the
 existing TUI action projection. TUI-local selections use a separate monotonic
@@ -208,7 +216,9 @@ duplicate results clear or cannot match the pending provenance. Replay,
 async-hook delivery, typed or queued manual same-text input, and non-palette
 entrypoints cannot create or inherit it. Durable `CommandResultEvent`,
 registry execution, cancellation policy, and non-TUI entrypoint schemas remain
-unchanged. Delivery evidence is in the
+unchanged.
+
+Delivery evidence is in the
 [`G27 closeout`](../../migration/history/tui/g27-result-bound-command-recency.md);
 the original reproduction and adoption boundary remain in the
 [`recent-delivery remediation audit`](../../migration/reference/runtime/recent-delivery-remediation-audit.md#repair-contract-g27-result-bound-recent-commands).
@@ -299,12 +309,14 @@ protocol operation, registering the child handle after durable restore.
 `/settings [user|project [<key> <JSON value>]]` is an idle-only TUI
 command backed by `engine/config`. It reads or atomically patches the same
 non-secret defaults as `yhc config {settings,set,reset}` and the AppServer
-settings API. `null` removes a scoped override. The caller context reaches
+settings API. `null` removes a scoped override.
+
+The caller context reaches
 the locked persistence boundary; cancelled or stale writes do not publish.
 It does not alter the current execution model, credentials, or permission
 bypass, and is not admitted by Plain, headless, ACP, administration slash,
 or standalone MCP discovery. See the
-[configuration guide](../../guides/configuration-and-providers.md#edit-persistent-defaults).
+[configuration guide](../../guides/configuration-and-providers.md#编辑持久默认值).
 
 ## Execution And Safety Controls
 
@@ -487,7 +499,9 @@ registers TUI-only `/changes` and `/recap` as read-only UI actions, with no mode
 invocation. They require the open leader session and an explicit absolute
 workspace; discovery and dispatch use the same availability reason. Their
 panels read engine-owned facts and revalidate source identity before adding
-captured content to a draft. The removed `/summary` workflow remains a P21.2
+captured content to a draft.
+
+The removed `/summary` workflow remains a P21.2
 tombstone; `/recap` is a factual projection with no summarization request.
 The [session contract](../tui/contracts/sessions.md#captured-changes-and-execution-facts)
 owns capture, persistence, coverage and replay semantics.

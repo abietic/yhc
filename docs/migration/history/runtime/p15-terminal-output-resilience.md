@@ -1,10 +1,14 @@
 # P15 Terminal Output Resilience Plan
 
 **Status:** historical
-**Last verified:** 2026-07-17
+**Snapshot:** 2026-07-17
 
 > **Ownership:** completed slow-terminal measurement and bounded terminal
 > output ownership contract
+
+[交付档案](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decision](#decision) · [Frozen Program Invariants](#frozen-program-invariants)
 
 Root [`migration/PLAN.md`](../../PLAN.md) owns execution order and slice state.
 Current guarantees belong in

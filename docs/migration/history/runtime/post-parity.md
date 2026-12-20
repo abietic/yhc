@@ -3,10 +3,109 @@
 **Status:** historical
 **Last verified:** 2026-07-22
 
-> **Ownership:** this document records completed post-parity iterations and
+> **Ownership:** completed post-parity iterations and
 > their evidence. Current facts belong in [`STATUS.md`](../../STATUS.md), unresolved
 > gaps in [`REMAINING.md`](../../REMAINING.md), and future work in
 > [`PLAN.md`](../../PLAN.md).
+
+[交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[P10 Trace And Session Workflow Convergence Audit](#p10-trace-and-session-workflow-convergence-audit) · [P13.5a Executed-Result Resume Bridge](#p135a-executed-result-resume-bridge) · [P16.6 Bundled Workflow Commands](#p166-bundled-workflow-commands)
+
+## 按阶段定位原记录
+
+**H0**
+
+- [H0 Build Dependency Coverage](#h0-build-dependency-coverage)
+
+**P9**
+
+- [P9.1 Repeated-Identical-Tool Circuit Breaker](#p91-repeated-identical-tool-circuit-breaker)
+- [P9.2A Canonical Permission Interaction Lifecycle](#p92a-canonical-permission-interaction-lifecycle)
+- [P9.2B Exact-Scope Positive Permission Coalescing](#p92b-exact-scope-positive-permission-coalescing)
+
+**P10**
+
+- [P10 Trace And Session Workflow Convergence Audit](#p10-trace-and-session-workflow-convergence-audit)
+
+**P11**
+
+- [P11 Core-Surface Slimming Audit](#p11-core-surface-slimming-audit)
+
+**P12**
+
+- [P12 Disconnected TUI Scaffold Removal](#p12-disconnected-tui-scaffold-removal)
+
+**P13**
+
+- [P13.H0 Fail-Closed Streamed-Tool Commit](#p13h0-fail-closed-streamed-tool-commit)
+- [P13.0 Canonical Behavioral Compatibility Suite](#p130-canonical-behavioral-compatibility-suite)
+- [P13.1 Stable Eino v0.9.12 Baseline](#p131-stable-eino-v0912-baseline)
+- [P13.2 ADK Compatibility Layer](#p132-adk-compatibility-layer)
+- [P13.3 Scheduler And Continuation Proof](#p133-scheduler-and-continuation-proof)
+- [P13.4 Model Attempt And Recovery Proof](#p134-model-attempt-and-recovery-proof)
+- [P13.5a Executed-Result Resume Bridge](#p135a-executed-result-resume-bridge)
+- [P13.5c0 Typed Compose Graph Skeleton](#p135c0-typed-compose-graph-skeleton)
+- [P13.5c1 Canonical Model-Round Node](#p135c1-canonical-model-round-node)
+- [P13.5c2 Canonical Tool-Round Node](#p135c2-canonical-tool-round-node)
+- [P13.5c3 Complete Project Graph Inner Kernel](#p135c3-complete-project-graph-inner-kernel)
+- [P13.6a ProjectGraph New-Session Canary](#p136a-projectgraph-new-session-canary)
+- [P13.6b ADK Compatibility Retirement](#p136b-adk-compatibility-retirement)
+- [P13.7 Project Input Coordinator Cutover](#p137-project-input-coordinator-cutover)
+- [P13.8 Durable Compose Graph HITL](#p138-durable-compose-graph-hitl)
+- [P13.9a Foreground Child ProjectGraph Kernel](#p139a-foreground-child-projectgraph-kernel)
+- [P13.9b Background Child ProjectGraph Supervision](#p139b-background-child-projectgraph-supervision)
+- [P13.9c Durable Child Terminal Replay](#p139c-durable-child-terminal-replay)
+- [P13.9d Current Child TUI Parity](#p139d-current-child-tui-parity)
+- [P13.10a ProjectGraph Default Cutover And Legacy Owner Deletion](#p1310a-projectgraph-default-cutover-and-legacy-owner-deletion)
+- [P13.10b ProjectGraph Rollout-Adapter Retirement And Final Proof](#p1310b-projectgraph-rollout-adapter-retirement-and-final-proof)
+
+**P15**
+
+- [P15.0 Deterministic Terminal Stress Baseline](#p150-deterministic-terminal-stress-baseline)
+- [P15.1 Bounded Terminal Output Ownership](#p151-bounded-terminal-output-ownership)
+
+**P17**
+
+- [P17.H0 Fail-Closed Plan Admission](#p17h0-fail-closed-plan-admission)
+- [P17.0 Engine-Owned Plan State](#p170-engine-owned-plan-state)
+- [P17.1 Structured Exit Approval](#p171-structured-exit-approval)
+- [P17.2 Persistence, Replay, And Entrypoint Convergence](#p172-persistence-replay-and-entrypoint-convergence)
+
+**P16**
+
+- [P16.H0 Unowned Credential Deletion Containment](#p16h0-unowned-credential-deletion-containment)
+- [P16.0 Plain And Parser Correctness](#p160-plain-and-parser-correctness)
+- [P16.1 Truthful Visibility And Alias Cleanup](#p161-truthful-visibility-and-alias-cleanup)
+- [P16.2 Canonical Command Contract](#p162-canonical-command-contract)
+- [P16.3 Single Action Owner And Typed Projection](#p163-single-action-owner-and-typed-projection)
+- [P16.4a1 Durable Core Session Lifecycle](#p164a1-durable-core-session-lifecycle)
+- [P16.4a2 Consolidated Session Service](#p164a2-consolidated-session-service)
+- [P16.4b Durable Fork Lifecycle](#p164b-durable-fork-lifecycle)
+- [P16.5d Extensibility And Orchestration Inspection](#p165d-extensibility-and-orchestration-inspection)
+- [P16.5a Unified Execution And Safety Controls](#p165a-unified-execution-and-safety-controls)
+- [P16.5b Truthful Diagnostics](#p165b-truthful-diagnostics)
+- [P16.5c Workspace And Terminal Capability Convergence](#p165c-workspace-and-terminal-capability-convergence)
+- [P16.6 Bundled Workflow Commands](#p166-bundled-workflow-commands)
+- [P16.7a CLI Foundations](#p167a-cli-foundations)
+- [P16.7b Sessions CLI Projection](#p167b-sessions-cli-projection)
+- [P16.7c Diagnostics And Extension CLI Projection](#p167c-diagnostics-and-extension-cli-projection)
+
+**P18**
+
+- [P18.H0 Process-Global Worktree Tool Containment](#p18h0-process-global-worktree-tool-containment)
+- [P18.0 Context-Aware Durable Worktree Lifecycle](#p180-context-aware-durable-worktree-lifecycle)
+- [P18.1 Agent Binding And Explicit Handoff](#p181-agent-binding-and-explicit-handoff)
+- [P18.2 Restart Recovery And Cleanup Ownership](#p182-restart-recovery-and-cleanup-ownership)
+
+**P14**
+
+- [P14.0 Explicit Foreground Detach](#p140-explicit-foreground-detach)
+- [P14.1 Durable Idempotent Completion Delivery](#p141-durable-idempotent-completion-delivery)
+- [P14.2a Versioned Durable Transcript Entry Identity](#p142a-versioned-durable-transcript-entry-identity)
+- [P14.2b Bounded Durable Child Transcript Selector](#p142b-bounded-durable-child-transcript-selector)
+- [P14.2c Existing Child Detail Projection](#p142c-existing-child-detail-projection)
+- [P14.3 Compact Multi-Agent Monitor And Read-Only Peek](#p143-compact-multi-agent-monitor-and-read-only-peek)
 
 ## H0 Build Dependency Coverage
 
@@ -602,7 +701,9 @@ resume, or sentinel-error control flow.
 This slice is `adapt`: it reuses Eino's `ToolsNode`, per-call middleware, and
 ordered result assembly while retaining project ownership of dynamic batch
 planning, identity validation, checkpoint reconstruction, and continuation
-semantics. It did not run an ADK Agent, connect canonical `executeToolCall`,
+semantics.
+
+It did not run an ADK Agent, connect canonical `executeToolCall`,
 change production scheduling, persist an ADK checkpoint, add a kernel selector,
 or move any model/tool/session owner. P13.4 owns deterministic model-attempt and
 recovery mechanics. P13.5 reuses the scheduler only after its executed-result
@@ -788,7 +889,9 @@ compilation, cyclic scheduling, local-state lifecycle, typed branches, and the
 run-step safety ceiling; project code owns node contracts and terminal meaning.
 It does not bind a real model or tool, branch on a partial stream, create a
 durable interrupt, change `QueryState`, select ProjectGraph in production, or
-claim canonical trace parity. The source-compatibility break for the unsupported
+claim canonical trace parity.
+
+The source-compatibility break for the unsupported
 exported experiment is intentional; keeping its raw-Graph signature would
 preserve the owner this slice removes. P13.5c1 is the next accepted slice.
 
@@ -847,7 +950,9 @@ This slice is `combine`: public Eino Compose continues to own generic Graph
 compilation and cyclic scheduling, while project code owns the observable
 model-round contract and reuses existing Eino model/stream mechanics. It changes
 no Eino source, fork, dependency, public API, entrypoint, session, transcript,
-permission, or production kernel selector. P13.4's ADK retry/failover controller
+permission, or production kernel selector.
+
+P13.4's ADK retry/failover controller
 and attempt tombstones remain fixture evidence because promoting them here
 would change canonical outward retry events and introduce a second attempt
 owner. Prompt-too-long, media, max-output, and compact recovery transitions
@@ -929,7 +1034,9 @@ scheduling, branch routing, and per-invocation local state; project code owns
 the tool policy/result contract and reuses its established scheduler and
 executor. P13.3 `ToolsNode` middleware and P13.5a resume bridge remain
 compatibility fixtures because their string-result boundary cannot carry the
-rich live outcome without a second scheduler. No Eino source, fork, dependency,
+rich live outcome without a second scheduler.
+
+No Eino source, fork, dependency,
 public API, provider request, production selector, entrypoint, transcript,
 checkpoint, or durable interrupt behavior changed. Production remains Legacy.
 P13.5c2 closes the canonical tool-round boundary; current execution order and
@@ -1104,7 +1211,9 @@ requests as granted permissions.
 This slice is `combine`: it adapts the reference Plan capability outcomes into
 one project-owned fail-closed policy and keeps runtime defense in depth. It
 changes no Eino source, dependency, Graph selector, persistence schema, or TUI
-approval protocol. It also does not replace generic Write/Edit with
+approval protocol.
+
+It also does not replace generic Write/Edit with
 descriptor-relative no-follow filesystem operations; the final same-user
 check-to-open race remains outside this H0 threat boundary. P13.5c2 later
 consumed this gate, and P17.0 later closed engine phase ownership. P17.1-P17.2
@@ -1959,7 +2068,9 @@ This slice is `combine`: it preserves project-owned session, transcript,
 query-kernel, permission, Plan, entrypoint, runtime-event, and TUI contracts
 while adapting one durable lineage operation behind a shared service. It
 changes no Eino dependency, Compose Graph topology, kernel selection rule,
-public Eino schema, or lifecycle record kind. `/branch`, `/undo`, `/redo`,
+public Eino schema, or lifecycle record kind.
+
+`/branch`, `/undo`, `/redo`,
 `/rewrite`, `/rewind`, archive/delete, worktree ownership recovery, and an ACP
 slash-handle remap remain separate gated work. Fork does not copy the source
 session's external Plan Markdown file as a second persistence artifact; it
@@ -2088,7 +2199,9 @@ retention, explicit service, and durable lifecycle patterns behind a
 project-owned Go boundary. It does not change Eino, Compose Graph topology,
 query-kernel selection, Plan Mode, or public Eino schemas because Git
 ownership, crash records, cleanup, and runtime projection are product
-side-effect contracts rather than model-round orchestration. P18.1 is now ready
+side-effect contracts rather than model-round orchestration.
+
+P18.1 is now ready
 to reject ambiguous `cwd + isolation`, bind Ready metadata to child launch,
 populate source/result dirty reports, and route terminal cleanup/handoff
 through this service. P18.2 subsequently closed restart discovery and fork
@@ -2285,7 +2398,9 @@ This slice is `combine`: it preserves the useful inspection vocabulary, adapts
 it to project-owned runtime snapshots, and uses an atomic generation contract
 for dynamic prompt commands. It does not modify Eino or Eino-ext because these
 are project command/runtime ownership and side-effect contracts, not missing
-Compose primitives. Plugin install/trust and resolved-path containment remain
+Compose primitives.
+
+Plugin install/trust and resolved-path containment remain
 gated, plugin skill/hook/MCP contributions remain disconnected, and MCP
 mutation remains blocked until persisted configuration, manager inventory,
 runtime/model-visible tool generations, and rollback form one transaction.
@@ -3360,7 +3475,9 @@ command handlers and discarded failures; `/copy` wrote OSC 52, launched native
 clipboard processes, and always created a temp backup; `/init` wrote
 Claude-shaped settings before permission admission; `/memory` created files and
 launched an arbitrary editor; and `/add-dir` trusted a cleaned string, updated
-only in-memory state, and did not canonicalize symlink aliases. TUI-only names
+only in-memory state, and did not canonicalize symlink aliases.
+
+TUI-only names
 were not one coherent capability subset, and `/terminal-setup` remained a false
 setup affordance.
 

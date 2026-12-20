@@ -8,6 +8,10 @@
 > verification evidence for the completed external-editor and terminal
 > restoration slice
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Identity And Failure Boundary](#identity-and-failure-boundary) · [Terminal Boundary](#terminal-boundary) · [Verification](#verification)
+
 ## Outcome
 
 Ctrl+G now opens the configured editor on the exact engine-owned Plan file and
@@ -92,12 +96,15 @@ The Unix PTY fake-Vim scenario performs two real `ExecProcess` round trips. It
 resizes while the child editor owns the terminal and then proves Plan reload,
 unchanged viewport and feedback, alternate-screen repaint, arrow selection,
 PageUp/PageDown, mouse-wheel scrolling, and repeated mouse/focus restoration.
+
 It runs without `-race`: Bubble Tea v1.3.10 writes its input cancel reader from
 `RestoreTerminal.initInput` while the resize listener reads the same field, so
 the upstream dependency reports a race before the P20.3 callback returns. The
 race build therefore records an explicit skip for only this dependency-owned
 PTY case; all project-owned P20.3 resolver, identity, failure, and presentation
-tests run under `-race`. The normal PTY acceptance, focused project-owned race,
+tests run under `-race`.
+
+The normal PTY acceptance, focused project-owned race,
 full TUI package, repository format/lint/test/build/new-lint, documentation,
 manifest, and diff gates passed before merge.
 

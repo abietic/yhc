@@ -1,90 +1,42 @@
-# YHC Documentation
+# YHC 文档地图
 
 **Status:** current
-**Last verified:** 2026-07-17
 
-> **Ownership:** documentation entrypoint and role-based reading routes
+**Last verified:** 2026-12-20
 
-Use this page as the only documentation front door. The repository
-[`README.md`](../README.md) remains the short product overview; detailed use,
-implementation, evolution, research, verification, and history live here.
-Product scope, reference roles, and adoption decisions are owned by
-[`PROJECT_DIRECTION.md`](../PROJECT_DIRECTION.md).
+> **Ownership:** 从读者手头的任务找到操作步骤、实现依据与验证记录。
 
-## Choose a route
+第一次使用，先做[本地检查并完成一次提问](guides/getting-started.md)。已经遇到报错，直接从[症状排查](guides/troubleshooting.md)开始。
 
-| You want to... | Start here | What it owns |
+## 使用与集成
+
+| 我想完成的事 | 从这里开始 | 何时算完成 |
 |---|---|---|
-| Install, configure, and use the agent | [`guides/`](guides/README.md) | Task-oriented user and operator workflows |
-| Use the packaged Desktop workbench | [`guides/desktop-workbench.md`](guides/desktop-workbench.md) | Local desktop setup, session behavior, and recovery |
-| Trace Desktop computer/native-use dependencies | [`architecture/desktop-native-use-dependency-handoff.md`](architecture/desktop-native-use-dependency-handoff.md) | Current call chain and evidence-bound package-reduction conditions |
-| Understand or change current code | [`architecture/`](architecture/README.md) | Current runtime, module ownership, data flow, invariants, and code references |
-| Contribute and verify a change | [`contributing/`](contributing/README.md) | Repository workflow, documentation policy, and validation gates |
-| Audit or publish the public source tree | [`publication/`](publication/README.md) | Source clearance, provenance, privacy review, and clean-root release boundaries |
-| Continue tracked product evolution | [`migration/`](migration/README.md) | Verified status, unresolved gaps, accepted plans, and the historical reference ledger |
-| Execute an approved implementation plan | [`superpowers/`](superpowers/README.md) | Task-level test-first steps subordinate to the accepted migration contract |
-| Inspect comparative reference evidence | [`migration/reference/`](migration/reference/README.md) | Time-scoped research, not current product truth or automatic scope |
-| Reproduce TUI or evolution evidence | [`migration/verification/`](migration/verification/README.md) | Commands, fixtures, and measured budgets |
-| Understand how completed work was delivered | [`migration/history/`](migration/history/README.md) | Historical plans, maps, and closeout records |
+| 让助手读代码 | [终端操作](guides/interaction-modes-and-commands.md) · [模型与凭据](guides/configuration-and-providers.md) | 能确认它读到了哪段内容、请求发往哪个模型 |
+| 在桌面上接手工作 | [桌面工作台](guides/desktop-workbench.md) · [Chrome 标签页](guides/chrome-extension-sessions.md) | 分清查看历史、激活会话和授权操作 |
+| 跑无人值守任务 | [脚本示例](guides/automation.md) · [权限与隔离](guides/permissions-and-safety.md) | 能识别成功、拒绝、超限和中断 |
+| 找回一次对话 | [会话与记录](guides/sessions-and-transcripts.md) | 找到正确的项目和 ID，选好继续、分叉或导出 |
+| 增加工具或指令 | [MCP、Skills、插件](guides/extensions-mcp-skills-plugins.md) | 能分辨已配置、已连接和当前可调用 |
 
-```mermaid
-flowchart LR
-    Home["docs/README"] --> Guides["guides: use the product"]
-    Home --> Architecture["architecture: current implementation"]
-    Home --> Contributing["contributing: change and verify"]
-    Home --> Publication["publication: clear and release"]
-    Home --> Migration["evolution ledger: status, gaps, plans"]
-    Home --> Implementation["implementation plans: test-first execution"]
-    Migration --> Reference["reference: source comparison"]
-    Migration --> Verification["verification: reproducible evidence"]
-    Migration --> History["history: completed records"]
-```
+要把文件恢复到修改前的状态，先查[哪些变更可以恢复](guides/terminal-context.md#预览并恢复文件)。[全部操作指南](guides/README.md)另有进程退出后的用量核对、评测复现和评测环境的冷恢复步骤。
 
-## Recommended reading paths
+## 阅读源码与提交修改
 
-### New user
+沿一条具体问题找依据。例如，脚本没有写入目标文件时，先核对[进程结果](guides/automation.md)，再查[权限决策](architecture/capabilities/permissions.md)与[工具执行](architecture/runtime/model-and-tool-execution.md)，最后补一个断言文件内容的[回归测试](contributing/testing-strategy.md)。
 
-1. [`Getting started`](guides/getting-started.md)
-2. [`Configuration and providers`](guides/configuration-and-providers.md)
-3. [`Desktop workbench`](guides/desktop-workbench.md) when using the packaged app
-4. [`Interaction modes and commands`](guides/interaction-modes-and-commands.md)
-5. [`Permissions and safety`](guides/permissions-and-safety.md)
+- [运行链路](architecture/README.md)解释一次输入怎样变成模型请求、工具调用和可回放的记录。[源码地图](architecture/code-map.md)把职责对应到包与符号。
+- [贡献与验证](contributing/README.md)说明如何选检查、保存证据和提交变更。[文档维护](contributing/documentation-policy.md)说明同一个事实应该改在哪一页。
+- [发布审查](publication/README.md)覆盖来源、依赖、隐私与发布目录。[安全报告](../SECURITY.md)提供私密反馈入口。
 
-### Runtime contributor or coding agent
+## 判断一个能力是否已经交付
 
-1. [`Current architecture`](architecture/README.md)
-2. [`Production code map`](architecture/code-map.md)
-3. The affected runtime, capability, platform, state, or TUI document
-4. [`Contribution workflow`](contributing/README.md)
-5. [`Verification`](contributing/verification.md)
+先查[当前实现](architecture/README.md)和[核验快照](migration/STATUS.md)。有未满足的场景，查[已复现缺口](migration/REMAINING.md)。只有[执行队列](migration/PLAN.md)能说明接下来做什么。
 
-### Product-evolution maintainer
+| 要核对的证据 | 入口 |
+|---|---|
+| 为什么采纳、改造或暂缓某个设计 | [项目方向](../PROJECT_DIRECTION.md) · [对照研究](migration/reference/README.md) |
+| 当时约定的边界与验收办法 | [演进契约](migration/plans/README.md) · [设计与实施记录](superpowers/README.md) |
+| 如何复现、当时结果怎样 | [验证方法](migration/verification/README.md) · [交付档案](migration/history/README.md) |
+| 如何维护这些记录 | [演进记录索引](migration/README.md) |
 
-1. [`Project direction`](../PROJECT_DIRECTION.md)
-2. [`Evolution process`](migration/GUIDELINE.md)
-3. [`Verified status`](migration/STATUS.md)
-4. [`Unresolved gaps`](migration/REMAINING.md)
-5. [`Accepted execution order`](migration/PLAN.md)
-6. The affected current architecture document
-7. Reference or history only when the decision needs that evidence
-
-## Truth and precedence
-
-Current source and tests outrank prose. Within the documentation tree:
-
-1. `PROJECT_DIRECTION.md` owns product objective and reference-adoption rules.
-2. `architecture/` owns current implementation behavior.
-3. `migration/STATUS.md` owns verified evolution facts and volatile counts.
-4. `migration/REMAINING.md` owns unresolved gaps.
-5. `migration/PLAN.md` owns accepted execution order.
-6. `reference/` and `history/` never override a current architecture owner.
-
-The complete ownership, naming, lifecycle, and code-reference rules are in
-[`documentation-policy.md`](contributing/documentation-policy.md).
-
-## Maintenance rule
-
-Every Markdown document must be reachable from this page through a directory
-index. If a document has no reader route, either add it to the correct index,
-move it to its real lifecycle owner, merge it, or delete it and rely on Git
-history.
+回到[项目首页](../README.md)。

@@ -10,6 +10,10 @@
 > closure. Current behavior belongs in the
 > [TUI architecture](../../../architecture/tui/README.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Correlation And Compatibility](#correlation-and-compatibility) · [Proof And Rollback](#proof-and-rollback)
+
 ## Outcome
 
 P47.1 keeps `TaskExplorerPanel` as the sole owner of transient Ctrl+T action
@@ -32,7 +36,9 @@ Before synchronous provider dispatch, the panel copies the submitted intent
 locally and clears only that old pending value. If dispatch re-enters the panel
 and starts a newer prompt, the older result cannot clear or rewrite it. Exact
 result matching covers request, board, board revision, AgentID, generation,
-MessageID, and action. A successful send uses the engine's established
+MessageID, and action.
+
+A successful send uses the engine's established
 `MessageID == RequestID` result rule; other actions preserve the frozen
 request MessageID. Runtime revision remains correlation-only because the
 engine returns current reauthorization truth rather than echoing it exactly.
@@ -51,7 +57,9 @@ original-row removal and equal-label row reordering with changed board and
 runtime revisions. It first reproduced retargeting to the new selection, then
 proved every submitted field remains bound to the original intent. Separate
 tests prove an older synchronous result cannot erase a newer prompt and that
-repeated render calls are pure. The existing P31.4 confirmation contract now
+repeated render calls are pure.
+
+The existing P31.4 confirmation contract now
 also asserts the frozen target shown to the user. Independent review found one
 send-result correlation mismatch against the real engine shape; an additional
 red test reproduced the missing refresh before the action-specific rule closed

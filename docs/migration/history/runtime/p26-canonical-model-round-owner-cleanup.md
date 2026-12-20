@@ -11,6 +11,10 @@
 > [`query-engine.md`](../../../architecture/runtime/query-engine.md) and
 > [`model-and-tool-execution.md`](../../../architecture/runtime/model-and-tool-execution.md).
 
+[交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+
+[Outcome](#outcome) · [Delivered Boundary](#delivered-boundary) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P26.1 removed the production-unreachable immediate tool executor from the

@@ -9,6 +9,10 @@
 > [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
 > [`sessions.md`](../../../architecture/state/sessions.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback) · [Evidence](#evidence)
+
 ## Outcome
 
 The ACP extension dispatcher no longer recognizes `_session/export` or

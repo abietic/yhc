@@ -14,6 +14,10 @@ coherent modern multi-Agent TUI while retaining the Go/Eino/Bubble Tea runtime
 > [`architecture/tui/README.md`](../../../architecture/tui/README.md) and
 > [`migration/PLAN.md`](../../PLAN.md)
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Decision](#decision) · [Comparative Findings](#comparative-findings) · [Acceptance Metrics](#acceptance-metrics) · [Historical Non-Goals for the First Releases](#historical-non-goals-for-the-first-releases)
+
 ## Decision
 
 > **Historical decision boundary:** M0-M7 implemented this TUI direction. Its
@@ -226,7 +230,9 @@ after manifest and regression proof.
 ## Target Event Flow
 
 ```mermaid
-flowchart LR
+flowchart TD
+    accTitle: 从运行事件到终端呈现
+    accDescr: 用户或工具动作经引擎产生事件，界面通过有界状态构建可见内容。
     Command["User or tool command"] --> Engine["QueryEngine or AgentRunner"]
     Engine --> Event["RuntimeEvent envelope"]
     Event --> Log["Bounded append-only event log"]
@@ -667,6 +673,8 @@ performance, or workflow gap exists.
 
 ```mermaid
 flowchart TD
+    accTitle: 终端体验改进的依赖图
+    accDescr: 先明确交互约定和运行状态，再逐步接入 Agent 视图及其他界面能力。
     M0["M0 Contracts"] --> M1["M1 Canonical state and live Agents"]
     M1 --> M2["M2 Agent detail and control"]
     M1 --> M3["M3 Thread switching and attention"]

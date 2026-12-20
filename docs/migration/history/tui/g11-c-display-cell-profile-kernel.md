@@ -6,6 +6,10 @@
 > **Ownership:** G11.C delivery result, immutable profile and diagnostic
 > boundary, compatibility consequences, verification, and rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [App And Compatibility Boundary](#app-and-compatibility-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` slice generalizes the G9 table `widthProfile` into one

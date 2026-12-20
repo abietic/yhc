@@ -1,11 +1,21 @@
-# Desktop Workbench Architecture
+# 桌面工作台的会话与信任边界
 
 **Status:** current
-**Last verified:** 2026-12-01
 
-> **Ownership:** current Desktop composition, session activation ordering,
-> runtime-queue ownership, renderer/server trust boundaries, and user-visible
-> interaction projections.
+**Last verified:** 2026-12-20
+
+> **Ownership:** 说明 Electron、Web、AppServer 与 QueryEngine 如何分担工作区选择、会话激活、排队和故障恢复。
+
+以“打开上周的对话，继续修复测试”为例。点击历史条目先读取已保存的消息，发送新请求时才由 AppServer 激活选中的会话。排查异常时，先确定用户当时做了哪一步。
+
+| 操作 | 先检查 | 观察结果 |
+|---|---|---|
+| 在本机选择目录 | [宿主和权限](#trust-and-privacy-boundary) | 原生选择器把目录交给服务端，页面用句柄引用工作区 |
+| 查看历史或首次发送 | [激活顺序](#activation-ordering) | 区分读取记录、绑定会话与开始新回合 |
+| 忙碌时追加指令 | [待处理输入](#busy-turn-prompt-queue) | 按接收回执和版本判断是否已入队 |
+| 后端突然离线 | [退出与恢复](#unexpected-backend-exit-containment) | 保留可读历史和草稿，先确认之前的动作结果，再决定是否重试 |
+
+日常操作见[工作台指南](../guides/desktop-workbench.md)。需要比较 Web 和原生宿主时，参照[共享设置](workbench-experience.md)。
 
 ## Decision and boundaries
 
@@ -25,7 +35,9 @@ a window reuses the running backend's selection. See the
 
 The full Desktop and Web workbenches share an inspector tab registry. The
 authenticated `GET /v1/workbench/panels` route reads the current panel declarations for hosts bound to a settings file.
-Visible windows refresh the catalog independently of the engine. The server
+Visible windows refresh the catalog independently of the engine.
+
+The server
 shares reads across clients and retains the last complete catalog when a
 manifest is invalid. Embedded hosts without a settings binding serve their
 static catalog. Contributed tabs project selected fields from the current client
@@ -166,7 +178,9 @@ provider profile can touch Electron safe storage, so Keychain service identity
 is established by the YHC application rather than a generic pre-window
 identity. An absent profile does not synchronously call
 `safeStorage.isEncryptionAvailable()` during bootstrap: that API may block the
-main thread for Keychain input. The provider dialog is admitted from the
+main thread for Keychain input.
+
+The provider dialog is admitted from the
 presence of the required safe-storage methods, while the first encryption and
 every configured-profile decryption still fail closed on an operation error.
 This keeps an empty-profile launch non-interactive; it does not turn unsigned
@@ -176,7 +190,9 @@ The backend bootstrap also projects one bounded build identity: a canonical
 Desktop version (numeric prefix, no `v`, at most 64 ASCII characters), a
 twelve-character lowercase commit or `unknown`, and the modified flag. The
 Electron host accepts the bootstrap only when the backend version exactly
-matches `app.getVersion()`. A timeout, malformed identity, or mismatch
+matches `app.getVersion()`.
+
+A timeout, malformed identity, or mismatch
 marks the child as intentionally stopping before it is killed, so that
 rejection cannot later be projected as an unexpected backend crash. The
 renderer receives only this bounded build object through `app:get-info` and
@@ -217,7 +233,7 @@ choice-only catalogs, explicit model-conflict confirmation and reversible
 override deletion. Its category/search filters preserve input nodes and drafts.
 Credentials are not part of the settings snapshot. See the
 [experience contract](workbench-experience.md) and
-[settings service](../guides/configuration-and-providers.md#edit-persistent-defaults).
+[settings service](../guides/configuration-and-providers.md#编辑持久默认值).
 
 The optional preload `apiResult` channel carries public HTTP errors as plain
 data, preserving `message`, bounded `code` and HTTP `status` across contextBridge.
@@ -267,13 +283,17 @@ request rejected before it produces a terminal remains an error.
 When a reconnect cursor falls behind the bounded event log,
 [`recoverReplayGap`](../../internal/webui/assets/app.mjs) uses
 [`synchronizeReplayGap`](../../internal/webui/assets/replay.mjs#L1) to apply
-the server snapshot before refreshing durable transcript history. The snapshot
+the server snapshot before refreshing durable transcript history.
+
+The snapshot
 advances the event cursor and restores live interactions, Activity, and turn
 state, then stream reconnection proceeds without waiting for the best-effort
 transcript refresh. Transcript replacement is fenced to that snapshot cursor:
 if a newly reconnected stream advances the cursor first, the renderer discards
 the stale history response instead of replacing newer runtime messages. Only
-the first consecutive replay gap bypasses reconnect backoff. A temporary,
+the first consecutive replay gap bypasses reconnect backoff.
+
+A temporary,
 failed, or stale transcript refresh therefore leaves the synchronized live
 session and local draft usable with a visible retry notice; a snapshot failure
 still fails recovery. The bounded snapshot complements rather than replaces
@@ -331,7 +351,9 @@ Direct-Turn admission and idle queue claims share one session lock, so they
 cannot both acquire active-Turn ownership. A successful idle terminal may
 immediately claim the next generic runtime item; waiting or error terminals do
 not automatically drain another item. Engine preflight and settlement remain
-authoritative. The app-server never settles an item on behalf of the renderer,
+authoritative.
+
+The app-server never settles an item on behalf of the renderer,
 and the generic idle claim deliberately excludes Goal continuations. On durable
 attach, the explicit attach Turn (or a restored ProjectGraph interaction) owns
 admission before the runtime-input pump starts, so recovered queued work cannot
@@ -341,12 +363,16 @@ Reusing one `client_queue_id` with the same normalized text is idempotent.
 Reusing it with different text fails with a conflict rather than guessing
 whether the first request crossed the transport boundary. QueryEngine writes a
 versioned SHA-256 admission receipt in the same atomic ledger replacement as
-the first pending item. The receipt retains identity, exact normalized-payload
+the first pending item.
+
+The receipt retains identity, exact normalized-payload
 digest, scope, and original ordering metadata, but not prompt text. It survives
 claim, settlement, cancellation, and process restart, so an exact retry after a
 lost HTTP acknowledgement returns a historical acknowledgement without
 creating work; an unknown identity while idle still cannot create a Turn. The
-receipt remains for the lifetime of the Session runtime ledger. This preserves
+receipt remains for the lifetime of the Session runtime ledger.
+
+This preserves
 correct retry semantics at the cost of retaining an offline-guessable digest
 for low-entropy cancelled prompts until that Session ledger is deleted.
 
@@ -355,7 +381,9 @@ already-processing or absent identity conflicts. A safe-point claim within the
 active Turn is projected through `command_lifecycle` and an authoritative
 `queue.updated` revision before later stale transport state can win. If an idle
 runtime claim fails, the server stops automatic draining and emits only the
-fixed, non-sensitive `queue.rewake_blocked` projection. A later successful
+fixed, non-sensitive `queue.rewake_blocked` projection.
+
+A later successful
 queue mutation or execution-setting update clears that exact blocked state and
 emits `queue.rewake_ready`; arbitrary errors cannot clear it. Prompt text is
 UTF-8, capped by the existing request budget, and the queue projection is
@@ -412,22 +440,30 @@ credentials to another endpoint or silently switch provider protocols.
 backend staged by the supported Desktop Make targets. Electron accepts the
 backend bootstrap only when that version and its bounded build identity are
 well formed and match the shell. `make desktop-dev` stages the host backend
-then starts Electron. `make desktop-check` runs the renderer/host tests and
+then starts Electron.
+
+`make desktop-check` runs the renderer/host tests and
 Node syntax checks; `make desktop-package` builds a local unpacked Electron
 artifact. Its
 [`afterPack` verifier](../../desktop/scripts/verify_packaged_artifact.cjs)
 requires the exact application archive entry set, a byte-identical WebUI tree,
 the byte-identical staged platform backend, an executable Unix backend, and the
-required license material. The Desktop CI job assembles the same unpacked
+required license material.
+
+The Desktop CI job assembles the same unpacked
 layout for Linux x64 after the Node audit, SBOM, and license checks. It then
 starts that exact executable in an isolated Xvfb profile and uses a temporary
 loopback DevTools connection to verify the packaged renderer, frozen preload
 bridge, trusted `app:get-info` IPC, and the packaged backend process identity.
 Closing the renderer must end Electron normally and retire that exact backend
-PID. The same job launches a second isolated instance in explicit crash mode,
+PID.
+
+The same job launches a second isolated instance in explicit crash mode,
 immediately rechecks the backend PID, Linux start time, and executable before
 sending `SIGKILL`, and requires the renderer to remain ready. That pre-signal
-check is a best-effort guard; it is not atomic Linux pidfd ownership. One
+check is a best-effort guard; it is not atomic Linux pidfd ownership.
+
+One
 backend-exit notification must produce the fixed recovery guidance and disable
 the checked new-session, composer, Cancel, Open Web, and provider controls.
 Those observations and an empty `app:get-info` must remain stable for 11
@@ -440,7 +476,9 @@ Both macOS native rows also launch the exact unsigned unpacked
 user-data directory. Each verifies the same packaged renderer, frozen preload
 bridge, trusted `app:get-info` IPC, and bundled backend path, then closes the
 last renderer window without quitting the primary app, proves that exact
-renderer target has disappeared, and starts the same app again. The second
+renderer target has disappeared, and starts the same app again.
+
+The second
 process must exit with status zero through Electron's single-instance path,
 while the original app and backend identities remain unchanged. The primary
 process must create one new renderer target with a different identity and
@@ -452,6 +490,7 @@ owner for both macOS `activate` and `second-instance` restoration. One attempt
 covers the complete check, create, and renderer-load interval. A usable window
 is restored and focused even when the backend is unavailable so it can retain
 offline guidance; creating a replacement window requires an accepted backend.
+
 Window creation, `ready-to-show`, load-failure cleanup, and the `closed`
 callback are bound to the same `BrowserWindow` target so an older attempt cannot
 show, destroy, or clear a newer owner. Initial startup remains a separate hidden
@@ -473,7 +512,9 @@ inspection cannot observe; neither row is distribution evidence.
 The Windows Server 2025 x64 row launches the exact unpacked `YHC.exe` with an
 isolated user profile and verifies the same renderer, frozen preload bridge,
 trusted `app:get-info` IPC, bundled `resources\bin\yhc.exe` identity, and
-browser-level graceful shutdown. A second isolated launch installs the same
+browser-level graceful shutdown.
+
+A second isolated launch installs the same
 backend-exit observer, rechecks the backend PID, UTC creation time, and
 normalized executable path, then applies `taskkill /PID ... /F` to that backend
 alone. It requires the same single notification, fixed Offline guidance,
@@ -492,13 +533,17 @@ Backend shutdown is a Host-owned, per-child single-flight lifecycle. The first
 Electron `before-quit` event is prevented, and
 [`createQuitRequestScheduler`](../../desktop/lifecycle.cjs#L50) defers the
 single quit decision until that event handler has returned; this avoids a
-reentrant `app.quit()` when the backend has already exited. The
+reentrant `app.quit()` when the backend has already exited.
+
+The
 [`createBackendStopCoordinator`](../../desktop/lifecycle.cjs#L239) stops event
 streams, sends `SIGINT`, and waits 17 seconds before escalating once to
 `SIGKILL`. That graceful window covers the app-server's 15-second bounded
 session, engine, transcript, and HTTP cleanup with a two-second scheduling
 margin. After actually sending `SIGKILL`, the Host starts a separate three-second
-window for the child `exit` event. For a normally bootstrapped backend, provider
+window for the child `exit` event.
+
+For a normally bootstrapped backend, provider
 replacement and Electron quit proceed only after that exact exit is observed;
 otherwise [`requestQuit`](../../desktop/main.cjs) keeps the app open with
 fixed retry guidance. Startup-failure cleanup is a separate lifecycle. This
@@ -520,15 +565,20 @@ sandbox or another platform. Both macOS lifecycle rows and the Windows row keep
 the normal sandbox but are still automation, not evidence of Finder, Dock, or
 Start-menu launch, foreground focus, native picker or secure-storage
 interaction, installer behavior, or physical UI behavior.
+
 The Linux Xvfb job adds a separate active-turn crash oracle. A smoke-owned
 loopback Responses provider first lets the exact packaged backend create one
 completed canonical session under the isolated HOME and workspace. The
 packaged Desktop then discovers that session through the normal catalog and
 uses the existing first-send attach path for a second request whose response
-emits one assistant delta but never completes. Before killing the backend, the
+emits one assistant delta but never completes.
+
+Before killing the backend, the
 smoke requires the public app snapshot to report one non-empty AppServer active
 turn plus exactly one sentinel assistant projection with its own non-empty
-runtime turn ID and `completed: false`. After the Host reports the exit, the
+runtime turn ID and `completed: false`.
+
+After the Host reports the exit, the
 smoke requires the partial text, submitted prompt, and session labels to remain
 projected; fixed Offline guidance, retired interactions and capabilities, zero
 session `terminal`/`turn.finished` events, exactly two fixture requests, and the
@@ -563,8 +613,8 @@ provider/tool dialect.
   exact acknowledgement across settlement and restart, while
   [`RuntimeInputConflictError`](../../engine/input_coordinator.go) keeps
   identity reuse fail closed.
-- [`session.enqueuePrompt`](../../server/appserver/runtime_queue.go#L114) and
-  [`session.startNextRuntimeItemLocked`](../../server/appserver/runtime_queue.go#L295)
+- [`session.enqueuePrompt`](../../server/appserver/runtime_queue.go) and
+  [`session.startNextRuntimeItemLocked`](../../server/appserver/runtime_queue.go)
   own Desktop queue projection and serialized idle admission without taking
   engine settlement authority.
 - [`send`](../../internal/webui/assets/app.mjs) and

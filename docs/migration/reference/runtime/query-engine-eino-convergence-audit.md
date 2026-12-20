@@ -1,7 +1,7 @@
 # Query Engine Eino Convergence Audit
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-17
+**Snapshot:** 2026-07-17
 **Snapshot:** Eino v0.9.12 plus main at `a737972f2048` (2026-07-17)
 **Plan sync:** 2026-07-17; project-native Compose Graph accepted, P13.5c0 ready
 **Current replacement:** P13.6b retired the ADK evidence adapters; current
@@ -15,6 +15,10 @@ schedule and decision ownership is documented in
 > gaps belong in [`migration/REMAINING.md`](../../REMAINING.md), current verified runtime
 > facts belong in [`migration/STATUS.md`](../../STATUS.md), and completed evidence belongs
 > in history or a closeout report.
+
+[对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[Observable Question](#observable-question) · [Evidence Labels](#evidence-labels) · [Eino Capability Matrix](#eino-capability-matrix) · [Indicative Boundary Types](#indicative-boundary-types)
 
 ## Observable Question
 
@@ -217,7 +221,9 @@ Classic fixtures cover continue/return, targeted and implicit
 interrupt/resume, non-target re-interrupt, failure and invalid decisions,
 return-versus-cancel ordering, Continue-to-Cancel checkpointing, registered
 custom state, and concurrent sessions. Agentic fixtures cover return, targeted
-interrupt/resume, and Continue-to-Cancel. Full repository tests,
+interrupt/resume, and Continue-to-Cancel.
+
+Full repository tests,
 full-repository `-race`, vet, and independent review also passed. The detailed
 historical candidate and current Graph consequence remain owned by the
 [`P13 plan`](../../plans/p13-project-graph-kernel.md#p135b-structured-after-tool-runner-decision).
@@ -287,6 +293,8 @@ P13.1-P13.5a evidence and does not authorize a second production loop.
 
 ```mermaid
 flowchart TB
+    accTitle: 查询图与会话管理的建议分工
+    accDescr: 输入进入图执行模型轮和工具轮，事件用于展示，检查点和子运行由会话层管理。
     E["TUI / headless / plain / ACP"] --> R["Project QueryRuntime facade"]
     R --> SR["SessionRuntime / supervisor"]
     SR --> I["Project input coordinator"]

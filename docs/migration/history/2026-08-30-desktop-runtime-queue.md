@@ -7,12 +7,18 @@
 > current behavior belongs to the
 > [Desktop workbench architecture](../../architecture/desktop-workbench.md).
 
+[交付档案](README.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+
+[Outcome](#outcome) · [Evidence recorded with the delivery](#evidence-recorded-with-the-delivery) · [Exclusions at closeout](#exclusions-at-closeout)
+
 ## Outcome
 
 This delivery adapted the TUI's useful busy-turn queue outcome without moving
 runtime ownership into Electron. Desktop now queues later text prompts under a
 retry-stable client identity, displays the server-owned pending snapshot, and
-removes only an exact still-pending item. The app-server serializes direct-Turn
+removes only an exact still-pending item.
+
+The app-server serializes direct-Turn
 and idle-queue admission, then submits claimed items through the existing
 `QueryEngine` event and terminal path. QueryEngine remains the durable queue,
 preflight, transcript, and settlement authority. A monotonic coordinator

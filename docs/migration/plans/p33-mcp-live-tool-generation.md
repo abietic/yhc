@@ -9,6 +9,10 @@
 > MCP connection generation agree with the model-visible and executable tool
 > registry. Root [`PLAN.md`](../PLAN.md) alone owns live execution order.
 
+[设计契约](README.md) · [当前文档 · MCP](../../architecture/capabilities/mcp.md)
+
+[Outcome](#outcome) · [Scope and non-goals](#scope-and-non-goals) · [Frozen concurrency and identity invariants](#frozen-concurrency-and-identity-invariants)
+
 ## Outcome
 
 P33.1 gave project-configured MCP tools one capability owner:

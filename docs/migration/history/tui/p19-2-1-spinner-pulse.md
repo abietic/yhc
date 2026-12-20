@@ -6,6 +6,10 @@
 > **Ownership:** delivery and closeout evidence for the P19.2.1 main and
 > inline running-spinner glyph motion replacement
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Preserved Contracts](#preserved-contracts) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P19.2.1 removed the borrowed `· ✢ * ✶ ✻ ✽` ping-pong and replaced it with the

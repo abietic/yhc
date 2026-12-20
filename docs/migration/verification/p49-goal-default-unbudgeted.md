@@ -7,6 +7,10 @@
 > default-enable Goal, explicit unbudgeted work runs durably, and provider
 > admission remains exactly attributable across restart
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+
+[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+
 ## Contract
 
 Missing production Goal configuration projects `Enabled=true` and no numeric

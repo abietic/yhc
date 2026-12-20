@@ -1,14 +1,18 @@
 # Coding-Agent Runtime Architecture Comparison
 
 **Status:** reference-snapshot
-**Last verified:** 2026-07-14
+**Snapshot:** 2026-07-14
 **Scope:** Claude Code Ripe, Codex, Crush, OpenCode, Pi, and Eino-Agent
 
-> **Ownership:** this report compares whole-agent architecture and derives
+> **Ownership:** whole-agent architecture comparison and
 > adaptation decisions. Current Eino-Agent status belongs in
 > [`migration/STATUS.md`](../../STATUS.md), executable work in [`migration/PLAN.md`](../../PLAN.md),
 > and source-slimming decisions in
 > [`module-criticality-and-slimming.md`](module-criticality-and-slimming.md).
+
+[对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
+
+[Decision](#decision) · [What Not To Do](#what-not-to-do)
 
 ## Decision
 
@@ -198,6 +202,8 @@ not a promise that product complexity disappears.
 
 ```mermaid
 flowchart TD
+    accTitle: 运行时对照的入口与依赖
+    accDescr: 各命令入口先组合依赖，随后沿会话、执行和持久化路径比较实现。
     CLI["Cobra: TUI, plain, headless, ACP, MCP"] --> Build["engine and dependency construction"]
     Build --> QE["QueryEngine lifecycle"]
     QE --> Loop["imperative Query loop"]

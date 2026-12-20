@@ -17,6 +17,10 @@
 > belongs to architecture and the master-native Core contract; see the
 > [Darwin Sandbox And Auto Permission Design](../specs/2026-08-07-darwin-sandbox-auto-permission-design.md)
 
+[实施步骤](README.md) · [设计依据](../specs/2026-08-07-darwin-sandbox-auto-permission-design.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+
+[Global Constraints](#global-constraints) · [Task 6: Close P51.2 while retaining the accepted limits](#task-6-close-p512-while-retaining-the-accepted-limits)
+
 **Goal:** Remove routine Auto-mode Bash permission requests only when the exact
 canonical action is bound to the exact Darwin Guest containment proof, while
 retaining deterministic destructive prompts, explicit policy authority, hook

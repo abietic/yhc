@@ -7,6 +7,10 @@
 > projection, first-overflow diagnostics, verification, compatibility, and
 > rollback
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 The accepted `combine` slice extends the App-selected immutable
@@ -47,7 +51,9 @@ Focused source inspection covers
 [`joinLayoutColumns`](../../../../internal/tui/layout.go#L281),
 [`fitLayoutColumnLine`](../../../../internal/tui/layout.go#L295),
 [`App.renderWideSidebar`](../../../../internal/tui/responsive_sidebar.go#L16),
-status alignment, and finalization. It rejects a reintroduced
+status alignment, and finalization.
+
+It rejects a reintroduced
 `x/ansi`/Lip Gloss/`terminalLayoutSafetyWidth`/`truncateDisplay` geometry
 selection in those migrated owners. Pill centering remains deliberately
 exempt for G11.D3.

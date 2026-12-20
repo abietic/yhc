@@ -13,6 +13,10 @@
 > [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+
 ## Decision
 
 P23.3 was delivered under the **`combine`** decision:

@@ -13,6 +13,10 @@
 > [`transcripts.md`](../../../architecture/state/transcripts.md). Executable
 > order belongs in [`migration/PLAN.md`](../../PLAN.md).
 
+[交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Evidence](#evidence) · [Compatibility, Rollback, And Remaining Scope](#compatibility-rollback-and-remaining-scope)
+
 ## User Problem
 
 P24.2b could prove exact Goal state, terminal identity, provider usage, and

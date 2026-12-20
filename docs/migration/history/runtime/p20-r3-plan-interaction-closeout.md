@@ -11,6 +11,10 @@
 > [`editing.md`](../../../architecture/tui/contracts/editing.md), and
 > [`terminal-lifecycle.md`](../../../architecture/tui/contracts/terminal-lifecycle.md).
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Consolidated Acceptance Matrix](#consolidated-acceptance-matrix) · [Repository Gates](#repository-gates) · [Compatibility And Rollback](#compatibility-and-rollback)
+
 ## Outcome
 
 P20.R3 closed G10 under the existing `combine` decision. QueryEngine remains

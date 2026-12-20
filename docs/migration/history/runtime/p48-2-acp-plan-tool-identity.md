@@ -9,6 +9,8 @@
 > [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
 > [`permissions.md`](../../../architecture/capabilities/permissions.md)
 
+[交付档案](../README.md) · [同项验证](../../verification/p48-2-acp-plan-tool-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
 ## Outcome
 
 ACP now converts one non-empty engine `PermissionPromptRequest.ToolUseID` to a

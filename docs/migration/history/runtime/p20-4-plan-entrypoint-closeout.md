@@ -8,12 +8,18 @@
 > verification evidence for the completed Plan supported-entrypoint and
 > recovery closeout
 
+[交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Outcome](#outcome) · [Entrypoint Matrix](#entrypoint-matrix) · [Verification](#verification) · [Rollback](#rollback)
+
 ## Superseded Completion Note
 
 A later current-source review on master `cb36859` found that this closeout
 proved typed transport and engine settlement but not the frozen interaction
 contract. TUI, plain, and ACP each turn one bypass target selection into
-`Confirmed=true`; TUI also infers Revise from retained feedback. The tests
+`Confirmed=true`; TUI also infers Revise from retained feedback.
+
+The tests
 cited below passed but encoded the single-action TUI/ACP behavior. This file
 remains a historical delivery record and no longer proves current G10
 completion. Current gaps and accepted repair order are owned by

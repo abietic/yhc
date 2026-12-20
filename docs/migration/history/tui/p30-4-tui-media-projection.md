@@ -11,6 +11,10 @@
 > [`composer.md`](../../../architecture/tui/contracts/composer.md) and
 > [`busy-queue.md`](../../../architecture/tui/contracts/busy-queue.md).
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Clipboard Boundary](#clipboard-boundary) · [Verification](#verification)
+
 ## Outcome
 
 The Bubble Tea leader composer now emits the same literal text/image order at

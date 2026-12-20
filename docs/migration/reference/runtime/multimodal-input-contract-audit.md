@@ -19,6 +19,10 @@ Eino-Agent `5a5cef21ac961284ac59198a74fcf2f811eec01d`
 > accepted target and slice order belong in
 > [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
 
+[对照研究](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
+
+[Observable Question](#observable-question) · [Current Source Evidence](#current-source-evidence) · [Comparison Matrix](#comparison-matrix)
+
 ## P30.0 Promotion Refresh (2026-07-29)
 
 The `combine` recommendation remains valid, but P23.H1 invalidated one original

@@ -8,6 +8,10 @@
 > and critical AllowOnce; current behavior belongs to architecture and operator
 > documentation
 
+[交付档案](../README.md) · [同项验证](../../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+
+[Outcome](#outcome) · [Delivery boundary](#delivery-boundary) · [Evidence](#evidence)
+
 ## Outcome
 
 P51.2 connected Darwin Guest containment proof to the QueryEngine-owned Auto

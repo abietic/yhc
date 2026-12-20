@@ -8,6 +8,10 @@
 > discovery, manifest and command reads, plugin-skill identity, portable paths,
 > atomic generation retention, entrypoint exclusions, and G4 closure.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p32-1-plugin-file-authority.md) · [当前文档 · 插件](../../architecture/capabilities/plugins.md)
+
+[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+
 ## Acceptance Evidence
 
 | Boundary | Evidence |

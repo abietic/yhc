@@ -15,6 +15,10 @@ the permission authority
 > [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
 > and [`PLAN.md`](../../PLAN.md).
 
+[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+
+[Evidence boundary](#evidence-boundary) · [Reproduced gaps](#reproduced-gaps) · [Adoption decision](#adoption-decision)
+
 ## Executive conclusion
 
 “Auto permission” currently names three different products:
@@ -103,7 +107,7 @@ because its input is partially attacker-controlled, its output is probabilistic,
 and availability or parsing can fail. The non-negotiable split is:
 
 ```mermaid
-flowchart LR
+flowchart TD
     accTitle: Permission review authority split
     accDescr: Deterministic policy allows, denies, or routes an action to a person or separate reviewer before exact revalidation and execution.
     Call["Canonical tool action"] --> Policy["Deterministic policy"]
@@ -176,6 +180,7 @@ The wrapper deliberately excludes `Agent` from the `acceptEdits` shortcut, but
 the second classifier allowlist can still approve it without a model call.
 Network and child-agent authority therefore cannot be inferred from the first
 allowlist alone.
+
 P22.1b later removed both production name-only admission owners; this paragraph
 is retained as promotion evidence rather than a current-source claim. Current
 behavior and delivery evidence are in

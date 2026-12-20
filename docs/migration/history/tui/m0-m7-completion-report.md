@@ -10,6 +10,10 @@ migration documentation
 > **Ownership:** M0-M7 closeout summary and evidence pointers; not current
 > architecture or an active plan
 
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Original Problems](#original-problems) · [Verification Evidence](#verification-evidence) · [Boundary At Closeout](#boundary-at-closeout)
+
 ## Executive Summary
 
 This stage turns the Bubble Tea client from a leader-only coding chat with

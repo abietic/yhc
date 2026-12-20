@@ -8,6 +8,10 @@
 > compatibility, root-only tool summaries, provider effort lowering, bounded
 > usage identity, and explicit owner exclusions.
 
+[验证索引](README.md) · [同项交付结果](../history/runtime/p29-3-capability-admitted-role-routing.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+
+[Result](#result) · [Reproduction](#reproduction) · [Security And Recovery Boundary](#security-and-recovery-boundary) · [Boundary](#boundary)
+
 ## Result
 
 P29.3 maps the promoted contract to production behavior:

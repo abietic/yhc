@@ -1,9 +1,15 @@
-# Desktop Native-use 与 Playwright 依赖交接
+# 原生窗口与网页预览的启动依赖
 
 **Status:** current
 **Last verified:** 2026-12-11
 
 > **Ownership:** Desktop 原生窗口、TextEdit 与隔离浏览器的启动路径，以及各入口的运行时依赖。
+
+| 失败阶段 | 先检查 | 对照材料 |
+|---|---|---|
+| 无法选中目标 | 宿主、系统授权和目标窗口身份 | [单窗口测试](../../desktop/native-use/README.md) |
+| 已选中但没有工具 | 会话绑定、服务端启动与 MCP 初始化 | [会话与工具](desktop-computer-use.md) |
+| 开发命令可用，打包后启动失败 | 包内可执行文件、脚本清单和宿主浏览器 | [打包检查](../contributing/desktop-packaging.md) · [实包对照](../../desktop/browser-use/acceptance/README.md) |
 
 ## 一个目标对应一个原生通路
 

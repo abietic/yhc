@@ -9,6 +9,10 @@
 > accepted future work belongs in `PLAN.md`, and completed delivery belongs in
 > `history/`.
 
+[验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+
+[Verification](#verification)
+
 ## Conclusion
 
 The reported “85 files” were not physically destroyed. Two reachable Git

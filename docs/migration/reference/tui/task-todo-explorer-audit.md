@@ -14,6 +14,10 @@
 > accepted implementation belongs in
 > [`p31-task-todo-explorer.md`](../../plans/p31-task-todo-explorer.md).
 
+[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[Result](#result) · [Observable Question and Evidence Boundary](#observable-question-and-evidence-boundary) · [Plan-Item Evidence](#plan-item-evidence) · [Consequences and Exclusions](#consequences-and-exclusions)
+
 ## Result
 
 The useful reference pattern is not a more decorative Task row. It is a
@@ -331,7 +335,9 @@ Ctrl+B is the critical compatibility fence. P31.3 may preserve its existing
 controls only through the unchanged compatibility projection and providers.
 An Agent control requires the selected explorer execution and current
 compatibility row to match both Agent ID and generation; Agent ID alone cannot
-make a retained generation live. Existing local-task output/stop remains a
+make a retained generation live.
+
+Existing local-task output/stop remains a
 separately labelled compatibility row and is never inferred from a WorkItem.
 P31.3 must not convert those controls into `TaskExplorerAction`, offer them on
 replay-only or retained generations, or infer availability from the
@@ -406,7 +412,9 @@ The audit recommends `combine`. A linked Session upgrades its authoritative
 WorkBoard record to a strict version 3 reader floor and stores bounded immutable
 execution links in that same record. This avoids a second relation sidecar and
 lets the existing WorkBoard expected-revision commit own link durability,
-fork, delete, compaction, and corruption behavior. The first linked admission
+fork, delete, compaction, and corruption behavior.
+
+The first linked admission
 writes a prepared version 3 authority record before atomically raising the
 existing marker to `workboard/v3`; either crash state fails closed for an older
 reader. Unlinked Sessions and unlinked Agent launches remain on the version 2
@@ -440,6 +448,7 @@ Explorer actions use a project-owned typed request containing BoardID, displayed
 board revision, exact execution key, action, request identity, and any bounded
 payload. The engine re-resolves availability immediately before the side
 effect. Board revision and exact generation are authorization fences.
+
 `RuntimeRevision` remains a response-correlation and refresh hint: unrelated
 progress must not make a safe cancel impossible, while current execution state
 is still revalidated under the runner's generation lock. A stale board,
