@@ -38,4 +38,4 @@ go run ./cmd/yhc exec --provider openai --tools Read \
 
 [项目方向](PROJECT_DIRECTION.md) 说明设计取舍。[演进记录](docs/migration/README.md) 分开维护现状、已知缺口与后续工作。[安全报告](SECURITY.md) 使用私密渠道。
 
-项目自有代码和文档采用 [Apache-2.0](LICENSE)。随附的第三方内容保留各自的许可和声明，见 [NOTICE](NOTICE)。
+项目自有代码和文档采用 [Apache-2.0](LICENSE)。随附的第三方内容保留各自的许可和声明，见 [NOTICE](NOTICE)。准备分发源码或二进制包时，按[发布审查指南](docs/publication/README.md)核对来源、依赖和随包声明。
