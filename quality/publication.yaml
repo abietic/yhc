@@ -1393,22 +1393,22 @@ privacy:
       match_sha256: 7bbafa91c679ef267047d715cbe1243e47055ea74aeacf3a1b1e76f7f4248fb3
       purpose: documentation-example
     - path: docs/contributing/testing-strategy.md
-      line: 101
+      line: 112
       rule_id: high-entropy-token
       match_sha256: 02d65186ce62ffc3f7cdf88384e8cdfc1b443a6a56fb0b2dc4c6f7718f976bad
       purpose: documentation-example
     - path: docs/contributing/verification.md
-      line: 102
+      line: 165
       rule_id: high-entropy-token
       match_sha256: f040877242f3f052f790666ed835b2c35a29d447ba76fb766268fd0a4243cbc4
       purpose: documentation-example
     - path: docs/contributing/verification.md
-      line: 104
+      line: 166
       rule_id: high-entropy-token
       match_sha256: 22742cce73d254feb5d67a6fef58ebbb50c1ea506b1c903366d022320eddfcc2
       purpose: documentation-example
     - path: docs/contributing/verification.md
-      line: 158
+      line: 167
       rule_id: high-entropy-token
       match_sha256: 5d7c4cb77a8e9606c8df07be152ac39ffdb1a4dbf4fd3372f20823341c9612f8
       purpose: documentation-example

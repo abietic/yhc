@@ -1,320 +1,167 @@
-# 验证一个有明确范围的提交
+# 验证一次提交
 
 **Status:** current
 
 **Last verified:** 2026-12-20
 
-> **Ownership:** 说明如何选择检查、保存与差异对应的结果，并在失败后恢复。
+> **Ownership:** 说明哪些检查随差异变化，怎样验证即将推送的提交，以及检查失败后从哪里继续。
 
-在仓库根目录操作。先确认分支和未提交的内容，再用 `make change-plan` 查看本次改动的归属与必跑检查。新增文件也要出现在计划里。
+在仓库根目录操作。提交前，检查范围取决于 Git 已跟踪的差异。提交后，只有 `make change-evidence-ready` 成功，才说明本地验证结果与这次提交匹配。远端 CI 和人工验收另行记录。
+
+## 从改动到推送
+
+### 1. 确认哪些文件会被检查
+
+```sh
+git status --short --branch
+git diff --stat
+git diff --cached --stat
+```
+
+遇到 `??`，逐个确认新文件是否属于这次修改。比如新增了 `docs/guides/example.md`，先检查内容，再用 `git add -- docs/guides/example.md` 纳入它。如果已跟踪的文件还有无关修改，把它们留在原工作区，另用独立 worktree 完成本次提交。
+
+```sh
+make change-plan
+```
+
+在 `Changed owners` 里逐个核对预期路径，再看 `Required checks`。未跟踪文件只计入 `Outside-scope untracked count`，内容不参与验证摘要。计划包含未暂存的已跟踪修改，只看暂存区可能漏掉其他人的改动。
+
+`make change-plan` 只列出检查项。初始表里的 `blocked` 表示尚无执行结果。要看已运行的检查，用 `make change-evidence`。
+
+### 2. 验证差异并提交
+
+文档改动先按[文档检查](#检查文档改动)试跑示例，代码改动按[测试策略](testing-strategy.md)补回归。核对范围后执行以下命令。
+
+```sh
+make verify-focused
+git diff --check
+git diff --cached --check
+```
+
+确认 `verify-focused` 成功后，逐项审阅 `git diff` 和 `git diff --cached`。下面假设只改了已有的脚本指南，实际提交时替换为本次审阅过的路径和说明。
+
+```sh
+git add -- docs/guides/automation.md
+git diff --cached -- docs/guides/automation.md
+git commit -m "docs: clarify how to read exec results" -- docs/guides/automation.md
+```
+
+如果又修改了内容，回到第 1 步。单纯把相同内容暂存并提交，可以沿用刚通过的 focused 检查。
+
+### 3. 验证已提交的内容
+
+用 `git status --short --branch` 确认当前位于主题分支，不能是 `master` 或 detached HEAD。已跟踪文件和暂存区都要与 `HEAD` 一致，且没有正在进行的 merge 或 rebase。
+
+```sh
+make verify-merge
+make change-evidence
+make change-evidence-ready
+```
+
+`verify-merge` 先运行 `fmt` 并重新规划。全部适用检查通过后，状态从 `merge_verified` 进入 `evidence_ready`。后两条命令分别用于查看记录和断言当前提交已通过，都不会补跑检查。`fail` 或必需项 `blocked` 时，验证命令仍输出结果并以非零状态退出。
 
 ```mermaid
 flowchart TD
-    accTitle: 变更验证顺序
-    accDescr: 计划决定检查项，提交前验证差异，提交后再次校验。差异改变时重新规划。
-    A["make change-plan"] --> B["make verify-focused"]
-    B --> C["审阅差异并提交"]
-    C --> D["在干净的主题分支运行 make verify-merge"]
-    D --> E{"差异或格式有变化吗"}
-    E -->|有| A
-    E -->|无且通过| F["make change-evidence-ready"]
+    accTitle: 验证未通过时从哪一步继续
+    accDescr: 文件或基线变化需要重新规划。环境问题需保留失败记录，修复环境后开启新一轮验证。仅本地检查全部通过才可以推送。
+    A["查看 make change-evidence"] --> B{"当前验证状态"}
+    B -->|"仅有未执行的占位项"| J["按当前步骤运行检查"]
+    B -->|"文件或基线已变"| C["重新规划并验证差异"]
+    B -->|"检查已执行但失败或受阻"| D{"已确认原因吗"}
+    D -->|"实现或测试有误"| E["修复并重现原场景"] --> C
+    D -->|"环境已修复"| F["make change-evidence-restart"] --> K["重跑 focused 和 merge 检查"]
+    D -->|"尚未查明"| G["保留首个失败和日志"]
+    B -->|"检查已齐且提交未变"| H["运行 make change-evidence-ready"]
+    H -->|"成功"| I["推送主题分支"]
+    H -->|"未通过"| G
 ```
 
-随时用 `make change-evidence` 查看缺失项。遇到共享缓存或权限限制，见[构建缓存](#go-build-cache)与[环境受阻后的恢复](#recover-an-environment-blocked-verification-attempt)。需要核对摘要、提交与分支的匹配规则时，见[提交证据](#persist-evidence-for-a-reviewed-change)。
+## 检查文档改动
 
-## Documentation-only changes
+| 改了什么 | 怎样核对 | 应当看到什么 |
+|---|---|---|
+| 指南、架构或索引 | `make docs-check-ci`，有本地参考树时再跑 `make docs-check` | [文档规则](documentation-policy.md)、队列、清单和迭代策略均通过。前者用 `check-ledger` 核对仓内账目，后者用 `check` 对照参考树 |
+| 首页、贡献入口或安全政策 | 运行下方公开仓库检查 | 公开文件、固定链接和必要声明都在。两个文档目标都没有执行这条 Go 测试 |
+| 移动含长路径或模拟数据的示例 | `make publication-scan-expression PUBLICATION_ROOT=.` | 没有新增或失效的命中。遇到报告时按[发布审查](../publication/README.md#隐私与依赖检查)逐条核对 |
+| 命令、输出或图示 | 以文中前提重跑成功与失败示例，渲染图示 | 退出码、输出字段、分支条件互相吻合。链接检查无法证明这些行为 |
 
 ```sh
-make docs-check
-git diff --check
-git diff --cached --check
-git status --short
+scripts/go-cache go test ./scripts/docs_check -run '^TestPublicGovernanceFilesAndCanonicalLinks$' -count=1
 ```
 
-`make docs-check` 检查标题、状态、归属、文件名、链接、锚点、可达性、队列和本地参考清单。没有参考树的环境可用 `make docs-check-ci` 检查仓库内的清单一致性。两者覆盖范围不同。检查通过后还要核对命令输出、生成文件、历史和现状的分界，以及新文件是否纳入提交。
+缺少 `.reference` 时，迭代验证把 `docs-check` 记为 `not_applicable`，仍会执行 `docs-check-ci`。若移动示例还改到了 `quality/publication.yaml`，[分类规则](../../quality/iteration.yaml)会把该文件归入 `governance`。重新运行 `make change-plan`，按新计划接受测试、构建和模块边界等检查。
 
-## Code changes
+## 为什么旧记录不能直接复用
 
-根据下方风险表补充测试。`make verify` 可一次运行格式检查、静态检查、测试与构建。提交证据由 `verify-focused` 和 `verify-merge` 生成。需要修正格式时先运行 `make fmt` 并检查差异。
+[差异摘要](../../scripts/iteration/git.go) `diff_digest` 包含版本前缀、实际比较基点和已跟踪文件的二进制补丁。`HEAD` 单独记录。基点变化后，即使补丁相同也要重新验证。旧版只按补丁保存的记录留在原目录，不导入当前验证。
 
-`make fmt` and `make fmt-check` share the source-directory boundary
-`GO_FORMAT_DIRS` in the [Makefile](../../Makefile). Historical artifacts under
-`build/` and local reference repositories are outside that boundary. Keep new
-source roots in that list rather than replacing it with the repository root.
-`fmt-check` fails if the formatter itself fails, as well as when source files
-need formatting.
+只有提交前后的计划除 `head` 外完全一致、主题分支干净、focused 结果完整且成功时，[合并前验证](../../scripts/iteration/verify.go)才能沿用它们。失败、阻塞和 merge 结果都不会随提交迁移。`make verify` 方便一次运行 `fmt-check`、静态检查、测试和构建，不保存本流程所需的记录。
 
-Add risk-proportional checks when the boundary requires them:
+- 计划按 [Makefile](../../Makefile) 默认与 `origin/master` 比较。`ITERATION_BASE` 可指定其他认可的基线，`ITERATION_FORMAT=json` 输出机器可读结果。需要关联已接受的演进任务时设置 `ITERATION_SLICE_ID`，任务顺序由[执行队列](../migration/PLAN.md)决定。
+- 文件没有归属、同优先级归属冲突、策略无效或存在未完成的 merge/rebase 时，先处理相应问题再规划。
+- 每个克隆可用 `make setup-git-hooks` 安装[推送前检查](../../.githooks/pre-push)。它先保护 `master`，再只读核对每个非删除目标的提交、基点、摘要和验证状态。推送其他提交时，当前 `HEAD` 的结果不能代替目标提交的结果。
 
-| Boundary | Additional evidence |
+只在例外恢复时核对已有的绕过设置。`EINO_ALLOW_MASTER_PUSH=1` 只影响直接推送保护。`EINO_ALLOW_STALE_EVIDENCE=1` 会警告并跳过证据查询，分支保护和引用格式检查仍在。使用任一设置都要在交接中说明，仍须评审。
+
+## 检查失败后怎么继续
+
+先运行 `make change-evidence`，再查 `build/iteration/<diff-digest>/`。失败时保留限长日志，通过后移除临时日志。每轮验证保留第一次执行失败的结果。只有尚未执行的 `blocked` 占位项，才能在首次运行时补上结果。
+
+| 现象 | 接下来做什么 |
 |---|---|
-| Concurrency or shared runtime state | focused `go test -race` with deterministic synchronization |
-| TUI rendering | representative width goldens and long-history performance |
-| Terminal lifecycle | PTY normal, error, cancel, panic, resize, and restoration paths |
-| Session/transcript | resume, fork, replay-without-dispatch, corruption, and process restart |
-| Permissions/hooks/processes | cancellation, timeout, descendant cleanup, and exactly-once settlement |
-| Multiple entrypoints | TUI, plain, headless, ACP, standalone MCP, and child Agent where applicable |
+| `fmt` 改写了文件 | 检查格式差异，重新规划、验证并提交。`fmt` 和 `fmt-check` 共用 `GO_FORMAT_DIRS`，排除 `build/` 和本地参考树。新增源码根目录要更新列表，格式工具本身报错也会失败 |
+| 测试断言失败 | 留下首条命令和随机种子，定位实现或预期值的问题，按[缺陷复现步骤](testing-strategy.md#把缺陷变成回归测试)修复并复测 |
+| 找不到缓存或缓存不可写 | 核对 [Go 缓存](#使用共享缓存)，确认进程有权限。分清命令未能启动和用例已经失败 |
+| 等待时间过长或主机争用 | 查看 `logs/test-events.jsonl` 里的实时 Go 测试事件，先排除已有的断言失败。下方预算仅适用于迭代验证中的全量 `test` |
+| 验证锁被占用 | 核实同一 worktree 上是否仍有验证、深度检查或重启操作。慢任务不能据此判定为死锁 |
 
-The evidence layers, standard Go method choices, and maintained focused targets
-are owned by [`testing-strategy.md`](testing-strategy.md). Do not copy their
-commands into a second tracker.
+### 环境恢复后重新验证
 
-## Select checks for a change
+只有确认环境原因并修复后，才在原来的干净主题分支上重新开始。若上一次有实际超时记录，可运行以下命令。
 
-Use the read-only planner before running gates:
-
-```bash
-make change-plan
-make change-evidence
+```sh
+make change-evidence-restart ITERATION_RESTART_REASON=environment_timeout
 ```
 
-`make change-plan` selects owners and required checks for the current tracked
-diff. `make change-evidence` reports their current status. Neither command runs
-a gate, and `blocked` is not success; use `make verify-focused` or
-`make verify-merge` to execute selected checks. The migration queue orders
-accepted product slices; the quality plan selects evidence for the diff. They
-are linked only by an optional `slice_id`.
+其他已修复的环境故障用 `environment_repaired`。普通的非零退出不满足 `environment_timeout`。[重启逻辑](../../scripts/iteration/restart.go)要求至少一项检查实际执行后失败或受阻。仅有占位项、计划过期、路径不安全或分支不符合要求时，重启会被拒绝。
 
-`make change-evidence-ready` is the separate completion assertion. It reads
-evidence for explicit `HEAD` and returns non-zero unless the clean committed
-tree has exact `evidence_ready` state. It does not execute or repair a gate.
+重启将完整记录移至 `build/iteration/history/<diff-digest>/<attempt-id>/`，新记录关联原目录，从空结果开始。重新运行 `make verify-focused` 和[提交后的全部检查](#3-验证已提交的内容)。`make iteration-metrics` 只汇总当前目录，无法据此统计历史尝试的失败率。
 
-Both verification commands still render their structured evidence when a
-selected gate fails or remains blocked, but return non-zero so Make, hooks,
-and CI cannot mistake an incomplete state for success.
+若移动中断，使用相同命令和原因继续。恢复日志会阻止新验证，系统不会自动清除该日志或遗留的 `verification.lock`。先核实进程归属，确认锁已废弃再处理。锁仅协调同一 worktree。
 
-Set `ITERATION_FORMAT=json` for machine-readable output, `ITERATION_BASE` to
-compare another accepted base, or `ITERATION_SLICE_ID` to attach one executable
-migration slice. `diff_digest` hashes a versioned prefix, the resolved comparison
-base commit, and the tracked binary patch. A rebase onto a new comparison base
-therefore selects new evidence even if the patch bytes are unchanged.
+### 何时调大全量测试预算
 
-HEAD is
-bound separately, so committing unchanged focused work keeps its digest. The
-previous patch-only directories remain untouched; upgrading requires fresh
-verification rather than importing their gates. Plans exclude untracked contents
-from the digest and report only the outside-scope untracked count. An unclassified
-tracked path,
-ambiguous equal-priority owner, invalid policy, or in-progress merge/rebase
-fails closed.
+已有超时失败记录时，先按[环境恢复步骤](#环境恢复后重新验证)重启并重跑 focused 检查。合并前的全量 `test` [默认限时](../../scripts/iteration/runner.go)为 15 分钟，包含编译。确有主机争用或冷缓存证据时，可指定 [1 至 60 分钟的预算](../../scripts/iteration/budget.go)和原因。比如遇到主机争用，用下列命令替换第 3 步中的 `make verify-merge`。
 
-The project-owned contract and implementation steps are in the
-[`Iteration Quality Kernel design`](../superpowers/specs/2026-08-08-iteration-quality-kernel-design.md)
-and
-[`S1 policy/planner plan`](../superpowers/plans/2026-08-08-iteration-quality-s1-policy-planner.md).
-
-## Worktree inventory
-
-Use the report-only worktree inventory when deciding which worktrees need
-preservation or manual cleanup review:
-
-```bash
-make worktree-audit
-WORKTREE_AUDIT_FORMAT=json make worktree-audit
+```sh
+make verify-merge ITERATION_TEST_TIMEOUT=45m ITERATION_BUDGET_REASON=host_contention
 ```
 
-The audit only uses read-only Git commands; it does not fetch, prune, repair,
-remove, delete, check out, reset, clean, or otherwise mutate Git state. Its
-review hints are decision aids, not authorization to remove a worktree or
-branch, and reported risk does not make the command fail. An unreadable
-worktree or invalid Git porcelain report does fail the audit so the inventory
-cannot be treated as complete.
+冷缓存使用 `cold_cache`。只有含全量测试的 merge 验证接受这两个参数，其他检查和用例自身的时限不变。实际执行的预算与原因写入 JSON 和 Markdown。复用结果时省略参数可保留原值，显式指定的值必须一致。改预算无法重跑已记录的失败。
 
-## Check module boundaries and run deep discovery
+## 使用共享缓存
 
-For a direct diagnostic, run:
+日常构建、测试和评审共用配置好的 Go 缓存。在 macOS 或 Linux 上，[任务启动脚本](../../scripts/go-cache)用 Python 3 去掉 shell 对 `GOCACHE` 的覆盖，按 `go env GOCACHE` 使用现有配置。在最外层调用一次即可。
 
-```bash
-make check-boundaries
-make verify-deep
-```
-
-`check-boundaries` is selected as a required target for every
-non-documentation plan and therefore also runs during the applicable merge
-verification. It compares repository-internal production and test-only import
-edges globally, but fails only for new forbidden production edges or new
-packages beneath a configured flat root.
-
-`verify-deep` is opt-in and independent from focused/merge evidence. It
-selects bounded fault, fuzz, real-binary E2E, and PTY targets from the current
-diff, stops at the first `fail` or required `blocked` result, and writes only
-the strict `build/iteration/<diff-digest>/deep-intake.json`. A retry cannot
-replace that intake.
-
-The first failing report normalizes volatile timing and
-exit metadata to the locked intake fields; later invocations replay the same
-ordered report and original platform without running a target. A passing deep
-run and a `not_applicable` platform result never promote or weaken
-`evidence_ready`.
-
-Boundary enforcement and deep defect discovery are implemented. Overall S4
-product-module acceptance remains open until an accepted `Ready` product
-slice touches a broad owner and demonstrates behavior-preserving deepening in
-its own test-first plan. Tooling cleanup, file-size reduction, or a deferred
-gap does not satisfy that gate. This terminal governance state does not create
-a migration queue row and does not imply that P44 is ready.
-
-The executable details and privacy-safe defect workflow are owned by the
-[`S4 defect and boundary plan`](../superpowers/plans/2026-08-08-iteration-quality-s4-defect-boundaries.md)
-and [testing strategy](testing-strategy.md).
-
-## Go build cache
-
-Ordinary Go and Make commands use the configured shared cache. On macOS and
-Linux, the [Go task launcher](../../scripts/go-cache) uses Python 3 to resolve
-`go env GOCACHE` without a shell override. Use it at the outer task boundary.
-It passes the command and arguments through, including race and target flags.
-
-```bash
+```sh
 scripts/go-cache go test -race ./scripts
 scripts/go-cache make verify-focused
-scripts/go-cache --isolated go test -count=1 ./internal/buildinfo
 ```
 
-Use a separate isolated invocation for each cold trial. It owns a new empty
-build cache, stops the task on interrupt or termination, and removes that
-directory on exit. Keep reports outside it. Module downloads are separate.
-Use `-count=1` alone to rerun tests with warm compilation. Existing graders
-manage their own caches. A hard kill or host crash can prevent cleanup.
+只想重新执行测试时用 `-count=1`，仍能复用编译结果。专门测冷构建时，每轮单独运行 `scripts/go-cache --isolated go test -count=1 ./internal/buildinfo`。它创建空缓存，中断或终止时停止任务，退出时清理目录。报告留在外面，模块下载另算。强制杀进程或主机崩溃可能留下目录。已有评测器沿用自身隔离方式。
 
-## Persist evidence for a reviewed change
+## 其他维护工具
 
-After the planner has selected the change's risk evidence, use:
+| 工具 | 用途和限制 |
+|---|---|
+| `make worktree-audit` | 只读列出 worktree。可设 `WORKTREE_AUDIT_FORMAT=json`。风险提示供人工判断，无法读取或解析时命令失败。它不会清理分支，也不授权删除 |
+| `make check-boundaries` | 非纯文档计划必跑。对比全仓库内部依赖，分开列出生产和测试引用。新增禁止的生产引用或在规定平铺的目录下新建包会失败 |
+| `make verify-deep` | 按差异选择[额外诊断](testing-strategy.md#什么时候需要额外诊断)。仅供排查，不改变 `evidence_ready` |
 
-```bash
-make verify-focused
-# Commit the reviewed candidate, leaving its tracked tree clean.
-make verify-merge
-make change-evidence
-make change-evidence-ready
-```
+**使用 Codex 时**，只有信任项目的 [hooks 配置](../../.codex/hooks.json)且开启相应功能后，才会自动维护上下文。[适配器](../../scripts/iteration/hook.go)接收有大小限制的 JSON，按会话串行更新 `build/iteration/hooks/`，只保存允许的字段，不解析对话正文。`SessionStart` 最多提供 2,048 个 UTF-8 字节。若本会话产生已跟踪改动且验证过期，`Stop` 最多要求继续一次。
 
-`make verify` remains the ordinary `fmt-check`, lint, test, and build gate; it
-does not persist iteration evidence. `make verify-focused` persists the exact
-focused results for the current diff digest. `make verify-merge` requires those
-same-digest results, a named clean non-`master` topic branch without a merge or
-rebase, runs `fmt`, replans, and stops if formatting made the focused evidence
-stale. It reaches `evidence_ready` only after every applicable merge gate has
-completed, passing through `merge_verified` during the final persistence.
+关掉 hooks 仍可手动执行本页流程。推送前检查和 `$skill-runtime` 约定照常适用。用 `bash .codex/hooks/iteration_test.sh` 验证有无配置的两种路径，无需读取真实会话。另见 [Codex hooks 说明](https://learn.chatgpt.com/docs/hooks)。
 
-Committing an otherwise identical candidate changes only the plan's `head`.
-In that one transition, `verify-merge` may explicitly move complete successful
-focused gates to the new head after confirming the clean topic branch. It
-rejects any other plan difference and never carries failed, blocked, or merge
-results. Ordinary `evidence` reads and pre-push `--require-ready` checks never
-perform this transition; merge gates still run for the exact committed head.
-
-Results are retained below `build/iteration/<diff-digest>/` with bounded target
-logs. The first executed failure is immutable within an attempt; an ordinary
-retry cannot turn it into a pass. Only an unexecuted `blocked` placeholder can
-be replaced when its target first executes. When `.reference` is absent,
-iteration evidence marks `docs-check` not applicable, but it still executes
-`docs-check-ci`.
-
-### Recover an environment-blocked verification attempt
-
-Diagnose the failure first. A passing retry alone does not establish a repaired
-environment or test oracle. If a recorded timeout or execution block came from
-the environment, explicitly start a new attempt on the same clean topic tree:
-
-```bash
-make change-evidence-restart ITERATION_RESTART_REASON=environment_timeout
-# After repairing another confirmed environmental cause, use environment_repaired.
-make verify-focused
-make verify-merge
-make change-evidence
-make change-evidence-ready
-```
-
-The restart moves the entire previous directory, including original evidence
-and logs, to `build/iteration/history/<diff-digest>/<attempt-id>/` without
-rewriting it. The new attempt identifies that archive and starts with no gates:
-all required focused and committed-tree checks must execute again. Restart
-rejects stale plans, dirty/protected branches, unsafe paths, and evidence with
-no executed failure or block.
-
-`environment_timeout` additionally requires a
-recorded elapsed timeout, not a normal nonzero test exit. It is not a shortcut
-for unresolved functional failures; repair their cause before verification.
-The advisory `iteration-metrics` command samples only active diff directories,
-not historical attempts; it is not an all-attempt failure-rate report.
-
-Verification, deep discovery, and restart share a worktree lock. A competing
-operation fails rather than overwriting an active run. If restart is interrupted
-between directory moves, its journal blocks verification until the same restart
-command resumes it. Neither the journal nor a stale `verification.lock` is
-automatically deleted. Inspect process ownership before manually removing an
-abandoned lock; do not remove a lock merely because a command is slow. This
-coordination is worktree-local, not a host-wide CPU scheduler.
-
-The full `make test` command budget defaults to 15 minutes, including compilation.
-For a measured cold cache or host contention, an explicit 1–60 minute budget
-may be used; other gates and test assertions remain unchanged:
-
-```bash
-make verify-merge ITERATION_TEST_TIMEOUT=45m ITERATION_BUDGET_REASON=host_contention
-# The other accepted budget reason is cold_cache.
-```
-
-The executed gate records its timeout and declared reason in JSON and Markdown.
-Overrides are accepted only for merge verification with an applicable full test.
-A reused test result must have the same recorded timeout and reason; a different
-override is rejected before execution. Omitting an override preserves existing
-evidence. None of these options reruns an immutable failed gate: diagnose and
-restart the attempt first.
-
-An invalid, unbounded, or unexplained override fails
-before execution. Retained
-`logs/test-events.jsonl` contains streaming Go test events, so a command timeout
-does not hide failures behind gotestsum's final summary. These logs are local
-test artifacts, not automatically published evidence or private-session exports.
-
-The versioned pre-push hook checks each non-deletion commit being pushed with
-`iteration evidence --require-ready --head <sha>`. The check is read-only: it
-does not rerun gates, and it fails unless the stored base, head, diff digest,
-gate state, and clean committed tree match that exact object. This evidence
-check runs after the protected-`master` rule, so `EINO_ALLOW_MASTER_PUSH=1`
-bypasses only direct-push protection and still requires ready evidence.
-
-`EINO_ALLOW_STALE_EVIDENCE=1` is a separate recovery escape hatch. It prints a
-warning and bypasses only committed-evidence lookup; it cannot bypass protected
-`master`, malformed ref input, or normal review responsibility. Record either
-bypass explicitly in the final handoff.
-
-`coverage.json` is advisory output, never a gate. `make test-e2e` is hermetic
-real-binary evidence with a local scripted provider and independent file, Git,
-and tool-result oracles. It covers permission rejection, read/edit/test,
-malformed input, streamed cancellation, write-based resume, and typed-overload
-fallback, plus the selected engine, ACP, race, and PTY seams. `make
-eval-baseline` remains a separate product evaluation. Do not substitute either
-for applicable fuzz, race, PTY, live-provider, or Computer Use evidence.
-
-## Optional Codex lifecycle hooks
-
-The tracked `.codex/hooks.json` adds concise SessionStart context and maintains
-diff/evidence state after tool, subagent, stop, and session lifecycle events.
-Codex runs project hooks only after the user trusts the exact project hook
-definition; disabling the `hooks` feature or omitting the config leaves the
-manual Make workflow unchanged. See the
-[official Codex hook documentation](https://learn.chatgpt.com/docs/hooks).
-
-Matching hooks may run concurrently, so the adapter serializes same-session
-state transitions under `build/iteration/hooks/`. It accepts one bounded JSON
-document, persists only allowlisted iteration/session fields, never parses the
-transcript, and emits no routine status messages. SessionStart context is
-bounded to 2,048 UTF-8 bytes; Stop may request one continuation when this
-session created a tracked diff and current evidence is stale.
-
-Hooks are optional context maintenance, not a security or completion boundary.
-Turning them off does not bypass the manual workflow, the versioned pre-push
-checks, or `$skill-runtime` admission and terminal judgments. Run
-`bash .codex/hooks/iteration_test.sh` to exercise the adapter and the
-hooks-present/hooks-absent repository paths without reading a real transcript.
-
-## Evidence interpretation
-
-A green narrow test proves only its stated boundary. A package in
-`go list -deps` proves reachability, not that every helper is wired. A command in
-the registry proves discoverability, not that all dependencies are constructed.
-Use [`architecture/code-map.md`](../architecture/code-map.md) and the owning
-current document to interpret the result.
+**追溯设计时**，可查[迭代质量设计](../superpowers/specs/2026-08-08-iteration-quality-kernel-design.md)、
+[策略与计划生成](../superpowers/plans/2026-08-08-iteration-quality-s1-policy-planner.md)和
+[缺陷与模块边界](../superpowers/plans/2026-08-08-iteration-quality-s4-defect-boundaries.md)。边界检查落地只证明检查工具可用。S4 的产品模块验收仍需已接受的 `Ready` 任务在实际模块上以测试证明行为保持，不能据此把 P44 视为可执行任务。

@@ -1,12 +1,20 @@
-# Contributing to YHC
+# 参与 YHC 开发
 
-从[贡献指南](docs/contributing/README.md)选择测试与验证路径。安全漏洞请[私密报告](SECURITY.md)，避免在公开 issue 中披露细节。
+发现漏洞请按[安全策略](SECURITY.md)私密报告。普通问题和改进建议请使用[公开仓库](https://github.com/abietic/yhc)的 issue 表单。参与讨论前请阅读[行为准则](CODE_OF_CONDUCT.md)。
 
-## Before opening an issue or pull request
+## 报告一个可复现的问题
 
-Use the issue forms and pull request template in the [public repository](https://github.com/abietic/yhc). For a bug, include a minimal reproduction, the expected and observed results, the YHC version and the affected entrypoint. Remove credentials, tokens, private paths and repository contents from logs, test data, screenshots and commits.
+写明版本或提交、操作系统、使用的入口、最短复现步骤、预期和实际结果，以及已经做过的检查。只附脱敏的输入和输出，去掉凭据、私有路径和仓库内容。截图、测试数据和提交也要检查。
 
-Read the [Code of Conduct](CODE_OF_CONDUCT.md) and the [security policy](SECURITY.md). Follow the [source and notice policy](docs/publication/README.md) for any reference-informed work. A source mapping documents provenance and grants no copying rights.
+例如，报告“脚本没有识别空输入”时，附上[无需密钥的复现命令](docs/guides/automation.md#先跑一条不需要密钥的失败用例)、实际退出码和最后一条 JSONL 记录的错误码。这样维护者能区分命令行参数问题和脚本解析问题。
+
+## 提交修改
+
+1. 从[贡献指南](docs/contributing/README.md)选任务。一个 PR 只解决一个问题，把行为变更、回归测试和受影响的指南一起提交。
+2. 按[验证流程](docs/contributing/verification.md)核对本次差异，提交后确认检查结果仍与当前提交匹配。
+3. 填写[PR 模板](.github/pull_request_template.md)。说明影响哪些入口、怎样回退、实际跑过哪些检查。分开写本地结果、远端 CI、在线模型和真实界面验收，标出未测项。
+
+参考外部实现时，按[来源与署名规则](docs/publication/README.md)记录出处和许可义务。注明来源本身不授予复制权。
 
 ## Contribution requirements
 
@@ -24,22 +32,3 @@ By submitting a contribution, you affirm that:
 There is no separate contributor license agreement. Contributions are accepted
 under the terms stated in [LICENSE](LICENSE), subject to any compatible
 third-party terms that apply to the material.
-
-## Development and verification
-
-Start from the current `origin/master` on a topic branch. Keep the change focused and preserve unrelated work. Include focused regression tests and update the [documentation that owns the behavior](docs/contributing/documentation-policy.md).
-
-```sh
-make change-plan
-make verify-focused
-```
-
-Review the full diff including new files and commit only the intended paths. On the clean commit, run the remaining [verification steps](docs/contributing/verification.md).
-
-```sh
-make verify-merge
-make change-evidence
-make change-evidence-ready
-```
-
-In the pull request, state which entrypoints changed, what you tested and which environments still need verification. Separate local checks from CI, live-provider checks and physical UI acceptance.

@@ -1,281 +1,110 @@
-# 文档归属、写作与维护
+# 怎样维护一条文档结论
 
 **Status:** current
 
 **Last verified:** 2026-12-20
 
-> **Ownership:** 确定一个事实应写在哪里、何时失效，以及怎样安全拆页、改名和验证。
+> **Ownership:** 决定一个事实写在哪一页、用什么证据支持，以及改动后还要更新哪些链接与记录。
 
-假设调整了 `exec` 的退出码。先在[脚本指南](../guides/automation.md)给出输入、输出和失败处理，在[入口架构](../architecture/platform/entrypoints-and-transports.md)说明谁生成终态，再补对应测试。首页只需链接到示例。过去版本的测试记录仍保留原结论。
+先想清楚读者看完要做什么。把答案写在最贴近这个问题的一页，其他页面链接过去。两处说法冲突时，从当前入口、生产调用和测试重新核对。
 
-- 新增内容，先选[归属](#source-of-truth-map)和[状态](#lifecycle-and-status-vocabulary)。
-- 描述当前行为，沿生产调用核对[源码引用](#code-reference-contract)，说明[接入程度](#production-wiring-labels)。
-- 拆分超长页面时，按[移动步骤](#safe-document-moves)更新所有入站链接，尤其是节标题锚点。
-- 发布前用[检查清单](#review-checklist)核对命令、图示与链接。
+## 给脚本补一条失败说明
 
-## Source-of-truth map
+读者想知道怎样识别空输入。可以直接在[脚本指南](../guides/automation.md#先跑一条不需要密钥的失败用例)给出一条无需密钥的命令，说明怎样保留退出码、读取哪一条记录。首页只需把读者带到该示例。
 
-| Question | Owner | Must not contain |
+| 要核对的事实 | 证据 | 能写进指南的结论 |
 |---|---|---|
-| Where should I start? | [`README.md`](../README.md) | Detailed subsystem behavior |
-| What product are we building and how are references adopted? | [`PROJECT_DIRECTION.md`](../../PROJECT_DIRECTION.md) | Volatile implementation status or active execution order |
-| How do I perform a user task? | [`docs/guides/`](../guides/README.md) | Internal call-path inventories |
-| How is the current product composed? | [`docs/architecture/`](../architecture/README.md) | Future architecture target or milestone history |
-| Which package owns a behavior? | [`architecture/code-map.md`](../architecture/code-map.md) | Unverified reachability assumptions |
-| What is verified now? | [`migration/STATUS.md`](../migration/STATUS.md) | Future checklists |
-| What remains unresolved? | [`migration/REMAINING.md`](../migration/REMAINING.md) | Completed feature inventories |
-| What is accepted next? | [`migration/PLAN.md`](../migration/PLAN.md) | Duplicated current counters or closed milestones |
-| What machine data owns queue state and dependencies? | [`migration/queue.yaml`](../migration/queue.yaml) | Current capability claims or completed narratives |
-| What is the detailed contract for an accepted program? | [`migration/plans/`](../migration/plans/) | Comparative research presented as current code |
-| What counts as evolution evidence or done? | [`migration/GUIDELINE.md`](../migration/GUIDELINE.md) | Volatile implementation counts |
-| What Claude reference mappings exist? | [`migration/manifest.yaml`](../migration/manifest.yaml) | Product completeness or human progress narrative |
-| What did source comparison establish? | [`migration/reference/`](../migration/reference/README.md) | Active execution order |
-| How is evidence reproduced? | [`migration/verification/`](../migration/verification/README.md) | Current product ownership |
-| How was completed work delivered? | [`migration/history/`](../migration/history/README.md) | Current status or next-step claims |
+| 哪条路径读取输入 | [`runHeadless` 调用 `resolveHeadlessPrompt`](../../cmd/yhc/cmd/headless.go) | 给 `exec -` 传空标准输入会触发用法错误 |
+| 脚本应读哪个字段 | [`TestHeadlessJSONLUsageFailureHasNoRuntimeIdentity`](../../cmd/yhc/cmd/headless_jsonl_e2e_test.go) | 最终 `result` 记录中 `result.error.code` 为 `usage_error` |
+| 外部进程看到什么 | 用构建好的 `yhc` 跑指南中的命令 | 退出码为 2，标准输出只有一条记录 |
 
-When documents disagree, inspect current source and focused tests, then update
-the owning document. Do not resolve drift by copying the newest sentence into
-every layer.
+可直接写成“给 `exec -` 传入空输入时，进程以 2 退出。使用 JSONL 的脚本读取 `result.error.code`，按 `usage_error` 处理。”保留空输入和输出格式两个条件，避免把其他失败也解释为参数错误。
 
-## Lifecycle and status vocabulary
+如果只是补漏，在指南写清条件即可。若入口的实际行为变了，还要更新[入口架构](../architecture/platform/entrypoints-and-transports.md)和对应回归测试。保留旧版本的历史结果。
 
-Every durable Markdown document has one role:
+## 先决定写在哪里
 
-| Status | Meaning |
-|---|---|
-| `current` | Describes supported behavior verified against current source. |
-| `active-plan` | Owns accepted future work and executable acceptance criteria. |
-| `gap-inventory` | Records reproduced but unresolved behavior. |
-| `reference-snapshot` | Freezes source comparison at a named date or revision. |
-| `verification` | Owns reproducible commands, fixtures, or measured budgets. |
-| `historical` | Preserves completed decisions and evidence; never owns current truth. |
+| 读者的问题 | 主要页面 | 写到什么程度 |
+|---|---|---|
+| 从哪里开始 | [文档地图](../README.md)与各目录 `README.md` | 给出任务、入口和下一步 |
+| 产品要解决什么问题 | [项目方向](../../PROJECT_DIRECTION.md) | 目标、取舍、参考采纳规则与非目标。变动时同步相关 Agent、Skill 和索引 |
+| 如何完成任务 | [操作指南](../guides/README.md) | 前提、操作、可观察的结果、失败后怎么继续 |
+| 现在如何实现 | [架构](../architecture/README.md)与[源码地图](../architecture/code-map.md) | 谁负责、调用顺序、入口差异、不变量、故障和代码位置 |
+| 怎样复现或验收 | [贡献指南](README.md)、[演进验证方法](../migration/verification/README.md) | 契约、环境、测试数据、命令、预算和成败标准。命令或预算变化时同步修改 |
+| 如何评估一个外部做法 | [对照研究](../migration/reference/README.md)和[参考文件映射](../migration/manifest.yaml) | 对比同一问题，标出快照、证据、结论、影响和当前替代方案。映射数量不能衡量产品完成度 |
+| 某次工作当时交付了什么 | [交付档案](../migration/history/README.md)与[设计记录](../superpowers/README.md) | 完成时间、当时的边界、结果和当前页面。历史记录用过去时 |
 
-Use a short ownership banner near the top:
+### 演进记录随什么变化
+
+- **核验现状**时更新[当前快照](../migration/STATUS.md)，会变化的计数集中放在这里。参考树增删文件后，按[清单维护步骤](../migration/README.md#添加或更新记录)同步、审阅并核对映射。
+- **复现缺口**后，在[问题清单](../migration/REMAINING.md)记录差异、证据、后果与采纳状态。推测和建议单独标明。
+- **接受或调整任务**后，按[演进规则](../migration/GUIDELINE.md)更新[详细契约](../migration/plans/README.md)，写明范围、不变量、顺序、验收和回退。状态、依赖、检查和优先级由[队列数据](../migration/queue.yaml)维护，运行 `go run ./scripts/migration_queue render` 更新[执行计划](../migration/PLAN.md)中的生成区。
+- **交付后**，同步现行指南、架构、问题清单和计划，完整结果只写进一份交付记录。仅当 Claude 参考映射变化时更新相应映射证据。
+
+## 标记页面的用途
+
+在 `docs/` 下创建 Markdown 页时，使用一个一级标题，在前 30 行内声明 `Status` 和 `Ownership`。日期记录实际核验时间。下面是示例，创建时替换标题、日期和职责说明。
 
 ```markdown
-# Title
+# 在脚本里处理空输入
 
 **Status:** current
+
 **Last verified:** YYYY-MM-DD
 
-> **Ownership:** the exact question this file answers
+> **Ownership:** 说明脚本如何根据进程退出码和 JSONL 结果判断空输入。
 ```
 
-Reference snapshots use `**Snapshot:**`; history may use `**Completed:**`.
-Do not embed test counts, milestone IDs, or wiring summaries in the `Status`
-field.
-
-Moving a root Gap out of `REMAINING.md` is incomplete until its historical
-closeout declares the canonical `Closed gaps` field. The optional field belongs
-only on closeouts that resolve root Gaps; `docs-check` rejects duplicate
-historical owners and overlap with unresolved root Gaps, so no second ledger is
-needed.
-
-## Directory and naming rules
-
-- Directories encode audience or lifecycle; file names encode the subject.
-- Current implementation belongs under `architecture/`, never under
-  `migration/`, `reference/`, or `history/`.
-- User workflows belong under `guides/`; they link to architecture for internals.
-- Focused files use lower-kebab names.
-- Every directory index uses the conventional `README.md` name. Only the
-  migration control files `GUIDELINE.md`, `STATUS.md`, `REMAINING.md`, and
-  `PLAN.md` keep subject names in uppercase.
-- Numbering is reserved for a real sequence, such as historical implementation
-  maps. Do not number current subsystems merely to create a reading order.
-- Avoid ambiguous names such as `NOTES.md`, `NEW_PLAN.md`, `FINAL.md`, and
-  `misc.md`.
-
-## Writing for humans and agents
-
-1. Lead with the decision, current behavior, or task outcome.
-2. Explain ownership and entrypoint differences before helper details.
-3. Use a small diagram only when sequence, branching, or ownership is easier to
-   understand visually.
-4. Use tables for inventories and comparisons; use prose for causality and
-   tradeoffs.
-5. Keep examples short and executable. State when an example omits security,
-   persistence, or entrypoint details.
-6. Separate verified fact, inference, recommendation, gap, and exclusion.
-7. Link to history and research instead of reproducing their narrative in a
-   current document.
-
-## Technical document archetypes
-
-Use the smallest structure that answers the owning question. The headings below
-are a selection guide, not a template that requires empty sections.
-
-| Document type | Recommended structure | Required boundary |
+| `Status` | 何时使用 | 容易混入的内容 |
 |---|---|---|
-| Product direction | Objective; success criteria; decision hierarchy; reference roles; adoption vocabulary; non-goals | Own scope and decision policy, not current implementation or active execution order. |
-| Current architecture | Decision or overview; ownership; flow or ordering; entrypoint differences; invariants and failures; code references | Describe only source- and test-verified current behavior. |
-| User or operator guide | Outcome; prerequisites; executable steps; expected result; failure recovery; maintainer references | Prefer supported commands and observable results over internal inventories. |
-| Active plan | Problem; scope and non-goals; frozen invariants; ordered slices; promotion gates; rollback; source owners | Do not present target architecture as current or duplicate gap/status facts. |
-| Gap inventory | Observable mismatch; current evidence; consequence or risk; acceptance state; owning links | Record reproduced gaps, not speculative feature ideas. |
-| Reference snapshot | Snapshot; observable question; evidence matrix; verdict; consequences; current replacement | Preserve the assessment boundary and never own active order. |
-| Verification procedure | Contract; environment; command or fixture; pass/fail rule; evidence limitations | Separate portable gates from machine-specific baselines. |
-| Historical record | Completed date; state at closeout; outcome; evidence; current replacement | Use past tense and remove active backlog language. |
+| `current` | 对照当前源码核实过的支持行为 | 尚未接入的设计 |
+| `active-plan` | 计划、验收标准和执行条件 | 已上线的能力声明 |
+| `gap-inventory` | 已复现且未解决的问题 | 尚无复现的想法 |
+| `reference-snapshot` | 指定日期或版本的对照，可写 `**Snapshot:**` | 后续演进顺序 |
+| `verification` | 可复现的步骤、测试数据或实测预算 | 跨环境的无条件承诺 |
+| `historical` | 已完成的决定和证据，可写 `**Completed:**` | 当前状态或待办事项 |
 
-Lead with the reader's answer. Put research chronology, long inventories, and
-closed checklists only in the lifecycle layer that owns them.
+`Status` 只写上表中的一个值。关闭根问题时，从未解决清单移除该项，并在唯一的历史交付页前 30 行添加 `**Closed gaps:**`。多个编号按数字严格递增，以英文逗号和一个空格分隔。检查器会拒绝重复归档和仍列为未解决的编号。未关闭根问题的交付页省略该字段。
 
-## Diagrams and examples
+## 核对生产调用和代码链接
 
-Use a visualization only when it reduces reasoning cost:
+若存在 `.codegraph/`，先用 CodeGraph 定位，再读源码。沿支持的入口检查依赖构造、实际调用、可见结果和失败路径，并用定向测试验证。符号定义、注释、注册表和 `go list -deps` 只能帮助找位置。
 
-| Relationship | Preferred form |
+在[源码地图](../architecture/code-map.md)区分下面五种情况。尤其要核对独立 MCP、插件贡献类型、已注册命令以及只供辅助调用的 API。
+
+| 标记 | 已核实的范围 |
 |---|---|
-| Ordered calls across three or more actors | Mermaid sequence diagram |
-| Branching, ownership transfer, or one source feeding several consumers | Mermaid flowchart |
-| Exact mappings, entrypoint differences, capability, compatibility, or reference inventory | Table |
-| One fact or short linear rule | Prose; no diagram |
+| `active` | 支持的生产入口确实调用该能力 |
+| `entrypoint-specific` | 只有点名的入口调用 |
+| `active seam / no-op` | 生产路径会调用，当前没有实际效果 |
+| `partially wired` | 包已使用，但该能力仍缺调用者或已构造的依赖 |
+| `outside product closure` | 发布入口无法到达 |
 
-- Quote Mermaid labels containing punctuation and use conceptual names rather
-  than volatile counts or line numbers.
-- Keep one diagram responsible for one relationship. Explain the causal rule in
-  prose instead of repeating every node as a paragraph.
-- Keep examples short and executable. State when security, persistence,
-  cancellation, entrypoint, or error handling is intentionally omitted.
-- Do not use screenshots as the sole source of a runtime contract when source,
-  structured output, or a reproducible fixture exists.
+当前架构页末尾用短表或列表写出符号、仓库相对链接及其职责。例如，[`QueryEngine.SubmitMessage`](../../engine/engine.go) 接收文本请求并返回事件通道和终态。优先用稳定的符号名。需要行号时，指向声明或首条可执行语句，改动后重新定位。历史或对照材料可以引用指定提交，同时注明快照并链接当前实现。
 
-## Source-backed authoring workflow
+## 选择图示和示例
 
-1. Freeze the reader question, lifecycle, and owner before writing.
-2. Inspect current source, production callers, supported entrypoints, focused
-   tests, and negative paths. Use CodeGraph first when `.codegraph/` exists.
-3. Distinguish a definition, import, registration, or comment from production
-   construction and invocation.
-4. Classify statements as verified fact, inference, recommendation, gap, or
-   exclusion; write boundary words conservatively.
-5. Draft the smallest document structure and add only diagrams or examples that
-   improve a decision or workflow.
-6. Add symbol-level code references and link non-owned facts to their owner.
-7. Re-read the document against every supported entrypoint and failure path.
-8. Run documentation and repository gates after the last edit, then request an
-   independent review for security-, persistence-, concurrency-, recovery-, or
-   lifecycle-sensitive claims.
+- 跨多个参与者的有序交互用[时序图](testing-strategy.md#真实二进制能证明什么)，分支或职责转移用[流程图](verification.md#3-验证已提交的内容)。一个图只回答一个问题。为 Mermaid 写上标题和简述，含标点的节点文字加引号。
+- 精确字段、入口和版本差异用表格。单个条件用一句话说明。因果关系和取舍用正文解释，避免逐节点重述整张图。
+- 命令配前提、预期结果和失败处理。说明示例省略的权限、持久化、取消或入口条件。可从代码、结构化输出或测试重现的行为，要给出相应依据，不能只留截图。
 
-Project agents should use
-[`$write-docs`](../../.agents/skills/write-docs/SKILL.md) for this
-workflow, `$reference-parity-audit` for comparative reference evidence, and
-`$iteration-workflow` for shared verification and committed evidence.
+## 拆页或改名
 
-## Code-reference contract
+1. 先列出旧路径、旧标题和对应的新位置。一个目录面向同一类读者或同一阶段，专题文件名用小写连字符。目录索引用 `README.md`。演进控制文件保留 `GUIDELINE.md`、`STATUS.md`、`REMAINING.md` 和 `PLAN.md`。
+2. 逐组移动。编号只用于真实顺序，用文件名说明主题，避免 `NOTES.md`、`FINAL.md`、`misc.md` 等模糊名称。除非已发布路径确需兼容，旧内容由 Git 历史保留。
+3. 从新位置重新计算相对路径，检查指向该页的链接、页内锚点、源码行号和显示的文件名。仅改标题也可能破坏链接。搜索仓库里的旧路径，包括 `AGENTS.md`、Skills、脚本、测试和 CI，核对外部使用说明。
+4. 从[文档地图](../README.md)经目录索引打开每个受影响的页面。再按[文档检查](verification.md#检查文档改动)核对孤立页、标题、链接、清单、示例和发布扫描。
 
-Current architecture documents end with a compact code-reference table or
-list. Each reference names the symbol, links to the repository-relative source,
-and explains why it owns the boundary:
+### 实施计划的额外约束
 
-```markdown
-| Boundary | Code reference | Why it matters |
+[实施计划索引](../superpowers/plans/README.md)用显式表格列出目录中除索引外的每份计划，每份恰好一次。[检查器](../../scripts/docs_check/main.go)按 `State` 首词核对文档状态。
+
+| 索引首词 | 文件的 `Status` | 首个顶层引用块 |
 |---|---|---|
-| Turn entry | [`QueryEngine.SubmitMessage`](../../engine/engine.go#L381) | Creates one turn and its event stream. |
-```
+| `Executed`、`Historical` | `historical` | 不得保留有效的必需技能指令 |
+| `Active`、`Ready`、`Queued`、`Draft` | `active-plan` | 无强制声明要求 |
+| `Accepted`、`Accepted-design` | `active-plan` | 必须声明 `**For agentic workers:** REQUIRED SUB-SKILL:` |
 
-- Prefer `symbol + link + role` over a bare file path.
-- Add a line anchor when it lands on the owning declaration or first executable
-  statement. Do not anchor to blank lines, closing braces, or incidental calls.
-- Do not paste large source excerpts into architecture documents.
-- Reference and history documents may use commit-scoped paths, but they must
-  identify their snapshot and link to the current owning architecture doc.
+其他首词会被拒绝。有效声明中至少写一个 `$skill-name`，可以用行内代码包裹，每个名称都需对应 `.agents/skills/<skill>/SKILL.md`。遗漏或重复 `$`、拼错标识、旧式 `superpowers:*` 或在声明中裸写仓库技能名都会失败。普通正文、代码围栏、嵌套引用和稍后的引用块不能替代首个顶层声明。
 
-## Production-wiring labels
-
-A package in the module or binary closure does not prove that every exported API
-is active. Use one of these labels in code maps:
-
-- **active:** reached by a supported production entrypoint;
-- **entrypoint-specific:** active only through a named surface;
-- **active seam / no-op:** called in production but currently produces no
-  effect;
-- **partially wired:** package is active but the named capability has no caller
-  or constructed dependency;
-- **outside product closure:** not reached by the released composition roots.
-
-Examples that require explicit labels include standalone MCP dispatch,
-registered-but-unavailable commands, plugin contribution types, helper-only
-service APIs, and packages imported only because a command is registered.
-
-## Freshness triggers
-
-| Change | Required update |
-|---|---|
-| Product objective or reference-adoption policy changes | `PROJECT_DIRECTION.md`, affected Agent/Skill constraints, and entry indexes |
-| Entrypoint or ownership changes | Architecture root, code map, and affected subsystem |
-| Observable behavior changes | Affected architecture doc and task guide |
-| Gap discovered | `REMAINING.md`; add to `PLAN.md` only after prioritization |
-| Plan accepted or reordered | `PLAN.md` and its one detailed plan owner |
-| Queue state, dependency, gate, or priority changes | `queue.yaml`, generated `PLAN.md` block, and its detailed plan owner |
-| Slice completed | Current owner, trackers, one history record, and manifest evidence only when Claude mappings changed |
-| Reference files change | Manifest sync/check and `STATUS.md` counters |
-| Document moves | All repo-local links, indexes, source anchors, and external instructions |
-| Commands, fixtures, or budgets change | Owning verification document |
-
-## Safe document moves
-
-1. Freeze an old-path to new-path map.
-2. Move one lifecycle group at a time.
-3. Recompute relative links from both moved sources and moved targets; source
-   links change when directory depth changes.
-4. Scan the whole repository for old paths, including `AGENTS.md`, skills,
-   scripts, tests, and CI.
-5. Verify every Markdown file is reachable from [`README.md`](../README.md)
-   through a directory index.
-6. Run link, anchor, manifest, whitespace, and repository gates before closeout.
-
-`make docs-check` enforces the lifecycle status vocabulary, top-of-file
-Ownership metadata, focused-file lower-kebab naming, `.md` link-label/target
-agreement, link and anchor validity, and reachability from the documentation
-entrypoint.
-
-For `docs/superpowers/plans/`, the `Implementation Plan Index` is also a
-machine-enforced lifecycle contract: each non-README plan appears exactly once
-in its explicit table. `Executed` and `Historical` rows require
-`**Status:** historical`; `Active`, `Ready`, `Queued`, `Draft`, `Accepted`, and
-`Accepted-design` rows require `**Status:** active-plan`; any other prefix is
-rejected.
-
-Only `Accepted` and `Accepted-design` plans must declare REQUIRED
-SUB-SKILL in the document's first top-level blockquote. The checker ignores
-fenced examples, nested blockquotes, ordinary prose, and later top-level
-blockquotes.
-
-A live required block needs at least one canonical `$skill-name`
-token (a Markdown code span may wrap it), and every token must resolve at
-`.agents/skills/<skill>/SKILL.md`. Bare or malformed lookalikes, extra dollar
-signs, legacy `superpowers:*`, and any repo-local skill name elsewhere in the
-marker payload are rejected. Ordinary unrelated prose/code spans remain text;
-historical plans cannot contain a live required-skill block.
-
-Git history is the archive. Keep redirect stubs only when an old published path
-has a real compatibility requirement; otherwise remove redundant indirection.
-
-## Iteration closeout
-
-`$iteration-workflow` is the sole shared owner for planning, selected checks,
-committed-tree evidence, and final handoff. Domain skills retain only their
-own invariants and route shared mechanics to that owner; retired aliases are
-not active instructions.
-
-For a documentation or product-evolution slice:
-
-1. inspect the current worktree and exclude unrelated user changes;
-2. verify source and tests before changing current-state claims;
-3. update only the owning architecture, guide, tracker, reference, verification,
-   or history layer;
-4. close resolved gaps and advance plans without copying completion narratives;
-5. run `make docs-check` and the checks in [`verification.md`](verification.md);
-6. inspect the final diff and confirm no orphan or unclassified document remains.
-
-## Review checklist
-
-- Every document is linked from one directory index.
-- Every current production package has an owner or explicit wiring label.
-- Current architecture contains no future target presented as implemented.
-- Guides contain no invented flags, environment variables, or command effects.
-- `PLAN.md`, `REMAINING.md`, and `STATUS.md` respect their distinct ownership.
-- Reference snapshots are time-scoped; history uses past-tense status.
-- Local links and source anchors resolve and do not land on blank lines.
-- Volatile counts appear only in their owning current-status document.
-- `git diff --check` and the required repository gates pass.
+使用 Agent 时，[写作流程](../../.agents/skills/write-docs/SKILL.md)负责事实和页面归属，[对照审核](../../.agents/skills/reference-parity-audit/SKILL.md)负责外部证据，[迭代流程](../../.agents/skills/iteration-workflow/SKILL.md)负责验证与交接。涉及权限、并发、持久化、恢复或生命周期的结论，交给独立评审者再走一次失败路径。
