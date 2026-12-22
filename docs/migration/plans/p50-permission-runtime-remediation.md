@@ -9,7 +9,7 @@
 
 [设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-相关资料　[`queue.yaml`](../queue.yaml) · [实施记录](../../superpowers/plans/README.md)
+相关资料　[`queue.yaml`](../queue.yaml) · [实施记录](../../plans/README.md)
 
 [交付结果](#交付结果) · [当时的证据](#当时的证据) · [Shared Invariants](#shared-invariants)
 
@@ -30,7 +30,7 @@ storage behind one bounded non-blocking dispatcher. Each slice shipped in one
 branch and pull request with its own rollback boundary.
 
 The reviewed design is
-[`Permission Runtime Remediation`](../../superpowers/specs/2026-08-07-permission-remediation-design.md).
+[`Permission Runtime Remediation`](../../specs/2026-08-07-permission-remediation-design.md).
 
 ## 当时的证据
 
@@ -122,7 +122,7 @@ settled action.
 - the original two-Read regression remains green under repetition and race.
 
 The executable steps are in the
-[`P50.1 implementation plan`](../../superpowers/plans/2026-08-07-p50-1-project-graph-revision-fence.md).
+[`P50.1 implementation plan`](../../plans/2026-08-07-p50-1-project-graph-revision-fence.md).
 
 ### Non-goals and rollback
 
@@ -155,7 +155,7 @@ attempt-terminal pairs. CLI evidence proves two terminal outcomes can yield one
 latency sample and that a zero-pair JSON report omits percentile fields.
 
 The executable steps are in the
-[`P50.2 implementation plan`](../../superpowers/plans/2026-08-07-p50-2-reviewer-latency-denominator.md).
+[`P50.2 implementation plan`](../../plans/2026-08-07-p50-2-reviewer-latency-denominator.md).
 
 ### Non-goals and rollback
 
@@ -191,7 +191,7 @@ delivery for records accepted by the queue. Reports expose retained-window
 incompleteness without reconstructing missing records.
 
 The executable steps are in the
-[`P50.3 implementation plan`](../../superpowers/plans/2026-08-07-p50-3-review-audit-dispatcher.md).
+[`P50.3 implementation plan`](../../plans/2026-08-07-p50-3-review-audit-dispatcher.md).
 
 ### Non-goals and rollback
 

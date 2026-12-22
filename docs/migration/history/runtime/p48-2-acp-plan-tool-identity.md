@@ -7,7 +7,7 @@
 
 > **Ownership:** 把引擎签发的工具调用标识贯穿 ACP 的 Plan 开始事件、每一次权限请求和唯一的终态更新。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-2-acp-plan-tool-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-2-acp-plan-tool-identity.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-2-acp-plan-tool-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../plans/2026-08-07-p48-2-acp-plan-tool-identity.md)
 
 相关资料　[工具权限裁决与跨入口边界](../../../architecture/capabilities/permissions.md)
 

@@ -7,7 +7,7 @@
 
 > **Ownership:** 连接可能先后访问多个项目。删除非活动会话时，优先使用进程已确认的会话与规范项目根目录的对应关系。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-1-acp-session-root-delete.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../plans/2026-08-07-p48-1-acp-session-root-delete.md)
 
 相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md)
 

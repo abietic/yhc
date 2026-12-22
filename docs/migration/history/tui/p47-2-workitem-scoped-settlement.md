@@ -7,7 +7,7 @@
 
 > **Ownership:** 同一工作板上可以有多个独立的 `WorkItem`。决定某一项能否进入终态时，只核对与它关联的执行实例。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-2-workitem-scoped-settlement.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../plans/2026-08-07-p47-2-workitem-scoped-settlement.md)
 
 相关资料　[任务记录、子代理与执行代次边界](../../../architecture/runtime/tasks-and-agents.md)
 

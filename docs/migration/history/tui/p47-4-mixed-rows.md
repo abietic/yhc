@@ -7,7 +7,7 @@
 
 > **Ownership:** 工作项描述要做的事，执行行表示某一次具体尝试。两类行用文字区分，排序稳定，选择跟随行的完整标识。当时只完成了 G41 的一部分。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-4-mixed-rows.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../plans/2026-08-07-p47-4-mixed-rows.md)
 
 [交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 

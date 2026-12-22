@@ -6,7 +6,7 @@
 
 > **Ownership:** 保留私有历史工作区和公开工作区切换时的检查方法及恢复条件。
 
-这次切换涉及公开开发目录和私有历史归档。查设计前提或工具边界，请读[切换方案](../superpowers/specs/2026-08-15-public-canonical-cutover-design.md)。日常开发请从[贡献指南](README.md)开始。不要根据旧文档中的分支状态、目录示例或 PR 编号推断当前机器已经完成哪一步。
+这次切换涉及公开开发目录和私有历史归档。查设计前提或工具边界，请读[切换方案](../specs/2026-08-15-public-canonical-cutover-design.md)。日常开发请从[贡献指南](README.md)开始。不要根据旧文档中的分支状态、目录示例或 PR 编号推断当前机器已经完成哪一步。
 
 核对时先读[停止条件](#必须停止的情况)，再查看[切换前的清单](#3-移动前采集并核验)和[恢复步骤](#回退条件与步骤)。采集和验证命令只读 Git 与项目树，会在外部写入清单。移动目录、修复工作树、改远程和删除归档都不由它执行。
 
@@ -49,7 +49,7 @@ proved there.
 
 输入必须是单个 JSON 对象。未知字段和多余的尾部值都会被拒绝。每种保留记录都要有且只有一个默认分类。每棵有效工作树都要有且只有一条移动映射。
 
-先看 `git worktree list --porcelain` 的登记。即使目录还在，标为 `prunable` 的条目也只保留登记和分类，不加入移动或修复清单。参见[目录残留导致采集失败的案例](../superpowers/plans/2026-08-16-public-canonical-cutover-recovery.md)。下例只有一棵有效的关联工作树。每多一棵，就多加一条 `linked_worktree` 映射。
+先看 `git worktree list --porcelain` 的登记。即使目录还在，标为 `prunable` 的条目也只保留登记和分类，不加入移动或修复清单。参见[目录残留导致采集失败的案例](../plans/2026-08-16-public-canonical-cutover-recovery.md)。下例只有一棵有效的关联工作树。每多一棵，就多加一条 `linked_worktree` 映射。
 
 ```bash
 export CUTOVER_LINKED_ROOT="/absolute/path/to/linked-worktree"

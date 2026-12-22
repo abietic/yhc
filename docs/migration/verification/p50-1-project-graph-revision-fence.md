@@ -5,7 +5,7 @@
 
 > **Ownership:** 在首次检查和动作重建之间修改策略，观察同批恢复中的旧决定是否被拒绝。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../superpowers/plans/2026-08-07-p50-1-project-graph-revision-fence.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../plans/2026-08-07-p50-1-project-graph-revision-fence.md)
 
 [行为约定](#行为约定) · [Test-First And Interleaving Evidence](#test-first-and-interleaving-evidence) · [Failure, Cancellation, And Late-Submit Evidence](#failure-cancellation-and-late-submit-evidence)
 

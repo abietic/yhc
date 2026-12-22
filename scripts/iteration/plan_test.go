@@ -236,7 +236,7 @@ func TestRepositoryPolicyClassifiesDesktopOwners(t *testing.T) {
 				changed: []ChangedPath{{Path: tc.path, Status: "M", Owner: tc.owner, Kind: tc.kind}},
 				modules: []string{tc.owner},
 				risks:   tc.risks,
-				docs:    []string{"docs/superpowers/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md"},
+				docs:    []string{"docs/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md"},
 				focused: tc.focused,
 				targets: desktopTargets(tc.risks),
 			})

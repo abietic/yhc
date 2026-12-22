@@ -5,7 +5,7 @@
 
 > **Ownership:** 故意让写入变慢或失败，检查队列满时的诊断、引擎关闭与权限决定能否独立完成。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../superpowers/plans/2026-08-07-p50-3-review-audit-dispatcher.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../plans/2026-08-07-p50-3-review-audit-dispatcher.md)
 
 [行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 

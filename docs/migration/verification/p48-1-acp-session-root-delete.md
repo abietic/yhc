@@ -5,7 +5,7 @@
 
 > **Ownership:** 从新建、加载、恢复和派生会话得到根目录，再检查已知目标、未知标识和多个目录同名时的删除结果。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../superpowers/plans/2026-08-07-p48-1-acp-session-root-delete.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../plans/2026-08-07-p48-1-acp-session-root-delete.md)
 
 [行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 

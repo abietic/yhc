@@ -63,7 +63,7 @@ func encodeNULPaths(paths []string) []byte {
 
 func isCurrentIdentityReviewPath(name string) bool {
 	switch name {
-	case "README.md", "PROJECT_DIRECTION.md", "AGENTS.md", "docs/superpowers/plans/README.md":
+	case "README.md", "PROJECT_DIRECTION.md", "AGENTS.md", "docs/plans/README.md":
 		return true
 	}
 	for _, prefix := range []string{

@@ -7,7 +7,7 @@
 
 > **Ownership:** 过载重试可能已经产生流式事件。引擎先处理失败尝试，再只发一次安全的切换提示，最终回答仍由成功的尝试决定。
 
-[交付档案](../README.md) · [同项验证](../../verification/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md) · [实施记录](../../../superpowers/plans/2026-08-06-p46-2-observable-failover.md)
+[交付档案](../README.md) · [同项验证](../../verification/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md) · [实施记录](../../../plans/2026-08-06-p46-2-observable-failover.md)
 
 相关资料　[从运行时事件到界面快照](../../../architecture/tui/contracts/runtime-events.md)
 

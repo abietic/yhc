@@ -41,7 +41,7 @@ flowchart TD
 | 仍停在原会话，工作台顶部有创建错误 | 先按提示检查目录和模型配置。若需更换凭据，按[启动前检查](#启动前检查)处理 |
 | 新会话已出现，提示 **Session restored without complete history** | 会话已经创建，但历史或快照未读全。先核对这条会话里的内容，避免重复新建 |
 
-配对的 Web 页面没有本机目录选择器。要换目录，回到桌面应用。排查窗口切换顺序时可查[加载过程中改选会话的示例](../superpowers/specs/2026-08-13-desktop-session-creation-activation-design.md#设计决定)。
+配对的 Web 页面没有本机目录选择器。要换目录，回到桌面应用。排查窗口切换顺序时可查[加载过程中改选会话的示例](../specs/2026-08-13-desktop-session-creation-activation-design.md#设计决定)。
 
 ## 在输入框旁打开工具
 
