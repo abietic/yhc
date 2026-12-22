@@ -1,32 +1,19 @@
 ---
 name: runtime-depth-change
-description: Change or review depth-sensitive YHC runtime boundaries including model-visible tool assembly, provider routing and fallback, recovery and compaction, hook lifecycle, streamed tool commit, or service lifecycle. Use for any accepted evolution slice where ordering, entrypoints, cancellation, fallback, side effects, or model-visible behavior are contract-sensitive.
+description: Change or review YHC model and tool execution, routing, cancellation, recovery, hooks or service lifetime where ordering and side effects matter.
 ---
 
 # Runtime Depth Change
 
-Handle one runtime subsystem per invocation. Read `PROJECT_DIRECTION.md`, the
-current PLAN item, current production source, subsystem contract, and focused
-tests before editing. Read selected reference source only when the accepted
-contract depends on comparative or compatibility evidence.
+Identify one observable boundary in current source, entrypoints and tests.
+For accepted migration work, check the relevant PLAN item. Consult reference
+implementations only when the contract depends on a comparison. Keep public
+contracts, OS process semantics, concurrency and recovery decisions in the
+parent review.
 
-Keep architecture decisions, OS process semantics, concurrency design, recovery
-behavior, and reference-adoption decisions in the parent agent. Terra may gather
-bounded evidence, implement a frozen helper contract, or review a cohesive diff.
-
-## Telemetry admission
-
-Apply `$skill-runtime` admission. This workflow is risk-bearing, so start one
-audit run before choosing the subsystem branch with `skill=runtime-depth-change`,
-`kind=runtime-depth-change`, and the smallest affected subsystem. Record only
-applicable decision-bearing milestones: `subsystem_selected`, `contract_frozen`,
-`entrypoints_checked`, `focused_verification_finished`, and
-`repository_gates_finished`.
-
-Use `entrypoint_gap`, `ordering_mismatch`, `fallback_mismatch`,
-`process_lifecycle_failure`, `race_failure`, or `repository_gate_failed` as
-terminal categories. The shared runtime owns structured-data limits, Terra
-accounting, every exit's finish, and logging-failure behavior.
+Check [`$skill-runtime` admission](../skill-runtime/SKILL.md) for the affected subsystem.
+This is risk-bearing work. Start or reuse a run before selecting the contract.
+Use `runtime-depth-change` as the audit kind.
 
 ## Tool pool and MCP
 

@@ -83,10 +83,14 @@ Thumbs.db
 /.agents/skills/setup-matt-pocock-skills/
 /.agents/skills/tdd/
 /.agents/skills/teach/
+/.agents/skills/to-questionnaire/
 /.agents/skills/to-spec/
 /.agents/skills/to-tickets/
 /.agents/skills/triage/
+/.agents/skills/wait-what/
 /.agents/skills/wayfinder/
+/.agents/skills/wizard/
+/.agents/skills/writing-for-agents/
 /.agents/skills/writing-great-skills/
 
 # Local Superpowers brainstorming skills; keep them available without tracking them

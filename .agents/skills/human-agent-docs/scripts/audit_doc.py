@@ -28,7 +28,14 @@ HASH_LINE_ANCHOR_RE = re.compile(
     r"#L\d+(?:-L?\d+)?"
 )
 ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])(?:/Users/|/home/|[A-Za-z]:\\Users\\)")
-MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]]*]\(([^)]+)\)")
+# Match examples before links. Keep links with code spans as their label.
+MARKDOWN_TOKEN_RE = re.compile(
+    r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)"
+    r"|(?<!\\)!?\[[^]\n]*\]\(\s*"
+    r'(?P<target><[^>\n]*>|(?:[^()\s]|\([^()\n]*\))+)'
+    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)"""
+)
+OPEN_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 VOLATILE_COUNT_RE = re.compile(
     r"(?:测试|文件|工具|节点|package|packages|tests?|files?)"
     r"[^\n。；;]{0,16}\b\d+\b|\b\d+\b[^\n。；;]{0,8}"
@@ -92,14 +99,64 @@ def add_local_link_issues(
             )
 
 
+def check_locations(text: str, issues: list[Issue]) -> dict[str, int]:
+    qualified_anchors = list(QUALIFIED_LINE_ANCHOR_RE.finditer(text))
+    hash_anchors = list(HASH_LINE_ANCHOR_RE.finditer(text))
+    anchors = sorted(
+        [*qualified_anchors, *hash_anchors],
+        key=lambda match: match.start(),
+    )
+    if anchors:
+        issues.append(
+            Issue(
+                "warning",
+                "VOLATILE_LINE_ANCHORS",
+                line_number(text, anchors[0].start()),
+                f"发现 {len(anchors)} 个文件行号锚点，导读应优先使用稳定符号。",
+            )
+        )
+
+    absolute_paths = list(ABSOLUTE_PATH_RE.finditer(text))
+    if absolute_paths:
+        issues.append(
+            Issue(
+                "warning",
+                "MACHINE_PATHS",
+                line_number(text, absolute_paths[0].start()),
+                f"发现 {len(absolute_paths)} 个机器相关绝对路径。",
+            )
+        )
+
+    return {
+        "line_anchors": len(anchors),
+        "qualified_line_anchors": len(qualified_anchors),
+        "shorthand_line_anchors": 0,
+        "hash_line_anchors": len(hash_anchors),
+        "absolute_paths": len(absolute_paths),
+    }
+
+
+def check_diagram(issues: list[Issue], source: str, line: int) -> None:
+    """Report missing labels independently of rendering or semantic review."""
+    source = re.sub(r"(?<!\S)%%.*$", "", source, flags=re.M)
+    if not re.search(r"^[ \t]*accTitle:[ \t]*\S", source, re.M):
+        issues.append(Issue("warning", "MERMAID_ACC_TITLE", line, "图示缺少有效的 accTitle。"))
+    if not re.search(
+        r"^[ \t]*accDescr(?:[ \t]*:[ \t]*\S|[ \t]*\{\s*[^}\s][^}]*\})", source, re.M
+    ):
+        issues.append(
+            Issue("warning", "MERMAID_ACC_DESCRIPTION", line, "图示缺少有效的 accDescr。")
+        )
+
+
 def audit_markdown(path: Path, text: str) -> Audit:
     issues: list[Issue] = []
     headings: list[tuple[int, str, int]] = []
 
-    in_fence = False
     fence_marker = ""
-    mermaid_start = 0
-    mermaid_lines: list[str] = []
+    fence_start = 0
+    diagram_count = 0
+    diagram: list[str] | None = None
     links: list[tuple[str, int]] = []
     paragraph: list[tuple[int, str]] = []
     paragraphs: list[tuple[int, str]] = []
@@ -114,49 +171,27 @@ def audit_markdown(path: Path, text: str) -> Audit:
     lines = text.splitlines()
     for number, raw in enumerate(lines, start=1):
         stripped = raw.strip()
-        fence = re.match(r"^(```+|~~~+)\s*([\w-]*)", stripped)
-        if fence:
-            flush_paragraph()
-            marker, language = fence.groups()
-            if not in_fence:
-                in_fence = True
-                fence_marker = marker[0]
-                if language.lower() == "mermaid":
-                    mermaid_start = number
-                    mermaid_lines = []
-            elif marker.startswith(fence_marker):
-                if mermaid_start:
-                    diagram = "\n".join(mermaid_lines)
-                    if "accTitle:" not in diagram:
-                        issues.append(
-                            Issue(
-                                "warning",
-                                "MERMAID_ACC_TITLE",
-                                mermaid_start,
-                                "Mermaid 图缺少 accTitle。",
-                            )
-                        )
-                    if "accDescr:" not in diagram:
-                        issues.append(
-                            Issue(
-                                "warning",
-                                "MERMAID_ACC_DESCRIPTION",
-                                mermaid_start,
-                                "Mermaid 图缺少 accDescr。",
-                            )
-                        )
-                in_fence = False
+        if fence_marker:
+            if re.fullmatch(r" {0,3}" + fence_marker + fence_marker[0] + r"*\s*", raw):
+                if diagram is not None:
+                    check_diagram(issues, "\n".join(diagram), fence_start)
                 fence_marker = ""
-                mermaid_start = 0
-                mermaid_lines = []
+                diagram = None
+            elif diagram is not None:
+                diagram.append(raw)
             continue
 
-        if in_fence:
-            if mermaid_start:
-                mermaid_lines.append(raw)
+        fence = OPEN_FENCE_RE.match(raw)
+        if fence and not (fence[1][0] == "`" and "`" in fence[2]):
+            flush_paragraph()
+            fence_marker = fence[1]
+            fence_start = number
+            if fence[2].casefold().split(maxsplit=1)[:1] == ["mermaid"]:
+                diagram_count += 1
+                diagram = []
             continue
 
-        heading = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", raw)
+        heading = re.match(r"^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$", raw)
         if heading:
             flush_paragraph()
             headings.append((len(heading.group(1)), heading.group(2), number))
@@ -169,13 +204,14 @@ def audit_markdown(path: Path, text: str) -> Audit:
         else:
             flush_paragraph()
 
-        for match in MARKDOWN_LINK_RE.finditer(raw):
-            links.append((match.group(1), number))
+        for match in MARKDOWN_TOKEN_RE.finditer(raw):
+            if match["target"]:
+                links.append((match["target"], number))
 
     flush_paragraph()
-    if in_fence:
+    if fence_marker:
         issues.append(
-            Issue("error", "UNCLOSED_FENCE", len(lines), "代码围栏没有闭合。")
+            Issue("error", "UNCLOSED_FENCE", fence_start, "代码围栏没有闭合。")
         )
 
     h1_count = sum(level == 1 for level, _, _ in headings)
@@ -190,7 +226,8 @@ def audit_markdown(path: Path, text: str) -> Audit:
         )
 
     previous_level = 0
-    seen: dict[str, int] = {}
+    ancestors: list[tuple[int, int]] = []
+    seen: dict[tuple[int, str], int] = {}
     for level, title, number in headings:
         if previous_level and level > previous_level + 1:
             issues.append(
@@ -212,17 +249,22 @@ def audit_markdown(path: Path, text: str) -> Audit:
                     f"标题“{title}”没有说明读者问题或结论。",
                 )
             )
-        if normalized in seen:
+        while ancestors and ancestors[-1][0] >= level:
+            ancestors.pop()
+        parent = ancestors[-1][1] if ancestors else 0
+        key = (parent, normalized)
+        ancestors.append((level, number))
+        if key in seen:
             issues.append(
                 Issue(
                     "info",
                     "DUPLICATE_HEADING",
                     number,
-                    f"标题“{title}”与第 {seen[normalized]} 行重复。",
+                    f"标题“{title}”与第 {seen[key]} 行重复。",
                 )
             )
         else:
-            seen[normalized] = number
+            seen[key] = number
 
     long_paragraphs = 0
     mixed_lifecycle = 0
@@ -246,38 +288,11 @@ def audit_markdown(path: Path, text: str) -> Audit:
                     "info",
                     "MIXED_LIFECYCLE",
                     number,
-                    "同一段同时出现 current 与 plan 词汇，请确认边界清晰。",
+                    "同一段同时提到现状和计划，请核对各自的适用范围。",
                 )
             )
 
-    qualified_anchors = list(QUALIFIED_LINE_ANCHOR_RE.finditer(text))
-    shorthand_anchors: list[re.Match[str]] = []
-    hash_anchors = list(HASH_LINE_ANCHOR_RE.finditer(text))
-    anchors = sorted(
-        [*qualified_anchors, *shorthand_anchors, *hash_anchors],
-        key=lambda match: match.start(),
-    )
-    if anchors:
-        issues.append(
-            Issue(
-                "warning",
-                "VOLATILE_LINE_ANCHORS",
-                line_number(text, anchors[0].start()),
-                f"发现 {len(anchors)} 个文件行号锚点；导读应优先使用稳定符号。",
-            )
-        )
-
-    absolute_paths = list(ABSOLUTE_PATH_RE.finditer(text))
-    if absolute_paths:
-        issues.append(
-            Issue(
-                "warning",
-                "MACHINE_PATHS",
-                line_number(text, absolute_paths[0].start()),
-                f"发现 {len(absolute_paths)} 个机器相关绝对路径。",
-            )
-        )
-
+    locations = check_locations(text, issues)
     volatile_counts = list(VOLATILE_COUNT_RE.finditer(text))
     if len(volatile_counts) >= 3:
         issues.append(
@@ -294,14 +309,8 @@ def audit_markdown(path: Path, text: str) -> Audit:
         "lines": len(lines),
         "headings": len(headings),
         "h1": h1_count,
-        "mermaid": sum(
-            1 for line in lines if re.match(r"^```+\s*mermaid\s*$", line.strip(), re.I)
-        ),
-        "line_anchors": len(anchors),
-        "qualified_line_anchors": len(qualified_anchors),
-        "shorthand_line_anchors": len(shorthand_anchors),
-        "hash_line_anchors": len(hash_anchors),
-        "absolute_paths": len(absolute_paths),
+        "mermaid": diagram_count,
+        **locations,
         "long_paragraphs": long_paragraphs,
         "mixed_lifecycle_paragraphs": mixed_lifecycle,
     }
@@ -319,7 +328,13 @@ class StructureHTMLParser(HTMLParser):
         self.has_title = False
         self.external_assets: list[tuple[str, int]] = []
         self.hidden_content: list[int] = []
-        self.skip_main = False
+        self.ids: set[str] = set()
+        self.main_id = ""
+        self.early_targets: set[str] = set()
+        self.open_figures: list[int] = []
+        self.uncaptioned: set[int] = set()
+        self.missing_alt: list[int] = []
+        self.in_title = False
 
     def handle_starttag(
         self, tag: str, attrs_list: list[tuple[str, str | None]]
@@ -329,20 +344,33 @@ class StructureHTMLParser(HTMLParser):
         self.tags[tag] = self.tags.get(tag, 0) + 1
         line, _ = self.getpos()
 
-        if tag == "html":
+        if attrs.get("id"):
+            self.ids.add(attrs["id"])
+        if tag == "main":
+            self.main_id = attrs.get("id", "")
+        elif tag == "img":
+            if "alt" not in attrs:
+                self.missing_alt.append(line)
+            if attrs.get("src"):
+                self.links.append((attrs["src"], line))
+        elif tag == "figure":
+            self.open_figures.append(self.tags[tag])
+            self.uncaptioned.add(self.tags[tag])
+        elif tag == "figcaption" and self.open_figures:
+            self.uncaptioned.discard(self.open_figures[-1])
+        elif tag == "html":
             self.html_lang = attrs.get("lang", "")
         elif tag == "meta" and attrs.get("name", "").lower() == "viewport":
             self.has_viewport = True
         elif tag == "title":
-            self.has_title = True
+            self.in_title = True
         elif re.fullmatch(r"h[1-6]", tag):
             self.headings.append((int(tag[1]), line))
         elif tag == "a":
             href = attrs.get("href", "")
             self.links.append((href, line))
-            classes = set(attrs.get("class", "").split())
-            if href == "#main" and ("skip-link" in classes or "skip" in classes):
-                self.skip_main = True
+            if href.startswith("#") and "main" not in self.tags:
+                self.early_targets.add(unquote(href[1:]))
 
         if tag == "script" and attrs.get("src", "").startswith(("http://", "https://")):
             self.external_assets.append((attrs["src"], line))
@@ -350,6 +378,16 @@ class StructureHTMLParser(HTMLParser):
             self.external_assets.append((attrs["href"], line))
         if "hidden" in attrs or "display:none" in attrs.get("style", "").replace(" ", ""):
             self.hidden_content.append(line)
+
+    def handle_data(self, data: str) -> None:
+        if self.in_title and data.strip():
+            self.has_title = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self.in_title = False
+        elif tag == "figure" and self.open_figures:
+            self.open_figures.pop()
 
 
 def audit_html(path: Path, text: str) -> Audit:
@@ -368,7 +406,7 @@ def audit_html(path: Path, text: str) -> Audit:
     if not parser.has_viewport:
         issues.append(Issue("error", "VIEWPORT", 1, "缺少 viewport meta。"))
     if not parser.has_title:
-        issues.append(Issue("error", "TITLE", 1, "缺少 title 元素。"))
+        issues.append(Issue("error", "TITLE", 1, "缺少非空的页面标题。"))
 
     h1_count = sum(level == 1 for level, _ in parser.headings)
     if h1_count != 1:
@@ -386,10 +424,13 @@ def audit_html(path: Path, text: str) -> Audit:
         )
     if not parser.tags.get("nav"):
         issues.append(Issue("warning", "NAV", 1, "没有 nav 导航区域。"))
-    if not parser.skip_main:
-        issues.append(
-            Issue("warning", "SKIP_LINK", 1, "没有指向 #main 的跳过导航链接。")
-        )
+    if not parser.main_id or parser.main_id not in parser.early_targets:
+        issues.append(Issue("warning", "SKIP_LINK", 1, "正文前缺少指向 main 元素的跳转链接。"))
+    for target, line in parser.links:
+        if target.startswith("#") and target != "#" and unquote(target[1:]) not in parser.ids:
+            issues.append(Issue("warning", "BROKEN_FRAGMENT", line, f"页面内找不到 {target}。"))
+    for line in parser.missing_alt:
+        issues.append(Issue("warning", "MISSING_ALT", line, "图片缺少 alt 属性，装饰图可用空值。"))
 
     previous_level = 0
     for level, number in parser.headings:
@@ -406,13 +447,13 @@ def audit_html(path: Path, text: str) -> Audit:
 
     figures = parser.tags.get("figure", 0)
     captions = parser.tags.get("figcaption", 0)
-    if figures > captions:
+    if parser.uncaptioned:
         issues.append(
             Issue(
                 "warning",
                 "FIGURE_CAPTION",
                 1,
-                f"{figures} 个 figure 只有 {captions} 个 figcaption。",
+                f"{len(parser.uncaptioned)} 个 figure 缺少自己的 figcaption。",
             )
         )
 
@@ -431,37 +472,11 @@ def audit_html(path: Path, text: str) -> Audit:
                 "info",
                 "HIDDEN_CONTENT",
                 parser.hidden_content[0],
-                f"发现 {len(parser.hidden_content)} 个默认隐藏元素；确认无脚本时核心内容可见。",
+                f"发现 {len(parser.hidden_content)} 个默认隐藏元素，请确认无脚本时核心内容可见。",
             )
         )
 
-    qualified_anchors = list(QUALIFIED_LINE_ANCHOR_RE.finditer(text))
-    shorthand_anchors: list[re.Match[str]] = []
-    hash_anchors = list(HASH_LINE_ANCHOR_RE.finditer(text))
-    anchors = sorted(
-        [*qualified_anchors, *shorthand_anchors, *hash_anchors],
-        key=lambda match: match.start(),
-    )
-    if anchors:
-        issues.append(
-            Issue(
-                "warning",
-                "VOLATILE_LINE_ANCHORS",
-                line_number(text, anchors[0].start()),
-                f"发现 {len(anchors)} 个文件行号锚点；导读应优先使用稳定符号。",
-            )
-        )
-    absolute_paths = list(ABSOLUTE_PATH_RE.finditer(text))
-    if absolute_paths:
-        issues.append(
-            Issue(
-                "warning",
-                "MACHINE_PATHS",
-                line_number(text, absolute_paths[0].start()),
-                f"发现 {len(absolute_paths)} 个机器相关绝对路径。",
-            )
-        )
-
+    locations = check_locations(text, issues)
     add_local_link_issues(path, parser.links, issues)
     metrics = {
         "lines": len(text.splitlines()),
@@ -471,11 +486,7 @@ def audit_html(path: Path, text: str) -> Audit:
         "nav": parser.tags.get("nav", 0),
         "figures": figures,
         "figcaptions": captions,
-        "line_anchors": len(anchors),
-        "qualified_line_anchors": len(qualified_anchors),
-        "shorthand_line_anchors": len(shorthand_anchors),
-        "hash_line_anchors": len(hash_anchors),
-        "absolute_paths": len(absolute_paths),
+        **locations,
         "external_assets": len(parser.external_assets),
     }
     return Audit(str(path), "html", metrics, issues)

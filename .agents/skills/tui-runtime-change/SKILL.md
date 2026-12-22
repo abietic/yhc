@@ -1,24 +1,15 @@
 ---
 name: tui-runtime-change
-description: Change or review YHC TUI and runtime-state behavior, including runtime events, reducers, sub-agent progress, composer and queue semantics, session replay, rendering, responsive layout, and terminal lifecycle. Use for changes spanning internal/tui, engine runtime state, sessions, transcripts, or TUI contracts.
+description: Change or review the YHC terminal interface, reducer, queue, replay, rendering or PTY lifecycle. Use for engine changes that affect the TUI projection.
 ---
 
 # TUI Runtime Change
 
 Treat the TUI as a projection of engine-owned runtime truth.
 
-## Telemetry admission
-
-Apply `$skill-runtime` admission. This workflow is risk-bearing, so start one
-audit run before selecting a TUI contract with `skill=tui-runtime-change`,
-`kind=tui-runtime-change`, and the exact TUI/runtime scope. Record only applicable
-decision-bearing milestones: `contract_selected`, `invariants_checked`,
-`runtime_state_finished`, `presentation_finished`, and
-`verification_finished`.
-
-Finish as `blocked` when the engine-owned state contract is unresolved. The
-shared runtime owns safe structured fields, Terra accounting, parent review and
-caller-worktree separation, every terminal finish, and logging-failure recovery.
+Check [`$skill-runtime` admission](../skill-runtime/SKILL.md) for the affected TUI or runtime state.
+This is risk-bearing work. Start or reuse a run before selecting the contract.
+Use `tui-runtime-change` as the audit kind.
 
 ## Route the change
 

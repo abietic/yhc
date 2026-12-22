@@ -1132,11 +1132,12 @@ class SkillLogTest(unittest.TestCase):
             agent.write_text(
                 "interface:\n"
                 "  display_name: Ask Matt\n"
-                "  short_description: Find the right skill or workflow\n",
+                "  short_description: Find the right skill or workflow\n"
+                "policy:\n  allow_implicit_invocation: false\n",
                 encoding="utf-8",
             )
 
-            self.assertEqual(validate_skills.validate(root), [])
+            self.assertEqual(validate_skills.validate(root, local=True), [])
 
     def test_validator_accepts_upstream_superpowers_skill_without_agent_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -1152,7 +1153,7 @@ class SkillLogTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            self.assertEqual(validate_skills.validate(root), [])
+            self.assertEqual(validate_skills.validate(root, local=True), [])
 
     def test_validator_requires_shared_lifecycle_and_removed_skill(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

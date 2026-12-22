@@ -1,4 +1,4 @@
 interface:
-  display_name: "Runtime Depth Change"
-  short_description: "约束工具、Provider、恢复、Hook 与服务生命周期的高风险运行时变更"
-  default_prompt: "使用 $runtime-depth-change 处理一个 runtime 深水区切片，并记录入口、契约和专项验证。"
+  display_name: 运行时变更
+  short_description: 核对运行时的调用顺序、取消、恢复和资源释放，保护各入口的行为
+  default_prompt: 使用 $runtime-depth-change 梳理受影响的运行时入口，修改并验证相关的时序、取消和恢复行为。

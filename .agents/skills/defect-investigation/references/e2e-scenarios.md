@@ -5,24 +5,9 @@ reproduction exists. Each scenario must run in a test-owned temporary directory
 or explicitly named disposable fixture. Never reuse or mutate a real user
 session.
 
-## Provenance and Privacy
-
-A local structural audit on 2026-08-02 inspected administration metadata for 57
-sessions associated with this project from a 505-entry scanned catalog. It did
-not copy session titles, prompts, responses, credentials, environment values, or
-raw transcript records.
-
-The compatibility transcript store was sampled only by structural event and
-tool names. Common tool counts were Bash 19, Read 11, Edit 9, TaskUpdate 5,
-TaskCreate 3, TaskOutput 2, and Agent 2. Common structural record counts were
-assistant 124, user 74, attachment 25, last-prompt 24, permission-mode 21, mode
-21, file-history-snapshot 20, system 16, and queue-operation 6. These dated
-counts justify the scenario shapes below; they are not a product success metric
-or a claim about all sessions.
-
-Future audits must keep the same boundary: prefer `sessions list
---output-format json`, aggregate only necessary structure, and never commit raw
-session content.
+These scenarios use synthetic data. Review [session privacy](../SKILL.md#protect-session-data)
+before gathering new evidence. Record only the setup, behavior, independent
+expectation and cleanup needed to reproduce the issue.
 
 ## Executable Mapping
 

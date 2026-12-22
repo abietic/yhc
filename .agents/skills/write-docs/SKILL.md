@@ -1,158 +1,72 @@
 ---
 name: write-docs
-description: Write, reorganize, or audit source-backed YHC technical documentation with explicit ownership, lifecycle, diagrams, examples, and code references. Use when the user or an accepted workflow explicitly requests documentation work in project direction, architecture, guides, contributing policy, evolution ledgers, reference evidence, verification, history, or link structure. Do not trigger merely because code changed, invent unverified facts, or replace comparative research and final closeout.
+description: Write, reorganize or audit YHC documentation. Use for instructions, architecture, decisions, migration records, examples or navigation whose accuracy depends on this repository.
 ---
 
-# Write Docs
+# Maintain source-backed YHC documentation
 
-Produce one-owner documentation that lets a human or coding agent find the
-current behavior, its evidence, and the correct next document without reading a
-migration diary.
+Start with the reader's question. Follow [documentation policy](../../../docs/contributing/documentation-policy.md)
+and the affected directory index. For a spelling fix, preserve surrounding text
+and check the edited line. For a behavior claim, establish the owning source
+and lifecycle before choosing a page.
 
-## Telemetry admission
+Apply the [`$skill-runtime` admission rules](../skill-runtime/SKILL.md) to the
+existing run. For a new audit pass `--skill write-docs --kind documentation`
+and the affected path as `--scope`.
+Record only decisions that affect ownership, evidence or validation.
 
-Apply `$skill-runtime` admission before selecting a document owner. Skip logging
-when the task remains a short, local, read-only audit with no Terra delegation or
-final gate. Otherwise start an audit run before the first trigger with
-`skill=write-docs`, `kind=documentation`, and the owning document or directory.
-Record only applicable decision-bearing milestones: `reader_contract_frozen`,
-`owner_selected`, `evidence_verified`, `document_updated`, and
-`validation_finished`.
+## Give each fact one home
 
-The shared runtime owns safe structured fields, Terra accounting, the
-child/parent/caller-worktree distinction, every terminal finish, and the rule
-that an unlogged run cannot support measured delegation or ROI claims.
-
-## Load the governing context
-
-1. Read `AGENTS.md`, `PROJECT_DIRECTION.md`, and
-   [`docs/contributing/documentation-policy.md`](../../../docs/contributing/documentation-policy.md).
-2. Read `docs/README.md`, the affected directory index, and the existing owner
-   document before editing.
-3. Read `docs/migration/STATUS.md`, `REMAINING.md`, and `PLAN.md` only when the
-   change affects their owned facts.
-4. Use CodeGraph before broad search when `.codegraph/` exists. Confirm symbols,
-   callers, entrypoints, and tests from current source.
-5. Use `$reference-parity-audit` first when a claim depends on reference
-   behavior rather than current project source.
-6. Use `$human-agent-docs` when reader-task structure, terminology, examples,
-   tables, diagrams, or accessibility need substantive improvement. This skill
-   owns YHC source verification and document routing.
-
-## Select exactly one fact owner
-
-Route the document by the question it answers:
-
-| Question | Owner |
+| Reader question | Source of record |
 |---|---|
-| What is the product objective or reference-adoption rule? | `PROJECT_DIRECTION.md` |
-| How does the current implementation work? | `docs/architecture/` |
-| How does a user perform a task? | `docs/guides/` |
-| What is verified now? | `docs/migration/STATUS.md` |
-| What reproduced gap remains? | `docs/migration/REMAINING.md` |
-| What accepted work runs next? | `docs/migration/PLAN.md` |
-| What is the detailed accepted contract? | `docs/migration/plans/` |
-| What did a source comparison establish? | `docs/migration/reference/` |
-| How is evidence reproduced? | `docs/migration/verification/` |
-| How was completed work delivered? | `docs/migration/history/` |
+| How do I use or troubleshoot this? | `docs/guides/` |
+| What actually runs, and where? | `docs/architecture/` |
+| How do I maintain, test or publish it? | `docs/contributing/` or `docs/publication/` |
+| What outcome or adoption rule did we choose? | `PROJECT_DIRECTION.md` |
+| What is verified, missing or ready for work? | `docs/migration/STATUS.md`, `REMAINING.md` or `PLAN.md` respectively |
+| What was accepted, and why? | `docs/migration/plans/` or `docs/superpowers/specs/` |
+| How was it implemented and delivered? | `docs/superpowers/plans/` and `docs/migration/history/` |
+| How can I reproduce the evidence? | `docs/migration/verification/` |
+| What did a comparison establish? | `docs/migration/reference/` |
 
-Link from non-owners instead of copying counts, current state, plans, or
-completion narratives.
+Link to the owner from other pages. Preserve dated decisions and prior failures.
+Only the current execution queue authorizes selection of a migration item.
+An old plan's status describes that review. User authorization to act is separate.
 
-## Freeze the evidence boundary
+## Verify the claim before drafting
 
-1. State the reader question and the observable contract.
-2. Trace composition root to owning symbol, helpers, side effects, terminal
-   behavior, and all supported entrypoints.
-3. Read focused tests and negative paths. Treat definitions, registration,
-   imports, and comments as insufficient proof of production wiring.
-4. Classify each claim as verified fact, inference, recommendation, gap, or
-   exclusion.
-5. Label wiring as active, entrypoint-specific, active seam/no-op, partially
-   wired, or outside product closure when reachability is not uniform.
-6. For reference-derived proposals, label the adoption decision as `preserve`,
-   `adapt`, `combine`, `project-native`, `reject`, or `defer`; do not turn a
-   missing reference feature into product scope.
+1. Follow the relevant [entrypoint](../../../docs/architecture/code-map.md)
+   through production callers to the effect, error or saved state. Check other
+   supported entrypoints when their behavior differs. Registration, comments
+   and a successful build alone cannot establish reachability.
+2. Check the corresponding test or command. Record what actually ran, including
+   the negative path where it changes the next step. Label inference, planned
+   behavior, unresolved gaps and missing environments.
+3. Use `$reference-parity-audit` for a new comparative decision. Keep reference
+   versions and evidence separate from current YHC behavior. Use `.reference/`
+   or `REFERENCE_DIR` in durable instructions.
+4. Preserve required metadata, stable identifiers, existing security constraints
+   and generated-file boundaries. Update a generated source through its owner.
 
-For runtime-sensitive ordering, provider, recovery, permission, hook, service,
-session, or TUI state claims, also use `$runtime-depth-change` or
-`$tui-runtime-change` as applicable.
+## Improve the reading path
 
-## Write the document
+For a rewrite, use [examples and diagrams](../human-agent-docs/references/writing-patterns.md).
+The reader should be able to run a safe example, recognize the result and locate
+the evidence. Use the [review guide](../human-agent-docs/references/review-rubric.md)
+for structural changes, including accessibility and HTML fallback. Read these
+files directly within this task, without starting a second writing workflow.
 
-Start every durable document with H1, lifecycle metadata, freshness or snapshot
-metadata, and a precise Ownership banner. Use lower-kebab focused filenames and
-the repository status vocabulary from the policy.
+For a collection, inventory each path once. Record H1, lifecycle, ownership,
+current owner, inbound index, evidence and a KEEP, CORRECT, RENAME or MERGE
+decision. Map moves before changing paths. Preserve unique evidence, repair
+links, labels and anchors, then search for stale names and conflicting status.
+Seek independent review for claims about security, permissions, persistence,
+concurrency, recovery or lifecycle.
 
-Choose the smallest useful structure:
+## Verify the edited tree
 
-- Current architecture: decision and boundary, ownership, flow or ordering,
-  entrypoint differences, invariants and failures, code references.
-- Guide: outcome, prerequisites, executable steps, expected result, failure
-  recovery, maintainer references.
-- Plan: problem, scope and non-goals, frozen invariants, ordered slices, gates,
-  rollback, source owners.
-- Gap: observable mismatch, current evidence, consequence, acceptance state.
-- Reference: named snapshot, observable question, evidence matrix, verdict,
-  consequences, current owner link.
-- Verification: contract, environment, command or fixture, pass/fail rule,
-  evidence limitations.
-- History: completed date, state at closeout, outcome, evidence, current
-  replacement. Use past tense.
-
-Omit empty sections. Lead with the result rather than research chronology.
-Define project vocabulary once, use exact runtime names, and qualify
-entrypoint-specific or helper-only behavior.
-
-## Select diagrams and examples
-
-- Use a sequence diagram for ordered interactions across three or more actors.
-- Use a flowchart for branching, ownership transfer, or one source feeding
-  several consumers.
-- Use a table for exact mappings, capability matrices, inventories, or
-  entrypoint differences.
-- Skip a diagram for a single fact or linear explanation already clear in
-  prose.
-- Keep Mermaid labels quoted when they contain punctuation. Use stable
-  conceptual labels instead of volatile counts.
-- Keep examples executable and state omitted security, persistence, entrypoint,
-  or failure details.
-
-## Add code references
-
-- Write `symbol + repository-relative link + ownership reason`.
-- Anchor to the declaration or first executable statement, never a blank line,
-  comment-only line, closing brace, or incidental caller.
-- Link production callers when a helper's wiring status matters.
-- Do not paste large source excerpts or machine-specific absolute paths.
-
-## Reorganize or audit one by one
-
-1. Enumerate every file in scope exactly once.
-2. Record H1, filename, lifecycle, ownership, current owner, inbound index,
-   code evidence, and KEEP/CORRECT/RENAME/MERGE decision.
-3. Freeze rename and merge mappings before moving files.
-4. Preserve distinct evidence; merge only duplicated ownership or narrative.
-5. Update directory indexes and all Markdown link labels, not only targets.
-6. Scan for old names, stale active language in history/reference, duplicated
-   plan state, and volatile counts outside their owner.
-7. Request independent review for security, permissions, persistence,
-   concurrency, recovery, or lifecycle claims.
-
-## Validate the document, then hand off closeout
-
-Run document-specific checks after the last edit:
-
-```bash
-make docs-check
-```
-
-Use `$human-agent-docs` structural auditing when readability or accessibility
-was in scope. Then hand the changed owners, code evidence, local validation,
-exclusions, and remaining uncertainty to `$iteration-workflow` for shared
-caller-tree verification, committed evidence, staging, and any authorized
-commit.
-
-Stop and mark the claim unresolved when current source, tests, and entrypoints
-cannot establish it. Never convert intent, a reference recommendation, or a
-registered symbol into a current implementation claim.
+Run `make docs-check` after the final edit. Exercise changed examples when
+possible. For diagrams verify the actual render and text alternatives. A
+structural check cannot establish behavior or visual quality. Hand changed
+paths, tests, exclusions and remaining uncertainty to `$iteration-workflow`
+for committed-tree verification.

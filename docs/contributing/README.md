@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-22
 
 > **Ownership:** 帮贡献者从手头的任务找到要改的文件、能验证结果的测试和提交步骤。
 
@@ -28,3 +28,17 @@
 - 评估外部做法时，先按[项目方向](../../PROJECT_DIRECTION.md)记录取舍。已复现的缺口和已接受的计划各有[记录位置](../migration/README.md)。
 - 公开发布前核对[来源与许可](../publication/README.md)、[LICENSE](../../LICENSE) 和 [NOTICE](../../NOTICE)。追溯早期目录迁移时查[切换记录](public-canonical-cutover.md)。
 - 由 Agent 维护文档时，按[文档工作流程](../../.agents/skills/write-docs/SKILL.md)核对事实和链接。
+
+## 维护仓库技能
+
+先从[技能分工](../../AGENTS.md#skill-routing)判断这次要改什么。例如，维护指南把一项行为分到了错误的页面，改 [`write-docs`](../../.agents/skills/write-docs/SKILL.md)。页面选对了，读者仍然不知道怎样判断命令是否成功，改 [`human-agent-docs` 的写作示例](../../.agents/skills/human-agent-docs/references/writing-patterns.md)，再按[评审方法](../../.agents/skills/human-agent-docs/references/review-rubric.md)复测。
+
+每个项目技能的 `SKILL.md` 说明任务与做法，`agents/openai.yaml` 决定 Codex 中的显示和自动调用策略。安装 Python 3 和 PyYAML 后，在仓库根目录运行以下检查。
+
+```sh
+python3 .agents/skill-runtime/validate_skills.py
+python3 -m unittest discover -s .agents/skill-runtime
+python3 -m unittest discover -s .agents/skills/human-agent-docs/scripts
+```
+
+默认检查随仓库分发的技能和新建且未被 Git 忽略的技能。要额外核对被忽略的本地副本，给第一条命令加 `--include-local`。本地扩展按各自的元数据检查，无需补写项目专用的默认提示词。修改调用规则后，在新会话里分别试一次普通请求和显式点名，检查实际选中的技能。

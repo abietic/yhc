@@ -1,28 +1,18 @@
 ---
 name: migration-slice
-description: Execute exactly one accepted YHC migration, compatibility, or product-evolution slice from docs/migration/PLAN.md. Use when asked to continue the next P/Tier item, implement a named PLAN slice, or close one accepted checklist with source-backed code, tests, and documentation. Do not use for broad backlog completion, research-only work, unresolved product scope, or unresolved architecture decisions.
+description: Deliver one accepted YHC execution-queue item with its compatibility decision, tests and evidence.
 ---
 
 # Migration Slice
 
-Execute accepted compatibility and project-native evolution slices as well as
-legacy migration work.
+Work on one accepted slice from the [execution queue](../../../docs/migration/PLAN.md).
+Check dependencies and promotion gates before implementation. An empty queue
+or a deferred item leaves nothing to execute. Keep scope, architecture,
+compatibility decisions and acceptance in the parent review.
 
-Execute one accepted evolution slice at a time. Keep product scope, reference
-adoption, architecture decisions, diff review, and final verification in Codex.
-
-## Telemetry admission
-
-Apply `$skill-runtime` admission and start one audit run before changing files,
-delegating, or running final gates, with
-`skill=migration-slice`, `kind=migration-slice`, and the selected slice ID
-as scope. Record only applicable decision-bearing milestones:
-`scope_selected`, `contract_frozen`,
-`implementation_finished`, and `gates_finished` milestones.
-
-The shared runtime owns data minimization, Terra start/finish/assessment,
-terminal outcomes, logging-failure recovery, and the ban on measured ROI claims
-without a complete logged run.
+Check [`$skill-runtime` admission](../skill-runtime/SKILL.md) for the accepted slice ID.
+Reuse a parent run when present.
+Use `migration-slice` as the audit kind.
 
 ## Establish current state
 
@@ -36,7 +26,7 @@ without a complete logged run.
 ## Freeze the behavioral contract
 
 Read current Go source, production callers, helpers, and tests first. Then read
-direct source and tests from only the references named by the accepted contract.
+reference sources and tests only if the accepted contract requires a comparison.
 
 Define observable acceptance criteria for:
 

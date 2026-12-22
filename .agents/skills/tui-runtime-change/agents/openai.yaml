@@ -1,4 +1,4 @@
 interface:
-  display_name: "TUI Runtime Change"
-  short_description: "按 engine truth、回放与终端契约实现并验证 TUI 运行时变更"
-  default_prompt: "使用 $tui-runtime-change 修改或评审当前 TUI/runtime 行为，并记录契约和专项验证。"
+  display_name: 终端交互变更
+  short_description: 从事件和状态变化追到终端显示，验证回放、输入队列和交互行为
+  default_prompt: 使用 $tui-runtime-change 核对引擎事件、状态更新和终端显示，按场景选择回放、PTY 或实机验证。
