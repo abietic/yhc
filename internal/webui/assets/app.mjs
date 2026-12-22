@@ -111,6 +111,7 @@ const workbenchPanels = createWorkbenchPanelRegistry({
   document,
   inspector: $('inspector'),
   tablist: document.querySelector('.inspector-tabs'),
+  catalogStatus: $('panel-refresh-status'),
   onSelect: activateInspectorPanel,
 });
 workbenchPanels.registerNative({
@@ -1127,6 +1128,7 @@ function bootstrapWorkbenchPanels() {
     apply: (catalog) => {
       if (workbenchPanels.replaceCatalog({
         nativePanels: catalog.native_panels,
+        stale: catalog.stale,
         panels: catalog.panels,
       })) {
         workbenchPanels.render(activeSession(state));

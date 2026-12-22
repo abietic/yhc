@@ -4588,7 +4588,7 @@ privacy:
       match_sha256: 6da19f5057f0dd1085db2213932a52da09a1df6b9194447953db96f7e48663a7
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/app.mjs
-      line: 1892
+      line: 1894
       rule_id: credential-assignment
       match_sha256: 7be5b39a6e1069827d150a278fb65d3c2390f796795f7bb7de3965780d39150c
       purpose: runtime-loopback
@@ -4643,7 +4643,7 @@ privacy:
       match_sha256: b8171599076834fe8e3ef6b87f0bdd7ce965998c347e33d1217c3a38b0457eb0
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/index.html
-      line: 557
+      line: 558
       rule_id: private-url
       match_sha256: 53aee2ca762b9729196afeefd22bd5abdcbdf87a0f29cc0dd2f6902a22e73e4f
       purpose: documentation-example

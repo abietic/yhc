@@ -192,3 +192,25 @@ test('quiet batches retain the global close assertions and cannot change live or
   }
   assert.throws(() => parseOptions(['--quiet-batch']));
 });
+
+test('cleanup identifies replaced control directories without deleting them', async t => {
+  const { finishControlDirectories } = await import('../browser-use/acceptance/cross-window-attempt.cjs');
+  const fs = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = fs.mkdtempSync(join(tmpdir(), 'yhc-cleanup-'));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const dir = join(root, 'control');
+  fs.mkdirSync(dir, {mode:0o700});
+  const original = new Map([[dir, fs.lstatSync(dir)]]);
+  fs.renameSync(dir, join(root, 'saved'));
+  const gone = {};
+  finishControlDirectories(original, gone);
+  assert.deepEqual(gone, {controlDirectories:1, remainingControlDirectories:0});
+  fs.mkdirSync(dir, {mode:0o700});
+  const receipt = {};
+  assert.throws(() => finishControlDirectories(original, receipt), /changed owner/);
+  assert.deepEqual(receipt, {controlDirectories:1, controlCleanupFailure:'identity'});
+  assert.ok(fs.existsSync(dir));
+  assert.ok(fs.existsSync(join(root, 'saved')));
+});

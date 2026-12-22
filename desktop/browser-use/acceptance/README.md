@@ -81,6 +81,18 @@ node desktop/browser-use/acceptance/native-desktop.cjs
 
 使用本地脚本服务，不读真实模型密钥。命令输出 JSON 回执路径，任一阶段失败立即停止。结果仅代表专用测试窗口和本次实包。
 
+## 双挂载时验证草稿、选区和键盘操作
+
+在同一实包环境中运行以下本地场景。测试依赖与上节相同。保持桌面解锁，不要操作测试窗口。
+
+```sh
+node desktop/browser-use/acceptance/dual-composer.cjs
+```
+
+[双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后两个活动目标仍能看见。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
+
+回执 `attempts[].composer` 只保留两组尺寸、布局与操作结果。检查合成组合键事件不会误提交，不代替真人输入法、物理跨屏、帧率或真实模型成绩。该回执单列，不放入计分汇总。控制目录清理抛错时，`attempts[].cleanup.controlCleanupFailure` 标明检查、身份核对、移除或复核步骤。目录身份变化时保留现场并报错。
+
 ## 验收会话插件和项目恢复
 
 在干净的 macOS 检出中，使用构建本机未签名目录包时的 Go 工具链和桌面依赖。沿用上述 `YHC_ACCEPTANCE_APP`、`YHC_TEST_CHROMIUM` 和已有系统授权。从仓库根目录运行
@@ -107,7 +119,7 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [联测入口](workbench-panels.cjs)核对默认后端可复现且未链接示例，完整 CLI 只负责在临时 HOME 造数和管理插件。[桌面端](../../scripts/heavy_workbench_acceptance.cjs)复用 206 → 208 条消息、图片、展开 Diff、流式更新和跨消息选区测试。帧间隔另列。配对 Web 使用独立临时进程、一次性配对和测试浏览器，检查无桌面桥、无桌面操作区。
 
-[两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，会话、草稿、焦点及输入选区保持。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
+[两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，检查器仅在损坏阶段提示刷新失败，修复后提示清除。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
 ### 复查工作台外观、草稿与偏好重启
 
@@ -195,6 +207,15 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
 
 要核对原生取帧来源，在上面四条 `cross-session.cjs` 命令前加 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。[观察器](native-captures.cjs)仅订阅两个原生助手的调试类别，按本轮应用路径及子进程过滤。助手在启动服务和调用 `SCScreenshotManager.captureImage` 前分别发出固定的 `ready`、`capture` 标记。回执 `attempts[].nativeCaptures` 按通用窗口和 TextEdit 分列相对观察起点的毫秒数，不含画面、标题或进程号。缺少任一挂载的启动标记或日志流中断时为 `null`。用辅助核验检查严格组两项为零、主动 Watch 两项均有取帧。未开启观察器时不推断取帧次数。系统整机计数和实际弹窗单列。
+
+本地恢复和真实模型的单窗口场景也可显式设置 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。观察器只统计本次挂载的通用窗口助手。`attempts[].nativeCaptures` 带 `scope: "single-window"`，`computer` 记录相对毫秒，未挂载的 `textedit` 为 `null`。离线汇总中 `frames[].native.computer` 为次数，空数组对应 0。整个 `native` 为 `null` 表示未开启或无法确认，不能记成零。进程不符、缺少就绪或事件丢失时用未测，单窗口计数与业务判分分开。
+
+可先在原有授权下跑本地正反对照。两条命令各执行两轮，使用本机脚本服务，无需模型密钥。前者核对静默，后者等到实际显示原生窗口首帧再关闭，可能出现系统录屏提示。
+
+```sh
+YHC_ACCEPTANCE_NATIVE_FRAMES=1 npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch
+YHC_ACCEPTANCE_NATIVE_FRAMES=1 npm --prefix desktop run acceptance:cross-window -- --recovery --close-preview
+```
 
 真实模型和本地恢复批量使用 `--quiet-batch`，不可与旧开关叠加。可用 `npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch` 做本地恢复对照。原 `--no-preview` 只限制通用原生窗口的自动预览。各组保留选窗、单次审批、显式截图及业务判据。应用内窗口与帧记录不能证明系统未出现提示。
 

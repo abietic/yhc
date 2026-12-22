@@ -40,7 +40,9 @@ Visible windows refresh the catalog independently of the engine.
 
 The server
 shares reads across clients and retains the last complete catalog when a
-manifest is invalid. Embedded hosts without a settings binding serve their
+manifest is invalid. The inspector announces the retained catalog once when
+`stale` becomes true and clears the notice on the next successful read, even
+if the tabs are unchanged. Embedded hosts without a settings binding serve their
 static catalog. Contributed tabs project selected fields from the current client
 session. The built-in Activity, Tasks and Changes tabs retain their own data
 sources. See the [panel example and lifecycle](runtime/core-module-composition.md#给工作台增加会话面板).

@@ -1309,6 +1309,18 @@ summary:focus-visible {
   border-left: 1px solid var(--border-subtle);
 }
 
+/* Leave the live region mounted between refreshes without an empty flex row. */
+#panel-refresh-status:empty { position: absolute; }
+#panel-refresh-status:not(:empty) {
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .inspector-header {
   flex: 0 0 auto;
   position: sticky;

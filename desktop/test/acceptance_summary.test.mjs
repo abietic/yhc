@@ -227,3 +227,20 @@ test('frame accounting separates native starts and explicit tools, with no estim
   delete a.turn.toolBatches;
   assert.deepEqual(sources(), {preview:null,native:null,screenshotTools:null});
 });
+
+test('a measured single window has no TextEdit sample and does not change task scores', () => {
+  const r = live('offset');
+  const a = r.attempts[0];
+  const frame = () => summarizeEvidence([r]).records[0].frames[0].native;
+  a.nativeCaptures = {scope:'single-window',computer:[],textedit:null};
+  assert.deepEqual(frame(), {computer:0,textedit:null});
+  a.nativeCaptures.computer.push(17);
+  assert.deepEqual(frame(), {computer:1,textedit:null});
+  assert.equal(summarizeEvidence([r]).results.offset.status,'pass');
+  a.nativeCaptures.textedit = [];
+  assert.equal(frame(), null);
+  a.nativeCaptures = {computer:[],textedit:null};
+  assert.equal(frame(), null);
+  a.nativeCaptures = null;
+  assert.equal(frame(), null);
+});

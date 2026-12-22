@@ -113,3 +113,16 @@ test('appearance failures identify the first specific contradiction despite repo
     assert.equal(summary.scored.results.web.status,'pass');
   }
 });
+
+test('new panel reports prove both the stale warning and recovery without backfilling old reports', () => {
+  const web = structuredClone(base);
+  const steps = web.result.panel.steps;
+  for (const step of steps) step.noticeVisible = step.stale;
+  const status = () => verify([web]).scored.results.web.status;
+  assert.equal(status(),'pass');
+  steps[3].noticeVisible = true;
+  assert.equal(status(),'fail');
+  steps[3].noticeVisible = false;
+  delete steps[2].noticeVisible;
+  assert.equal(status(),'fail');
+});

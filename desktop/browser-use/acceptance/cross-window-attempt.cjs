@@ -86,17 +86,31 @@ function ownedResources(app) {
     }
     receipt.remainingProcesses = remaining().length;
     if (receipt.remainingProcesses) throw new Error('owned process survived');
-    for (const [dir, before] of directories) {
-      const after = fs.lstatSync(dir, {throwIfNoEntry:false});
-      if (!after) continue;
-      assert.ok(after.isDirectory() && before.dev === after.dev && before.ino === after.ino, 'control directory changed owner');
-      fs.rmSync(dir, {recursive:true});
-    }
-    receipt.controlDirectories = directories.size;
-    receipt.remainingControlDirectories = [...directories.keys()].filter(dir => fs.existsSync(dir)).length;
+    finishControlDirectories(directories, receipt);
   }
   sample();
   return {sample, finish};
+}
+
+function finishControlDirectories(directories, receipt) {
+  receipt.controlDirectories = directories.size;
+  let stage;
+  try {
+    for (const [dir, before] of directories) {
+      stage = 'inspect';
+      const after = fs.lstatSync(dir, {throwIfNoEntry:false});
+      if (!after) continue;
+      stage = 'identity';
+      assert.ok(after.isDirectory() && before.dev === after.dev && before.ino === after.ino, 'control directory changed owner');
+      stage = 'remove';
+      fs.rmSync(dir, {recursive:true});
+    }
+    stage = 'verify';
+    receipt.remainingControlDirectories = [...directories.keys()].filter(dir => fs.existsSync(dir)).length;
+  } catch (error) {
+    receipt.controlCleanupFailure = stage;
+    throw error;
+  }
 }
 
 async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, quietBatch, signal, receipt, save}) {
@@ -147,8 +161,10 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     if (manual) args.push('--manual-window-preview');
     app = await _electron.launch({executablePath:paths.executable, args, env, timeout:45000});
     resources = ownedResources(app);
-    if (tracing && process.env.YHC_ACCEPTANCE_NATIVE_FRAMES === '1') {
-      captures = require('./native-captures.cjs').observeCaptures(paths.app);
+    // Only these scenarios have a fixed, independently known set of helpers.
+    if ((tracing || (!scenario && provider)) && process.env.YHC_ACCEPTANCE_NATIVE_FRAMES === '1') {
+      const scope = tracing ? 'cross-session' : 'single-window';
+      captures = require('./native-captures.cjs').observeCaptures(paths.app, scope);
     }
     main = await app.firstWindow({timeout:25000});
     main.setDefaultTimeout(20000);
@@ -192,7 +208,8 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     chooseReceiptWindow({pickerPath:compiled.pickerPath, pickerPID:picker.pid, title:fixture.title, receipt});
     phase('window-ready');
     await ready('chatComputer');
-    resources.sample();
+    const mounted = resources.sample();
+    captures?.sample(mounted);
     receipt.bothMounted = true;
     preview.readyAt = Date.now();
     if (manual) {
@@ -256,7 +273,10 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   } finally {
     const cleanup = receipt.cleanup = {};
     let ownershipChecked = true;
-    try { resources?.sample(); } catch { ownershipChecked = false; }
+    try {
+      const rows = resources?.sample();
+      if (rows) captures?.sample(rows);
+    } catch { ownershipChecked = false; }
     if (session) {
       try {
         await drop('browserUse');
@@ -296,4 +316,4 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   }
 }
 
-module.exports = { expandCapability, hideAndMonitorViewer, runAttempt };
+module.exports = { expandCapability, finishControlDirectories, hideAndMonitorViewer, runAttempt };
