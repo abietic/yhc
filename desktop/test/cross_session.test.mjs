@@ -72,3 +72,20 @@ test('quiet evidence requires the first rendered page, four distinct ready targe
     assert.throws(() => validate(copy));
   }
 });
+
+test('native frame events belong to mounted helper processes, never the whole machine', async () => {
+  const {captureCounts} = await import('../browser-use/acceptance/native-captures.cjs');
+  const owners = new Map([[5,'computer'],[6,'textedit'],[7,'textedit']]);
+  const event = (pid, kind, name) => ({pid,kind,name,ms:15});
+  const events = [...owners].map(([pid,kind]) => event(pid,kind,'ready'));
+  events.push(event(10,'computer','capture'));
+  const read = () => captureCounts(owners, events);
+  assert.deepEqual(read(), {computer:[],textedit:[]});
+  events.push(event(5,'computer','capture'), event(6,'textedit','capture'));
+  assert.deepEqual(read(), {computer:[15],textedit:[15]});
+  events.shift();
+  assert.equal(read(), null);
+  events.push(event(5,'textedit','ready'));
+  assert.equal(read(), null);
+  assert.equal(captureCounts(new Map(), []), null);
+});

@@ -88,9 +88,41 @@ function inspectCrossSession(report, record) {
   return inspectAttemptContract(report, 1, record, report.noPreview);
 }
 
+// Keep business scores and the scope of the preview observation independent.
+// Missing telemetry must not be reported as zero screen captures.
+function frameSources(attempt) {
+  const windows = (attempt.preview?.trace ?? attempt.cross?.trace)?.windows;
+  const native = attempt.nativeCaptures;
+  const batches = attempt.turn?.toolBatches;
+  const tools = Array.isArray(batches) && batches.every(Array.isArray) ? batches.flat() : null;
+  const preview = Array.isArray(windows) ? Object.fromEntries(
+    ['requested','replies','rejected','late','replyAfterClose','rejectAfterClose'].map(key => [
+      key, windows.every(w => Number.isSafeInteger(w?.[key]) && w[key] >= 0) ?
+        windows.reduce((n,w) => n+w[key], 0) : null,
+    ])) : null;
+  return {
+    preview,
+    native: ['computer','textedit'].every(kind => Array.isArray(native?.[kind]) &&
+      native[kind].every(ms => Number.isSafeInteger(ms) && ms >= 0)) ?
+      {computer:native.computer.length, textedit:native.textedit.length} : null,
+    screenshotTools: tools && {
+      computer:tools.filter(n => n === 'mcp__yhc-computer-use__screenshot').length,
+      cdp:tools.filter(n => n === 'mcp__yhc-chat-browser__screenshot').length,
+    },
+  };
+}
+
 function inspectAttemptContract(report, planned, record, requireSilence) {
   const {attempts,fixture} = report;
   if (!Array.isArray(attempts)) return 'missing-attempts';
+  const strict = report.quietBatch === true;
+  record.previewMode = strict ? 'quiet-batch' : report.noPreview ? 'no-preview' :
+    report.closePreview ? 'close-preview' : 'automatic';
+  record.quietTrace = !strict ? 'untested' :
+    report.noPreview === true && report.closePreview === false && attempts.length === planned &&
+    attempts.every(a => allTrue(a?.preview,'neverOpened','stayedClosed','traceVerified') &&
+      quietTraceOK(a.preview.trace)) ? 'pass' : 'fail';
+  record.frames = attempts.map(frameSources);
   const failed = attempts.find(a=>a?.failedPhase);
   if (['browser-panel','computer-panel','native-pick','native-reconnect','select-receipt','model'].includes(failed?.failedPhase)) {
     record.failedPhase = failed.failedPhase;
@@ -100,7 +132,7 @@ function inspectAttemptContract(report, planned, record, requireSilence) {
   if (!allTrue(report,'fixtureRemoved','dailyChromePreserved') || report.addedDockTiles !== 0) return 'cleanup';
   if (report.interrupted !== false || report.failedPhase || attempts.some(a=>a.bothMounted !== true)) return 'incomplete';
   if (requireSilence && (report.noPreview !== true || report.closePreview || attempts.some(a => !allTrue(a.preview,'neverOpened','stayedClosed')))) return 'preview';
-  if (report.quietBatch && attempts.some(a => a.preview.traceVerified !== true || !quietTraceOK(a.preview.trace))) return 'preview-trace';
+  if (report.quietBatch && record.quietTrace !== 'pass') return 'preview-trace';
   for (const attempt of attempts) {
     const cleanup = attempt.cleanup;
     const missing = ['passed','browserDetached','windowStillReady','windowDetached','fixtureRemoved']
@@ -216,4 +248,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {summarizeEvidence, inspectRounds, inspectCrossSession};
+module.exports = {summarizeEvidence, inspectRounds, inspectCrossSession, frameSources};

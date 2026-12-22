@@ -161,7 +161,7 @@ async function main() {
   fs.mkdirSync(output, { recursive: true });
   const out = fs.mkdtempSync(path.join(output, 'appearance-'));
   const before = dailyChrome();
-  const report = { passed: false, package: await packageIdentity(app) };
+  const report = { mode: 'local-scenario', fixture: 'appearance', passed: false, package: await packageIdentity(app) };
   const root = fs.mkdtempSync('/tmp/yhc-appearance-');
   const file = path.join(out, 'appearance.json');
   console.log(file);

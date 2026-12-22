@@ -28,7 +28,7 @@ function compileReceiptFixture(root, {pixels = false} = {}) {
   const pixelPath = path.join(root, 'PixelReceipt');
   const cache = path.join(root, 'swift-cache');
   fs.mkdirSync(cache, { recursive:true, mode:0o700 });
-  execFileSync('xcrun', ['swiftc', source('ReceiptWindow.swift'), '-o', receiverPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
+  execFileSync('xcrun', ['swiftc', source('ReceiptWindow.swift'), source('ReceiptReadiness.swift'), '-o', receiverPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
   execFileSync('xcrun', ['swiftc', source('PickerSteps.swift'), source('PickReceiptWindow.swift'), '-o', pickerPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
   if (pixels) execFileSync('xcrun', ['swiftc', source('PixelReceipt.swift'), '-o', pixelPath, '-module-cache-path', cache], { timeout:120_000, env:childEnvironment(root) });
   return { receiverPath, pickerPath, pixelPath };

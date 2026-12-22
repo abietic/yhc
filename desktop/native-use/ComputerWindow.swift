@@ -6,6 +6,9 @@ import Foundation
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+import OSLog
+
+private let frameLog = Logger(subsystem: "com.abietic.yhc.native", category: "computer")
 
 private let maximumRequestBytes = 32 * 1024
 private let maximumNodes = 128
@@ -394,6 +397,7 @@ private final class ComputerWindow {
 
     private func capture(filter: SCContentFilter, config: SCStreamConfiguration) async throws -> CGImage {
         try await withCheckedThrowingContinuation { continuation in
+            frameLog.debug("capture")
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { image, error in
                 if let image { continuation.resume(returning: image) }
                 else { continuation.resume(throwing: error ?? WindowError.screen) }
@@ -418,6 +422,7 @@ private final class Server {
     }
 
     func run() async {
+        frameLog.debug("ready")
         while let line = readLine(strippingNewline: true) {
             guard line.utf8.count <= maximumRequestBytes, let data = line.data(using: .utf8),
                   let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let id = request["id"] as? Int else { continue }

@@ -5,6 +5,9 @@ import Foundation
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+import OSLog
+
+private let frameLog = Logger(subsystem: "com.abietic.yhc.native", category: "textedit")
 
 private let textEditBundleID = "com.apple.TextEdit"
 private let maximumDocumentBytes = 64 * 1024
@@ -224,6 +227,7 @@ private final class TextEditWindow {
 
     private func capture(filter: SCContentFilter, config: SCStreamConfiguration) async throws -> CGImage {
         try await withCheckedThrowingContinuation { continuation in
+            frameLog.debug("capture")
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { image, error in
                 if let image { continuation.resume(returning: image) }
                 else { continuation.resume(throwing: error ?? PilotError.screen) }
@@ -319,6 +323,7 @@ private final class Server {
     init(path: String) throws { window = TextEditWindow(document: try ApprovedDocument(path: path)) }
 
     func run() async {
+        frameLog.debug("ready")
         while let line = readLine(strippingNewline: true) {
             guard line.utf8.count <= maximumRequestBytes,
                   let data = line.data(using: .utf8),

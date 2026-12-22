@@ -18,6 +18,8 @@ function validateTrace(trace, automatic, {quietBatch = false, checkWatch = false
         assert.equal(row.owner, i === 2 ? 'B' : 'A');
         assert.equal(row.action, 'watch');
         assert.ok(row.replies > 0 && row.renderReady <= row.closed && row.lastRequest <= row.closed);
+        assert.ok(Number.isSafeInteger(row.rejected) && row.rejected >= 0);
+        assert.ok(Number.isSafeInteger(row.replies) && row.requested === row.replies + row.rejected);
         assert.equal(row.focused, false);
         assert.equal(row.late, 0);
         assert.equal(row.replyAfterClose, 0);

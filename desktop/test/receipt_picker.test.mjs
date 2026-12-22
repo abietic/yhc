@@ -66,3 +66,35 @@ for fault in ["popup", "menu", "missing", "multiple", "mismatch", "allow", "pres
       assert.ok(time >= 25000 && time < 25120);
     }
   });
+
+test('receipt publishes only when its own exact window is listed on screen',
+  {skip: process.platform !== 'darwin'}, t => {
+    const dir = temporary(t);
+    const main = path.join(dir, 'main.swift');
+    const executable = path.join(dir, 'ready');
+    fs.writeFileSync(main, `
+import AppKit
+let row: [String:Any] = [
+    kCGWindowOwnerPID as String: 77, kCGWindowNumber as String: 42,
+    kCGWindowLayer as String: 0, kCGWindowName as String: "Receipt",
+    kCGWindowIsOnscreen as String: true,
+    kCGWindowBounds as String: CGRect(x: -200, y: 0, width: 300, height: 100).dictionaryRepresentation
+]
+func listed(_ rows: [[String:Any]]) -> Bool {
+    receiptListed(rows, pid: 77, number: 42, title: "Receipt")
+}
+let other = row.merging([kCGWindowNumber as String: 43]) { _, value in value }
+precondition([[], [other], [other, row]].map(listed) == [false, false, true])
+for (key, value) in [(kCGWindowOwnerPID, 78 as Any), (kCGWindowName, "Other"),
+                     (kCGWindowLayer, 1), (kCGWindowIsOnscreen, false),
+                     (kCGWindowBounds, CGRect.zero.dictionaryRepresentation)] {
+    let invalid = row.merging([key as String: value]) { _, new in new }
+    precondition(!listed([invalid]))
+    precondition(!listed([row.filter { $0.key != key as String }]))
+}
+precondition(!receiptListed([row], pid: 77, number: 0, title: "Receipt"))
+`);
+    execFileSync('xcrun', ['swiftc', path.join(import.meta.dirname,
+      '../browser-use/acceptance/ReceiptReadiness.swift'), main, '-o', executable]);
+    execFileSync(executable);
+  });

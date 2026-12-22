@@ -55,3 +55,61 @@ test('contradictions identify the affected group and field even when top-level p
     assert.deepEqual(verify([copy,base]).issues,[issue]);
   }
 });
+
+function appearance() {
+  const light = {native:'light', renderer:'daybreak'};
+  const dark = {native:'dark', renderer:'polar-night'};
+  const draft = {width:1220,height:810,prompt:58,composer:120,cancel:0,visible:0,bodyOverflow:0,scrollOverflow:0};
+  return {package:{...pkg},passed:true,initial:light,draft,keyboard:true,
+    narrow:{...draft,width:700,height:560,prompt:156.8,composer:252.8},activeVisible:true,
+    viewer:[light,dark,light].map(theme=>({...theme,mode:theme.native,
+      colors:Array(2).fill(theme === light ? 'rgb(255, 255, 255)' : 'rgb(21, 29, 49)')})),
+    disconnect:true,restart:dark,dailyChromePreserved:true,fixtureRemoved:true};
+}
+
+test('appearance is an optional same-package observation, including the original untagged report', () => {
+  const r = appearance();
+  const tagged = {...r,mode:'local-scenario',fixture:'appearance'};
+  assert.equal(verify([base]).auxiliary.appearance.status,'untested');
+  assert.ok(verify([r]).issues.includes('no-default-package'));
+  for (const report of [r,tagged]) {
+    const result = verify([report,base]);
+    assert.deepEqual(result.issues,[]);
+    assert.equal(result.auxiliary.appearance.status,'pass');
+    assert.equal(result.scored.results.desktop.status,'untested');
+    assert.equal(result.scored.results.human.status,'untested');
+    assert.equal(result.scored.results.pixels.status,'untested');
+    assert.equal(result.special.plugins.status,'untested');
+  }
+  assert.deepEqual(verify([r,base,tagged]).issues,['appearance.duplicate']);
+});
+
+test('appearance failures identify the first specific contradiction despite reported success', () => {
+  for (const [bad,field] of [
+    [r=>r.package.backendSHA256='6'.repeat(64),'package'],
+    [r=>r.initial.renderer='polar-night','initial.renderer'],
+    [r=>delete r.draft,'draft.width'],
+    [r=>delete r.keyboard,'keyboard'],
+    [r=>r.narrow.width=1220,'narrow.width'],
+    [r=>r.narrow.scrollOverflow=1,'narrow.scrollOverflow'],
+    [r=>r.narrow.prompt=r.draft.prompt,'narrow.prompt'],
+    [r=>r.draft.composer=null,'draft.composer'],
+    [r=>r.activeVisible=false,'activeVisible'],
+    [r=>r.viewer.pop(),'viewer'],
+    [r=>r.viewer[1].colors[1]=r.viewer[0].colors[1],'viewer[1].colors'],
+    [r=>r.viewer[1].native='light','viewer[1].native'],
+    [r=>r.viewer[2].mode='dark','viewer[2].mode'],
+    [r=>r.disconnect=false,'disconnect'],
+    [r=>r.restart={...r.initial},'restart.native'],
+    [r=>r.fixtureRemoved=false,'fixtureRemoved'],
+    [r=>r.dailyChromePreserved=false,'dailyChromePreserved'],
+    [r=>r.passed=false,'passed'],
+  ]) {
+    const r = structuredClone(appearance());
+    bad(r);
+    const summary = verify([base,r]);
+    assert.deepEqual(summary.issues,['appearance.'+field]);
+    assert.equal(summary.auxiliary.appearance.status,'fail');
+    assert.equal(summary.scored.results.web.status,'pass');
+  }
+});

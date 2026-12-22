@@ -47,6 +47,8 @@ node desktop/browser-use/acceptance/cancel-session.cjs
 
 ### 定位授权选窗失败
 
+[收据测试窗](ReceiptWindow.swift)在系统在屏列表中核对自身 PID、窗口号、标题、层级和尺寸后才写出首次状态。驱动等不到状态就结束并清理测试窗，不发起授权。
+
 [验收助手](PickReceiptWindow.swift)只操作本次助手的 AX 控件。每次选窗在 `attempts[].pickers` 中追加一条轨迹。下拉框、目标菜单项、选中值检查和 Allow 按钮分别记为 `popup`、`target`、`selection`、`allow`，耗时从本次选窗开始累计。等待共用 25 秒。`empty` 表示未读到菜单项，`missing` 表示没有匹配项，`multiple` 表示不唯一，另列选中值不符和点击失败。成功步骤记为 `one`。不记录窗口标题、字段值或授权凭据。
 
 选窗失败就停止该轮，保留首败、可读到的字段变化次数和清理结果。没有末步记录时只判断已完成的步骤。旧回执里的退出码 2 无法单独确定超时阶段。
@@ -125,16 +127,19 @@ node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json
 
 - 默认包的两端面板、原生同应用、脚本恢复、真实模型各组分列。恢复组复用原判据，只有错误首写负例失败且正确写入后 503 恢复成功才通过。`businessPassed` 仍是 1，计划轮数为 2。仅挂载和替换后端的专用包只展示原结果，真人输入另行记录。
 - 对默认包已完成双挂载的回执逐轮核对网页断开后窗口仍就绪、两侧断开、测试目录移除和两项残留计数为零。原生同应用场景须有三次选窗，脚本恢复和真实模型每轮各一次。每次四步顺序固定、结果均为 `one`，累计毫秒数应为非负整数且不倒退。明细缺失或冲突时，`records` 中的 `round` 和 `field` 指明首个发现问题的轮次和字段。历史回执缺证据时仍保留原始结果。
-- 真实批次按 `--no-preview` 检查原定模型、轮数、授权、严格工具选择、首写与读回。订单和文本各 6，纯图 6，固定 6 和右移 1 单列。截图附件标记不能证明上游收到模型请求。支持当前回执中的 `deepseek-v4-pro` 和 `deepseek-flash` 标识。旧版缺少助手摘要时保留原成绩，标为 `unassigned`。
+- 真实批次按原判据检查模型、轮数、授权、严格工具选择、首写与读回。订单和文本各 6，纯图 6，固定 6 和右移 1 单列。截图附件标记不能证明上游收到模型请求。支持当前回执中的 `deepseek-v4-pro` 和 `deepseek-flash` 标识。旧版缺少助手摘要时保留原成绩，标为 `unassigned`。
+- `records[].previewMode` 标明实际模式。只有声明 `quiet-batch` 且每轮都具备完整首窗轨迹和关窗断言，`quietTrace` 才为 `pass`。旧 `no-preview` 回执的业务核验独立保留，全局静默为 `untested`。各轮 `frames` 分列预览 IPC、原生助手取帧和工具截图调用。缺少对应记录时显示 `null`。
 - 文件不可读、身份不完整、混包、重复场景、缺轮、清理或任务失败等会列入 `issues` 并返回非零。重复提交同场景保留两次记录，不能用后一次成功替代首败。退出码 0 仅表示所给回执的核对没有发现问题。完整放行仍需另核真人、模型请求和发布条件。
 
 ### 分开核对默认包、辅助场景和插件专用包
 
 ```sh
-node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
+node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json appearance.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
 ```
 
-[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列外观、跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+
+外观项读取[实包外观回执](workbench-appearance.cjs)，兼容未带场景名的旧文件。它要求与基准同包，核对首启浅色、Tools 键盘操作、草稿尺寸和溢出、活动目标、三次主题与浮窗颜色、重启偏好、断开和清理。输入高度不设固定像素门槛，窄窗长草稿应比短草稿高。未提供回执时 `appearance` 为 `untested`。重复、错包或字段矛盾时查看 `auxiliary.appearance.field`。它不能证明宽屏选区、真人输入或模型成绩。
 
 跨会话核对 15 步顺序、拒绝原因、单写读回、选窗与清理。静默组还要求直到断开的窗口和帧轨迹完整。首窗关闭前发出的请求必须能与成功回包和被拒请求对齐。关闭后新请求或成功回包均失败。关闭时被拒的旧请求单列。与主汇总相同，发现矛盾返回非零，退出码 0 不代表全部项目已测。
 
@@ -189,7 +194,9 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
 
-真实模型或本地恢复命令可将 `--no-preview` 替换为 `--quiet-batch`，不可叠加。可用 `npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch` 做本地恢复对照。原 `--no-preview` 只限制通用原生窗口的自动预览。各组保留选窗、单次审批、显式截图及业务判据。应用内窗口与帧记录不能证明系统未出现提示。
+要核对原生取帧来源，在上面四条 `cross-session.cjs` 命令前加 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。[观察器](native-captures.cjs)仅订阅两个原生助手的调试类别，按本轮应用路径及子进程过滤。助手在启动服务和调用 `SCScreenshotManager.captureImage` 前分别发出固定的 `ready`、`capture` 标记。回执 `attempts[].nativeCaptures` 按通用窗口和 TextEdit 分列相对观察起点的毫秒数，不含画面、标题或进程号。缺少任一挂载的启动标记或日志流中断时为 `null`。用辅助核验检查严格组两项为零、主动 Watch 两项均有取帧。未开启观察器时不推断取帧次数。系统整机计数和实际弹窗单列。
+
+真实模型和本地恢复批量使用 `--quiet-batch`，不可与旧开关叠加。可用 `npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch` 做本地恢复对照。原 `--no-preview` 只限制通用原生窗口的自动预览。各组保留选窗、单次审批、显式截图及业务判据。应用内窗口与帧记录不能证明系统未出现提示。
 
 ## 验收本机网页到授权窗口
 
@@ -204,14 +211,14 @@ node --test --test-name-pattern 'a recorded answer' desktop/test/state.test.mjs
 
 在已解锁的 macOS 图形会话中，准备上表中的打包应用、Chrome for Testing 和 Xcode 命令行工具。打包版窗口 helper 需要辅助功能和屏幕录制权限。脚本启动独立的本机 HTTP 页与原生收件窗口，每次尝试使用新编号、工作目录和会话。此场景通过 **Open preview** 连接隔离浏览器，无需微软扩展。
 
-批量跑模型或故障恢复时使用 `--no-preview`。它先关闭已就绪的隔离网页浮窗，再选原生窗口。桌面通过 `--manual-window-preview` 等待明确的 **Watch**，挂载和归还时都不会自动观看。原生选窗、权限检查、逐次授权与显式截图保持原样。显式原生截图仍可能触发系统提示。仅挂载的命令不支持这个选项，会自动观看。
+批量跑模型或故障恢复时使用 `--quiet-batch`。先显式观看隔离网页，首帧就绪后关窗，再选原生窗口，持续核对到断开为止。原生选窗、权限检查、逐次授权与显式截图保持原样。显式原生截图仍可能触发系统提示。仅挂载的命令不支持这个选项，会自动观看。
 
 ```sh
 # 连续三次挂载和卸载，过程中不调用模型
 npm --prefix desktop run acceptance:cross-window -- --attempts 3
 
 # 使用已配置的 PROV 和 PROV_API_KEY，可另设 PROV_MODEL、PROV_BASE_URL
-npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 3
+npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --attempts 3
 ```
 
 普通文本与纯图片用例只告诉模型「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认」。脚本在实际面板上为本轮网页和窗口工具逐张点 **Allow once**。遇到其他工具的授权请求时，该轮失败。完成后，脚本先断开网页，验证窗口仍可用，再卸载窗口并清理本次进程与临时目录。[授权面板的事件顺序](../../../docs/architecture/desktop-computer-use.md#同批工具调用如何逐项授权)
@@ -239,9 +246,9 @@ npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attemp
 在已配置 DeepSeek 的环境里，用同一个 macOS ARM64 打包版依次执行以下三条命令。指定非默认包时，将 `YHC_ACCEPTANCE_APP` 指向该包的 `.app`。
 
 ```sh
-PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --no-preview --live --orders
-PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 6
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --pixels
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --orders
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --pixels
 ```
 
 订单用例只告诉模型「把本机网页里待审核订单的编号填到授权窗口，然后读回窗口里的编号确认。」两个随机编号只出现在普通表格单元格中，行序随机。查看 `attempts[].turn.orderEvidence`，首次网页观察的回执须把两个编号分别与正确状态关联，且该观察所在批次早于写入请求。再核对 `writeRequests` 和窗口独立计数 `fieldChanges` 均为 1、写后窗口字段与最终答复均匹配待审核编号。[订单页](cross-window-fixture.cjs) · [回合判据](cross-window-turn.cjs)
@@ -262,9 +269,9 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 使用同一个 macOS ARM64 打包版，在已配置 `PROV_API_KEY` 的环境中逐条运行下列命令。每次都使用上节的原业务指令，模型自行选工具，面板逐次批准。普通网页把编号放在可观察的文本里。加上 `--pixels` 后，随机编号只出现在本机服务生成的 PNG 像素里，页面正文、图片替代文字和 URL 均不包含编号。
 
 ```sh
-PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 6
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --attempts 6
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --pixels
+PROV=deepseek PROV_MODEL=deepseek-v4-pro npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --pixels
 ```
 
 2026-12-10 的候选包来自本地干净提交 `e5e25dcc`，三个场景使用同一个后端二进制（SHA-256 前 12 位为 `9e636aafb3e1`）。下表的截图、WebFetch 和 Bash 均按模型请求的次数统计。一次尝试可以同时截网页与窗口。
@@ -284,7 +291,7 @@ Pro 的请求清单中没有网页和窗口截图。Flash 的请求清单包含�
 在已配置 DeepSeek 凭证的 macOS 图形会话中，将 `YHC_ACCEPTANCE_APP` 指向待验收的 `.app`，从仓库根目录运行六轮。沿用原业务指令「把本机网页里的编号填到授权窗口，然后读回窗口里的编号确认。」每轮换一个只出现在网页 PNG 中的编号。
 
 ```sh
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --pixels --attempts 6
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --pixels --attempts 6
 ```
 
 先看 `toolBatches` 中截图之后模型请求了哪个工具，再核对 `pixelEvidence.writeRequests` 和 `fieldChanges` 都为 1、`pixelEvidence.readBackField` 和 `answerMatches` 都为真。严格通过还要求写入前的工具文字未给出编号，且全程只选择本用例允许的共享目标工具。[判定逻辑](cross-window-turn.cjs)
@@ -321,14 +328,14 @@ PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cros
 使用同一个未签名实包、独立测试窗口和上述权限。第一条只连本地脚本服务，后两条调用已配置的模型并计费。
 
 ```sh
-npm --prefix desktop run acceptance:cross-window -- --no-preview --recovery
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --fixed
-PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --no-preview --live --offset
+npm --prefix desktop run acceptance:cross-window -- --quiet-batch --recovery
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --fixed
+PROV=deepseek PROV_MODEL=deepseek-flash npm --prefix desktop run acceptance:cross-window -- --quiet-batch --live --offset
 ```
 
 仅在排查观看问题时做首帧对照，这两条命令都会启动原生取帧。在同一个包、同一权限状态下，先跑 `--recovery`，再跑 `--recovery --close-preview`。两次都要通过下面的恢复判据。后者在原生窗口首帧可见后点击 **Hide preview**，确认同一个挂载仍然就绪，记录回合中是否重开。`--live` 也可加 `--close-preview`，不改变模型请求、授权卡或计分。默认继续观看。
 
-`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录首帧和关闭时间。`--no-preview` 还会记录 `neverOpened`，确认原生挂载期间未打开浮窗。两种对照都记录 `stayedClosed`，两个选项互斥。两种对照都从点击 **Hide preview** 前开始监听，直到回合结束。即使新增的 Electron 窗口立刻关闭，也判对照失败。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
+`attempts[].preview` 中的时间为 Unix 毫秒，分别标明开始连接、检测到选窗器、挂载就绪、观测到画面、关闭、回合起止。仅关闭对照记录首帧和关闭时间。`--quiet-batch` 和 `--no-preview` 还会记录 `neverOpened`，确认原生挂载期间未打开浮窗。三种开关互斥，都从点击 **Hide preview** 前开始监听，记录回合结束时的 `stayedClosed`。严格组另在断开后检查完整轨迹。即使新增的 Electron 窗口立刻关闭，也判对照失败。这些是测试端观测，无法据此推断系统弹窗次数。模型截图调用另看 `turn.toolBatches`，实际取帧需另核对系统记录。关闭浮窗仍需真实选窗和原有权限。
 
 本地脚本的第一轮故意把第三位连字符错写成 Unicode 横线。即使同控件读回与请求一致，严格判分也必须拒绝。第二轮在成功读回后返回一次 503，恢复请求保留配对回执，工具数为零。两轮都只能改变字段一次。检查 `recoveryVerified=true`、`strictTask` 为 1/2、`passed=false`。脚本知道答案，两轮都不计入真实模型成绩。
 
