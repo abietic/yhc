@@ -24,7 +24,9 @@
   },
   "overrides": {
     "tar@7": "8.0.5",
-    "minimatch@9 || 10": "11.0.10"
+    "minimatch@9 || 10": "11.0.10",
+    "plist": "5.0.1",
+    "semver@7": "7.8.6"
   },
   "build": {
     "appId": "com.abietic.yhc.desktop",

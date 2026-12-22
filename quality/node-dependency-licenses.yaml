@@ -130,7 +130,7 @@ dependencies:
     license: "MIT"
     decision: allow
   - package: "@xmldom/xmldom"
-    version: "0.8.15"
+    version: "0.9.12"
     license: "MIT"
     decision: allow
   - package: "abbrev"
@@ -199,10 +199,6 @@ dependencies:
     decision: allow
   - package: "balanced-match"
     version: "4.0.4"
-    license: "MIT"
-    decision: allow
-  - package: "base64-js"
-    version: "1.5.1"
     license: "MIT"
     decision: allow
   - package: "bluebird"
@@ -970,7 +966,7 @@ dependencies:
     license: "Apache-2.0"
     decision: allow
   - package: "plist"
-    version: "3.1.0"
+    version: "5.0.1"
     license: "MIT"
     decision: allow
   - package: "postject"
@@ -1090,19 +1086,15 @@ dependencies:
     license: "BlueOak-1.0.0"
     decision: allow
   - package: "semver"
-    version: "5.7.2"
+    version: "5.7.3"
     license: "ISC"
     decision: allow
   - package: "semver"
-    version: "6.3.1"
+    version: "6.3.2"
     license: "ISC"
     decision: allow
   - package: "semver"
-    version: "7.7.4"
-    license: "ISC"
-    decision: allow
-  - package: "semver"
-    version: "7.8.5"
+    version: "7.8.6"
     license: "ISC"
     decision: allow
   - package: "semver-compare"
