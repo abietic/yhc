@@ -1,28 +1,17 @@
 ---
 name: reference-parity-audit
-description: Research one observable product or runtime question across YHC and relevant local reference repositories, producing source-backed comparative evidence and an explicit adoption recommendation. Use before designing an evolution slice, investigating a behavioral or product gap, deciding compatibility, or writing a reference report. Do not use as a substitute for product-scope ownership, implementation, or final verification.
+description: Compare one observable YHC behavior with specific references when compatibility or an adoption decision is requested.
 ---
 
 # Reference Parity Audit
 
 Research one concrete behavioral question at a time.
 
-Parity is one comparison mode, not the project objective or the default
-recommendation.
+Start with the user outcome. A similarity or difference alone cannot decide adoption.
 
-## Telemetry admission
-
-Apply `$skill-runtime` admission before reading references. Skip logging when
-the audit remains short, local, read-only, and has no Terra delegation or final
-gate. Otherwise start an audit run before the first trigger with
-`skill=reference-parity-audit`, `kind=reference-audit`, and the named subsystem
-scope. Record only applicable decision-bearing milestones: `question_frozen`,
-`references_verified`, `evidence_collected`, `matrix_finished`, and
-`recommendation_finished`.
-
-Use `blocked` when the selected reference or observable contract cannot be
-established. The shared runtime owns data minimization, Terra accounting,
-parent disposition, every terminal finish, and the measured-ROI boundary.
+Check [`$skill-runtime` admission](../skill-runtime/SKILL.md) for the behavior under comparison.
+Reuse a parent run when present.
+Use `reference-audit` as the audit kind.
 
 ## Define one observable question
 
@@ -38,17 +27,11 @@ Avoid broad questions such as "How does the reference implement agents?"
 
 ## Verify references
 
-Prefer repository-local references:
-
-- `.reference/claude-code-ripe`
-- `.reference/crush`
-- `.reference/codex`
-- `.reference/opencode`
-
-Read `PROJECT_DIRECTION.md` before comparison. Treat `claude-code-ripe` as the
-broadest capability and compatibility baseline, not as the sole product
-specification. Select references because they provide evidence for the frozen
-question; no reference is an automatic target or replacement specification.
+Check [project direction](../../../PROJECT_DIRECTION.md). Resolve only the
+references needed for the question from the provided source, `REFERENCE_DIR`
+or a local `.reference/` checkout. Record the revision and scope of each
+source. If a necessary reference is unavailable, mark its comparison blocked
+and keep independently verified YHC behavior separate.
 
 ## Inspect direct evidence
 
@@ -56,7 +39,7 @@ Read implementation source, helpers, call sites, and tests. Do not rely on READM
 summaries, generated status documents, identifier similarity, or comments without
 matching runtime evidence.
 
-## Produce the evidence and adoption matrix
+## Connect comparative evidence to one adoption recommendation
 
 Start with current YHC behavior, user outcome, and supported entrypoints.
 Then compare only relevant references across:
@@ -89,14 +72,5 @@ consequences and which project-owned contract would result.
 
 ## Persist only requested facts
 
-Do not edit documentation merely because an audit completed. When the user or
-accepted workflow explicitly requests durable documentation, apply
-`$write-docs` and route facts to the owning document:
-
-- put cross-reference research in `docs/migration/reference/`;
-- update subsystem contracts/maps only for verified current facts;
-- update `PLAN.md` only after prioritization;
-- update `REMAINING.md` only for confirmed gaps.
-
-The documentation skill owns link and owner validation; hand any changed tree
-to `$iteration-workflow` for shared verification and committed evidence.
+For a requested durable record, use `$write-docs` to select the fact owner.
+Hand changes to `$iteration-workflow` for committed-tree verification.

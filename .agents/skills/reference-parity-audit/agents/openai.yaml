@@ -1,4 +1,4 @@
 interface:
-  display_name: "Reference Parity Audit"
-  short_description: "比较多参考实现并为一个可观察问题给出可复核采纳证据"
-  default_prompt: "使用 $reference-parity-audit 调研一个明确的产品或运行时问题，并输出多参考证据矩阵与采纳建议。"
+  display_name: 参考实现对比
+  short_description: 用同一用户场景核对 YHC 与参考实现的行为，说明采纳取舍
+  default_prompt: 使用 $reference-parity-audit 核对同一场景下 YHC 与指定参考实现的差异，给出有证据的采纳建议。

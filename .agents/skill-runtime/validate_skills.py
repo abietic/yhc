@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Validate the project migration skill bundle without loading Codex internals."""
+"""Validate the YHC skill bundle, optionally checking local installations."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import argparse
 import re
+import subprocess
 import sys
+from pathlib import Path
 
 import yaml
 
@@ -14,41 +16,6 @@ LIFECYCLE_SKILL = "skill-runtime"
 LIFECYCLE_REFERENCE = "$skill-runtime"
 ITERATION_WORKFLOW_SKILL = "iteration-workflow"
 ITERATION_WORKFLOW_REFERENCE = "$iteration-workflow"
-LOCAL_ONLY_EINO_SKILLS = frozenset((
-    "eino-agent",
-    "eino-component",
-    "eino-compose",
-    "eino-guide",
-))
-LOCAL_ONLY_MATT_SKILLS = frozenset((
-    "ask-matt",
-    "code-review",
-    "codebase-design",
-    "diagnosing-bugs",
-    "domain-modeling",
-    "grill-me",
-    "grill-with-docs",
-    "grilling",
-    "handoff",
-    "implement",
-    "improve-codebase-architecture",
-    "prototype",
-    "research",
-    "resolving-merge-conflicts",
-    "setup-matt-pocock-skills",
-    "tdd",
-    "teach",
-    "to-spec",
-    "to-tickets",
-    "triage",
-    "wayfinder",
-    "writing-great-skills",
-))
-LOCAL_ONLY_SUPERPOWERS_SKILLS = frozenset((
-    "brainstorming",
-    "writing-plans",
-))
-LOCAL_ONLY_UPSTREAM_SKILLS = LOCAL_ONLY_MATT_SKILLS | LOCAL_ONLY_SUPERPOWERS_SKILLS
 LOGGED_SKILLS = frozenset((
     "migration-slice",
     ITERATION_WORKFLOW_SKILL,
@@ -63,7 +30,9 @@ LOGGED_SKILLS = frozenset((
 RETIRED_SKILLS = frozenset(("iteration-closeout",))
 RETIRED_SKILL_REFERENCES = ("$iteration-closeout",)
 ANALYZED_SKILLS = LOGGED_SKILLS | frozenset((LIFECYCLE_SKILL,))
-EXPLICIT_ONLY_SKILLS = frozenset(("migration-loop",))
+EXPLICIT_ONLY_SKILLS = frozenset((
+    "migration-loop", "migration-slice", "skill-runtime", "human-agent-docs",
+))
 SHORT_DESCRIPTION_MIN = 25
 SHORT_DESCRIPTION_MAX = 64
 REQUIRED_LOG_MARKERS = ("skill_log.py start", "skill_log.py event", "skill_log.py finish")
@@ -141,10 +110,40 @@ def validate_iteration_routing(name: str, text: str) -> list[str]:
     return errors
 
 
-def validate(root: Path) -> list[str]:
+def project_names(root: Path) -> set[str]:
+    """Keep required names even if a directory or its index entry was removed."""
+    names = set(ANALYZED_SKILLS)
+    if not (root / ".git").exists():
+        # A source archive has no index. The required distribution is explicit.
+        return names
+    files = subprocess.check_output(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+         "--exclude-standard", "--", ".agents/skills/"],
+        text=True,
+    )
+    for entry in files.split("\0"):
+        parts = Path(entry).parts
+        if len(parts) >= 4:
+            names.add(parts[2])
+    return names
+
+
+def validate_repository(root: Path, *, include_local: bool = False) -> list[str]:
+    project = project_names(root)
+    errors = validate(root, names=project)
+    if include_local:
+        extra = set(discover_skills(root / ".agents" / "skills")) - project
+        if extra:
+            errors.extend(validate(root, names=extra, local=True))
+    return errors
+
+
+def validate(
+    root: Path, *, names: set[str] | None = None, local: bool = False
+) -> list[str]:
     errors: list[str] = []
     skills_root = root / ".agents" / "skills"
-    skills = discover_skills(skills_root)
+    skills = sorted(names) if names is not None else discover_skills(skills_root)
     if not skills:
         return [f"no project skills found under {skills_root.relative_to(root)}"]
     if LOGGED_SKILLS.intersection(skills):
@@ -181,6 +180,7 @@ def validate(root: Path) -> list[str]:
             errors.append(f"missing {skill_file.relative_to(root)}")
             continue
         text = skill_file.read_text(encoding="utf-8")
+        manual = False
         match = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
         if not match:
             errors.append(f"invalid frontmatter: {skill_file.relative_to(root)}")
@@ -195,11 +195,9 @@ def validate(root: Path) -> list[str]:
                 metadata = {}
             if not isinstance(metadata, dict) or metadata.get("name") != name:
                 errors.append(f"wrong name in {skill_file.relative_to(root)}")
-            if (
-                name not in LOCAL_ONLY_UPSTREAM_SKILLS
-                and isinstance(metadata, dict)
-                and set(metadata) != {"name", "description"}
-            ):
+            if isinstance(metadata, dict):
+                manual = metadata.get("disable-model-invocation") is True
+            if not local and isinstance(metadata, dict) and set(metadata) != {"name", "description"}:
                 errors.append(
                     f"frontmatter must contain only name and description in "
                     f"{skill_file.relative_to(root)}"
@@ -231,7 +229,7 @@ def validate(root: Path) -> list[str]:
         for routing_error in validate_iteration_routing(name, text):
             errors.append(f"{routing_error} in {skill_file.relative_to(root)}")
         if not agent_file.is_file():
-            if name not in LOCAL_ONLY_SUPERPOWERS_SKILLS:
+            if not local or manual:
                 errors.append(f"missing {agent_file.relative_to(root)}")
         else:
             agent_text = agent_file.read_text(encoding="utf-8")
@@ -245,9 +243,17 @@ def validate(root: Path) -> list[str]:
             except yaml.YAMLError as exc:
                 errors.append(f"invalid YAML in {agent_file.relative_to(root)}: {exc}")
             else:
-                interface = metadata.get("interface", {}) if isinstance(metadata, dict) else {}
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                interface = metadata.get("interface")
+                if not isinstance(interface, dict):
+                    interface = {}
+                policy = metadata.get("policy", {})
+                if not isinstance(policy, dict):
+                    errors.append(f"invalid policy in {agent_file.relative_to(root)}")
+                    policy = {}
                 required_interface_fields = ("display_name", "short_description")
-                if name not in LOCAL_ONLY_UPSTREAM_SKILLS:
+                if not local:
                     required_interface_fields += ("default_prompt",)
                 for field in required_interface_fields:
                     if not isinstance(interface.get(field), str) or not interface[field].strip():
@@ -257,7 +263,7 @@ def validate(root: Path) -> list[str]:
                         )
                 display_name = interface.get("display_name", "")
                 if (
-                    name not in LOCAL_ONLY_EINO_SKILLS
+                    not local
                     and isinstance(display_name, str)
                     and display_name.strip().casefold().startswith("eino ")
                 ):
@@ -283,13 +289,14 @@ def validate(root: Path) -> list[str]:
                             f"interface.default_prompt must mention ${name} in "
                             f"{agent_file.relative_to(root)}"
                         )
-                if name in EXPLICIT_ONLY_SKILLS:
-                    policy = metadata.get("policy", {}) if isinstance(metadata, dict) else {}
-                    if policy.get("allow_implicit_invocation") is not False:
-                        errors.append(
-                            f"policy.allow_implicit_invocation must be false in "
-                            f"{agent_file.relative_to(root)}"
-                        )
+                implicit = policy.get("allow_implicit_invocation", True)
+                if (manual or name in EXPLICIT_ONLY_SKILLS) and implicit is not False:
+                    errors.append(
+                        f"policy.allow_implicit_invocation must be false in "
+                        f"{agent_file.relative_to(root)}"
+                    )
+                elif name in ANALYZED_SKILLS - EXPLICIT_ONLY_SKILLS and implicit is not True:
+                    errors.append(f"automatic routing disabled in {agent_file.relative_to(root)}")
         for line_number, line in enumerate(text.splitlines(), start=1):
             if line.rstrip() != line:
                 errors.append(
@@ -302,12 +309,26 @@ def validate(root: Path) -> list[str]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--include-local", action="store_true",
+        help="also check local skill metadata without requiring YHC-specific fields",
+    )
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    errors = validate(root)
+    try:
+        errors = validate_repository(root, include_local=args.include_local)
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as exc:
+        print(f"skill validation failed: {exc}", file=sys.stderr)
+        return 1
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print(f"validated {len(discover_skills(root / '.agents' / 'skills'))} project skills")
+    project = project_names(root)
+    print(f"validated {len(project)} project skills")
+    if args.include_local:
+        all_skills = discover_skills(root / ".agents" / "skills")
+        print(f"validated {len(set(all_skills) - project)} local skills")
     return 0
 
 

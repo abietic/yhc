@@ -1,6 +1,6 @@
 ---
 name: migration-loop
-description: Orchestrate the full YHC product-evolution workflow across align, plan, and execute phases while preserving the existing migration ledger. Use only when explicitly asked to run the migration loop, realign and replan tracked evolution, or advance multiple PLAN items over successive invocations. Do not use for one named slice, one reference audit, one closeout, or an isolated runtime/TUI change; use the corresponding focused skill instead.
+description: Select one phase of a YHC migration and report whether the accepted queue can advance.
 ---
 
 # Migration Loop
@@ -11,8 +11,8 @@ implementation, documentation, and closeout details.
 
 `PROJECT_DIRECTION.md` owns product goals and reference-adoption rules. Current
 source, production wiring, tests, and git history outrank generated status
-documents. References under `.reference/` are read-only evidence, never an
-automatic product specification.
+documents. Treat reference sources as read-only evidence. Record any adoption decision
+against the project policy.
 
 ## Admission
 
@@ -25,19 +25,9 @@ Keep architecture, public contracts, security boundaries, irreversible
 migrations, and adoption decisions in the parent agent. Delegation may gather
 evidence, implement a frozen bounded contract, or review a diff.
 
-## Telemetry admission
-
-Apply `$skill-runtime` admission before choosing the phase. Skip logging only
-when this invocation remains a short, local, read-only readiness check with no
-Terra delegation or final gate. Otherwise start an audit run before the first
-trigger with `skill=migration-loop`, `kind=migration-loop`, and `align`, `plan`,
-or the exact execute slice as scope. Record only applicable decision-bearing
-milestones: `phase_selected`, `readiness_checked`, `phase_finished`, and
-`continuation_decided`.
-
-The shared runtime owns data minimization, Terra accounting, the distinction
-between child completion and parent adoption, every terminal finish, and the
-logging-failure/ROI boundary.
+Check [`$skill-runtime` admission](../skill-runtime/SKILL.md) for the selected phase or slice.
+Reuse a parent run when present.
+Use `migration-loop` as the audit kind.
 
 ## Select the phase from current evidence
 
@@ -46,13 +36,15 @@ Read `git status --short`, `PROJECT_DIRECTION.md`, current production source,
 `docs/migration/REMAINING.md`, and the applicable plan contract. Preserve
 unrelated user changes.
 
-Choose one phase:
+Use the first matching condition for the requested phase. Read the live queue,
+including its dependencies, before executing anything. Historical plan labels
+do not create work and deferred decisions are outside the active queue.
 
 | Evidence | Phase | Owner route |
 |---|---|---|
 | Ledger facts are stale or cannot be verified | `align` | scanner plus `$write-docs` |
 | Outcomes or priorities are unresolved | `plan` | optional `$reference-parity-audit`, then `$write-docs` |
-| One accepted row is dependency-ready | `execute` | `$migration-slice` plus applicable companions |
+| One accepted row is dependency-ready | `execute` | [Single-slice procedure](../migration-slice/SKILL.md) and relevant domain checks |
 | Accepted rows remain but every gate is unmet | `blocked` | report the first named gate |
 | No accepted incomplete row remains | `complete` | no implementation |
 
@@ -92,8 +84,8 @@ unwired symbol with a product gap.
    recovery/compaction, hooks, streamed commits, or service lifecycle.
 3. Apply `$tui-runtime-change` for runtime events, reducers, replay,
    composer/queue behavior, rendering, layout, or terminal lifecycle.
-4. Apply `$migration-slice` for the frozen one-slice implementation and
-   focused tests.
+4. Follow the linked single-slice procedure as written guidance within this
+   task. Keep the same audit run and scope.
 5. Hand the selected vertical slice to `$iteration-workflow` for shared
    verification, committed evidence, and any explicitly authorized commit.
 
@@ -102,7 +94,7 @@ accepted slice.
 
 ## Continue or stop
 
-After closing the log, emit exactly one final signal:
+When the phase ends, finish any run started here and emit exactly one final signal.
 
 - `MIGRATION_LOOP_SIGNAL=continue` when another accepted row is ready for a
   later invocation.

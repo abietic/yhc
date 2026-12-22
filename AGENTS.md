@@ -61,22 +61,28 @@ defense in depth; install it once per clone with `make setup-git-hooks`.
 
 ## Skill routing
 
-Use `.agents/skills/iteration-workflow` for the shared plan-to-committed-
-evidence path. Domain skills add their own invariants:
+For repository changes, use `iteration-workflow` for planning, verification
+and committed evidence. Choose domain guidance by the question being answered:
 
-- `migration-loop` selects one align, plan, or execute phase.
-- `migration-slice` implements exactly one accepted evolution slice.
-- `runtime-depth-change` protects provider, hook, recovery, cancellation,
-  ordering, and lifecycle contracts.
-- `tui-runtime-change` protects reducer, replay, queue, PTY, and terminal
-  contracts.
-- `defect-investigation` owns reproduction, causal localization, regression
-  placement, and E2E evidence boundaries.
-- `write-docs` owns source-backed documentation routing and lifecycle.
-- `reference-parity-audit` owns bounded comparative evidence and adoption
-  recommendations.
-- `skill-runtime` owns telemetry admission, privacy, delegation accounting, and
-  terminal closure; it does not choose iteration phases or verification gates.
+- `write-docs` locates the page that owns a fact and checks it against source.
+- `defect-investigation` reproduces a failure, traces the cause and verifies
+  the fix in the original scenario.
+- `reference-parity-audit` compares a specific behavior and recommends whether
+  to adopt it.
+- `runtime-depth-change` covers providers, hooks, ordering, cancellation,
+  recovery and resource lifetimes.
+- `tui-runtime-change` covers reducers, projection, replay, queues, PTY and
+  terminal behavior.
+
+Invoke the following four skills in Codex only when named by the user.
+`human-agent-docs` edits or reviews material for a reader's task.
+`migration-loop` selects one evolution phase and
+`migration-slice` implements one accepted change. `skill-runtime` audits local
+telemetry and delegation. When another workflow needs a rule or example, read
+the linked reference directly. If asked to advance an empty execution queue,
+report that no work is ready. Apply the
+[logging admission rules](.agents/skills/skill-runtime/SKILL.md)
+before the first write, delegation or final gate. Reuse the parent run.
 
 Project-scoped Terra agents live in `.codex/agents/`: use `terra_explorer` for
 bounded read-only evidence, `terra_worker` for an isolated frozen implementation

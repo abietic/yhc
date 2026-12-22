@@ -1,4 +1,4 @@
 interface:
-  display_name: "Defect Investigation"
-  short_description: "复现、定位、修复并端到端验证 YHC 运行时缺陷与回归"
-  default_prompt: "使用 $defect-investigation 复现、定位并验证一个 YHC 缺陷或回归问题。"
+  display_name: 缺陷排查与回归
+  short_description: 从可复现的异常定位原因，补充回归测试并核对原始场景
+  default_prompt: 使用 $defect-investigation 复现这次异常，找出影响结果的条件，区分已复测和仍需验证的场景。

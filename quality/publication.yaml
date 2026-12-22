@@ -596,17 +596,17 @@ privacy:
       match_sha256: 353816cd851651a8f877f930d4c0b1642930a314555b84ea78b331b2f09ac2c7
       purpose: synthetic-security-fixture
     - path: ".agents/skills/defect-investigation/references/e2e-scenarios.md"
-      line: 35
+      line: 20
       rule_id: high-entropy-token
       match_sha256: be5a952a6bf7286e30dbcf02b692f61f9eda1e48315ea565d19a20d171b5efa4
       purpose: documentation-example
     - path: ".agents/skills/defect-investigation/references/e2e-scenarios.md"
-      line: 38
+      line: 23
       rule_id: high-entropy-token
       match_sha256: 3e65235a27bbcecb29b9801c637879b03b56c4fa668c171909e6d6413b657ff7
       purpose: documentation-example
     - path: ".agents/skills/defect-investigation/references/e2e-scenarios.md"
-      line: 38
+      line: 23
       rule_id: high-entropy-token
       match_sha256: b33316611b26917bfaddccabc5fdf8c03017815a0cb8d19597b7699f7aced5d9
       purpose: documentation-example

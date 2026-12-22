@@ -1,6 +1,6 @@
 ---
 name: skill-runtime
-description: Apply admission-gated, privacy-conscious telemetry to YHC project skills, including operational lifecycle, Terra delegation adoption, explicit ROI experiments, terminal closure, and focused reports. Use when another project skill crosses a logging trigger or when maintaining skill telemetry. Do not use as a standalone product workflow.
+description: Maintain YHC skill audit logs, delegation records and aggregate reports. Also serves as the shared admission and privacy reference.
 ---
 
 # Skill Runtime
@@ -9,9 +9,9 @@ Own telemetry mechanics and data minimization for a calling project skill. The
 caller owns task behavior, evidence, and terminal meaning. Never start a run for
 `skill-runtime` itself.
 
-Codex hooks do not provide a verified per-skill `finally`. Treat every command
-below as an explicit protocol; open runs diagnose missing closure rather than
-proving that work is still active.
+A caller can read this file directly without invoking another skill. Reuse its
+run across nested work. Close a run in the scope that started it. An open record
+alone cannot prove that work is still running.
 
 ## Admit Logging Before Work
 

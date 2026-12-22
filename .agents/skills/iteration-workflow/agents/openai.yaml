@@ -1,4 +1,4 @@
 interface:
-  display_name: "Iteration Workflow"
-  short_description: "规划并交付一个具备当前提交树验证证据的完整仓库迭代"
-  default_prompt: "使用 $iteration-workflow 完成一个有界仓库迭代，并分别报告计划、验证、提交树证据和外部验收。"
+  display_name: 提交与验证
+  short_description: 按改动范围选择检查，核对本地提交的验证结果与外部验收状态
+  default_prompt: 使用 $iteration-workflow 核对这次修改的范围，完成针对性检查和提交后的验证，单列尚缺的证据。
