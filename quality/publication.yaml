@@ -805,16 +805,6 @@ privacy:
     - path: desktop/package-lock.json
       line: 1
       rule_id: private-url
-      match_sha256: 983417723d0ffdaf7af119463b9fa126aa68c9dc7824b2cf6f80a0ec0d1505b7
-      purpose: build-metadata
-    - path: desktop/package-lock.json
-      line: 1
-      rule_id: private-url
-      match_sha256: cd08e9f05f33b7cbefd523f24b7772174894a029c5b8821b0d669be7b9bc464b
-      purpose: build-metadata
-    - path: desktop/package-lock.json
-      line: 1
-      rule_id: private-url
       match_sha256: d5492840844fbac00a9cb4975f104e4d2c2a7514ef12f264571ffe6e29c24bba
       purpose: build-metadata
     - path: desktop/provider_setup.cjs
