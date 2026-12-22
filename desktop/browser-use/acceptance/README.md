@@ -47,6 +47,8 @@ node desktop/browser-use/acceptance/cancel-session.cjs
 
 ### 定位授权选窗失败
 
+[收据测试窗](ReceiptWindow.swift)在系统在屏列表中核对自身 PID、窗口号、标题、层级和尺寸后才写出首次状态。驱动等不到状态就结束并清理测试窗，不发起授权。
+
 [验收助手](PickReceiptWindow.swift)只操作本次助手的 AX 控件。每次选窗在 `attempts[].pickers` 中追加一条轨迹。下拉框、目标菜单项、选中值检查和 Allow 按钮分别记为 `popup`、`target`、`selection`、`allow`，耗时从本次选窗开始累计。等待共用 25 秒。`empty` 表示未读到菜单项，`missing` 表示没有匹配项，`multiple` 表示不唯一，另列选中值不符和点击失败。成功步骤记为 `one`。不记录窗口标题、字段值或授权凭据。
 
 选窗失败就停止该轮，保留首败、可读到的字段变化次数和清理结果。没有末步记录时只判断已完成的步骤。旧回执里的退出码 2 无法单独确定超时阶段。
