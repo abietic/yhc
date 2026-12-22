@@ -11,15 +11,16 @@ const { runAttempt } = require('./cross-window-attempt.cjs');
 const { liveProviderEnvironment } = require('./live-tab-selection.cjs');
 
 const { recoveryVerified } = require('./cross-window-recovery.cjs');
-const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10] | --live (--fixed|--offset) | --recovery  (add --close-preview or --no-preview to --live or --recovery)';
+const usage = 'npm --prefix desktop run acceptance:cross-window -- [--live] [--pixels|--orders] [--attempts 1..10] | --live (--fixed|--offset) | --recovery  (add --close-preview, --no-preview or --quiet-batch to --live or --recovery)';
 
 function parseOptions(args) {
-  const previewFlag = arg => arg === '--close-preview' || arg === '--no-preview';
+  const previewFlag = arg => arg === '--close-preview' || arg === '--no-preview' || arg === '--quiet-batch';
   const index = args.findIndex(previewFlag);
   if (index === -1) return taskOptions(args);
   if (args[index - 1] === '--attempts') throw new Error(usage);
   const options = taskOptions([...args.slice(0, index), ...args.slice(index + 1)]);
   if (!options.live && options.suite !== 'recovery') throw new Error(usage);
+  if (args[index] === '--quiet-batch') return {...options, noPreview:true, quietBatch:true};
   return args[index] === '--no-preview' ? {...options, noPreview:true} : {...options, closePreview:true};
 }
 
@@ -91,6 +92,7 @@ function runScenario(scenario, attempts = 1) {
 // global no-preview assertion. Keep them out of every scored/live path.
 function runPreviewScenario(scenario) {
   assert.equal(scenario.name, 'cross-session');
+  if (scenario.quietBatch) return run({scenario, attempts:1, live:false, pixels:false, orders:false, noPreview:true, quietBatch:true});
   return run({scenario, attempts:1, live:false, pixels:false, orders:false});
 }
 
@@ -100,6 +102,7 @@ async function run(options) {
   const file = path.join(fs.mkdtempSync(path.join(base, 'cross-window-')), 'verification.json');
   const fixture = options.scenario?.name || options.suite || (options.pixels ? 'pixels' : options.orders ? 'orders' : 'text');
   const report = {mode:options.scenario ? 'local-scenario' : options.live ? 'live' : options.suite ? 'scripted' : 'mount-only', fixture, closePreview:!!options.closePreview, noPreview:!!options.noPreview, planned:options.attempts, attempts:[], passed:false};
+  if (options.quietBatch) report.quietBatch = true;
   function save() {
     report.totals = summarize(report.attempts);
     fs.writeFileSync(file + '.tmp', JSON.stringify(report, null, 2) + '\n', {mode:0o600});
@@ -141,8 +144,9 @@ async function run(options) {
       report.attempts.push(attempt);
       save();
       const attemptRoot = fs.mkdtempSync(path.join(root, 'case-'));
-      await runAttempt({root:attemptRoot, scenario:options.scenario, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, closePreview:options.closePreview, noPreview:options.noPreview, receipt:attempt, signal:controller.signal, save});
+      await runAttempt({root:attemptRoot, scenario:options.scenario, paths, compiled, provider, pixels:options.pixels, orders:options.orders, suite:options.suite, closePreview:options.closePreview, noPreview:options.noPreview, quietBatch:options.quietBatch, receipt:attempt, signal:controller.signal, save});
       if (options.scenario && !attempt.passed) break;
+      if (options.quietBatch && !attempt.preview?.traceVerified) break;
       if (!attempt.cleanup?.passed || ((options.closePreview || options.noPreview) && !attempt.preview?.stayedClosed)) break;
     }
   } catch (error) {
@@ -163,7 +167,8 @@ async function run(options) {
       if (tiles) report.addedDockTiles = dockTiles(bundles).filter(tile => !tiles.includes(tile)).length;
     } finally {
       report.interrupted = controller.signal.aborted;
-      const comparisonOK = !(options.closePreview || options.noPreview) || report.attempts.every(a => a.preview?.stayedClosed === true);
+      const comparisonOK = !(options.closePreview || options.noPreview) || report.attempts.every(a => a.preview?.stayedClosed === true &&
+        (!options.quietBatch || a.preview.traceVerified === true));
       report.passed = comparisonOK && !report.interrupted && !report.failedPhase && report.fixtureRemoved && report.dailyChromePreserved === true &&
         report.addedDockTiles === 0 && report.attempts.length === options.attempts && report.attempts.every(attempt => attempt.passed);
       save();

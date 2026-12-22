@@ -16,7 +16,7 @@ async function observePreviews(app) {
       windows = new WeakMap();
     const start = performance.now();
     const now = () => Math.round(performance.now() - start);
-    const trace = (globalThis.yhcPreviewTrace = { windows: [], denials: [], inactivePolls: 0 });
+    const trace = (globalThis.yhcPreviewTrace = { windows: [], denials: [], inactivePolls: 0, watchRequests: 0, readyInB: [] });
     let selected;
     const select = handlers.get('app:select-preview-chat');
     handlers.set('app:select-preview-chat', function (event, id) {
@@ -28,11 +28,17 @@ async function observePreviews(app) {
       const invoke = handlers.get(key);
       handlers.set(key, async function (...args) {
         const [, action, id] = args;
+        if (action === 'watch') trace.watchRequests++;
         if (!owners.has(id)) owners.set(id, owners.size === 0 ? 'A' : owners.size === 1 ? 'B' : 'other');
         const call = { owner: owners.get(id), action, windows: [] };
         try {
           const reply = await calls.run(call, () => invoke.apply(this, args));
           if (reply?.id && !mounts.has(reply.id)) mounts.set(reply.id, mounts.size + 1);
+          if (call.owner === 'B' && action === 'status' && reply?.id && reply.state === 'active') {
+            const generation = mounts.get(reply.id);
+            if (!trace.readyInB.some(entry => entry.generation === generation))
+              trace.readyInB.push({kind:reply.kind, generation});
+          }
           for (const row of call.windows) {
             row.kind = reply?.kind;
             row.generation = mounts.get(reply?.id);
@@ -69,6 +75,8 @@ async function observePreviews(app) {
         created: now(),
         requested: 0,
         replies: 0,
+        rejected: 0,
+        rejectAfterClose: 0,
         late: 0,
         focused: win.isFocused(),
         replyAfterClose: 0,
@@ -113,7 +121,16 @@ async function observePreviews(app) {
         row.lastRequest = now();
         if (row.closed !== undefined) row.late++;
       }
-      const result = await frame.apply(this, [event, ...args]);
+      let result;
+      try {
+        result = await frame.apply(this, [event, ...args]);
+      } catch (error) {
+        if (row) {
+          row.rejected++;
+          if (row.closed !== undefined) row.rejectAfterClose++;
+        }
+        throw error;
+      }
       if (row) {
         row.replies++;
         if (row.closed !== undefined) row.replyAfterClose++;
@@ -128,4 +145,21 @@ function traceFor(app) {
   return app.evaluate(() => globalThis.yhcPreviewTrace);
 }
 
-module.exports = { observePreviews, traceFor };
+// Only the explicitly requested initial page may appear. A missing trace,
+// rejected second Watch or a request with no viewer is never evidence of silence.
+function quietTraceOK(trace) {
+  if (!Array.isArray(trace?.windows) || trace.windows.length !== 1 ||
+      trace.unattributedRequest !== undefined || trace.watchRequests !== 1) return false;
+  const w = trace.windows[0];
+  return w?.owner === 'A' && w.kind === 'preview' && w.action === 'watch' &&
+    w.focused === false && w.late === 0 && w.replyAfterClose === 0 &&
+    [w.created,w.shown,w.firstRequest,w.lastRequest,w.firstReply,w.renderReady,w.closed].every(
+      n => Number.isSafeInteger(n) && n >= w.created && n <= w.closed) &&
+    Number.isSafeInteger(w.replies) && w.replies > 0 &&
+    w.created >= 0 && w.firstRequest <= w.firstReply && w.firstReply <= w.renderReady &&
+    w.firstRequest <= w.lastRequest && Number.isSafeInteger(w.rejected) && w.rejected >= 0 &&
+    Number.isSafeInteger(w.rejectAfterClose) && w.rejectAfterClose >= 0 && w.rejectAfterClose <= w.rejected &&
+    Number.isSafeInteger(w.requested) && w.requested === w.replies + w.rejected;
+}
+
+module.exports = { observePreviews, traceFor, quietTraceOK };

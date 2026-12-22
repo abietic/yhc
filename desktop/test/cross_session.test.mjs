@@ -46,3 +46,29 @@ test('timeout and IPC failures cannot impersonate a stale grant or namespace con
     assert.doesNotMatch('IPC disconnected',reason);
   }
 });
+
+test('quiet evidence requires the first rendered page, four distinct ready targets and silence through detach', () => {
+  const trace = example(false);
+  trace.windows.splice(1);
+  Object.assign(trace.windows[0], {action:'watch', firstRequest:11, firstReply:12, rejected:0, rejectAfterClose:0});
+  trace.watchRequests = 1;
+  trace.readyInB = ['textedit','textedit','preview','preview'].map((kind,i) => ({kind,generation:i+3}));
+  const validate = row => validateTrace(row, false, {quietBatch:true});
+  validate(trace);
+  const rejected = structuredClone(trace);
+  Object.assign(rejected.windows[0], {requested:2, rejected:1, rejectAfterClose:1});
+  validate(rejected);
+  for (const mutate of [
+    r => r.windows.push({...r.windows[0]}), r => r.watchRequests++,
+    r => r.windows[0].late++, r => r.windows[0].replyAfterClose++,
+    r => delete r.windows[0].renderReady, r => delete r.windows[0].closed,
+    r => r.windows[0].requested++, r => r.windows[0].rejectAfterClose++,
+    r => r.windows[0].firstRequest = 14, r => r.readyInB[0].generation = 1,
+    r => r.readyInB.pop(), r => r.readyInB[1].generation = 3,
+    r => r.unattributedRequest = true, r => r.windows[0].action = 'status',
+  ]) {
+    const copy = structuredClone(trace);
+    mutate(copy);
+    assert.throws(() => validate(copy));
+  }
+});

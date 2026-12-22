@@ -182,3 +182,13 @@ test('an open computer panel does not click again or query the session', async (
     ['computer','state','ok'],['computer','visible','ok'],
   ]);
 });
+
+test('quiet batches retain the global close assertions and cannot change live or recovery limits', () => {
+  for (const task of [['--recovery'], ['--live','--fixed'], ['--live','--orders','--attempts','6']]) {
+    assert.deepEqual(parseOptions(['--quiet-batch', ...task]), {...parseOptions(task), noPreview:true, quietBatch:true});
+    for (const extra of ['--no-preview','--close-preview','--quiet-batch']) {
+      assert.throws(() => parseOptions([extra, ...task, '--quiet-batch']));
+    }
+  }
+  assert.throws(() => parseOptions(['--quiet-batch']));
+});

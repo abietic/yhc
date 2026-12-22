@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { packageKey, samePackage } = require('./package-identity.cjs');
+const { quietTraceOK } = require('./preview-observer.cjs');
 const { recoveryVerified } = require('./cross-window-recovery.cjs');
 
 const groups = {
@@ -77,6 +78,17 @@ function pickerProblem(pickers, count) {
 }
 
 function inspectRounds(report, planned, record) {
+  return inspectAttemptContract(report, planned, record, true);
+}
+
+// Watching scenarios run outside the scorecard. They validate their own preview
+// policy while sharing the exact picker, turn and teardown checks.
+function inspectCrossSession(report, record) {
+  if (report.fixture !== 'cross-session' || report.mode !== 'local-scenario') return 'mode';
+  return inspectAttemptContract(report, 1, record, report.noPreview);
+}
+
+function inspectAttemptContract(report, planned, record, requireSilence) {
   const {attempts,fixture} = report;
   if (!Array.isArray(attempts)) return 'missing-attempts';
   const failed = attempts.find(a=>a?.failedPhase);
@@ -87,7 +99,8 @@ function inspectRounds(report, planned, record) {
   if (report.planned !== planned || attempts.length !== planned || attempts.some((a,i)=>a?.index !== i+1)) return 'rounds';
   if (!allTrue(report,'fixtureRemoved','dailyChromePreserved') || report.addedDockTiles !== 0) return 'cleanup';
   if (report.interrupted !== false || report.failedPhase || attempts.some(a=>a.bothMounted !== true)) return 'incomplete';
-  if (report.noPreview !== true || report.closePreview || attempts.some(a => !allTrue(a.preview,'neverOpened','stayedClosed'))) return 'preview';
+  if (requireSilence && (report.noPreview !== true || report.closePreview || attempts.some(a => !allTrue(a.preview,'neverOpened','stayedClosed')))) return 'preview';
+  if (report.quietBatch && attempts.some(a => a.preview.traceVerified !== true || !quietTraceOK(a.preview.trace))) return 'preview-trace';
   for (const attempt of attempts) {
     const cleanup = attempt.cleanup;
     const missing = ['passed','browserDetached','windowStillReady','windowDetached','fixtureRemoved']
@@ -203,4 +216,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {summarizeEvidence, inspectRounds};
+module.exports = {summarizeEvidence, inspectRounds, inspectCrossSession};
