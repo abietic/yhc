@@ -1,7 +1,5 @@
 # S5B 用独立结果检验运行时顺序
 
-> **For agentic workers:** REQUIRED SUB-SKILL: `$defect-investigation`、`$iteration-workflow`。仅在对应任务获准后使用。
-
 **Status:** active-plan
 **Created:** 2026-08-09
 **评审时状态**　Ready · F0 后从 B1 开始。
@@ -10,217 +8,31 @@
 
 [实施记录](README.md) · [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md) · [当前执行队列](../../migration/PLAN.md)
 
-队列、压缩恢复、子 Agent 完成和进程退出都需要独立的观察点。只看同一份内存状态可能把实现错误带进断言。
+要判断顺序有没有错，先选一个实现之外能观察到的结果。比如，队列在内存里变空，可能是请求已执行，也可能是请求丢了。B1 同时查看落盘消息和下一轮模型输入，才能区分两种情况。
 
 ## 评审时的验收条件
 
-F0 完成后从 B1 开始。依次观察持久化顺序、新引擎恢复、子任务终态与真实进程树。某一项通过只能支持对应结论。
+原方案以 F0 为前提，按 B1 到 B4 分别验收。下表链接当前仓库的测试。新增用例在原实现上通过，说明补上了测试覆盖，不能据此声称修复过缺陷。
 
-## 原方案的技术细节
+| 场景 | 改变一个条件 | 从哪里判断 |
+|---|---|---|
+| [B1 追加入队](../../../engine/queued_followup_ordering_test.go) | 第一轮还没结束就追加一条请求 | 先落盘上一轮的最终回答，再记录一次追加请求。下一轮输入只含一份该请求 |
+| [B2 压缩后重启](../../../engine/query_autocompact_recovery_test.go) | 关闭原引擎，用新引擎恢复同一会话 | 送给模型的内容保留摘要和最近消息，已替换的旧原文没有重新出现 |
+| [B3 子任务完成](../../../scripts/e2e/harness_test.go) | 用真实二进制和本地模拟服务连续恢复两次 | 子任务只派发一次。父会话只落一份结果和一份回执。每次恢复还能读到同一份历史结果 |
+| [B4 终端退出](../../../cmd/yhc/cmd/terminal_shutdown_shell_tree_pty_unix_test.go) | 在伪终端里启动带子进程的命令，再退出 YHC | 子进程从存活变为退出，终端模式恢复到启动前的值 |
 
-下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+## 如何复核
 
-engine tests own durable ordering and restart contracts;
-`scripts/e2e` owns real-binary provider/tool composition; Unix PTY tests own
-terminal modes and process liveness. Tests cross existing production seams and
-do not export implementation helpers.
+在仓库根目录运行，需安装 Go 和 Git。B3 和 B4 使用本机回环网络，B4 还需要 Unix 伪终端。所有用例都无需模型密钥。
 
-### 需要保持的行为
-
-- Every test observes durable transcript/model input, a real child PID, or raw
-  PTY state. Logs and internal flags are diagnostics only.
-- First run is preserved. If unchanged production already passes an independent
-  oracle, commit a coverage addition and do not invent a repair.
-- A failure is localized to one owner before production changes.
-- A foreground child dispatches once and its synchronous parent tool result is consumed once before restart. The parent transcript persists exactly one `AgentCompletionReceipt`. Each resumed input may preserve one historical result; no-redelivery means no additional durable receipt/message, duplicate call ID in one input, or child redispatch.
-- Compaction never loses the newest tail or directly re-injects the replaced
-  old history after restart; existing failure fallback remains intact.
-- PTY tests use a real binary and real process group and always restore/close/
-  wait during cleanup.
-- Computer Use and live providers are supplemental, never replacements.
-- Start only after `make change-evidence-ready` exists and is the shared
-  closeout assertion.
-
-### PR B1: queued follow-up ordering
-
-#### Task 1: write the durable oracle
-
-Create `engine/queued_followup_ordering_test.go` with
-`TestQueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce`.
-
-- [ ] Block turn 1 at a deterministic model barrier, enqueue one follow-up,
-  then release turn 1.
-- [ ] Read the persisted transcript through the supported session owner and
-  assert the terminal assistant result precedes exactly one follow-up user
-  message.
-- [ ] Capture turn 2 model input and assert it starts only after turn 1 terminal
-  state and contains the follow-up once.
-- [ ] Add a late old-stream event after terminal and prove it cannot reorder or
-  duplicate the follow-up.
-
-```bash
-go test ./engine -run '^TestQueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce$' -count=1 -timeout=30s
+```sh
+scripts/go-cache go test ./engine -run '^(TestQueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce|TestAutoCompactRestartUsesDurableBoundaryNotOriginalHistory)$' -count=1 -v
+scripts/go-cache go test ./scripts/e2e -run '^TestAgentCompletionRealBinaryDeliversOnceAcrossRestart$' -count=1 -v
+scripts/go-cache go test ./cmd/yhc/cmd -run '^TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY$' -count=1 -v
 ```
 
-#### Task 2: classify the first result
+逐项查找同名用例的 `PASS`。跳过或没有匹配到测试时，这一项仍未验证。遇到失败，保留第一次输出，按[缺陷复现步骤](../../contributing/testing-strategy.md#把缺陷变成回归测试)定位。
 
-- [ ] If the test passes unchanged production, add its exact name to
-  `make test-contract` and change no runtime code.
-- [ ] If it fails, preserve the failure, identify whether
-  `QueryEngine.EnqueueUserInput`, runtime claim/commit, or the TUI terminal
-  handoff owns the divergence, then repair only that owner.
+B1 的迟到事件和 B2 的压缩失败回退需要各自的断言。正常恢复成功无法覆盖这些异常。伪终端的结果也不能替代[真实终端验收](../../contributing/testing-strategy.md#哪些结论需要真实终端)。
 
-```bash
-make test-contract
-make test-race
-```
-
-- [ ] Run all repository gates, commit this behavior alone, and produce current
-  merge evidence. Finish with `make change-evidence-ready`.
-
-### PR B2: compaction across a fresh engine
-
-#### Task 1: write the restart oracle
-
-Create `engine/query_autocompact_recovery_test.go` with
-`TestAutoCompactRestartUsesDurableBoundaryNotOriginalHistory`.
-
-- [ ] Force auto-compaction with a small deterministic context window and
-  distinct sentinel text in old history, summary, newest tail, and new prompt.
-- [ ] Close the first engine, reload the same durable session into a fresh
-  engine, and submit the new prompt.
-- [ ] Assert the persisted boundary/summary count, summary and newest-tail
-  survival, and absence of the raw pre-compaction sentinel from the resumed
-  model input.
-- [ ] Retain a failure-path case proving compactor failure preserves original
-  history rather than truncating it.
-
-```bash
-go test ./engine -run '^TestAutoCompactRestartUsesDurableBoundaryNotOriginalHistory$' -count=1 -timeout=30s
-```
-
-#### Task 2: route and close B2
-
-- [ ] Add the test to `make test-contract` when stable.
-- [ ] Change production only if the independent restart boundary fails; keep
-  persistence/reload as the seam and do not add a test-only export.
-
-```bash
-make test-contract
-make test-fault-injection
-make fmt
-make lint
-make test
-make build
-```
-
-- [ ] Commit and verify this behavior independently from B1.
-- [ ] Finish with `make change-evidence-ready` on the committed head.
-
-### PR B3: Agent completion once through the real binary
-
-#### Task 1: extend only the hermetic script protocol
-
-- [ ] Preserve v1 fixtures and their global `scenario.tools` equality check.
-  Add a strict v2 provider script with separate `parent` and `child` request
-  lanes, each owning one exact `expect_tools` set and an ordered step list.
-- [ ] Route a request to a lane only by exact tool-set equality and reject
-  missing or ambiguous matches before consuming a step. Never reuse the parent
-  set for a child request or silently fall back to the global set.
-- [ ] Freeze the scenario/root set as `Agent`, `Bash`, `Glob`, `Grep`, and
-  `Read`. Invoke the child as built-in `Explore`; its accepted set is the
-  same list without `Agent`. Resumed parent requests must match the root set
-  again. A production tool-set drift fails the fixture; it is not learned
-  dynamically.
-- [ ] Give the two lanes deterministic test-owned barriers so the background
-  child completes durably before the parent process exits, without depending
-  on global cross-lane request order or sleeps.
-- [ ] Add loader negatives for missing/duplicate/unknown tools, invalid lane
-  names, duplicate tool-set matches, v1/v2 field mixing, and out-of-order steps
-  within one lane.
-- [ ] Journal only request index, sanitized lane, model, sorted tool names, and
-  expected prior call IDs; never prompt, input body, transcript, or child
-  output.
-
-#### Task 2: write the real-binary scenario
-
-Add `TestAgentCompletionRealBinaryDeliversOnceAcrossRestart` under
-`scripts/e2e`.
-
-- [ ] Run a foreground child to a deterministic completion through the built
-  CLI binary.
-- [ ] Stop and restart the parent session using the supported session route.
-- [ ] Inspect the durable parent transcript independently: assert one
-  parent-visible foreground Agent tool result and one `AgentCompletionReceipt`.
-  Assert one consumption in the next scripted provider request before restart.
-- [ ] Assert fresh parent requests after each restart retain exactly one
-  historical Agent result, cannot contain a duplicate call ID in one input,
-  and cannot re-dispatch the child or add a durable receipt/message.
-- [ ] Assert the journal contains the barrier-constrained parent/child/resumed-
-  parent transitions with exact lane tool sets, so the test cannot pass by
-  treating a child request as another parent turn.
-
-```bash
-go test ./engine -run 'TestCompletion.*Restart|TestForegroundChild' -count=1 -timeout=30s
-make test-e2e
-```
-
-- [ ] If the scenario cannot request Agent through current CLI composition,
-  stop as blocked and report the missing supported seam. Do not substitute a
-  fake executor or exported test hook.
-- [ ] Run the four repository gates and committed evidence before merging.
-- [ ] Finish with `make change-evidence-ready`; a successful E2E command alone
-  is not merge evidence.
-
-### PR B4: PTY termios restoration and owned-child death
-
-#### Task 1: create the Unix real-binary oracle
-
-Create
-`cmd/eino-agent/cmd/terminal_child_liveness_pty_unix_test.go` with
-`TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY`.
-
-- [ ] Start the built binary under a Unix PTY with a hermetic scripted provider
-  that requests Bash.
-- [ ] The Bash command writes a child PID and ready marker, then waits. Confirm
-  with `kill(pid, 0)` that the child was alive before shutdown.
-- [ ] Snapshot the relevant termios input/output/local flags on the PTY slave.
-- [ ] Trigger the supported shutdown/cancellation path while Bash is active.
-- [ ] Poll with a deterministic deadline until `kill(pid, 0)` returns ESRCH,
-  then compare termios with the entry snapshot and retain existing terminal
-  protocol-byte assertions.
-- [ ] Cleanup always closes PTY descriptors and terminates/waits any surviving
-  process before failing the test.
-
-```bash
-go test ./cmd/eino-agent/cmd -run '^TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY$' -count=1 -timeout=30s
-```
-
-#### Task 2: select the risk pack and repair only a proven owner
-
-- [ ] Add the exact test to `make test-pty` and therefore the existing
-  `make test-e2e` composition.
-- [ ] If child liveness or termios fails, distinguish ShellManager cleanup,
-  process-group ownership, signal handling, and terminal restoration before
-  changing one owner.
-
-```bash
-make test-pty
-make test-e2e
-make test-risk
-make fmt
-make lint
-make test
-make build
-```
-
-- [ ] Commit B4 independently and report Unix coverage separately from Windows
-  job-object tests and physical-terminal acceptance.
-- [ ] Finish with `make change-evidence-ready` on the committed head.
-
-### Completion
-
-S5B is complete when each scenario is selected by its named risk pack, every
-admitted first failure has one causal owner or is explicitly blocked, and the
-committed diff passes `make change-evidence-ready`. A passing package helper
-without the durable/real-process oracle does not complete the plan.
+[原始任务清单](https://github.com/abietic/yhc/blob/96ec6b0e306b5c0f56291d4204ca5a22d15a97cf/docs/superpowers/plans/2026-08-09-iteration-quality-s5b-regression-oracles.md)

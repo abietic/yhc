@@ -30,8 +30,11 @@ Record only decisions that affect ownership, evidence or validation.
 | What did a comparison establish? | `docs/migration/reference/` |
 
 Link to the owner from other pages. Preserve dated decisions and prior failures.
-Only the current execution queue authorizes selection of a migration item.
-An old plan's status describes that review. User authorization to act is separate.
+For a reader landing directly on a plan, distinguish its review state from
+what later merged and what ran on a particular build. Link to a fixed revision
+before replacing obsolete steps. Keep acceptance conditions and unresolved
+cases on the page. Only the current execution queue selects migration work.
+User authorization to act is separate.
 
 ## Verify the claim before drafting
 
@@ -41,7 +44,10 @@ An old plan's status describes that review. User authorization to act is separat
    and a successful build alone cannot establish reachability.
 2. Check the corresponding test or command. Record what actually ran, including
    the negative path where it changes the next step. Label inference, planned
-   behavior, unresolved gaps and missing environments.
+   behavior, unresolved gaps and missing environments. A field copied from
+   notes needs verification. Check the versioned definition for optionality
+   and the actual output for nesting. For a write, compare the target before
+   and after the attempt, including when the request is denied.
 3. Use `$reference-parity-audit` for a new comparative decision. Keep reference
    versions and evidence separate from current YHC behavior. Use `.reference/`
    or `REFERENCE_DIR` in durable instructions.

@@ -11,294 +11,57 @@
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
 
-F0 已执行。A、B、C 分别保留各自的前提和验收要求。
-
-| 实施记录 | 当时需要核对的结果 |
-|---|---|
-| [S5A 校准计划状态与工作树清单](../plans/2026-08-09-iteration-quality-s5a-context-workspace.md) | F0 已执行。按 A1 至 A3 检查文档状态、技能引用与工作树占用。即使报告显示干净，也不能据此删除工作树。 |
-| [S5B 用独立结果检验运行时顺序](../plans/2026-08-09-iteration-quality-s5b-regression-oracles.md) | F0 完成后从 B1 开始。依次观察持久化顺序、新引擎恢复、子任务终态与真实进程树。某一项通过只能支持对应结论。 |
-| [S5C 测量验证与钩子耗时](../plans/2026-08-09-iteration-quality-s5c-measurement-readiness.md) | F0 完成后从 C1 开始。区分缺样本、测量失败和高延迟，任何预算调整都需要独立的基线与决定。 |
-
-[读完能判断什么](#读完能判断什么) · [S5C 在优化钩子和测试前测量耗时](#s5c-在优化钩子和测试前测量耗时) · [失败与回退条件](#失败与回退条件)
-
-## 读完能判断什么
-
-A maintainer reading this design can decide which S5 slice is safe to execute,
-which observable result proves it, and which requested improvement remains
-conditional. Update this design when the plan lifecycle schema, worktree audit
-contract, E2E entrypoints, or iteration evidence schema changes.
-
-## 设计决定
-
-S5 will first add one fail-closed evidence assertion, then close four concrete
-local gaps through three independently reviewable programs:
-
-1. make plan lifecycle and skill routing machine-checkable, then add a report-
-   only worktree audit;
-2. add four missing durability, ordering, child-process, and terminal oracles
-   at their lowest stable seams; and
-3. report local gate latency from existing evidence and benchmark hook startup
-   explicitly, outside the normal hook path.
-
-This is a `project-native` governance and test decision. It does not change the
-product roadmap, promote a migration slice, add a hosted quality service, or
-promise that all defects are preventable.
-
-## S1 至 S4 之后的遗留问题
-
-S1-S4 already provide the diff-bound quality policy, focused and merge
-evidence, optional Codex hooks, a shared iteration skill, boundary checks, deep
-diagnostics, and a hermetic real-binary pack. Current source remains the owner
-of those capabilities: [`scripts/iteration/main.go`](../../../scripts/iteration/main.go),
-[`quality/iteration.yaml`](../../../quality/iteration.yaml),
-[`scripts/e2e/harness_test.go`](../../../scripts/e2e/harness_test.go), and
-[`iteration-workflow`](../../../.agents/skills/iteration-workflow/SKILL.md).
-
-The residual gaps are narrower:
-
-| Verified current fact | Residual gap | Consequence |
-|---|---|---|
-| The [plan index](../plans/README.md) marks S1-S4 executed. | Their headers still say active, Ready, or dependency-queued and reference retired `superpowers:*` skills. | Humans and agents can restart completed work or follow a missing owner. |
-| Git can enumerate every registered worktree. | The repository has no read-only classification command; old cleanup code can force-remove worktrees. | Cleanup remains manual and easy to over-authorize. |
-| Unit and component tests cover child delivery, queued input, compaction, process groups, and terminal cleanup separately. | No independent oracle joins the durable or real-process boundaries listed below. | A refactor can preserve helpers while regressing the supported entrypoint. |
-| Gate evidence already stores target status and duration. | There is no bounded aggregate report or full hook-startup comparison. | Performance changes are discussed without a repeatable baseline. |
-| Required CI is best effort under the accepted infrastructure constraint. | Billing, branch protection, and external scanner availability are not locally controllable facts. | They must remain visible conditions, not false green gates. |
-
-The [documentation policy](../../contributing/documentation-policy.md) remains
-the lifecycle owner, the [testing strategy](../../contributing/testing-strategy.md)
-remains the test-layer owner, and the migration queue remains the only product-
-order SSOT.
+S5 要解决三个判断问题。哪些改动已经通过验证？重启或退出后，运行时是否保住了应有的结果？测试和钩子究竟慢在哪里？三者共用一个前提，核对结果时必须知道它属于哪次提交。
 
 ## 各阶段的依赖关系
 
-The three programs may progress independently after this design is approved
-and the evidence assertion is merged. Within each program, arrows are hard
-dependencies, not a second product queue.
+设计获准后，先交付 F0。随后 A、B、C 三组可以分别推进，每组内有先后顺序。图中编号按实施记录展开。原图合并了排队与压缩两项检查，还把测量后的优化决定列入了 C 组。详见[原图与原始验收条款](https://github.com/abietic/yhc/blob/96ec6b0e306b5c0f56291d4204ca5a22d15a97cf/docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md)。
 
 ```mermaid
 flowchart TD
-    accTitle: S5 implementation dependency topology
-    accDescr: Written approval admits three local programs. Documentation cleanup precedes semantic checking and worktree audit. Durable regression tests precede the broader real-binary and PTY scenarios. Metrics precede any hook optimization decision.
-    Review["Written design approval"] --> F0["F0: require ready evidence"]
-    F0 --> A1["A1: lifecycle repair"]
-    A1 --> A2["A2: docs semantic checks"]
-    A2 --> A3["A3: worktree audit"]
-    F0 --> B1["B1: durable ordering and compaction oracles"]
-    B1 --> B2["B2: Agent real-binary oracle"]
-    B2 --> B3["B3: PTY child and termios oracle"]
-    F0 --> C1["C1: local metrics and hook benchmark"]
-    C1 --> C2["C2: measured optimization decision"]
+    accTitle: F0 之后的三组验证
+    accDescr: F0 核对提交证据。A 组从计划状态到工作树，B 组依次检查排队、压缩恢复、子任务和终端，C 组先统计验证耗时，再比较钩子启动。三组互不依赖。
+    F0["F0 核对提交证据"]
+    F0 --> A1["A1 修订计划状态"] --> A2["A2 校验状态与技能"] --> A3["A3 盘点工作树"]
+    F0 --> B1["B1 追加入队"] --> B2["B2 压缩后重启"] --> B3["B3 子任务完成"] --> B4["B4 终端退出"]
+    F0 --> C1["C1 统计验证耗时"] --> C2["C2 比较钩子启动"]
 ```
 
-[`S5A`](../plans/2026-08-09-iteration-quality-s5a-context-workspace.md),
-[`S5B`](../plans/2026-08-09-iteration-quality-s5b-regression-oracles.md), and
-[`S5C`](../plans/2026-08-09-iteration-quality-s5c-measurement-readiness.md)
-own the exact TDD steps and PR boundaries.
+| 实施记录 | 原方案要防止的误判 |
+|---|---|
+| [S5A 校准计划状态与工作树清单](../plans/2026-08-09-iteration-quality-s5a-context-workspace.md) | 看到 `Ready` 就重新开工，或把“工作区干净”当成“可以删除” |
+| [S5B 用独立结果检验运行时顺序](../plans/2026-08-09-iteration-quality-s5b-regression-oracles.md) | 内存状态符合预期，就认定落盘、恢复和进程清理成功 |
+| [S5C 测量验证与钩子耗时](../plans/2026-08-09-iteration-quality-s5c-measurement-readiness.md) | 把不同检查的样本混在一起，或把单个进程的耗时当成整个钩子的开销 |
+
+## S1 至 S4 之后的遗留问题
+
+当时已有基于 Git 差异的验证计划、本地检查、可选钩子和隔离运行真实二进制的测试。S1 至 S4 的索引与部分页头状态不一致，缺少只读工作树清单，几项测试只验证到组件内部，已有耗时也没有统一的比较方法。这些是当时立项的理由。今天的检查范围见[验证流程](../../contributing/verification.md)，产品任务仍以[执行队列](../../migration/PLAN.md)为准。
 
 ## S5A 计划状态与工作区检查
 
-### Fail-closed completion assertion
+F0 已执行。`make change-evidence` 用于查看状态，`make change-evidence-ready` 要求指定提交的证据已就绪。仅有计划、差异已变、验证失败或必需项受阻，都不能通过后一项检查。
 
-Add `make change-evidence-ready` as the public wrapper for
-`iteration --base <base> --head HEAD evidence --require-ready`. Keep
-`make change-evidence` as the read-only status renderer. Update AGENTS, the
-shared iteration skill, and contributor verification so a closeout command
-cannot succeed for `planned`, `changed`, stale, failed, or blocked evidence.
-This foundation merges before S5A, S5B, or S5C implementation.
-
-### Lifecycle contract
-
-Every task-level plan listed in `docs/superpowers/plans/README.md` has one
-machine-readable lifecycle:
-
-- an index state beginning with `Executed` or `Historical` requires
-  `**Status:** historical` in the linked plan;
-- an index state beginning with `Draft`, `Ready`, `Queued`, or `Accepted`
-  requires `**Status:** active-plan`;
-- every focused plan file appears exactly once in the index; and
-- a historical plan has no live `REQUIRED SUB-SKILL` instruction.
-
-An active plan may name only a repository-local skill present at
-`.agents/skills/<name>/SKILL.md`. The checker reads only the explicit top
-instruction block; it does not infer runtime wiring or scan historical prose,
-fenced examples, and shell commands for semantic meaning.
-
-S1-S4 become historical execution records. The Iteration Quality Kernel design
-remains active only for the separately intake-gated product-module deepening
-acceptance. Its index entry must say that the governance implementation is
-executed instead of claiming that all implementation plans are pending.
-
-### Worktree audit interface
-
-Create a standalone developer command under `scripts/worktree_audit`. It is
-not part of `engine/worktree`, the flat tool registry, ACP, MCP, or the model-
-visible interface.
-
-```text
-go run ./scripts/worktree_audit --base origin/master --format json
-go run ./scripts/worktree_audit --base origin/master --format text
-```
-
-The command performs only read operations. It may invoke `git worktree list
---porcelain`, `git status --porcelain=v1 -z`, `git rev-parse`, `git
-symbolic-ref`, `git for-each-ref`, `git rev-list`, and `git merge-base
---is-ancestor`. It must never fetch, prune, repair, remove, delete a branch,
-checkout, rebase, reset, clean, or infer that another process has stopped using
-a path.
-
-The JSON interface is versioned and exposes facts separately from review
-hints:
-
-```json
-{
-  "schema_version": 1,
-  "base": "<resolved commit>",
-  "worktrees": [
-    {
-      "path": "<absolute path>",
-      "head": "<commit>",
-      "branch": "<ref or empty>",
-      "detached": false,
-      "locked": false,
-      "prunable": false,
-      "status": "clean",
-      "untracked_count": 0,
-      "upstream_state": "gone",
-      "ahead": 0,
-      "behind": 0,
-      "base_reachable": true,
-      "review_hints": ["review_clean_base_reachable"],
-      "diagnostics": []
-    }
-  ]
-}
-```
-
-`review_hints` are not deletion authorization. Dirty, locked, unreadable,
-diverged, or prunable registrations receive explicit preserve/inspect hints.
-Even `review_clean_base_reachable` still requires the user to confirm that the
-worktree is no longer occupied and to name the exact removal target. S5 adds no
-`--apply` or cleanup mode.
+- **A1 和 A2** 先把 S1 至 S4 已执行的治理工作归档，再核对索引、页头与必需技能声明。每份计划只有一个索引项。历史页不得保留生效的技能指令。检查器只识别指定位置的声明，不从举例和命令推断执行结果。当前规则见[实施计划的额外约束](../../contributing/documentation-policy.md#实施计划的额外约束)。S4 的产品模块仍需另行验收。
+- **A3** 为维护者提供独立的只读报告。用 `make worktree-audit` 查看登记，需机器读取时指定 `WORKTREE_AUDIT_FORMAT=json`。路径、提交、分支、锁、未跟踪数量、上游关系和基点可达性属于观测结果。`review_hints` 只提示需要人工复查的对象。原方案不允许自动拉取、修复、切换、清理或删除任何工作树和分支。
 
 ## S5B 补充独立的回归依据
 
-Each new test observes durable or user-visible state, not only a helper call,
-runtime log, internal flag, or mock result.
+B1 和 B2 用落盘的对话及重新送给模型的内容检查顺序。B3 和 B4 扩大到真实二进制，分别观察子任务是否重复交付，以及进程退出后子进程与终端是否恢复到预期状态。[测试策略](../../contributing/testing-strategy.md)说明每一层能证明什么。
 
-| Scenario | Lowest stable seam | Required independent oracle | Risk pack |
-|---|---|---|---|
-| Queued follow-up ordering | `QueryEngine` durable queue and transcript | Prior terminal assistant result persists before one follow-up; the next model input consumes that follow-up once. | `test-contract` |
-| Compaction across restart | transcript reload into a fresh engine | Summary and newest tail survive; pre-compaction sentinel text is not re-injected directly. | `test-contract` |
-| Agent completion across restart | real binary, scripted provider, parent transcript | One foreground child dispatch, one parent-visible tool result, and one `AgentCompletionReceipt` are durable. Each resumed input may retain exactly one historical result; no-redelivery means no additional durable receipt/message, duplicate item in one input, or child redispatch. | `test-e2e` |
-| Terminal shutdown with owned child | real binary in a Unix PTY | Child PID is alive before shutdown and absent afterward; PTY termios flags equal the entry snapshot. | `test-pty` and `test-e2e` |
+B3 有一个例外。恢复后，父请求里仍可读到一次历史结果。判断重复交付要看同一请求里是否出现重复调用标识、是否新增持久回执或消息、是否再次派发子任务。原定的 v2 模拟服务凭完整工具集合区分父请求和 `Explore` 子请求，分别按序返回结果。两者都含 `Bash`、`Glob`、`Grep` 和 `Read`，只有父请求含 `Agent`。无法唯一匹配时应拒绝，保留 v1 的全局工具集合规则。
 
-The Agent scenario may extend the hermetic E2E script schema with strict v2
-request lanes. The provider derives the lane only from an exact, non-ambiguous
-tool-set match: parent requests expose `Agent`, `Bash`, `Glob`, `Grep`, and
-`Read`, while an `Explore` child exposes the same set minus `Agent`. Each
-lane has its own ordered steps. Test-owned barriers control cross-lane
-concurrency without inspecting prompts.
-
-Resumed parent requests return to the parent lane and may contain one historical
-completion result per call ID. The provider rejects duplicate call IDs within a
-single request. Existing v1 fixtures retain their global tool-set contract. The
-journal stores only the sanitized lane, request index, model, tool names, and
-expected prior call IDs. This is test
-harness capability, not a new production tool or public runtime seam.
-
-The PTY scenario must traverse the real `ShellManager` and process group; it
-must not expose `killProcessGroup` or another test-only production API.
-
-If a new oracle passes against unchanged production code, it is a coverage
-addition and no repair is invented. If it fails, the implementation follows
-[`defect-investigation`](../../../.agents/skills/defect-investigation/SKILL.md):
-preserve the first failure, localize one owner, make the smallest repair, and
-keep the failing test as the regression.
+B4 要经过真实的 `ShellManager` 和进程组，同时检查终端模式和子进程生命周期。不能用单条退出日志替代，也不为测试新增生产接口。
 
 ## S5C 在优化钩子和测试前测量耗时
 
-### Gate metrics
+C1 从已有的本地记录按阶段和目标汇总耗时。只接受通过计划身份和目标校验的记录，报告中不包含分支、工作区、会话、原始命令或输出。C2 在临时仓库用合成输入比较完整的启动过程，两边只换最后的执行命令。两项都不改变日常钩子、CI 或验证结果。
 
-Add `scripts/iteration metrics` and `make iteration-metrics`. The command reads
-at most the newest 256 local `build/iteration/*/evidence.json` files and emits
-only aggregate target-level facts:
-
-- target and verification level;
-- outcome counts;
-- count of executed duration samples; and
-- nearest-rank p50 and p95 milliseconds when at least five samples exist.
-
-Blocked and not-applicable entries do not contribute a duration. The report
-contains no branch, path, base/head/diff identity, session ID, prompt, source,
-transcript, argv, environment, log path, or command output. It is advisory,
-read-only, and cannot change `evidence_ready`.
-
-Every scanned artifact must pass the same stored-plan identity and expected-
-target validation used by the evidence store. A gate target must be both a safe
-target atom and an expected target for that exact plan/level. Invalid files are
-rejected with a bounded diagnostic that never echoes the target or artifact
-content; generic JSON decoding alone is not an admission check.
-
-### Hook benchmark
-
-Add an opt-in `scripts/iteration hook-benchmark` command and
-`make iteration-hook-benchmark`. It creates and removes a temporary committed
-fixture and sends only synthetic allowlisted hook fields. Both measured modes
-start the same shell adapter, execute the same `git rev-parse`, and differ only
-in the final iteration-process command: current `go run` versus a once-built
-local binary. A test-owned candidate wrapper makes that single substitution;
-the production wrapper gains no benchmark switch.
-
-The command prints sample count and p50/p95 for each mode and stores no raw
-event or timing file. It never runs from `.codex/hooks.json` or CI.
-
-S5 does not select a permanent prebuilt-binary cache. A later change may do so
-only from measured evidence and must define freshness, failure fallback, and
-cross-platform installation. Without that evidence, changing hook execution
-would trade visible startup cost for stale-binary risk.
-
-### Security boundary
-
-S5 preserves current local checks: boundary enforcement, diff whitespace,
-ordinary Go vetting through test execution, and the focused hook privacy,
-permission, symlink, and concurrency regressions. It does not label these as a
-vulnerability scan.
-
-`govulncheck`, `gosec`, `gitleaks`, CodeQL, dependency review, SBOM, license,
-container, and hosted secret scanning remain deferred until their binary,
-database, network, billing, and policy owners are admitted. Missing tooling is
-`blocked` or not run, never `pass`. Remote branch protection and CI availability
-must be reported separately from local evidence.
+C2 的结果只能支持一次具体环境下的比较。是否长期缓存二进制，需要另行解决刷新、跨平台安装和回退。原设计也没有承诺新增外部扫描服务。工具、数据库、网络或费用条件缺失时，需单列未执行或受阻的检查。
 
 ## 失败与回退条件
 
-- A docs lifecycle parse error fails `docs-check-ci`; it does not rewrite a
-  plan or infer execution state.
-- A worktree audit read or parse failure returns non-zero and performs no
-  mutation. A review hint never grants cleanup authority.
-- A regression oracle that cannot reach its real seam remains blocked; it is
-  not replaced with a weaker log assertion.
-- A metrics or benchmark failure cannot fail a runtime hook, change gate
-  evidence, or persist sensitive data.
-- Each implementation PR can be reverted independently. Reverting a test pack
-  addition does not require reverting unrelated governance or metrics work.
-
-## 不在本次范围内的事项
-
-- Automatically deleting worktrees or branches.
-- Replacing the migration queue or generating a complete product-module DAG.
-- Treating the intake-gated S4 product-module acceptance as complete.
-- Running live providers, Computer Use, or physical-terminal checks as local
-  merge proof.
-- Adding a new assertion, BDD, snapshot, mocking, or property framework.
-- Paying for, weakening, or falsifying remote CI and security evidence.
-- Optimizing hooks before an explicit local comparison exists.
+状态解析失败时保留原文。工作树读不全时保留现场。回归用例失败时保留首次失败，定位后再修改对应实现。测量失败时不影响日常钩子，不写回验证状态。各项可独立撤回。
 
 ## 验收
 
-S5 is complete only when every admitted plan is historical, its exact tests and
-Make targets pass on the committed diff, `make change-evidence-ready` succeeds
-for current `HEAD`, and remaining remote/provider/physical conditions are named
-separately. Ordinary `make change-evidence` remains diagnostic and cannot close
-an iteration. Written approval of this design admits the plans; it does not
-itself claim any implementation result.
+原设计要求已纳入的计划均归档，各自的测试和提交验证通过，远端、真实模型和实机条件分别列明。F0 的执行记录只证明这一项已交付。今天能运行某个测试，无法补齐当年的全部验收记录。

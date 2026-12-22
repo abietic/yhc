@@ -20,9 +20,12 @@ flowchart LR
 
 ## 沿一个问题查到底
 
+例如，搜到“新建会话已修复”，要判断慢加载时切到别的会话是否做过实机测试。先看[如何让旧请求最后返回](plans/2026-08-13-desktop-session-creation-activation.md#评审时的验收条件)，再核对[受测的包和实际操作](../migration/history/2026-08-13-desktop-workbench-forward-port.md#哪些结果有记录)。只记录了普通切换时，这个场景仍待核实。
+
 | 问题 | 设计依据 | 实施记录 | 接着查 |
 |---|---|---|---|
-| 新建会话后，窗口应该何时切换？ | [新建会话的激活顺序](specs/2026-08-13-desktop-session-creation-activation-design.md) | [创建会话后立即切换到新会话](plans/2026-08-13-desktop-session-creation-activation.md) | [工作台操作](../guides/desktop-workbench.md) |
+| 新建会话后，窗口应该何时切换？ | [新建会话的激活顺序](specs/2026-08-13-desktop-session-creation-activation-design.md) | [创建会话后立即切换到新会话](plans/2026-08-13-desktop-session-creation-activation.md) | [新建后还在加载](../guides/desktop-workbench.md#新建后还在加载) |
+| 终端退出后怎样确认子进程已结束？ | [S5 的依赖顺序](specs/2026-08-09-iteration-quality-s5-completion-design.md#各阶段的依赖关系) | [B4 的伪终端测试](plans/2026-08-09-iteration-quality-s5b-regression-oracles.md#如何复核) | [仍需真实终端检查的范围](../contributing/testing-strategy.md#哪些结论需要真实终端) |
 | 权限策略在结算前被修改怎么办？ | [权限结算、耗时统计与审计写入](specs/2026-08-07-permission-remediation-design.md) | [P50.1 重建动作后复核权限版本](plans/2026-08-07-p50-1-project-graph-revision-fence.md) | [当时的回归验证](../migration/verification/p50-1-project-graph-revision-fence.md) |
 | 为什么回放的 JSON 外观文本仍是字符串？ | [ACP v1 的五处边界修复](specs/2026-08-07-acp-boundary-remediation-design.md) | [P48.3 让 ACP 回放保留字符串类型](plans/2026-08-07-p48-3-acp-string-raw-output.md) | [当时的交付结果](../migration/history/runtime/p48-3-acp-string-raw-output.md) |
 | 准备移动旧工作树时该先保留什么？ | [公开工作区切换与私有归档](specs/2026-08-15-public-canonical-cutover-design.md) | [归档前怎样证明工作区可恢复](plans/2026-08-16-public-canonical-cutover-recovery.md) | [现场检查与回退](../contributing/public-canonical-cutover.md) |

@@ -49,6 +49,61 @@ privacy:
   test_sentinels:
     - sentinel-provider-credential
   reviewed_findings:
+    - path: .agents/skills/human-agent-docs/references/writing-patterns.md
+      line: 97
+      rule_id: high-entropy-token
+      match_sha256: 76e4d4c42636bc9e5af336f73a5077504b4aec33d403817d1afbdb40c65332b7
+      purpose: documentation-example
+    - path: docs/contributing/documentation-policy.md
+      line: 100
+      rule_id: high-entropy-token
+      match_sha256: 970d94fd7f544e87bd505b271e889341def6e1c1f822338fe9c0db2db8108916
+      purpose: documentation-example
+    - path: docs/contributing/public-canonical-cutover.md
+      line: 52
+      rule_id: high-entropy-token
+      match_sha256: 566f5d2b2bac7c278a3a9ed92d1eb3a7ed8a150d6dc63ae21e7ae62392550e00
+      purpose: documentation-example
+    - path: docs/migration/history/2026-08-13-desktop-workbench-forward-port.md
+      line: 22
+      rule_id: high-entropy-token
+      match_sha256: 970d94fd7f544e87bd505b271e889341def6e1c1f822338fe9c0db2db8108916
+      purpose: documentation-example
+    - path: docs/superpowers/README.md
+      line: 23
+      rule_id: high-entropy-token
+      match_sha256: 522a3eff498e686b8e9589e149458c3f3b6c62a947bda353bbf044b3e770aa5f
+      purpose: documentation-example
+    - path: docs/superpowers/README.md
+      line: 28
+      rule_id: high-entropy-token
+      match_sha256: 889ed70270101cca310e028e4675f1fb1fd40f4536371ac037a7ca650b4a919c
+      purpose: documentation-example
+    - path: docs/superpowers/README.md
+      line: 28
+      rule_id: high-entropy-token
+      match_sha256: a65ee14ac7f873bd073f1aae6be1973dc1ba717b81d39b506fd27ca43bc5cd65
+      purpose: documentation-example
+    - path: docs/superpowers/plans/README.md
+      line: 68
+      rule_id: high-entropy-token
+      match_sha256: 522a3eff498e686b8e9589e149458c3f3b6c62a947bda353bbf044b3e770aa5f
+      purpose: documentation-example
+    - path: docs/superpowers/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md
+      line: 13
+      rule_id: high-entropy-token
+      match_sha256: 522a3eff498e686b8e9589e149458c3f3b6c62a947bda353bbf044b3e770aa5f
+      purpose: documentation-example
+    - path: docs/superpowers/specs/2026-08-15-public-canonical-cutover-design.md
+      line: 64
+      rule_id: high-entropy-token
+      match_sha256: 3145009c5f449fbf50c42a99e49bf2d2f39ceda63407b3a96cecc4e01b1d28cb
+      purpose: documentation-example
+    - path: docs/superpowers/specs/README.md
+      line: 25
+      rule_id: high-entropy-token
+      match_sha256: 522a3eff498e686b8e9589e149458c3f3b6c62a947bda353bbf044b3e770aa5f
+      purpose: documentation-example
     - path: desktop/native-use/test/packaged_mount.cjs
       line: 17
       rule_id: private-url
@@ -1373,7 +1428,7 @@ privacy:
       match_sha256: 4fa34f0ebeccb0b16dccb24d2fbe510ffc0b2babed711fd73a191d2c53d517ac
       purpose: build-metadata
     - path: docs/architecture/desktop-workbench.md
-      line: 25
+      line: 26
       rule_id: bearer-token
       match_sha256: 333c04dd151a2a6831c039cb9a651df29198be8a04e16ce861d4b6a34a11c954
       purpose: documentation-example
@@ -2398,22 +2453,22 @@ privacy:
       match_sha256: 1e4bb72224fc947ec0e79bd21f10c06d57bf6278899d3549ad34792d983753fd
       purpose: documentation-example
     - path: docs/superpowers/README.md
-      line: 26
+      line: 29
       rule_id: high-entropy-token
       match_sha256: 3df458b03f03705ce0a937066d937e635c8b561f72bc4ce43355088aef355d9a
       purpose: documentation-example
     - path: docs/superpowers/README.md
-      line: 27
+      line: 30
       rule_id: high-entropy-token
       match_sha256: 1edc961c25d592eec99595a361e587eb00bf9cd13bed64e77bebc6c9cda87fcf
       purpose: documentation-example
     - path: docs/superpowers/README.md
-      line: 28
+      line: 31
       rule_id: high-entropy-token
       match_sha256: 044f8d434498b0cbf6ae5fb7218163d3e2cb84ad01f03256fdb3f015a6dc8d6d
       purpose: documentation-example
     - path: docs/superpowers/README.md
-      line: 28
+      line: 31
       rule_id: high-entropy-token
       match_sha256: 75a0476d9b67134a43e79290244865fbbb4c96017f1186df3dc2601c5fb98b9d
       purpose: documentation-example
@@ -2483,17 +2538,17 @@ privacy:
       match_sha256: 74915ce7e632c97316066aad48b841831e29e4f2d756f80dbd28ca46f1bbcacb
       purpose: documentation-example
     - path: docs/superpowers/plans/2026-08-09-iteration-quality-s5a-context-workspace.md
-      line: 11
+      line: 9
       rule_id: high-entropy-token
       match_sha256: 28ceb6970443ed103ca4ccf97309aa1873f8c116c9652a0e78ae3712245f832b
       purpose: documentation-example
     - path: docs/superpowers/plans/2026-08-09-iteration-quality-s5b-regression-oracles.md
-      line: 11
+      line: 9
       rule_id: high-entropy-token
       match_sha256: 28ceb6970443ed103ca4ccf97309aa1873f8c116c9652a0e78ae3712245f832b
       purpose: documentation-example
     - path: docs/superpowers/plans/2026-08-09-iteration-quality-s5c-measurement-readiness.md
-      line: 11
+      line: 9
       rule_id: high-entropy-token
       match_sha256: 28ceb6970443ed103ca4ccf97309aa1873f8c116c9652a0e78ae3712245f832b
       purpose: documentation-example
@@ -2503,17 +2558,17 @@ privacy:
       match_sha256: 5d2beaa503e1553527ed6073c18f49fba558245725bb2c93278a57cdbef48e27
       purpose: documentation-example
     - path: docs/superpowers/plans/2026-08-13-yhc-desktop-workbench-forward-port.md
-      line: 11
+      line: 9
       rule_id: high-entropy-token
       match_sha256: 5c7f3faa3f5b4d30c946147bc4c8ee762e85b971b12ee28f07d5643f5d3c7f90
       purpose: historical-trace-identifier
     - path: docs/superpowers/plans/2026-08-13-yhc-desktop-workbench-forward-port.md
-      line: 15
+      line: 11
       rule_id: high-entropy-token
       match_sha256: 522a3eff498e686b8e9589e149458c3f3b6c62a947bda353bbf044b3e770aa5f
       purpose: documentation-example
     - path: docs/superpowers/plans/2026-08-13-desktop-session-creation-activation.md
-      line: 20
+      line: 10
       rule_id: high-entropy-token
       match_sha256: 522a3eff498e686b8e9589e149458c3f3b6c62a947bda353bbf044b3e770aa5f
       purpose: documentation-example
@@ -2533,17 +2588,17 @@ privacy:
       match_sha256: acda422e05df4802c4cb74da96e941aab0de6ead860e060410b7ff795ad272e9
       purpose: documentation-example
     - path: docs/superpowers/plans/README.md
-      line: 87
+      line: 89
+      rule_id: high-entropy-token
+      match_sha256: acda422e05df4802c4cb74da96e941aab0de6ead860e060410b7ff795ad272e9
+      purpose: documentation-example
+    - path: docs/superpowers/plans/README.md
+      line: 90
       rule_id: high-entropy-token
       match_sha256: acda422e05df4802c4cb74da96e941aab0de6ead860e060410b7ff795ad272e9
       purpose: documentation-example
     - path: docs/superpowers/plans/README.md
       line: 88
-      rule_id: high-entropy-token
-      match_sha256: acda422e05df4802c4cb74da96e941aab0de6ead860e060410b7ff795ad272e9
-      purpose: documentation-example
-    - path: docs/superpowers/plans/README.md
-      line: 86
       rule_id: high-entropy-token
       match_sha256: b3175c7bcbfcf7e08b8cdac832a2376e0a049694afbfd60ce7cd7da3b12be6ad
       purpose: documentation-example
@@ -2603,12 +2658,12 @@ privacy:
       match_sha256: 6d9332370e0c2dfd8c34753605853a9807fb0b1ae5f54c7990f4f5fc509173bd
       purpose: documentation-example
     - path: docs/superpowers/plans/README.md
-      line: 70
+      line: 72
       rule_id: high-entropy-token
       match_sha256: 5c7f3faa3f5b4d30c946147bc4c8ee762e85b971b12ee28f07d5643f5d3c7f90
       purpose: documentation-example
     - path: docs/superpowers/plans/README.md
-      line: 70
+      line: 72
       rule_id: high-entropy-token
       match_sha256: a275fe1dc3d49fb81622f9dc95948a6a6d610de3b82b5cb88e188d6be3c96f50
       purpose: documentation-example
@@ -2648,32 +2703,17 @@ privacy:
       match_sha256: 0e65ee6c990673e90d46ff6b68c6f7dc611da0dbe5f87a63a7f0f547da17dbdd
       purpose: documentation-example
     - path: docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md
-      line: 18
+      line: 32
       rule_id: high-entropy-token
       match_sha256: 9b9d8c8c435c3e5076c04ac8c30fc5a50000a54676e9ec003689e0ce258c67c7
       purpose: documentation-example
     - path: docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md
-      line: 19
+      line: 33
       rule_id: high-entropy-token
       match_sha256: 65ca3af56b88cbb600161c9cffac8b9d1e61753c48a864f42b51e127932533c3
       purpose: documentation-example
     - path: docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md
-      line: 20
-      rule_id: high-entropy-token
-      match_sha256: 3c05b136fc68724f0d1c20165c70e112d41e959e59d33a6c43a4f14a4008213b
-      purpose: documentation-example
-    - path: docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md
-      line: 93
-      rule_id: high-entropy-token
-      match_sha256: 9b9d8c8c435c3e5076c04ac8c30fc5a50000a54676e9ec003689e0ce258c67c7
-      purpose: documentation-example
-    - path: docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md
-      line: 94
-      rule_id: high-entropy-token
-      match_sha256: 65ca3af56b88cbb600161c9cffac8b9d1e61753c48a864f42b51e127932533c3
-      purpose: documentation-example
-    - path: docs/superpowers/specs/2026-08-09-iteration-quality-s5-completion-design.md
-      line: 95
+      line: 34
       rule_id: high-entropy-token
       match_sha256: 3c05b136fc68724f0d1c20165c70e112d41e959e59d33a6c43a4f14a4008213b
       purpose: documentation-example

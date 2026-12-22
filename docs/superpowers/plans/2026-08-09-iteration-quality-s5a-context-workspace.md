@@ -1,7 +1,5 @@
 # S5A 校准计划状态与工作树清单
 
-> **For agentic workers:** REQUIRED SUB-SKILL: `$write-docs`、`$iteration-workflow`。仅在对应任务获准后使用。
-
 **Status:** active-plan
 **Created:** 2026-08-09
 **评审时状态**　Active · F0 已执行，后续按 A1–A3 核对。
@@ -10,261 +8,26 @@
 
 [实施记录](README.md) · [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md) · [当前执行队列](../../migration/PLAN.md)
 
-先核实提交证据能否阻止放行，再检查计划状态、技能归属和 Git 工作树。只读清单给出需要保留的线索。
+F0 已执行。它把“查看检查结果”和“确认提交可推送”分开。A1 至 A3 原定依次修订计划、检查声明、盘点工作树。原表的勾选状态不能说明今天还缺哪些文件。
 
 ## 评审时的验收条件
 
-F0 已执行。按 A1 至 A3 检查文档状态、技能引用与工作树占用。即使报告显示干净，也不能据此删除工作树。
+| 阶段 | 如何复核 | 应当拦住什么 |
+|---|---|---|
+| F0 提交证据 | 对照 [Makefile](../../../Makefile) 和[验证流程](../../contributing/verification.md#3-验证已提交的内容) | `make change-evidence` 能显示未完成的检查。当前提交证据不齐时，`make change-evidence-ready` 必须失败 |
+| A1 历史状态 | 从[实施记录索引](README.md#文档与迭代验证)对照 S1 到 S4 的页头 | 治理工作已交付，不能把 S4 产品模块验收一并算作通过 |
+| A2 计划与技能 | [检查器](../../../scripts/docs_check/main.go)核对索引、`Status` 和首个顶层引用块 | 同一计划重复登记、状态冲突、必需技能名不存在都应报错。具体格式见[实施计划的额外约束](../../contributing/documentation-policy.md#实施计划的额外约束) |
+| A3 工作树 | [`buildReport`](../../../scripts/worktree_audit/main.go) 读取 Git 登记和每棵工作树的状态 | 上游读取失败时保留不可读状态。没有脏文件也无法证明工作树无人使用 |
 
-## 原方案的技术细节
+## 怎样验证拒绝路径
 
-下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+在仓库根目录运行以下命令。检查器在测试数据中制造冲突，工作树测试模拟 Git 读取失败，不需要修改本机分支。
 
-`scripts/docs_check` compares the explicit plan index with
-linked lifecycle metadata and resolves only top-level required project skills.
-A separate `scripts/worktree_audit` deep module hides Git porcelain parsing and
-classification behind one report interface. Neither command mutates product or
-Git state. A prerequisite Make wrapper turns the existing CLI
-`--require-ready` behavior into the shared fail-closed closeout command.
-
-### 需要保持的行为
-
-- Preserve every unrelated dirty or untracked file and every existing
-  worktree/branch.
-- Product order remains in `docs/migration/queue.yaml`; this plan does not add
-  a second queue.
-- S1-S4 governance execution becomes historical, while S4 product-module
-  acceptance remains intake-gated and open.
-- The checker parses explicit metadata/table cells only. It does not infer
-  runtime truth from prose or token presence.
-- Worktree audit is report-only. It never fetches, prunes, repairs, removes,
-  deletes, checks out, rebases, resets, or cleans.
-- Review hints are not cleanup authorization.
-- No new dependency or model-visible tool is added.
-- Ordinary `make change-evidence` remains diagnostic; only
-  `make change-evidence-ready` can complete an iteration.
-
-### PR F0: expose a fail-closed evidence assertion
-
-#### Task 1: freeze the Make contract before editing it
-
-- [x] Confirm the CLI already rejects missing explicit head, stale plan
-  identity, and non-ready evidence through the existing
-  `evidence --require-ready` tests in `scripts/iteration/main_test.go`.
-- [x] Capture the current mismatch: `make change-evidence` can exit zero while
-  rendering a non-ready state, whereas the pre-push hook calls the strict CLI
-  form directly.
-
-```bash
-go test ./scripts/iteration -run 'TestRun.*RequireReady|Test.*RequireReady' -count=1
+```sh
+scripts/go-cache go test ./scripts/docs_check -run '^TestCheckRepositoryRejects(PlanIndexLifecycleMismatch|UnknownRequiredProjectSkill)$' -count=1 -v
+scripts/go-cache go test ./scripts/worktree_audit -run '^TestUpstreamFailureIsUnreadable$' -count=1 -v
 ```
 
-#### Task 2: add one public strict wrapper
+三项应分别通过。工作树清单只供人工核对，不能据此修复、清理或删除工作树。
 
-- [x] Add phony `change-evidence-ready` to `Makefile` with the exact command:
-
-```text
-go run ./scripts/iteration --base $(ITERATION_BASE) --head HEAD \
-  --format $(ITERATION_FORMAT) evidence --require-ready
-```
-
-- [x] Preserve optional `ITERATION_SLICE_ID` in the same position as the
-  existing plan/evidence wrappers.
-- [x] Update `AGENTS.md`, `.agents/skills/iteration-workflow/SKILL.md`, and
-  `docs/contributing/verification.md`: status inspection uses
-  `make change-evidence`; completion uses `make change-evidence-ready`.
-- [x] Add a shell/Make regression that proves the new target includes explicit
-  `--head HEAD` and `--require-ready`, and that a non-ready fixture exits
-  non-zero.
-
-```bash
-make change-evidence
-make change-evidence-ready
-```
-
-Expected before merge verification: the first command may render a non-ready
-state; the second must fail. After committing and running `make verify-merge`,
-the strict command must succeed.
-
-#### Task 3: close F0
-
-```bash
-make fmt
-make lint
-make test
-make build
-make verify-merge
-make change-evidence-ready
-```
-
-- [x] Commit only Make, its regression, and the three workflow owners. Merge F0
-  before starting A1, B1, or C1.
-
-### PR A1: repair lifecycle and skill routing
-
-#### Task 1: prove the current drift
-
-- [ ] Run the narrow source scan and retain its output in the PR evidence, not
-  in a new repository artifact:
-
-```bash
-rg -n 'Status:|Plan state:|superpowers:subagent-driven-development|superpowers:executing-plans' \
-  docs/superpowers/plans docs/superpowers/specs/README.md
-```
-
-- [ ] Confirm the plan index says S1-S4 executed while their headers remain
-  active/queued. Do not edit code in this task.
-
-#### Task 2: make completed plans historical
-
-- [ ] In the four `2026-08-08-iteration-quality-s*` plans, set
-  `**Status:** historical`, add `**Completed:** 2026-08-09`, and replace stale
-  plan state with exact executed wording. S4 must explicitly exclude the open
-  product-module admission.
-- [ ] Remove the live `REQUIRED SUB-SKILL` block from every historical plan in
-  `docs/superpowers/plans/`; replace it with one short historical-use banner
-  only when the document otherwise looks executable.
-- [ ] In the still-active P51.2 plan, route future execution through
-  `$migration-slice` and `$iteration-workflow`; preserve its queue admission
-  condition.
-- [ ] Update both superpowers indexes so the Iteration Quality Kernel says
-  S1-S4 governance is executed and S4 module acceptance remains intake-gated.
-  Do not change migration queue state.
-
-#### Task 3: verify and commit A1
-
-```bash
-make docs-check-ci
-git diff --check
-make change-plan
-make verify-focused
-```
-
-- [ ] Review only the plan/index paths, commit them, then run
-  `make verify-merge` and `make change-evidence-ready` through
-  `$iteration-workflow`.
-
-### PR A2: enforce plan lifecycle semantics
-
-#### Task 1: add failing checker fixtures
-
-Modify `scripts/docs_check/main_test.go` first.
-
-- [ ] Add `TestCheckRepositoryRejectsPlanIndexLifecycleMismatch` with an index
-  row whose state is Executed and a linked `active-plan` document.
-- [ ] Add `TestCheckRepositoryRejectsMissingOrDuplicatePlanIndexEntry`.
-- [ ] Add `TestCheckRepositoryRejectsUnknownRequiredProjectSkill` with a
-  top-level active-plan instruction naming a missing `$skill`.
-- [ ] Add acceptance cases for historical plans without a live instruction,
-  an active local skill, and skill-like text inside fenced examples.
-
-```bash
-go test ./scripts/docs_check -run 'TestCheckRepository.*Plan|TestCheckRepository.*Skill' -count=1
-```
-
-Expected first result: the negative fixtures fail because the semantic
-validators do not yet exist. If they unexpectedly pass, strengthen only the
-independent fixture oracle; do not assert implementation helpers.
-
-#### Task 2: implement the smallest validators
-
-Modify `scripts/docs_check/main.go`.
-
-- [ ] Add a parser for plan-index rows that returns linked path and normalized
-  lifecycle category. Reject unknown state prefixes and duplicate/missing
-  focused plan entries.
-- [ ] Compare historical index categories with `Status: historical` and active
-  categories with `Status: active-plan`.
-- [ ] Parse only the first top-level `REQUIRED SUB-SKILL` block. Resolve
-  `$name` against `.agents/skills/<name>/SKILL.md`; reject legacy
-  `superpowers:*` names and live instructions in historical plans.
-- [ ] Call both validators once from `checkRepository`; keep them pure over the
-  existing content cache where possible.
-- [ ] Update `docs/contributing/documentation-policy.md` with the exact newly
-  enforced contract.
-
-```bash
-go test ./scripts/docs_check -count=1
-make docs-check-ci
-```
-
-#### Task 3: close A2
-
-```bash
-make fmt
-make lint
-make test
-make build
-```
-
-- [ ] Commit only checker, tests, and the documentation-policy owner. Run
-  committed-tree merge evidence and confirm the checker catches a temporary
-  lifecycle mismatch before reverting that temporary diagnostic edit.
-- [ ] Finish with `make change-evidence-ready`; rendered status alone is not
-  acceptance.
-
-### PR A3: add the report-only worktree audit
-
-#### Task 1: write the classification tests first
-
-Create `scripts/worktree_audit/main_test.go` in white-box package `main`.
-
-- [ ] Freeze v1 JSON decoding and deterministic ordering for clean branches,
-  dirty worktrees, detached heads, locks, prunable registrations, missing
-  upstreams, base-reachable heads, divergence, and unreadable paths.
-- [ ] Use a fake command runner to assert the exact read-only Git argv
-  allowlist. Add a negative test that any unrecognized/mutating subcommand is
-  rejected before execution.
-- [ ] Assert a clean base-reachable review hint is distinct from authorization,
-  while dirty, locked, unreadable, and diverged records receive preserve or
-  inspect hints.
-
-```bash
-go test ./scripts/worktree_audit -count=1
-```
-
-Expected first result: package or symbols are missing.
-
-#### Task 2: implement one deep report module
-
-Create `scripts/worktree_audit/main.go` and keep the external interface to one
-`run` path plus CLI flags.
-
-- [ ] Parse `git worktree list --porcelain` strictly, including unknown keys as
-  diagnostics rather than silently changing semantics.
-- [ ] Resolve `--base` to a commit without fetch and collect status, upstream,
-  ahead/behind, and reachability through allowlisted Git reads.
-- [ ] Emit schema v1 JSON or a concise text table from the same sorted report.
-- [ ] Exit zero when risks/hints are present; exit non-zero only when the audit
-  itself is invalid or unreadable.
-- [ ] Add `make worktree-audit` as the public wrapper and document it in
-  `docs/contributing/verification.md` as a decision aid, not a gate.
-
-```bash
-go test ./scripts/worktree_audit -count=1
-go run ./scripts/worktree_audit --base origin/master --format json
-make worktree-audit
-```
-
-#### Task 3: close A3 without deleting anything
-
-```bash
-make fmt
-make lint
-make test
-make build
-make docs-check-ci
-git diff --check
-```
-
-- [ ] Inspect the report against `git worktree list --porcelain`.
-- [ ] Do not run any suggested removal. Commit the command, tests, Make target,
-  and verification owner, then produce committed diff-bound evidence.
-- [ ] Finish with `make change-evidence-ready` on the committed head.
-
-### Completion
-
-S5A is complete when F0 and A1-A3 are historical in the plan index, the
-checker rejects a reproduced mismatch, the worktree report is deterministic,
-no worktree or branch was mutated, and `make change-evidence-ready` succeeds for
-each committed PR. Remote CI remains separate evidence.
+[原始任务清单](https://github.com/abietic/yhc/blob/96ec6b0e306b5c0f56291d4204ca5a22d15a97cf/docs/superpowers/plans/2026-08-09-iteration-quality-s5a-context-workspace.md)

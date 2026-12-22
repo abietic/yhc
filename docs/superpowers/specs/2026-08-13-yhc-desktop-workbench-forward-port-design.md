@@ -10,345 +10,97 @@
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
 
-已留存交付记录。移植计划中的提交检查和实机验收需分别查证。
+工作台沿用 YHC 的会话、权限和工具执行逻辑。用户可以先打开历史，决定继续时才发送请求。此处保留移植时的设计约束，验收结果见[工作台交付档案](../../migration/history/2026-08-13-desktop-workbench-forward-port.md#交付结果)。
 
-**实施记录**　[将 Desktop 工作台移植到公开代码树](../plans/2026-08-13-yhc-desktop-workbench-forward-port.md)
+**实施记录**　[将 Desktop 工作台移植到公开代码树](../plans/2026-08-13-yhc-desktop-workbench-forward-port.md) · [新建会话的激活顺序](2026-08-13-desktop-session-creation-activation-design.md)
 
-[设计决定](#设计决定) · [范围与排除项](#范围与排除项) · [统一使用公开产品名称](#统一使用公开产品名称) · [验收证据与结论范围](#验收证据与结论范围)
-
-A maintainer reading this specification should be able to forward-port the
-Desktop workbench without publishing private Git history, creating a second
-Agent runtime, or allowing the Desktop process to write legacy state. Update
-this specification if the public identity, session-admission owner, app-server
-trust boundary, Node dependency policy, or release-artifact scope changes.
+[工作台与服务端分工](#工作台运行状态由-app-server-管理) · [继续历史会话](#从历史继续时重新检查会话) · [交互权限](#交互按类型限制权限) · [交付范围](#验收证据与结论范围)
 
 ## 设计决定
 
-Forward-port the approved Desktop workbench as a YHC-native product surface.
-Start from the current public `master`, move only reviewed source expression,
-tests, and license evidence, and create new public commits with the public
-repository's author and verification policy.
+移植采用了 [T3 Code 在 `e4abc31` 的布局](https://github.com/pingdotgg/t3code/tree/e4abc31)，分为项目与会话导航、对话与输入区、Activity 与 Changes 检查区。YHC 保留自己的 `QueryEngine`、模型、记录、权限和工作树实现。
 
-The workbench keeps the useful three-surface layout demonstrated by
-[T3 Code at `e4abc31`](https://github.com/pingdotgg/t3code/tree/e4abc31):
-project and session navigation, a central conversation and composer, and an
-Activity/Changes inspector. This is a user-experience reference, not an
-architecture dependency. YHC retains its own `QueryEngine`, transcript,
-permission, provider, session, and worktree owners.
-
-The private Desktop branch must not be merged, rebased, cherry-picked, or
-pushed to the public remote. Its reachable history and author metadata are
-outside the public release boundary. Implementation uses an owner-aware final
-tree comparison and reviews every transferred path against the current public
-tree.
-
-## 验收条件
-
-The forward-port is complete only when all of these outcomes hold:
-
-1. The native application and embedded Web surface identify themselves as
-   YHC and launch the `yhc` backend from `cmd/yhc`.
-2. A user can configure an allowlisted provider, create a session, send and
-   cancel turns, reconnect, and continue an existing canonical session.
-3. Selecting a saved session reconstructs durable chat history without
-   creating a `QueryEngine`, opening an event stream, acquiring a lease, or
-   invoking a provider. The first explicit user request owns activation.
-4. Assistant Markdown renders through a bounded DOM allowlist. User, tool,
-   system, and reasoning text remains literal, and model text gains no HTML,
-   navigation, storage, or Electron authority.
-5. Ordinary permission, `AskUserQuestion`, Plan review, and repeated-tool
-   intervention use distinct typed projections and exact-request,
-   exactly-once settlement.
-6. Activity contains a bounded operational summary rather than raw transport
-   events, assistant prose, reasoning, answers, Plan feedback, or tool input.
-7. New state is written only beneath canonical `.yhc` roots. Legacy
-   `.eino-agent` sessions remain read-only until the existing explicit import
-   admission succeeds.
-8. Desktop, Go, publication, privacy, vulnerability, license, SBOM, and package
-   smoke gates pass on the same committed tree.
-9. The source and unsigned local package can be reviewed without claiming that
-   signing, notarization, or public distribution is complete.
-
-## 范围与排除项
-
-### Included
-
-- the Electron host, preload bridge, package metadata, icons, and packaging
-  scripts under `desktop/`;
-- the embedded renderer and its tests under `internal/webui/`;
-- the loopback app-server and protocol under `server/appserver/`;
-- the `yhc serve app` command and the smallest shared runtime changes required
-  for typed interactions, semantic Activity, durable history, and first-send
-  activation;
-- Desktop owners in the iteration policy, public CI, npm dependency updates,
-  publication classification, provenance, and third-party notice evidence;
-  and
-- one current architecture document and one user guide after implementation
-  proves the public composition.
-
-### Excluded
-
-- publishing or preserving the private branch's commit graph, author metadata,
-  private branch names, build evidence, or historical implementation diary;
-- `node_modules`, package output, staged backend binaries, `.app`, DMG, ZIP,
-  blockmap, log, transcript, profile, or local state files;
-- replacing `QueryEngine`, adding a provider-driver layer, or forking T3 Code;
-- embedded terminal, file explorer, browser preview, remote relay, mobile app,
-  or automatic permission semantics;
-- generic JSON-Schema authorization UI or inferred interaction kinds;
-- Developer ID provisioning, signing credentials, notarization, update feeds,
-  or a GitHub Release; and
-- automatic mutation, deletion, lease acquisition, or resume of legacy
-  `.eino-agent` state.
-
-## 统一使用公开产品名称
-
-New Desktop identifiers use the current identity owner rather than scattering
-legacy literals.
-
-| Boundary | Canonical value | Compatibility rule |
-|---|---|---|
-| Product and window title | `YHC` | No new Eino-Agent UI alias |
-| Go module | `github.com/abietic/yhc` | No old module alias |
-| Command and staged backend | `yhc` | No Desktop-only old binary lookup |
-| Desktop package | `yhc-desktop` | New, unpublished identifier |
-| Application ID | `com.abietic.yhc.desktop` | New, unpublished identifier |
-| Backend override | `YHC_BIN` | No new `EINO_AGENT_BIN` alias |
-| Preload bridge | `yhcDesktop` | Renderer-internal; no compatibility layer |
-| Renderer storage prefix | `yhc.desktop.*` | Do not read old unpublished keys |
-| Browser session and CSRF names | YHC-prefixed | Same-origin contract remains unchanged |
-| Project and user state | `.yhc` | Legacy state follows existing read/import rules |
-
-The implementation should use [`internal/identity`](../../../internal/identity/identity.go)
-and [`internal/statepath`](../../../internal/statepath/paths.go) where the value
-is a product or persistence contract. Test fixtures may use descriptive names
-but must not imply that legacy state is writable.
-
-The existing private icon contains the old product initial. It is not forwarded
-as the public YHC icon. A project-owned YHC icon must be generated from a
-documented vector source and verified in the packaged application.
+原方案只从公开基线引入逐项审阅过的文件和许可材料。私有分支的提交图、作者信息、评测现场、凭据和本机状态都留在私有侧。移植不能覆盖公开代码树中已经独立演进的逻辑。
 
 ## 工作台运行状态由 app-server 管理
 
-The implemented renderer must remain an unprivileged projection. It may own draft text, sheet and
-tab visibility, scroll position, and a paging cursor. It cannot authorize a
-tool, reconstruct durable truth, resolve a provider, or resume a runtime.
-
 ```mermaid
 flowchart TD
-    accTitle: YHC Desktop authority flow
-    accDescr: User intent crosses a fixed Electron or same-origin Web transport into the local app-server. QueryEngine and persistence owners execute it, then bounded projections return to the renderer.
-    UI["Desktop or embedded Web renderer"] -->|"typed intent"| Host["preload bridge or same-origin transport"]
-    Host -->|"authenticated HTTP and event stream"| Server["local app-server"]
-    Server -->|"session-scoped command"| Engine["QueryEngine"]
-    Engine --> Permission["permission and interaction owners"]
-    Engine --> Session["canonical session and transcript owners"]
-    Server -->|"bounded projection"| UI
+    accTitle: 桌面和 Web 如何共用会话运行时
+    accDescr: 桌面通过 Electron 主进程，Web 通过同源连接，分别向本机服务提交操作。服务验证身份后调用 QueryEngine，再按权限和会话状态返回受限结果。
+    D["桌面页面"] -->|"固定的预加载接口"| H["Electron 主进程"]
+    H -->|"携带进程凭据"| S["本机 app-server"]
+    W["Web 页面"] -->|"同源请求"| S
+    S -->|"指定会话"| Q["QueryEngine"]
+    Q --> P["权限与交互"]
+    Q --> T["会话与记录"]
 ```
 
-The app-server must bind to an ephemeral loopback address and reject any Host
-authority other than the listener's exact normalized loopback host and port.
-Loopback reachability is not authentication.
+渲染进程管理草稿、面板、滚动位置和分页游标。是否允许操作、能否接续会话、使用哪个模型，由服务和运行时决定。页面只接收展示和操作所需的数据。
 
-The Go child generates a fresh,
-cryptographically random process capability at each start and emits it exactly
-once in a size-bounded bootstrap line over the parent-owned stdout pipe. It
-must not accept the capability through argv, an environment variable, a file,
-or an HTTP bootstrap route.
-
-The Electron main process parses and retains it in
-memory, sends it as a bearer on backend requests, and never forwards it to the
-renderer, preload return values, logs, diagnostics, or persistent storage.
-
-The server compares bearer values in constant time. A missing or invalid
-bearer is rejected before an API handler runs. Backend exit or restart aborts
-streams, clears the main-process bootstrap, invalidates every browser session,
-and creates a new capability; a capability from any prior child cannot access
-the replacement server.
-
-Browser access begins only when the trusted Electron main process uses its
-bearer to request a short-lived, single-use pairing token. That token appears
-only in a same-origin URL fragment, is exchanged from the exact listener
-Origin, and becomes an HttpOnly, SameSite-Strict, path-scoped browser cookie
-plus a separate CSRF token returned to the browser renderer.
-
-Safe methods
-require the valid cookie and reject cross-site fetch metadata or a mismatched
-Origin. State-changing methods additionally require the exact Origin and the
-matching YHC-prefixed CSRF header.
-
-Pairing tokens, sessions, and CSRF tokens are
-bounded, random, expiry-checked, and cleared at server shutdown.
-
-Electron exposes only fixed preload operations and performs authenticated
-HTTP and event-stream work in the main process. Navigation, new-window
-creation, arbitrary IPC, Node integration, and renderer filesystem access must
-remain denied. Negative tests cover a non-loopback listener, wrong Host,
-cross-site or missing Origin where required, missing and stale bearer, expired
-or replayed pairing, missing cookie or CSRF, untrusted IPC sender, and a bearer
-from a stopped child.
-
-Provider setup will be a Desktop-host capability, not a second provider runtime.
-The main process may persist only validated provider metadata and an encrypted
-key when platform secure storage is available. It passes a decrypted key only
-to the backend child environment, never argv, renderer state, IPC responses,
-local storage, or logs. The Go backend still owns provider construction.
+| 边界 | 移植时约定的行为 |
+|---|---|
+| 本机服务 | 只监听回环临时端口，核对准确的 Host 和端口。仅能建立连接还不够，处理请求前必须验证凭据 |
+| Electron | Go 子进程每次启动生成随机凭据，只经父进程控制的标准输出交付一次。主进程仅在内存保管，禁止经页面、参数、文件、日志或诊断输出传播。后端退出时取消流，重启后旧凭据和浏览器会话失效 |
+| 预加载接口 | 只允许固定操作，校验 IPC 来源。禁用页面任意导航、新开窗口、Node 集成和直接访问文件系统 |
+| Web 配对 | 短时一次性配对码经同源 URL 片段交付。从准确的 Origin 换取限定路径的 HttpOnly、SameSite=Strict Cookie 和独立 CSRF 令牌。拒绝过期、重放和跨站请求。写操作还要求 Origin 和 CSRF 请求头均匹配 |
+| 模型配置 | 桌面宿主仅在安全存储可用时保存加密密钥和校验后的配置。解密值只交给后端子进程环境。Go 端构造模型，接口不回显密钥 |
 
 ## 从历史继续时重新检查会话
 
-All canonical transcript paths are resolved by the existing session and state
-owners. New code must not join a working directory with a hard-coded
-`.eino-agent/transcripts` suffix.
+| 用户操作 | 设计要求 |
+|---|---|
+| 查看历史 | 只从可信目录描述读取有限记录，不获取租约、不创建引擎、不开事件流、不调用模型 |
+| 首次发送 | [`AdmitDefaultSessionResume`](../../../engine/session/admission.go) 确认目标后，从获准的规范目录取得租约，创建 [`QueryEngine`](../../../engine/engine.go) 并提交请求。相同请求合并或复用同一回执，内容冲突则拒绝 |
+| 选择旧格式会话 | 只能查看和保留草稿，不能直接继续或写入。选择 **Import and continue** 并确认旧写入方停止后，才允许通过 [`ImportSessionForResume`](../../../engine/session/migration.go) 导入 |
+| 导入完成 | 再次核对规范目录，只有唯一、可接续的条目才能发送。取消、目标不明、记录损坏或过期时保留原件，禁止为旧记录创建租约或引擎 |
 
-The history-only path must perform bounded, read-only discovery from a trusted
-catalog descriptor. It may parse and project a durable transcript without
-starting a runtime. On the first explicit user request for a canonical row, the
-server calls
-[`session.AdmitDefaultSessionResume`](../../../engine/session/admission.go),
-acquires the live lease from the admitted canonical transcript directory,
-constructs [`QueryEngine`](../../../engine/engine.go), and submits the
-normalized prompt.
-
-If a row resolves only to legacy state, the Desktop may project its history
-read-only and explain that import is required. Send remains unavailable. An
-explicit **Import and continue** action, separate from Send, must present and
-record the user's stopped-producer attestation. Only that action may extract
-the value-only `LegacySessionImportTarget`, obtain the canonical user roots,
-and call
-[`session.ImportSessionForResume`](../../../engine/session/migration.go) with
-`ConfirmLegacyStopped`.
-
-After a successful or already-committed import, the
-server calls `AdmitDefaultSessionResume` again; only that second canonical
-admission enables Send. Import cancellation or failure creates no live engine
-or lease, leaves the draft intact, and leaves legacy bytes and metadata
-unchanged. A failure before a complete recoverable commit must not create a
-visible canonical session.
-
-The Desktop must never attach, lease, or write a legacy transcript. Ambiguous,
-replaced, non-resumable, malformed, or stale descriptors fail closed without
-altering either store. Tests assert that selecting, drafting, sending, retrying,
-or racing a legacy row without the separate attestation does not create `.yhc`,
-change legacy bytes or modification times, acquire a lease, construct
-`QueryEngine`, open an event stream, or call a provider.
-
-Canonical activation must be request-idempotent. Concurrent or retried first-send requests
-for the same client turn coalesce or replay one receipt; conflicting payloads
-are rejected. A failed activation releases its reservation and leaves the
-draft and durable history available for a deliberate retry.
+接续失败时释放占用，保留草稿和历史，等待明确重试。新建会话的窗口切换使用[另一条路径](2026-08-13-desktop-session-creation-activation-design.md)。
 
 ## 交互按类型限制权限
 
-The protocol assigns a stable interaction kind at its producing owner. The
-renderer never guesses kind from tool text, and a generic permission fallback
-cannot grant question, Plan-review, or repeated-tool authority.
+请求产生方指定类型。结算时需匹配会话、来源、请求、类型、版本、待处理项和适用的尝试次数。重复提交复用同一终态，过期或跨类型操作应拒绝。
 
-| Kind | Required user control | Forbidden control |
-|---|---|---|
-| Permission | Allow or deny within the engine-projected scopes | Question answers or Plan actions |
-| Question | Validated option selection or bounded custom answer | Allow-session or always-allow |
-| Plan review | Approve, revise with bounded feedback, or deny | Generic permission persistence |
-| Repeated tool | Continue or stop the exact guarded attempt | Cross-request or always-allow grant |
+| 类型 | 允许用户做什么 |
+|---|---|
+| 权限 | 在引擎给出的范围内允许或拒绝 |
+| 提问 | 选择有效选项或输入长度受限的回答 |
+| 计划评审 | 批准、提交修改反馈或拒绝 |
+| 重复工具调用 | 仅对本次受保护的尝试选择继续或停止 |
 
-Every request carries immutable identity and presentation fields, a revision,
-and an attempt when applicable. Settlement must match the selected session,
-request, kind, source, revision, and pending interaction. Duplicate settlement
-replays one terminal result; stale or cross-kind settlement is rejected.
-
-Activity is a separate projection. It coalesces bounded operational milestones
-such as turn lifecycle, tool lifecycle, terminal status, and attention state.
-It excludes raw protocol names and all model/user content. Changes remains a
-tracked-worktree diff projection and does not infer file truth from Activity.
+Activity 只概括回合、工具、终态和需要关注的操作，不泄露原始协议内容、对话、推理或工具输入。Changes 查看受跟踪文件的差异。要确认写入结果还需查看目标文件。
 
 ## 助手 Markdown 的构建与展示
 
-[Marked `18.0.9`](https://github.com/markedjs/marked/tree/v18.0.9) is vendored
-only as an MIT-licensed tokenizer. YHC code maps an allowlist of lexer tokens
-to DOM nodes using element construction and text assignment. It does not use
-Marked's HTML compiler, `innerHTML`, `outerHTML`, `DOMParser`, contextual
-fragments, or a sanitizer as an authority substitute.
+原设计用 [Marked 18.0.9](https://github.com/markedjs/marked/tree/v18.0.9) 分词，由 YHC 按允许列表创建 DOM 节点并赋予文本。禁止把模型返回的 HTML 直接交给页面解释。原始 HTML、未知结构和不合规链接按文本显示。链接只接受不含凭据的绝对 HTTP 或 HTTPS 目标，图片不加载。
 
-Raw HTML and unknown token shapes render as literal text. Links are limited to
-credential-free absolute HTTP(S) destinations and receive fixed external-link
-attributes; invalid, relative, `file:`, `data:`, and `javascript:` destinations
-remain text. Images never load. Streaming and restored assistant messages use
-the same projection and resource bound.
+流式回答和恢复后的助手消息共用显示规则和资源上限。用户、工具、系统和推理文本保持原样。
 
-Marked's retained license and notice are tracked beside the vendored assets and
-in the root `NOTICE`. All other npm packages remain package-manager
-dependencies; generated `node_modules` is not tracked.
+## 统一使用公开产品名称
+
+| 位置 | 移植时确定的标识 |
+|---|---|
+| 产品、Go 模块、命令 | `YHC`、`github.com/abietic/yhc`、`yhc` |
+| 桌面包、应用标识、后端覆盖变量 | `yhc-desktop`、`com.abietic.yhc.desktop`、`YHC_BIN` |
+| 预加载接口、页面存储、浏览器会话与 CSRF | `yhcDesktop`、`yhc.desktop.*`、YHC 前缀 |
+| 项目和用户状态 | 新写入使用 `.yhc`，旧 `.eino-agent` 只按兼容规则读取和导入 |
+
+沿用[产品标识](../../../internal/identity/identity.go)和[状态路径](../../../internal/statepath/paths.go)的定义，不引入旧桌面包的别名或存储键。应用图标从项目自己的矢量源生成，在打包后核对。
 
 ## 公开依赖与 CI 的覆盖范围
 
-The current public dependency gates cover Go only. A shipped Electron runtime
-cannot be excluded merely because npm records it under `devDependencies`.
-
-The implementation adds:
-
-- a pinned Node version and lockfile-driven `npm ci` in local and CI gates;
-- Desktop unit, renderer, transport, Electron-security, and package smoke tests;
-- full-tree `npm audit` at the accepted severity threshold;
-- npm license inventory and CycloneDX SBOM coverage for the shipped dependency
-  closure, with deterministic review evidence;
-- npm Dependabot coverage for `desktop/`;
-- explicit publication rules for project-owned Desktop/app-server/Web UI files
-  and the separately licensed Marked assets; and
-- scanner handling for canonical npm registry URLs and lockfile integrity
-  fields without a directory- or rule-wide privacy waiver.
-
-The remote `Required gates` aggregate must depend on Desktop verification for
-code changes that can affect the packaged surface. JavaScript/Electron CodeQL
-coverage is evaluated during implementation; an unsupported CodeQL setup does
-not replace npm audit or the Electron security contract tests.
+原定要求包括锁定依赖、检查来源和完整性、全树 npm 审计、许可和 SBOM 核对、Dependabot 覆盖及发布分类。保留 Marked 的 MIT 许可和声明，其余依赖通过包管理器安装。生成的 `node_modules`、二进制和包不进入源码树。依赖和扫描例外逐项审查。
 
 ## 分步实施与回退
 
-Implementation proceeds in this order:
-
-1. **Public seam and governance:** add public tests for YHC identity, canonical
-   state, publication classification, Node dependency policy, and CI routing.
-2. **Runtime and app-server:** forward-port the smallest shared engine changes
-   and the app-server protocol, adapting session admission before renderer work.
-3. **Renderer and host:** forward-port the embedded Web UI and Electron host,
-   then apply YHC identity, icon, storage, and package changes.
-4. **Current documentation:** add the architecture owner and user guide only
-   after production wiring is demonstrable.
-5. **Promotion:** run diff-bound focused gates, commit, run clean committed-tree
-   merge and publication gates, package and inspect an unsigned local app, then
-   push only the public topic branch for review.
-
-Each slice should be independently reviewable even when the PR remains one
-cohesive Desktop product change. If a shared runtime change cannot preserve
-TUI, plain CLI, ACP, and MCP behavior, stop and split or reject it rather than
-hiding the regression behind Desktop scope.
-
-Before the topic branch is pushed, rollback is branch deletion. After a PR is
-open, rollback is closing the PR or reverting the public squash commit through
-the protected workflow. Neither rollback path mutates the private archive or
-legacy local state.
+原计划先固定产品标识和公开发布约束，再接入运行时、本机服务、渲染与宿主。接通后才更新架构、指南和包验证。共享变更若影响 TUI、Plain、ACP 或 MCP，先拆分或回退相关改动。无法证明会话准入时保留只读路径，不能回退到直接续写旧记录。
 
 ## 验收证据与结论范围
 
-The exact final commit must pass:
+须分别核对同一版本的 Go 和桌面测试、供应链检查、提交后验证、发布扫描、远端 CI 和新包实测。实机场景包括配置提供方、新建、流式 Markdown、浏览历史、首次发送、交互、取消、重启及诊断检查。
 
-- `make change-plan` and `make verify-focused` while the diff is under review;
-- Desktop tests, syntax checks, full npm audit, npm license/SBOM checks, and a
-  local package smoke test;
-- affected Go tests plus repository formatting, lint, test, build, contract,
-  race, PTY, E2E, boundary, and documentation gates selected by policy;
-- publication policy, privacy scan, secret scan, vulnerability, license, SBOM,
-  manifest, materialized-tree, and clean-tree checks;
-- `make verify-merge` and `make change-evidence-ready` after the final commit;
-  and
-- public pull-request `Required gates` and CodeQL before any merge decision.
+## 范围与排除项
 
-A fresh packaged-app run must cover provider setup or ambient provider
-readiness, new session, one streaming Markdown response, saved-history
-selection without activation, first-send activation, one typed interaction,
-cancel, restart, and absence of renderer/main-process diagnostics. This is
-local product evidence, not code-signing evidence.
+当时未纳入内嵌终端、文件浏览器、浏览器预览、远程中继、移动端或自动授权。签名、公证、更新与公开分发也需单独决策。今天的功能范围见[工作台指南](../../guides/desktop-workbench.md)。
 
-This iteration may create and push a topic branch and open a pull request. It
-does not merge `master`, create a GitHub Release, or claim distribution
-readiness. Signing, notarization, update delivery, and release artifact license
-bundling require a separate accepted design and authorization.
+[评审时的完整设计](https://github.com/abietic/yhc/blob/96ec6b0e306b5c0f56291d4204ca5a22d15a97cf/docs/superpowers/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md)
