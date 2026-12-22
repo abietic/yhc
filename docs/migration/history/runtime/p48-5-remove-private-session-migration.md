@@ -7,7 +7,7 @@
 
 > **Ownership:** 撤下 `_session/export` 和 `_session/import`。这两条私有扩展绕开了受支持的会话处理边界。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-5-remove-private-session-migration.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../plans/2026-08-07-p48-5-remove-private-session-migration.md)
 
 相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md)
 

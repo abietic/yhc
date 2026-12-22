@@ -7,7 +7,7 @@
 
 > **Ownership:** 通过有界队列和单写入者提交评审审计。慢存储、失败或异常由审计路径单独处理，权限分类与结算保持独立。
 
-[交付档案](../README.md) · [同项验证](../../verification/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../superpowers/plans/2026-08-07-p50-3-review-audit-dispatcher.md)
+[交付档案](../README.md) · [同项验证](../../verification/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../plans/2026-08-07-p50-3-review-audit-dispatcher.md)
 
 ## 交付结果
 

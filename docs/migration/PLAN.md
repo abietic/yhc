@@ -6,7 +6,7 @@
 
 > **Ownership:** 说明哪些工作已获采纳，怎样从排队进入执行，以及什么情况要停下来。
 
-当前队列没有可开工的条目。[实施记录](../superpowers/plans/README.md)里的 `Active` 和 `Ready` 只反映当时的评审状态。P44 暂缓，重新考虑 G14 前，需补齐[独立审核器的实测证据](verification/p22-enforcement-promotion-readiness.md)。[问题清单](REMAINING.md)里仍有待解决的场景。[已交付事项](history/README.md)按主题归档。
+当前队列没有可开工的条目。[实施记录](../plans/README.md)里的 `Active` 和 `Ready` 只反映当时的评审状态。P44 暂缓，重新考虑 G14 前，需补齐[独立审核器的实测证据](verification/p22-enforcement-promotion-readiness.md)。[问题清单](REMAINING.md)里仍有待解决的场景。[已交付事项](history/README.md)按主题归档。
 
 ## Execution Topology
 

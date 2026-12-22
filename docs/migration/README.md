@@ -19,7 +19,7 @@
 | 当前能做到哪一步 | [实现与计数快照](STATUS.md) | [架构与入口](../architecture/README.md) |
 | 哪种情况仍有问题 | [缺口与复现依据](REMAINING.md) | [验证方法](verification/README.md) |
 | 哪项工作已获采纳 | [执行顺序](PLAN.md) | [队列数据](queue.yaml) · [详细契约](plans/README.md) |
-| 为什么这样设计 | [对照研究](reference/README.md) | [交付记录](history/README.md) · [设计与实施档案](../superpowers/README.md) |
+| 为什么这样设计 | [对照研究](reference/README.md) | [交付记录](history/README.md) · [设计与实施档案](../README.md#设计与实施) |
 | 如何判断完成 | [范围与验收规则](GUIDELINE.md) | [参考文件映射](manifest.yaml) |
 
 ## 添加或更新记录

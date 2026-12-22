@@ -7,7 +7,7 @@
 
 > **Ownership:** ACP 校验、配置指纹和 stdio 子进程环境合并共用一套按操作系统区分的键名规则。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-4-mcp-environment-identity.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../plans/2026-08-07-p48-4-mcp-environment-identity.md)
 
 相关资料　[MCP 客户端与独立服务边界](../../../architecture/capabilities/mcp.md)
 

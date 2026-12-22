@@ -7,7 +7,7 @@
 
 > **Ownership:** 批量结算时，首次检查与动作重建之间仍可能发生外部策略修改。重建后的动作必须再次与预期版本核对。
 
-[交付档案](../README.md) · [同项验证](../../verification/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../superpowers/plans/2026-08-07-p50-1-project-graph-revision-fence.md)
+[交付档案](../README.md) · [同项验证](../../verification/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../plans/2026-08-07-p50-1-project-graph-revision-fence.md)
 
 ## 交付结果
 

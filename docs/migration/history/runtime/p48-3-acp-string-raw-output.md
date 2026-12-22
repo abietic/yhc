@@ -7,7 +7,7 @@
 
 > **Ownership:** 工具输出即使看起来像 JSON，也应把脱敏后的原文作为字符串交给 `rawOutput`。取消回放路径单独猜测类型的处理。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-3-acp-string-raw-output.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../plans/2026-08-07-p48-3-acp-string-raw-output.md)
 
 ## 交付结果
 

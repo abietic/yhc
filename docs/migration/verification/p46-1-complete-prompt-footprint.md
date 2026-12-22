@@ -5,7 +5,7 @@
 
 > **Ownership:** 固定上下文阈值，比较仅消息能放下和加入系统提示、工具定义后超限的情形，观察是否在构建路由前跳过候选。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md) · [实施记录](../../superpowers/plans/2026-08-06-p46-1-complete-prompt-footprint.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md) · [实施记录](../../plans/2026-08-06-p46-1-complete-prompt-footprint.md)
 
 [行为约定](#行为约定) · [执行命令](#执行命令)
 

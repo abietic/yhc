@@ -7,7 +7,7 @@
 
 > **Ownership:** 只计算对话消息会漏掉系统提示和工具定义。备用路由还没构建时，先用同一份不可变请求估算总占用，再与候选模型声明的上下文窗口比较。
 
-[交付档案](../README.md) · [同项验证](../../verification/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md) · [实施记录](../../../superpowers/plans/2026-08-06-p46-1-complete-prompt-footprint.md)
+[交付档案](../README.md) · [同项验证](../../verification/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md) · [实施记录](../../../plans/2026-08-06-p46-1-complete-prompt-footprint.md)
 
 相关资料　[P46 修正模型切换时的容量与提示](../../plans/p46-model-failover-repair.md)
 

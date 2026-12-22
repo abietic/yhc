@@ -162,6 +162,6 @@ scripts/go-cache make verify-focused
 
 关掉 hooks 仍可手动执行本页流程。推送前检查和 `$skill-runtime` 约定照常适用。用 `bash .codex/hooks/iteration_test.sh` 验证有无配置的两种路径，无需读取真实会话。另见 [Codex hooks 说明](https://learn.chatgpt.com/docs/hooks)。
 
-**追溯设计时**，可查[迭代质量设计](../superpowers/specs/2026-08-08-iteration-quality-kernel-design.md)、
-[策略与计划生成](../superpowers/plans/2026-08-08-iteration-quality-s1-policy-planner.md)和
-[缺陷与模块边界](../superpowers/plans/2026-08-08-iteration-quality-s4-defect-boundaries.md)。边界检查落地只证明检查工具可用。S4 的产品模块验收仍需已接受的 `Ready` 任务在实际模块上以测试证明行为保持，不能据此把 P44 视为可执行任务。
+**追溯设计时**，可查[迭代质量设计](../specs/2026-08-08-iteration-quality-kernel-design.md)、
+[策略与计划生成](../plans/2026-08-08-iteration-quality-s1-policy-planner.md)和
+[缺陷与模块边界](../plans/2026-08-08-iteration-quality-s4-defect-boundaries.md)。边界检查落地只证明检查工具可用。S4 的产品模块验收仍需已接受的 `Ready` 任务在实际模块上以测试证明行为保持，不能据此把 P44 视为可执行任务。

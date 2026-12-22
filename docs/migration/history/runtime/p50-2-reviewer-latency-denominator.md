@@ -7,7 +7,7 @@
 
 > **Ownership:** 延迟样本只计入实际尝试评审并留下终态结果的事件。跳过评审的请求会稀释延迟分布。
 
-[交付档案](../README.md) · [同项验证](../../verification/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../superpowers/plans/2026-08-07-p50-2-reviewer-latency-denominator.md)
+[交付档案](../README.md) · [同项验证](../../verification/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../plans/2026-08-07-p50-2-reviewer-latency-denominator.md)
 
 ## 交付结果
 

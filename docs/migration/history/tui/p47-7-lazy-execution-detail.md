@@ -7,7 +7,7 @@
 
 > **Ownership:** 用户打开对话、输出或调用关系页签时，才为选中的执行实例发起有限读取。概览和动态继续使用已有快照。这一步完成了 P47，并关闭 G41。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-7-lazy-execution-detail.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../plans/2026-08-07-p47-7-lazy-execution-detail.md)
 
 相关资料　[任务记录、子代理与执行代次边界](../../../architecture/runtime/tasks-and-agents.md)
 

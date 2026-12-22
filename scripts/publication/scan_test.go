@@ -86,7 +86,7 @@ func TestScanEntropySkipsOnlyGoIdentifiers(t *testing.T) {
 			t.Fatal("provider detector matched an embedded sk- substring")
 		}
 	}
-	if hasEntropy("evidence: docs/superpowers/plans/2026-08-09-yhc-publication-readiness.md\n", "policy.yaml", Config{}) {
+	if hasEntropy("evidence: docs/plans/2026-08-09-yhc-publication-readiness.md\n", "policy.yaml", Config{}) {
 		t.Fatal("reported a repository path literal as a high-entropy value")
 	}
 }

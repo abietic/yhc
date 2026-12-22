@@ -94,6 +94,6 @@ scripts/go-cache go test ./cmd/yhc/cmd -run '^TestHeadlessJSONLUsageFailureHasNo
 
 历史报告可以记录当时的行号、样本量和耗时。一起保留日期、版本、样本范围和复查办法。迁移旧清单时，先确认设计理由、验收依据和原文都能追溯，再把已经过期的操作指令移出当前指南。
 
-例如，读者从搜索进入[新建会话的实施记录](../../../../docs/superpowers/plans/2026-08-13-desktop-session-creation-activation.md)，想知道慢加载时切到别的会话有没有实机测过。先给判断，再解释看似矛盾的材料。
+例如，读者从搜索进入[新建会话的实施记录](../../../../docs/plans/2026-08-13-desktop-session-creation-activation.md)，想知道慢加载时切到别的会话有没有实机测过。先给判断，再解释看似矛盾的材料。
 
 > 修复已合入，定向测试通过。旧包记录写了“切换会话”，没有说明是否在 A 加载期间选中 B，又等到 A 返回。仅凭这份记录还不能确认慢加载场景通过实机验收。

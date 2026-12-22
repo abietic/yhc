@@ -53,6 +53,15 @@ var currentIdentityPaths = []string{
 	"docs/migration/reference/runtime/command-surface-audit.md",
 }
 
+func TestIdentityReviewCoversPlanIndexSeparatelyFromHistoricalPlans(t *testing.T) {
+	if !isCurrentIdentityReviewPath("docs/plans/README.md") {
+		t.Fatal("the implementation plan index must be reviewed as current copy")
+	}
+	if isCurrentIdentityReviewPath("docs/plans/2026-08-09-yhc-state-foundation.md") {
+		t.Fatal("an archived implementation plan must not be classified as current copy")
+	}
+}
+
 func TestCurrentIdentityAllowsLegacyOnlyForHistoryMappingAndCompatibility(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
