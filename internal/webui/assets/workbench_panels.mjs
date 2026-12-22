@@ -57,6 +57,7 @@ export function createWorkbenchPanelRegistry({
   document,
   tablist,
   inspector,
+  catalogStatus,
   onSelect = () => {},
 } = {}) {
   if (!document || !tablist || !inspector || typeof onSelect !== 'function') {
@@ -250,12 +251,17 @@ export function createWorkbenchPanelRegistry({
   // replaceCatalog validates both halves first, then reconciles selection once.
   // This prevents a native reorder from selecting a panel a simultaneous plugin
   // update removes (or from stealing focus from a retained panel).
-  const replaceCatalog = ({ nativePanels, panels: descriptors } = {}) => {
+  const replaceCatalog = ({ nativePanels, panels: descriptors, stale } = {}) => {
     if (disposed || !validSnapshot(descriptors)) return false;
     const hasNativeUpdate = nativePanels !== undefined;
     if (hasNativeUpdate && (!Array.isArray(nativePanels) ||
         new Set(nativePanels).size !== nativePanels.length ||
         !nativePanels.every(id => native.has(id)))) return false;
+    // A failed read retains the previous descriptors. Only announce transitions.
+    if (catalogStatus) {
+      const notice = stale === true ? '面板刷新失败，正在显示上次结果。' : '';
+      if (catalogStatus.textContent !== notice) catalogStatus.textContent = notice;
+    }
     const previous = panels.get(selected);
     const focused = document.activeElement;
     const restoreFocus = previous && (previous.button === focused ||

@@ -38,9 +38,14 @@ async function panelRefresh({page, root, workspace, environment, cli, sessionID,
       if (Date.now() >= end) throw new Error('panel refresh timed out at ' + step);
       await delay(150);
     }
-    // An IPC read can see the damaged file before the renderer polls it.
-    // Keep the bad manifest in place across the existing five-second refresh.
-    if (stale && !latestWeb) await delay(5600);
+    // Wait for the renderer, not just the API response or one polling interval.
+    const notice = page.locator('#panel-refresh-status[role=status]');
+    await page.waitForFunction(expected =>
+      document.getElementById('panel-refresh-status')?.textContent === expected,
+      stale ? '面板刷新失败，正在显示上次结果。' : '', {timeout:16_000});
+    if (stale) await notice.waitFor({state:'visible',timeout:3000});
+    const noticeVisible = await notice.isVisible();
+    assert.equal(noticeVisible,stale);
     await tab.waitFor({state:count ? 'visible' : 'detached', timeout:16_000});
     assert.equal(await currentSession(), selected);
     assert.ok(await prompt.evaluate((n,value) => document.activeElement === n && n.value === value &&
@@ -50,7 +55,10 @@ async function panelRefresh({page, root, workspace, environment, cli, sessionID,
         document.getElementById('chat-'+kind).hidden &&
         document.getElementById('chat-'+kind+'-state').dataset.active !== 'true')));
     }
-    steps.push({step,count,stale});
+    if (!latestWeb && step === 'disabled') {
+      await page.locator('#activity-tab[aria-selected=true]').waitFor({timeout:3000});
+    }
+    steps.push({step,count,stale,noticeVisible});
   }
   await focusDraft();
   await expectState('initial',0);

@@ -104,11 +104,12 @@ function fixture() {
     return { id: id === 'review' ? 'changes' : id, button, view, index };
   });
   const selected = [];
+  const catalogStatus = document.createElement('div');
   const registry = createWorkbenchPanelRegistry({
-    document, inspector, tablist, onSelect: panel => selected.push(panel),
+    document, inspector, tablist, catalogStatus, onSelect: panel => selected.push(panel),
   });
   native.forEach(panel => registry.registerNative(panel));
-  return { document, inspector, tablist, native, selected, registry };
+  return { document, inspector, tablist, native, selected, registry, catalogStatus };
 }
 
 function contributed(title = 'Plugin panel') {
@@ -394,4 +395,30 @@ test('discard a response from before suspension and read again on return', async
   assert.deepEqual(applied, [{ panels: ['fresh'] }]);
   assert.equal(calls, 2);
   refresh.stop();
+});
+
+test('an unchanged catalog signals stale data once and clears it on recovery without replacing tabs', () => {
+  const {registry, catalogStatus, document, tablist} = fixture();
+  const catalog = {panels:contributed()};
+  assert.equal(registry.replaceCatalog(catalog),true);
+  const tab = tablist.childNodes.at(-1);
+  tab.focus();
+  const changes = [];
+  Object.defineProperty(catalogStatus,'textContent',{
+    get:() => changes.at(-1) ?? '', set:value => changes.push(value),
+  });
+  const stale = {...catalog, stale:true};
+  for (const input of [stale, stale, {...catalog, panels:null}]) {
+    assert.equal(registry.replaceCatalog(input),false);
+  }
+  assert.deepEqual(changes,['面板刷新失败，正在显示上次结果。']);
+  assert.equal(document.activeElement,tab);
+  assert.equal(tablist.childNodes.at(-1),tab);
+  assert.equal(registry.replaceCatalog(catalog),false);
+  assert.equal(catalogStatus.textContent,'');
+  registry.replaceCatalog({...catalog, stale:'true'});
+  assert.equal(changes.length,2);
+  registry.replaceCatalog(stale);
+  registry.replaceCatalog({panels:[], stale:false});
+  assert.equal(catalogStatus.textContent,'');
 });

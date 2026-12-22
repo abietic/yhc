@@ -17,12 +17,14 @@ const allTrue = (value,...keys) => keys.every(key => value?.[key] === true);
 function workbenchOK(report) {
   const {result,fixture} = report;
   const panel = result?.panel;
+  const notices = Array.isArray(panel?.steps) && panel.steps.some(step => step && Object.hasOwn(step,'noticeVisible'));
   const steps = ['initial','installed','damaged','repaired','disabled'];
   if (!allTrue(report,'passed','cleaned','defaultReproduced') || report.cliCommit !== report.package.commit ||
       !Array.isArray(report.linked) || report.linked.length !== 0 ||
       !allTrue(panel,'sessionVerified','draftFocusSelection','nativePanelsPreserved') ||
       !Array.isArray(panel.steps) || panel.steps.length !== steps.length ||
-      !panel.steps.every((s,i) => s?.step === steps[i] && s.count === [0,1,1,1,0][i] && s.stale === (i===2))) return false;
+      !panel.steps.every((s,i) => s?.step === steps[i] && s.count === [0,1,1,1,0][i] && s.stale === (i===2) &&
+        (!notices || s.noticeVisible === s.stale))) return false;
   if (fixture === 'web') return allTrue(result,'oneTimePairing','noDesktopBridge','actionPanelsHidden');
   return result.mode === 'virtualized' && result.messages === 206 && result.finalMessages === 208 &&
     result.image?.width === 640 && result.image.height === 360 && result.diffLines === 1607 &&
