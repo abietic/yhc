@@ -5,7 +5,7 @@
 
 > **Ownership:** 宿主可选择的核心角色、配置示例和每项策略生效的运行时边界。
 
-先从[配置示例](#配置示例)找到要替换的角色，再按[工具调用时序](#一次带有工具调用的查询)检查实际调用点。如果角色持有后台资源，还要核对会话切换时谁负责关闭旧实例。
+先从[配置示例](#配置示例)找到要替换的角色，再按[工具调用时序](#一次带有工具调用的查询)确认选中的实现在哪一步被调用。如果角色持有后台资源，还要核对会话切换时谁负责关闭旧实例。
 
 DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 把这条规则放进 Go 的宿主配置。下面以一次只读审查会话为例。
 
@@ -17,13 +17,13 @@ DeepSeek Harness 的 Cordis 让服务声明依赖、由宿主提供实现。YHC 
 flowchart LR
     accTitle: 宿主装配核心角色
     accDescr: 用户配置从内置或第三方 Go 模块中为各角色选择一个实现，父子会话继承相同配置。
-    F["~/.claude/plugin-profile.json"] --> R["RuntimeProfile<br/>校验角色、可用性和依赖"]
+    F["~/.claude/plugin-profile.json"] --> R["RuntimeProfile 校验角色、可用性与依赖"]
     B["内置模块 / 已安装包声明的策略"] --> R
     G["宿主链接的第三方 Go 模块"] --> R
-    R --> Q["query<br/>创建遍历驱动"]
-    R --> P["permission<br/>裁决工具操作"]
-    R --> V["toolVisibility<br/>缩小模型工具池"]
-    R --> S["persistence<br/>绑定会话存储"]
+    R --> Q["query 创建遍历驱动"]
+    R --> P["permission 裁决工具操作"]
+    R --> V["toolVisibility 缩小工具池"]
+    R --> S["persistence 绑定会话存储"]
     R --> H["context · 准备模型输入"]
     R --> K["compaction · 选择压缩方式"]
     R --> A["modelRecovery · 筛选恢复动作"]

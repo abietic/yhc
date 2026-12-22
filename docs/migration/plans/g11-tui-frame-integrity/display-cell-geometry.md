@@ -1,16 +1,15 @@
-# G11 Global Display-Cell Geometry
+# G11 全局字符宽度规范
 
 **Status:** historical
 **Snapshot:** 2026-07-26
 
-> **Ownership:** G11.C-G11.F2 display-cell profile, call-site migration,
-> presentation policy, cache identity, whole-frame acceptance, and rollback
+> **Ownership:** G9 处理了表格内部对齐。G11 将同一问题扩展到行宽、裁剪、边框和组件之间的布局。
 
 [设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Problem](#problem) · [Verification Matrix](#verification-matrix) · [Rollback Summary](#rollback-summary)
+[问题背景](#问题背景) · [验证场景与结果](#验证场景与结果) · [Rollback Summary](#rollback-summary)
 
-## Problem
+## 问题背景
 
 G9 made Markdown-table internals coherent but intentionally left non-table
 terminal variability and final frame composition outside its scope. Current
@@ -729,7 +728,7 @@ Delivered result:
   [`g11-f2-terminal-program-closeout.md`](../../history/tui/g11-f2-terminal-program-closeout.md)
   now own the completed facts.
 
-## Verification Matrix
+## 验证场景与结果
 
 | Dimension | Required cases | Pass rule |
 |---|---|---|

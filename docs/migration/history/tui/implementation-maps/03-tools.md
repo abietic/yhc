@@ -1,19 +1,19 @@
-# TUI Implementation Map 03: Tool Calls and Results
+# 终端实现对照 03 · 工具
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 按调用开始、运行中和结果返回的顺序，对照工具信息在终端中的显示方式。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+[后续界面改造的范围](#后续界面改造的范围) · [证据要求](#证据要求)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -28,7 +28,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### Tool Use Header (One-Line Invocation)
 
@@ -106,7 +106,7 @@ Structure: `[status_icon] [ToolName] ([renderToolUseMessage output])`
 - Same `⎿` gutter pattern
 - Max 10 lines, then truncated with expand hint
 
-## Implementation State at Closeout
+## 结项时的实现
 
 - Tool header: `● **ToolName** (structured args)` — bold name, parens around args ✅
 - Icons: Blinking `●`/space for running ✅, `●` green for success ✅, `●` red for error ✅
@@ -128,7 +128,7 @@ Structure: `[status_icon] [ToolName] ([renderToolUseMessage output])`
 - Live shell progress: streaming last 5 stdout lines during Bash execution ✅
 - OSC 8 terminal hyperlinks for file paths ✅
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Gap |
 |--------|-----------|---------|-----|
@@ -142,7 +142,7 @@ Structure: `[status_icon] [ToolName] ([renderToolUseMessage output])`
 | Error color | Red text for error content | Red via `styles.Error` ✅ | Done |
 | Queued state | Dim `●` while waiting | `styles.Subtle.Render("●")` for default ✅ | Done |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Depends on stable tool-call IDs, normalized tool inputs/results, lifecycle
   events, and task/sub-agent metadata from the engine.
@@ -150,7 +150,7 @@ Structure: `[status_icon] [ToolName] ([renderToolUseMessage output])`
   transcripts and protocol entrypoints.
 - Permission and cancellation outcomes must not be inferred from display text.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -365,7 +365,7 @@ func truncateBashCommand(cmd string, max int) string {
 
 ---
 
-## Post-Parity Modernization Boundary
+## 后续界面改造的范围
 
 The current formatter provides broad structural tool coverage. The completed
 M4.1 slice indexed by [`migration/history/tui/README.md`](../README.md) supplied
@@ -417,11 +417,11 @@ child activities plus attention/terminal state and a link into the existing
 detail view. M4 may refine that item without duplicating the child transcript
 in the parent card.
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Tool icons use `●` character (not `⏺`)
 - [x] Tool name is bold, separated from args by space+parens
@@ -437,7 +437,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Every registered default is classified as dedicated or audited generic
 - [x] Unknown/plugin tools retain bounded rich and complete raw/transcript forms
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/tools.go` — Icon, header format, arg display, result format
 - `internal/tui/chat.go` — Pass tool status to body renderer

@@ -1,16 +1,15 @@
-# P19.3.1 Revontuli Tool Category Badges
+# P19.3.1 按工具类别显示徽章
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, and rollback for
-> the completed P19.3.1 tool-category badge slice
+> **Ownership:** 历史消息按工具语义选择徽章，集中管理不同类型的图形标记。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 Known rich tool-history labels now render through one semantic badge boundary
 instead of constructing independent dark-hue backgrounds:
@@ -26,7 +25,7 @@ Unknown dynamic tools retain the plain `ToolName` style. The adoption decision
 was `adapt`: keep useful category distinction while replacing the borrowed
 per-category background treatment with the project-owned Revontuli palette.
 
-## Preserved Boundary
+## 保留的边界
 
 - Tool names, status icons, arguments, bodies, truncation, display width, and
   specialized renderer dispatch are unchanged.
@@ -39,7 +38,7 @@ per-category background treatment with the project-owned Revontuli palette.
   P19.3.5 welcome wordmark, P20 Plan interaction, and G9 display-cell work
   remain separate rollback units.
 
-## Evidence
+## 核验依据
 
 [`tool_badge_theme_test.go`](../../../../internal/tui/tool_badge_theme_test.go)
 drives the production tool-history renderer for Bash, file, search, Agent,
@@ -71,7 +70,7 @@ The manifest classification did not change: the relevant reference tool UI
 files were already classified as adapted and mapped to the shared TUI tool
 history owner.
 
-## Rollback
+## 回退条件与步骤
 
 Reverting this slice restores the literal dark-hue badge-background map.
 P19.0.0-P19.3.0 remain the safe owners for live theme propagation, palette

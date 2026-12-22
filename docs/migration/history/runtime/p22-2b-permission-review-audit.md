@@ -1,20 +1,16 @@
-# P22.2b Permission Review Audit
+# P22.2b 权限评审的本地审计
 
 **Status:** historical
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for the off-by-default bounded local
-> permission-review measurement boundary. Current behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md) and
-> [`permissions-and-safety.md`](../../../guides/permissions-and-safety.md);
-> remaining reviewer promotion and capability work belongs in
-> [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 本地日志按大小轮转，校验格式与文件权限。记录评审耗时和结果不改变工具能否执行。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Decision And Authority](#decision-and-authority) · [Record And Correlation Boundary](#record-and-correlation-boundary) · [Verification](#verification) · [Compatibility, Rollback, And Next State](#compatibility-rollback-and-next-state)
+相关资料　[工具授权与进程隔离](../../../guides/permissions-and-safety.md) · [P22 自动权限评审](../../plans/p22-auto-permission-review.md) · [执行队列](../../PLAN.md)
+
+[Decision And Authority](#decision-and-authority) · [Record And Correlation Boundary](#record-and-correlation-boundary) · [验证方法](#验证方法) · [Compatibility, Rollback, And Next State](#compatibility-rollback-and-next-state)
 
 ## Decision And Authority
 
@@ -99,7 +95,7 @@ admin command reports text or JSON and deletes only after explicit
 `--confirm`. Reports, startup diagnostics, and errors do not expose the
 resolved store path.
 
-## Verification
+## 验证方法
 
 Focused evidence covers strict schemas, size rotation, permission modes,
 lock/stale-lock behavior, operation-time path replacement, corruption and

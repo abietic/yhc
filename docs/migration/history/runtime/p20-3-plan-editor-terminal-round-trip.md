@@ -1,18 +1,16 @@
-# P20.3 Plan Editor Terminal Round Trip
+# P20.3 在外部编辑器中修改方案
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption, compatibility, rollback, and
-> verification evidence for the completed external-editor and terminal
-> restoration slice
+> **Ownership:** 用户按 `Ctrl+G` 打开引擎管理的方案文件。返回后继续处理同一次审批，并重新核对文件内容。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Identity And Failure Boundary](#identity-and-failure-boundary) · [Terminal Boundary](#terminal-boundary) · [Verification](#verification)
+[交付结果](#交付结果) · [Identity And Failure Boundary](#identity-and-failure-boundary) · [Terminal Boundary](#terminal-boundary) · [验证方法](#验证方法)
 
-## Outcome
+## 交付结果
 
 Ctrl+G now opens the configured editor on the exact engine-owned Plan file and
 returns to the same approval context. Focus, selected action, feedback draft,
@@ -85,7 +83,7 @@ Composer editor completion and `ResumeMsg` use the same helper. P20.3 changed
 no QueryEngine production behavior, Graph topology, permission settlement,
 durable schema, or Eino/Eino-ext dependency.
 
-## Verification
+## 验证方法
 
 Focused unit tests cover `VISUAL` precedence, argument-bearing `EDITOR`,
 GUI/terminal position syntax, Unicode and spaced paths, missing editors, the
@@ -108,7 +106,7 @@ The normal PTY acceptance, focused project-owned race,
 full TUI package, repository format/lint/test/build/new-lint, documentation,
 manifest, and diff gates passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the shared resolver, identity-bearing Plan callback, capability
 reacquisition helper, PTY/unit tests, and documentation as one unit. Typed Plan

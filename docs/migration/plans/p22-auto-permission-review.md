@@ -1,18 +1,15 @@
-# P22 Auto Permission Review
+# P22 自动权限评审
 
 **Status:** historical
 **Current execution:** P22.H0-P22.2b complete; P22.1c and P22.3a-P22.6 deferred
 **Created:** 2026-07-26
 **Last updated:** 2026-08-19
 
-> **Ownership:** completed P22 core contract, historical slice decisions,
-> invariants, entrypoint behavior, future re-entry gates, and rollback
-> boundaries for policy-first model review. Root
-> [`migration/PLAN.md`](../PLAN.md) alone owns executable order and state.
+> **Ownership:** 规则先决定哪些动作可以执行，哪些需要拒绝或确认。旁路评审、审计与正式采用评审结果各有验收条件。
 
 [设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[User outcome](#user-outcome) · [Scope and non-goals](#scope-and-non-goals) · [P22.1a completed boundary](#p221a-completed-boundary) · [Verification matrix](#verification-matrix)
+[用户能看到的变化](#用户能看到的变化) · [范围与排除项](#范围与排除项) · [P22.1a completed boundary](#p221a-completed-boundary) · [验证场景与结果](#验证场景与结果)
 
 Comparative evidence is frozen in
 [`auto-permission-review-audit.md`](../reference/runtime/auto-permission-review-audit.md).
@@ -20,7 +17,7 @@ Current behavior belongs in
 [`permissions.md`](../../architecture/capabilities/permissions.md); unresolved
 evidence remains in [`REMAINING.md`](../REMAINING.md).
 
-## User outcome
+## 用户能看到的变化
 
 In `auto` mode, routine actions proceed without unnecessary prompts while the
 system still:
@@ -44,7 +41,7 @@ rules remain separate explicit authority, while critical literal `rm`/`rmdir`
 always requires a fresh live `AllowOnce`. This does not promote the deferred
 model reviewer.
 
-## Decision
+## 当时的决定
 
 P22 is `combine`:
 
@@ -62,7 +59,7 @@ P22 rejects a second runtime permission owner. A pure policy evaluator and a
 reviewer adapter are dependencies of `QueryEngine.wrapCanUseTool`, not parallel
 coordinators.
 
-## Scope and non-goals
+## 范围与排除项
 
 P22 owns:
 
@@ -181,7 +178,7 @@ supported composition roots.
 | Graph identity | [`projectGraphPolicyRevision`](../../../engine/graph_hitl.go) | Derive Graph identity from the shared snapshot. |
 | Existing evaluator | [`Evaluator`](../../../engine/permission/evaluator.go) | Retain; it is neither promoted nor removed by this slice. |
 | Composition roots | [`root.go`](../../../cmd/yhc/cmd/root.go), [`headless.go`](../../../cmd/yhc/cmd/headless.go), [`agent.go`](../../../server/acp/agent.go), [`subagent.go`](../../../engine/subagent.go) | Prove supported roots never use `NoInvocationPolicyInstalled`. |
-| Library boundary | [`permissions.md`](../../architecture/capabilities/permissions.md#decision-order) | Preserve caller-authoritative direct construction. |
+| Library boundary | [`permissions.md`](../../architecture/capabilities/permissions.md#判断顺序) | Preserve caller-authoritative direct construction. |
 
 ## P22.1b promotion contract
 
@@ -624,7 +621,7 @@ control the current advisory shadow.
 | Child Agent | `Agent` spawn stays `RequireHuman`; reviewer enforcement is disabled inside children. | Give each child QueryEngine an independent exact policy/review identity while the parent remains presentation/transport only. |
 | Standalone MCP | Excluded; it has no QueryEngine reviewer owner and advertises no P22 behavior. | Remain excluded. |
 
-## Ordered slices
+## 分步实施顺序
 
 Only a row marked `Ready` in root [`PLAN.md`](../PLAN.md) is executable. The
 historical dependency chain was P22.H0 → P22.1a → P22.1b → P22.2a → P22.2b →
@@ -653,6 +650,7 @@ P22.1a completed on 2026-07-27 and is recorded in
 [`p22-1a-permission-decision-snapshot.md`](../history/runtime/p22-1a-permission-decision-snapshot.md).
 P22.1b completed on 2026-07-27 and is recorded in
 [`p22-1b-canonical-action-policy.md`](../history/runtime/p22-1b-canonical-action-policy.md).
+
 P22.2a completed on 2026-07-27 and is recorded in
 [`p22-2a-permission-review-shadow.md`](../history/runtime/p22-2a-permission-review-shadow.md).
 P22.2b completed on 2026-07-27 and is recorded in
@@ -691,7 +689,7 @@ P22.H0 is intentionally a small rollback boundary. It reduces convenience for
 Bash in `acceptEdits`/`auto`, but returns those invocations to the existing
 prompt/fail-closed path. It does not wait for reviewer architecture.
 
-## Verification matrix
+## 验证场景与结果
 
 ### Deterministic policy
 
@@ -751,7 +749,7 @@ prompt, and eligibility, but cannot weaken hard policy.
 corpus and all recorded shadow-eligible events, with both denominators present
 in the promotion report. Missing, expired, or disabled audit data is not a zero.
 
-## Rollback
+## 回退条件与步骤
 
 - P22.H0 rollback restores the unsafe Bash fast path and is therefore allowed
   only to diagnose behavior, not as a production safety response.

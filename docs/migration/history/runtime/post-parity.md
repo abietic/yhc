@@ -1,14 +1,13 @@
-# Post-Parity Iteration History
+# 对齐后的迭代记录
 
 **Status:** historical
 **Last verified:** 2026-07-22
 
-> **Ownership:** completed post-parity iterations and
-> their evidence. Current facts belong in [`STATUS.md`](../../STATUS.md), unresolved
-> gaps in [`REMAINING.md`](../../REMAINING.md), and future work in
-> [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 按交付时间追溯后续改动。例如，增量构建漏掉 TUI 或协议服务的修改时，可查 `Makefile` 如何补齐源码依赖。
 
 [交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+相关资料　[实现状态](../../STATUS.md) · [未解决的缺口](../../REMAINING.md)
 
 [P10 Trace And Session Workflow Convergence Audit](#p10-trace-and-session-workflow-convergence-audit) · [P13.5a Executed-Result Resume Bridge](#p135a-executed-result-resume-bridge) · [P16.6 Bundled Workflow Commands](#p166-bundled-workflow-commands)
 
@@ -379,7 +378,7 @@ evidence?
   the shadow packages. This is evidence debt that must be reconciled in the
   same deletion slice, not a reason to preserve a false architecture owner.
 
-### Decision
+### 当时的决定
 
 P12 was accepted to delete only the disconnected TUI cohort, add deterministic
 package-liveness reporting, revalidate affected manifest evidence, and prove
@@ -414,7 +413,7 @@ in
 - Repeated PTY, current-output golden, and performance-budget tests passed;
   the full suite now passes 3,808 tests.
 
-### Result
+### 结果
 
 The live root TUI is unchanged, but its architecture has one fewer shadow
 component/state model. Production source falls from 426 files/131,796 lines to
@@ -3031,7 +3030,7 @@ product operation was a narrow wait transition, not another Graph or actor.
   permission/tool capability, TUI controls, auto-detach, and completion
   delivery unchanged.
 
-### Verification
+### 验证方法
 
 - focused runner tests cover completion-first, detach-first, cancellation
   before and after detach, abort, shutdown, wrong owner, stale generation,

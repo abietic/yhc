@@ -1,15 +1,13 @@
-# P17 Plan Mode Runtime Contract
+# P17 Plan 模式的生命周期
 
 **Status:** historical
 **Completed:** 2026-07-18
 
-> **Ownership:** completed contracts, dependencies, acceptance gates, and
-> rollback boundaries for the P17 Plan Mode admission, state, approval,
-> persistence, and cross-entrypoint program
+> **Ownership:** 从进入 Plan 模式到审批与恢复，逐项记录状态由谁持有、如何切换，以及失败时如何回退。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen State Contract](#frozen-state-contract) · [Verification](#verification)
+[当时的决定](#当时的决定) · [范围与排除项](#范围与排除项) · [Frozen State Contract](#frozen-state-contract) · [验证方法](#验证方法)
 
 Root [`migration/PLAN.md`](../../PLAN.md) owns execution order and slice state.
 Current tool and session behavior belongs in
@@ -19,7 +17,7 @@ and [`architecture/tui/contracts/sessions.md`](../../../architecture/tui/contrac
 Comparative evidence is frozen in
 [`migration/reference/runtime/plan-mode-lifecycle-audit.md`](../../reference/runtime/plan-mode-lifecycle-audit.md).
 
-## Decision
+## 当时的决定
 
 P17 is a `combine` decision inside the Plan Mode subsystem. It combines:
 
@@ -34,7 +32,7 @@ OpenCode's agent architecture, or Claude's plan-mode model-visible openness.
 `combine` here does not combine Plan Mode with P18 worktrees. The programs have
 separate owners, states, persistence, events, and rollback boundaries.
 
-## User Outcome
+## 用户能看到的变化
 
 When a session enters Plan Mode, the model sees and can execute only the
 capabilities needed to inspect the repository, clarify requirements, maintain
@@ -85,7 +83,7 @@ P17 has no remaining accepted slice. P13.5c3 now consumes this completed
 contract while closing the fixture Graph inner kernel; production selection
 remains Legacy until P13.6.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P17 owns Plan Mode admission, phase transitions, approval, persistence, replay,
 and entrypoint consistency.
@@ -130,7 +128,7 @@ PlanState {
 is never restored merely because it preceded Plan Mode. Exit approval must name
 the target mode explicitly.
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 1. One `QueryEngine` owns one Plan state. Tool contexts, session metadata,
    runtime events, ACP, and TUI are snapshots or projections.
@@ -157,7 +155,7 @@ the target mode explicitly.
 10. P17 and P18 share no state machine, event family, persistence record, or
     lifecycle owner.
 
-## Dependency Graph
+## 依赖关系
 
 ```mermaid
 flowchart TD
@@ -411,7 +409,7 @@ recovery, exact file capability, and entrypoint projection. Production remains
 Legacy. No Eino source, fork, dependency, or production Graph selector changed.
 P13.5c3 is now unblocked.
 
-## Verification
+## 验证方法
 
 Each slice runs focused tests for its boundary. Final P17 closeout additionally
 runs:
@@ -427,7 +425,7 @@ make docs-check
 git diff --check
 ```
 
-## Source Owners
+## 实现位置
 
 | Boundary | Source |
 |---|---|

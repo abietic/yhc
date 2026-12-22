@@ -1,18 +1,15 @@
-# ACP (Agent Client Protocol) Adapter Conformance and Reference Audit
+# ACP 适配器
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-26
 **Eino-Agent snapshot:** `303a757fb186` (production Go unchanged since
 `46547f139b58`)
 
-> **Ownership:** source-backed comparison for the observable ACP adapter
-> question. Current implementation facts belong in
-> [`architecture/platform/acp-adapter.md`](../../../architecture/platform/acp-adapter.md);
-> unresolved gaps belong in [`REMAINING.md`](../../REMAINING.md); accepted
-> execution belongs in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md).
+> **Ownership:** 怎样把引擎已有的文本流、工具事件与命令列表映射到 ACP，同时保留会话身份？
 
 [对照研究](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+
+相关资料　[未解决的缺口](../../REMAINING.md) · [P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md)
 
 [Frozen Question](#frozen-question) · [ACP v1 Contract](#acp-v1-contract)
 
@@ -342,7 +339,7 @@ Those are project-owned observable contracts selected from multiple sources,
 not proof that any vendor's storage, queue, command list, or permission policy
 is an ACP requirement.
 
-## Adoption Decision
+## 采纳决定
 
 **Decision: `combine`.**
 

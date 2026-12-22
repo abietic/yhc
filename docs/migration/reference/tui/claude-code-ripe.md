@@ -1,4 +1,4 @@
-# Claude Code Ripe TUI Design Report
+# Claude Code Ripe 的终端界面
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-10
@@ -6,14 +6,13 @@
 **Scope:** TUI framework, rendering, input, sessions, permissions, background
 tasks, local agents, transcript navigation, and terminal performance
 
-> **Ownership:** time-scoped Claude Code Ripe TUI evidence; current eino-agent
-> behavior lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
+> **Ownership:** React 组件和终端渲染层怎样组织对话、输入与状态提示？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Research Boundary](#research-boundary) · [Costs and Risks](#costs-and-risks) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+[研究范围](#研究范围) · [成本与风险](#成本与风险) · [适用于当时项目的决定](#适用于当时项目的决定)
 
-## Executive Summary
+## 主要结论
 
 `claude-code-ripe` is the strongest reference for a complete interactive
 coding-agent workflow. Its important advantage is not a particular visual
@@ -41,7 +40,7 @@ The least suitable part to port literally is the custom React terminal stack.
 It solves real problems, but it also creates a large renderer and reconciliation
 surface that is unnecessary for a Bubble Tea implementation.
 
-## Research Boundary
+## 研究范围
 
 This report describes the checked-out local reference, not an upstream release
 claim. The snapshot appears to contain transformed production sources and
@@ -55,7 +54,7 @@ The inspected TUI-related surface spans roughly 610 TypeScript/TSX files and
 `src/ink`, and `src/hooks`. That number is a research-scope footprint, not a
 claim that every line is user-interface code.
 
-## Architecture
+## 架构
 
 ```mermaid
 flowchart TD
@@ -88,7 +87,7 @@ The architecture has four practical layers:
   `LocalAgentTask`, permission components, and background-task dialogs own
   focused workflow state.
 
-## Primary Source Anchors
+## 主要源码入口
 
 | Concern | Primary source |
 |---|---|
@@ -303,7 +302,7 @@ contains defensive logic for:
 This depth demonstrates why terminal behavior must be tested as a runtime
 contract, not only as string output.
 
-## Strengths
+## 适用场景与优势
 
 - Most complete end-to-end coding-agent interaction model of the four projects.
 - First-class local-agent progress, transcript retention, follow-up, and resume.
@@ -312,7 +311,7 @@ contract, not only as string output.
 - Tool-specific permission experiences.
 - Rich resume/fork restoration beyond message text.
 
-## Costs and Risks
+## 成本与风险
 
 - `REPL.tsx` and `PromptInput.tsx` are very large coordination surfaces.
 - The custom renderer has a high maintenance burden and many terminal-specific
@@ -323,7 +322,7 @@ contract, not only as string output.
 - The local snapshot does not include tests, so production behavior is visible
   but verification practices are not.
 
-## Applicable Decisions for Eino-Agent
+## 适用于当时项目的决定
 
 Adopt:
 
@@ -349,7 +348,7 @@ Do not copy:
 - product-specific feature-gate and analytics complexity;
 - nickname-based routing where a stable Agent/thread ID is available.
 
-## Related Reports
+## 相关报告
 
 - [`codex.md`](codex.md)
 - [`crush.md`](crush.md)

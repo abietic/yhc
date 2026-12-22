@@ -6,7 +6,7 @@
 
 > **Ownership:** 区分当前实现、已复现的问题、可执行计划和交付时的证据。
 
-判断一条命令能不能用，先找[操作指南](../guides/README.md)和[生产调用](../architecture/code-map.md)。这里保存演进过程中的决定与证据。目录沿用 `migration` 这个名字，产品取舍以[项目方向](../../PROJECT_DIRECTION.md)为准。
+判断一条命令能不能用，先找[操作指南](../guides/README.md)和[生产调用](../architecture/code-map.md)。追溯旧决定时，先查[当时的契约](plans/README.md)，再核对[交付结果](history/README.md)。目录沿用 `migration` 这个名字，产品取舍以[项目方向](../../PROJECT_DIRECTION.md)为准。
 
 ## 用一个例子读懂记录
 

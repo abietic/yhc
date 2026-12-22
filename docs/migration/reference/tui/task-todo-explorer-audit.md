@@ -1,4 +1,4 @@
-# Task and Todo Explorer Reference Audit
+# G33 任务与待办浏览器
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-27; Eino-Agent `b4b5cfb21132`, Claude Code Ripe
@@ -7,18 +7,15 @@
 **Current-source addenda:** 2026-07-31; Eino-Agent `fe9625349d9`,
 `9460656ee808`, `2c57115bd8da`, and `47f49b9a37b`
 
-> **Ownership:** source comparison for the Task/Todo runtime facts and TUI
-> experience needed by G33 and P31. Current Eino-Agent behavior belongs in
-> [`tasks-and-agents.md`](../../../architecture/runtime/tasks-and-agents.md)
-> and [`architecture/tui/README.md`](../../../architecture/tui/README.md);
-> accepted implementation belongs in
-> [`p31-task-todo-explorer.md`](../../plans/p31-task-todo-explorer.md).
+> **Ownership:** 如何把计划里的逻辑工作项与实际执行实例放在同一视图中？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Result](#result) · [Observable Question and Evidence Boundary](#observable-question-and-evidence-boundary) · [Plan-Item Evidence](#plan-item-evidence) · [Consequences and Exclusions](#consequences-and-exclusions)
+相关资料　[任务记录、子代理与执行代次边界](../../../architecture/runtime/tasks-and-agents.md) · [P31 任务与待办浏览器](../../plans/p31-task-todo-explorer.md)
 
-## Result
+[结果](#结果) · [Observable Question and Evidence Boundary](#observable-question-and-evidence-boundary) · [Plan-Item Evidence](#plan-item-evidence) · [Consequences and Exclusions](#consequences-and-exclusions)
+
+## 结果
 
 The useful reference pattern is not a more decorative Task row. It is a
 separation of three responsibilities:
@@ -541,7 +538,7 @@ addendum performs none of those deletions and does not make P31.5 `Ready`.
 Root PLAN must independently accept the Go compatibility consequence and the
 no-global rollback before selecting the slice.
 
-## Recommendation
+## 建议
 
 **Recommendation: `combine`.** Preserve Eino-Agent's QueryEngine,
 `AgentRunner`, runtime reducer, transcript readers, and existing typed controls;

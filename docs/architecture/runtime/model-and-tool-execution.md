@@ -1,18 +1,15 @@
-# Model and Tool Execution
+# 从模型输出到工具调用
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** `runCanonicalModelRound` for the project model-facing boundary;
-> `runCanonicalToolRound` for the shared committed-call boundary;
-> `engine.executeToolCall` for tool admission; `engine/execution` for provider,
-> stream, retry, and concurrency mechanics
+> **Ownership:** `runCanonicalModelRound` 处理模型响应，`runCanonicalToolRound` 负责工具执行。
 
 如果响应流在工具名之后、参数结束之前中断，界面上可能已有调用片段。先查模型轮是否交出了完整调用，再查工具轮的准入结果。只有后者进入实际调度。
 
-[工具顺序](#canonical-tool-order) · [模型路径](#model-path) · [流式提交](#streamed-turn-commit-boundary) · [工具轮](#project-graph-canonical-tool-round) · [计划切换](#plan-transition-commit-boundary)
+[工具顺序](#工具执行顺序) · [模型路径](#模型请求路径) · [流式提交](#流式输出何时提交) · [工具轮](#projectgraph-的工具回合) · [计划切换](#plan-阶段何时切换)
 
-## Why classification and execution are separate
+## 为什么分开判断工具类型与执行条件
 
 The production execution boundary is split intentionally. The model round
 classifies a complete provider stream without any tool side effect; the Graph
@@ -21,7 +18,7 @@ streaming, accumulation, retry, fallback signals, side queries, and generic
 concurrent helpers. It does not own QueryEngine policy. Completed tool calls
 converge at `engine.executeToolCall`.
 
-## Canonical tool order
+## 工具执行顺序
 
 ```mermaid
 flowchart TD
@@ -58,7 +55,7 @@ Detailed behavior:
    empty output, and run post-tool hooks. On failure, run post-tool-failure hooks
    and return an error tool result.
 
-## Model path
+## 模型请求路径
 
 `runCanonicalModelRound` is the single production ProjectGraph model boundary.
 It applies the stateful content-replacement budget,
@@ -83,7 +80,7 @@ an exact tombstone follows only for offered retractable TUI output, and the
 next attempt emits `started` before provider dispatch. The switched attempt
 does not also emit terminal `failed`. Full route, budget, visibility, and
 privacy rules are owned by
-[`model-providers.md`](../platform/model-providers.md#bounded-overload-failover).
+[`model-providers.md`](../platform/model-providers.md#过载时的切换上限).
 
 `CallModel` prepends the system message, binds the projected tools, maps Eino
 model options, and calls `BaseChatModel.Stream`. `ProcessStream` and the stream
@@ -99,7 +96,7 @@ part type, `StreamingMeta.Index`, `Extra`, and reasoning signatures. Canonical
 if structural concatenation fails, replay retains the original parts instead of
 inventing a second merge rule.
 
-## Streamed-turn commit boundary
+## 流式输出何时提交
 
 `ProcessStream` forwards partial tool calls to `StreamingToolExecutor`, but the
 executor keeps the complete set in a pending state while the stream is open.
@@ -135,7 +132,7 @@ Provider identity and routing do not enter `ProcessStream`. After a successful
 commit, the existing validation, repeated-call, hook, permission, concurrency,
 sibling-cancellation, and result-order contracts remain canonical.
 
-## Project Graph canonical tool round
+## ProjectGraph 的工具回合
 
 The ProjectGraph tool node does not create another tool-policy owner. The
 model-committed calls are JSON-cloned into plain Graph state, then
@@ -165,7 +162,7 @@ messages, terminal reason, and tagged branch values enter or leave Graph local
 state. Eino v0.9.12's error-only after-tool hook is neither modified nor used
 for control flow.
 
-## Plan transition commit boundary
+## Plan 阶段何时切换
 
 Enter/Exit tools remain ordinary canonical tool calls until their result has
 passed admission, execution, hook processing, cancellation, and scheduler
@@ -216,7 +213,7 @@ exact file identity is carried through `ToolUseContext` into Write/Edit,
 Enter/Exit, compaction, and ProjectGraph. No callback, approval
 decision, or grant crosses the durable boundary.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - Invalid JSON, unknown tools, and validation failures never run hooks,
   permissions, or the executor.
@@ -257,7 +254,7 @@ decision, or grant crosses the durable boundary.
   preserves its frozen effort; an incompatible alternate is skipped before
   dispatch rather than receiving an omitted or guessed field.
 
-## Code references
+## 源码入口
 
 - [`executeToolCall`](../../../engine/tool_execution.go)
 - [Central Plan tool policy](../../../engine/plan_tool_policy.go)
@@ -289,7 +286,7 @@ decision, or grant crosses the durable boundary.
 - [`validateToolSchedule`](../../../engine/tool_schedule.go)
 - [`decideAfterToolRound`](../../../engine/tool_schedule.go)
 
-## Related tracking
+## 相关记录
 
 Provider routing is in [`model-providers.md`](../platform/model-providers.md), tool assembly in
 [`tool-registry.md`](../capabilities/tool-registry.md), and recovery in

@@ -1,19 +1,15 @@
-# P19 Dirty-Worktree Recovery Audit
+# P19 工作区恢复核查
 
 **Status:** verification
 **Last verified:** 2026-07-25
 
-> **Ownership:** evidence and disposition for the uncommitted P19/TUI workspace
-> that was removed from the `master` checkout before every useful change had
-> entered a reviewable PR. Current behavior belongs in architecture documents,
-> accepted future work belongs in `PLAN.md`, and completed delivery belongs in
-> `history/`.
+> **Ownership:** 在分支重置后逐项追溯缺失的界面改动，区分已进入提交的内容和只存在于工作区的内容。
 
 [验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Verification](#verification)
+[验证方法](#验证方法)
 
-## Conclusion
+## 结论
 
 The reported “85 files” were not physically destroyed. Two reachable Git
 objects retained the work:
@@ -252,7 +248,7 @@ The older checkpoint has 19 paths absent from the primary 83-path snapshot:
 6. Run focused behavior tests and the full Makefile gates before calling the
    recovery complete.
 
-## Verification
+## 验证方法
 
 Focused evidence covers:
 

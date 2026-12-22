@@ -1,18 +1,17 @@
-# Global Display-Cell And Follow Geometry Audit
+# G11 字符宽度与滚动跟随
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-26
 
-> **Ownership:** source-backed evidence for the TUI-wide display-cell and
-> scroll-follow failures, relevant local-reference comparison, and the G11
-> adoption recommendation; execution order belongs in
-> [`migration/PLAN.md`](../../PLAN.md)
+> **Ownership:** 为什么内容测量、最终画面和滚动位置需要使用一致的宽度规则？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Decision](#decision) · [Snapshot Boundary](#snapshot-boundary) · [Reference Evidence](#reference-evidence)
+相关资料　[执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [快照范围](#快照范围) · [对照依据](#对照依据)
+
+## 当时的决定
 
 Use a `combine` decision:
 
@@ -37,7 +36,7 @@ The accepted design is split between two presentation-state owners:
 The detailed accepted contracts are indexed by the
 [`G11 frame-integrity plan`](../../plans/g11-tui-frame-integrity/README.md).
 
-## Snapshot Boundary
+## 快照范围
 
 | Source | Snapshot | Question answered |
 |---|---|---|
@@ -49,7 +48,7 @@ The detailed accepted contracts are indexed by the
 The reference commits are local evidence snapshots. This report makes no claim
 about floating upstream behavior.
 
-## Observable Question
+## 要核实的行为
 
 How should Eino-Agent preserve one physical terminal-cell grid across rich
 Markdown tables, the main/sidebar split, status and chat chrome, and the
@@ -162,7 +161,7 @@ The exact fixture matrix, cache identity consequences, and reproduction
 commands are owned by
 [`g11-a-frame-integrity-characterization.md`](../../verification/g11-a-frame-integrity-characterization.md).
 
-## Reference Evidence
+## 对照依据
 
 | Behavior | Claude Code Ripe | Codex | Crush | G11 consequence |
 |---|---|---|---|---|
@@ -202,7 +201,7 @@ method. G11 adapts the ownership rule, not Crush's screen-buffer architecture.
 | pill disappears | visibility is gated by unseen-baseline sentinel state | glyph width alone |
 | click column can diverge | renderer and hitbox duplicate geometry and select width independently | Bubble Tea mouse transport |
 
-## Compatibility Consequences
+## 兼容性影响
 
 - Final table wrapping, sidebar truncation, status spacing, and pill centering
   may change where the old owners disagreed.
@@ -215,7 +214,7 @@ method. G11 adapts the ownership rule, not Crush's screen-buffer architecture.
 - No engine event, durable state, permission rule, Graph topology, or
   Eino/Eino-ext dependency changes.
 
-## Rejected Shortcuts
+## 为什么未采用简化方案
 
 - restoring the deferred raw-cell inline parser;
 - stripping Markdown markers before width calculation;
@@ -227,7 +226,7 @@ method. G11 adapts the ownership rule, not Crush's screen-buffer architecture.
   selected profile proves the current architecture; and
 - moving scroll-follow presentation state into the engine.
 
-## Evidence Limits
+## 证据能说明什么
 
 - The cell-count diagnostic records the current library policies, not the pixel
   behavior of every terminal/font.

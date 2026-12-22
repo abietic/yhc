@@ -1,20 +1,17 @@
-# P41.1 Fixed-Size Geometry Owner
+# P41.1 固定尺寸控件的显示宽度
 
 **Status:** historical
 **Closed gaps:** G25
 **Completed:** 2026-08-02
 **Adoption:** `project-native`
 
-> **Ownership:** completion evidence for the profile-owned fixed-box
-> projection, same-render interaction geometry, source-owner deletion, and G25
-> closure. Current behavior belongs in the
-> [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 同一次计算给出渲染文本、行数与交互区域，让宽字符场景下的点击位置跟随实际画面。
 
 [终端档案](README.md) · [同项验证](../../verification/p41-1-fixed-size-geometry-promotion.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P41.1 replaced the remaining Lip Gloss fixed-size layout seam with one
 package-private `DisplayCellProfile` projection. The existing compatibility
@@ -75,7 +72,7 @@ pass. The complete TUI package and repository formatting, lint, test, build,
 documentation, manifest, and diff gates also pass. PTY capture remains emitted
 byte and lifecycle evidence; it does not infer a physical terminal/font grid.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 No exported Go API, durable schema, transcript, Session, model, provider,
 permission, or entrypoint contract changed. The user-message ANSI golden now

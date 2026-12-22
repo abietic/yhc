@@ -1,37 +1,34 @@
-# YHC Desktop Workbench Forward-Port Implementation Plan
+# 将 Desktop 工作台移植到公开代码树
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `$iteration-workflow` for
-> test-first execution and committed evidence, `$runtime-depth-change` for
-> shared runtime contracts, `$tui-runtime-change` for replay and renderer-state
-> compatibility, and `$write-docs` for current-state closeout.
+> **For agentic workers:** REQUIRED SUB-SKILL: `$iteration-workflow`、`$runtime-depth-change`、`$tui-runtime-change`、`$write-docs`。仅在对应任务获准后使用。
 
 **Status:** active-plan
 **Created:** 2026-08-13
-**Plan state at review:** Active; implementation complete, final committed-tree and physical acceptance remain
+**评审时状态**　Active · 实现完成，提交与实机另验。
 
-> **Ownership:** executable, test-first delivery sequence for the accepted
-> [YHC Desktop Workbench Forward-Port design](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md)
+> **Ownership:** 公开代码树中的工作台移植顺序及分层验收条件。
 
-[实施步骤](README.md) · [设计依据](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+[实施记录](README.md) · [Desktop 工作台的移植边界](../specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md) · [当前执行队列](../../migration/PLAN.md)
 
-[Rollback and failure boundaries](#rollback-and-failure-boundaries)
+沿用公开仓库中的会话准入和查询运行时，用本机 app-server 连接 Electron 与内嵌 Web UI。移植时保留 TUI、状态目录和依赖审核边界。
 
-**Goal:** Deliver a usable YHC-native Desktop workbench without publishing the
-private source branch history, bypassing canonical session admission, or
-weakening the existing TUI and ACP contracts.
+计划记录实现已经完成，仍需分别核对提交后的结果与实机操作。后来的交付结论见[工作台交付档案](../../migration/history/2026-08-13-desktop-workbench-forward-port.md)。
 
-**Architecture:** Shared runtime owners produce typed interaction and transcript
+## 评审时的验收条件
+
+分别记录接口和渲染测试、提交后检查、打包与实机操作。能启动应用无法证明历史会话恢复、交互确认或签名已通过。
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+Shared runtime owners produce typed interaction and transcript
 projections. A loopback-only Go app-server owns authentication, canonical
 session activation, durable history, and exactly-once settlement. The embedded
 WebUI and Electron main process consume bounded DTOs; the renderer never owns a
 backend capability, filesystem path, provider secret, or authorization fact.
 
-**Tech Stack:** Go 1.26.5, Eino `QueryEngine`, JSONL transcripts, loopback
-HTTP/SSE, vanilla ES modules, vendored Marked 18.0.9, Electron 41.10.4,
-electron-builder 26.15.6, Node's built-in test runner, CycloneDX Go and Node
-SBOMs, GitHub Actions, and the repository publication sieve.
-
-## Global constraints
+### 共同约束
 
 - Work only from the public-history topic branch. Do not merge, cherry-pick,
   fetch, push, or preserve the private Desktop branch's Git objects or author
@@ -67,7 +64,7 @@ SBOMs, GitHub Actions, and the repository publication sieve.
 
 ---
 
-## Task 1: Produce typed interaction and bounded transcript contracts
+### 1. 确定交互类型和记录读取范围
 
 **Files:**
 
@@ -237,7 +234,7 @@ git commit -m "feat(runtime): freeze desktop interaction projections"
 Expected: all named tests pass; ACP wire authorization, TUI question handling,
 MCP dispatch, cancellation, and exactly-once settlement remain unchanged.
 
-## Task 2: Add the loopback app-server and typed live protocol
+### 2. 接入本机服务和实时协议
 
 **Files:**
 
@@ -383,7 +380,7 @@ git commit -m "feat(appserver): add typed desktop runtime authority"
 Expected: tests pass with no goroutine, request, event-stream, or capability
 leak after shutdown.
 
-## Task 3: Add durable history, canonical first-send activation, and import
+### 3. 实现历史浏览、首次发送与导入
 
 **Files:**
 
@@ -520,7 +517,7 @@ git commit -m "feat(appserver): activate canonical history on first send"
 Expected: all tests pass; legacy state remains read-only and attach receipts
 remain exactly-once across retries and shutdown.
 
-## Task 4: Add the safe WebUI and YHC Electron host
+### 4. 接入 Web UI 与 Electron 宿主
 
 **Files:**
 
@@ -672,7 +669,7 @@ Expected: 126 or more Node behavior tests pass, the Go backend builds, the
 unsigned local package is created only under ignored output paths, and no
 binary/build directory is staged.
 
-## Task 5: Clear Node dependencies and public governance
+### 5. 审核 Node 依赖和公开发布要求
 
 **Files:**
 
@@ -788,7 +785,7 @@ git commit -m "chore(desktop): add public Node supply-chain gates"
 Expected: local workflow policy tests and publication safety pass; the remote
 PR later proves the aggregate context.
 
-## Task 6: Document, package, physically verify, and publish the topic branch
+### 6. 记录结果、打包、实测与提交评审
 
 **Files:**
 
@@ -895,7 +892,7 @@ Expected remote result: `Required gates`, CodeQL, publication safety, and the
 Desktop supply-chain job all succeed. Do not merge the PR or publish a release
 under this plan.
 
-## Rollback and failure boundaries
+### 失败处理与回退条件
 
 - Before push, rollback is ordinary topic-branch commit reversion; never reset
   or rewrite unrelated public work.

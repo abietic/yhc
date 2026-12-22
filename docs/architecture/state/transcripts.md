@@ -1,19 +1,18 @@
-# Transcripts
+# 对话记录的写入与恢复
 
 **Status:** current
 **Authority:** durable conversation history
 **Last verified:** 2026-12-02
 
-> **Ownership:** This file owns transcript JSONL format, append/rewrite/load,
-> corruption recovery, and conversation durability. Session orchestration belongs
-> in [`sessions.md`](sessions.md); the bounded live reducer/read model belongs
-> in [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md).
+> **Ownership:** JSONL 如何追加、重写、加载与恢复，以及哪些内容会进入下一轮上下文。
+
+相关资料　[会话发现、导出与恢复](sessions.md) · [从运行时事件到界面快照](../tui/contracts/runtime-events.md)
 
 想知道清空上下文后为什么仍能导出早期消息，先看最后一条重置或压缩记录。它决定下一轮从哪里取上下文，前面的审计记录可以继续保留。
 
-[记录类型](#record-kinds) · [写入与恢复](#write-and-recovery-semantics) · [任务文件](#workboard-sidecars-and-private-roots) · [私有媒体](#session-private-media) · [用量记录](#provider-usage-ledger)
+[记录类型](#记录类型) · [写入与恢复](#写入与恢复规则) · [任务文件](#工作板附属文件与私有目录) · [私有媒体](#会话私有媒体) · [用量记录](#提供方用量记录)
 
-## Authority Boundary
+## 对话记录负责保存什么
 
 The recorder uses JSONL to encode the audit for production turns. The default
 backend persists these files directly. With the [installed SQLite backend](../runtime/installed-session-storage.md),
@@ -108,7 +107,7 @@ flowchart TD
     Resume --> Continued["new live runtime"]
 ```
 
-## Record Kinds
+## 记录类型
 
 | Kind | Payload |
 |---|---|
@@ -142,7 +141,7 @@ The file is JSONL, but each line is a `recordEntry` envelope rather than a raw
 from payload-specific versions. Existing readers ignore it without losing the
 record payload.
 
-## Write and Recovery Semantics
+## 写入与恢复规则
 
 The filesystem sync and repair details below describe the default JSONL recorder.
 For SQLite, each journal operation uses that codec on the private projection.
@@ -212,7 +211,9 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   corruption, empty revision, duplicate durable/logical/tool identity,
   orphaned or unsettled tool result, ambiguous legacy pairing, unknown role or
   outcome, prompt-record/message drift, unbound rich provider content, or
-  cancellation yields no snapshot. Missing/corrupt prompt media and unknown
+  cancellation yields no snapshot.
+
+  Missing/corrupt prompt media and unknown
   prompt versions or kinds already fail inside `LoadFullContext` before the
   selector exists. The selector opens only the read descriptor used by
   `LoadFull`; clone-on-read covers messages, logical prompt parts, annotations,
@@ -225,7 +226,9 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   stops at the newest lifecycle boundary. A ref-backed row retains the typed
   prompt record and runtime-item identity for trusted consumers, while Agent
   inspection projects only ordered text and bounded typed descriptors. Paging
-  never resolves a blob. Malformed rich records, atomic replacement,
+  never resolves a blob.
+
+  Malformed rich records, atomic replacement,
   truncation, symlinks, oversized records, and conflicting persisted
   identities fail closed. Continuation accepts later appends but excludes them
   from the frozen snapshot. Modern paging deliberately does not hash the full
@@ -255,7 +258,7 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   The low-level transcript-only `Recorder.Branch` API still rejects rich refs
   because it does not own a MediaStore.
 
-## WorkBoard Sidecars And Private Roots
+## 工作板附属文件与私有目录
 
 QueryEngine's Task and Todo compatibility surfaces persist WorkBoard authority
 beside transcripts. Adapter construction performs a read-only inspection
@@ -271,7 +274,7 @@ invalid committed or prepared authority fail before any WorkBoard artifact
 write. Low-level `Store.Inspect` remains non-mutating; artifact operations
 independently retain their exact `0700` directory and `0600` file checks.
 
-## Session-Private Media
+## 会话私有媒体
 
 One saved transcript may own exactly
 `<session-id>.jsonl.media/{manifest.json,blobs/sha256/<prefix>/<digest>}`.
@@ -340,7 +343,7 @@ bytes before child transcript visibility. ACP private migration rejects a
 Session whose transcript or queue depends on private refs instead of claiming
 portability.
 
-## Provider Usage Ledger
+## 提供方用量记录
 
 `LoadFull.Usage` aggregates only provider-reported `ResponseMeta.Usage` from
 ordinary assistant responses. A lifecycle record carries a cumulative
@@ -432,7 +435,7 @@ safe parent boundary; present or unknown-version receipt blocks reinjection for
 that completion identity. A stale disk-only `running` child still normalizes to
 inert aborted replay and does not synthesize a completion.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -480,7 +483,7 @@ P30.1b validates legacy image bytes before transcript mutation and omits caller
 `Name`/`Path` provenance from multipart `Extra`; it does not introduce media
 refs or change the record envelope.
 
-## Example
+## 示例
 
 ```jsonl
 {"timestamp":"2026-07-15T02:00:00Z","entry_id":{"version":1,"id":"7d31..."},"kind":"user","message":{"role":"user","content":"inspect resume"}}

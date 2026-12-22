@@ -1,11 +1,11 @@
-# Slash Commands
+# 斜杠命令的发现与派发
 
 **Status:** current
 **Last verified:** 2026-08-07
 
 > **Ownership:** 斜杠命令的注册、发现、入口过滤与执行。进程参数见[命令行入口](../platform/entrypoints-and-transports.md)，扩展来源见[插件](plugins.md)。
 
-[注册规则](#registry-contracts) · [各入口如何展示](#entrypoint-projection) · [旧名称兼容](#removed-compatibility-catalog) · [执行限制](#execution-and-safety-controls) · [变更历史命令](#captured-history-commands)
+[注册规则](#注册规则) · [各入口如何展示](#各入口如何展示命令) · [旧名称兼容](#已移除命令的兼容处理) · [执行限制](#执行条件与安全限制) · [变更历史命令](#历史命令)
 
 ## 命令为何能搜到却不能执行
 
@@ -62,7 +62,7 @@ flowchart TB
     Z --> X["ACP projection"]
 ```
 
-## Registry Contracts
+## 注册规则
 
 | Type | Current responsibility | Current limitation |
 |---|---|---|
@@ -119,7 +119,7 @@ it does not promise a cross-subsystem transaction. Each contributing owner
 does promise an internally stable snapshot or generation. Mutation-shaped task
 and MCP arguments are rejected before manager side effects.
 
-## Entrypoint Projection
+## 各入口如何展示命令
 
 | Entrypoint | How it dispatches | Current observable boundary |
 |---|---|---|
@@ -128,7 +128,7 @@ and MCP arguments are rejected before manager side effects.
 | Headless `exec` / compatibility `-p` | Passes input through a headless-configured `QueryEngine`; lifecycle, model, effort, plan, permissions, diagnostics, `/diff`, `/files`, and explicit `/add-dir` are in scope when contextual capability admits them. | One text/JSON renderer projects typed success and stable failure/cancellation status. Prompt workflows and TUI-only commands remain outside this projection. |
 | Dedicated headless Goal | `yhc goal run` resumes an exact saved Session and calls only the engine's dedicated Goal continuation claim/submission boundary. It does not dispatch slash input. | Requires an explicit Session and positive continuation limit; emits one final text/JSON `goal_run` result and exits `0` only for durable Goal completion. |
 | ACP | Passes prompt text through an ACP-configured session `QueryEngine`; clear, compact, model, effort, plan, permissions, diagnostics, `/diff`, `/files`, and explicit `/add-dir` are in scope when contextual capability admits them. | Slash `/sessions` and identity-changing slash `/new`, `/resume`, and `/fork` fail registry admission before mutation; explicit ACP protocol list/load/resume/fork remains protocol-owned. |
-| CLI administration | `sessions {list,resume,rename,export,fork,delete,recover-workboard,recover-history}` calls the existing `SessionService`; `config show`, `doctor`, `mcp {list,get}`, and `plugins {list,validate,reload}` call the existing diagnostic, inventory, candidate-validation, and atomic-generation owners. | The provider-free hosts open no TUI or model/Graph turn. Delete is exact owned-artifact cleanup. WorkBoard recovery requires exact Session/Board/revision identity plus explicit data-loss acknowledgement. [History import](../../guides/workspace-session-cold-recovery.md#import-closed-workspace-history) requires an externally anchored proof and admitted closed workspace. Both recovery operations are absent from slash, ACP, tools, hooks and standalone MCP. MCP is configuration-only with `unprobed` health; plugin reload changes only its short-lived inspection process. |
+| CLI administration | `sessions {list,resume,rename,export,fork,delete,recover-workboard,recover-history}` calls the existing `SessionService`; `config show`, `doctor`, `mcp {list,get}`, and `plugins {list,validate,reload}` call the existing diagnostic, inventory, candidate-validation, and atomic-generation owners. | The provider-free hosts open no TUI or model/Graph turn. Delete is exact owned-artifact cleanup. WorkBoard recovery requires exact Session/Board/revision identity plus explicit data-loss acknowledgement. [History import](../../guides/workspace-session-cold-recovery.md#导入已结束会话的工作区历史) requires an externally anchored proof and admitted closed workspace. Both recovery operations are absent from slash, ACP, tools, hooks and standalone MCP. MCP is configuration-only with `unprobed` health; plugin reload changes only its short-lived inspection process. |
 | Standalone MCP | Does not use `QueryEngine` or the slash registry. | Tool server only; slash parity does not apply. |
 
 `/goal` is an engine-owned, idle-only TUI/Plain command whose runtime
@@ -146,9 +146,9 @@ never discover or execute the slash command.
 An explicitly enabled ACP Session may instead expose the negotiated private
 Goal v1 extension. That protocol surface calls the same engine transition and
 continuation owners but never enters slash discovery or dispatch; see
-[`acp-adapter.md`](../platform/acp-adapter.md#protocol-and-sdk-boundary).
+[`acp-adapter.md`](../platform/acp-adapter.md#协议与-sdk-版本).
 
-## Process Projection Boundary
+## 进程入口的职责
 
 Slash commands are only one input class projected by a conversation
 entrypoint. Dedicated `goal run`, provider-free administration, standalone MCP,
@@ -164,7 +164,7 @@ reducer state or replay input because another turn may still own that
 session/thread. Admitted engine-owned commands publish source-bound, sequenced
 results after exactly one validated mutation.
 
-## Removed Compatibility Catalog
+## 已移除命令的兼容处理
 
 | Removed command/boundary | Current behavior | Compatibility boundary |
 |---|---|---|
@@ -177,7 +177,7 @@ results after exactly one validated mutation.
 | `/summary`, `/onboarding`, `/pr-comments`, `/issue`, `/commit-push-pr` (`/cpr`) | Removed from the P21.2 default workflow pack and absent from active discovery. | Guidance keeps summaries as ordinary requests, reserves `/compact` for compaction, points onboarding to `/init`, and keeps issue/PR/push operations behind explicit requests or qualified configured-plugin workflows. |
 | `/history`, `/rename`, `/export` | Removed from registration and direct dispatch at P16.7b. | Canonical interactive use is `/sessions`; provider-free process use is `yhc sessions ...`. |
 
-## Layered And Phase-Aware Discovery
+## 按来源和阶段发现命令
 
 P21.1 gives help, command completion, and the palette one typed contextual
 projection. Every reachable command carries one of eight ordered categories:
@@ -235,7 +235,7 @@ return typed P21.2 guidance, while qualified configured-plugin commands remain
 independent. Its cross-entrypoint delivery evidence is retained in
 [`migration/history/runtime/p21-command-surface-simplification.md`](../../migration/history/runtime/p21-command-surface-simplification.md).
 
-## Truthful Diagnostics
+## 诊断信息怎样反映实际状态
 
 `/status`, `/context`, `/usage`, `/config`, and `/doctor` call one detached
 `QueryEngine.DiagnosticsSnapshot`. The snapshot is renderer-neutral and every
@@ -304,7 +304,7 @@ activation. TUI picker fork mode calls the same service. ACP keeps slash fork
 unavailable and projects the equivalent lifecycle only through its explicit
 protocol operation, registering the child handle after durable restore.
 
-## Persistent Defaults
+## 保存默认设置
 
 `/settings [user|project [<key> <JSON value>]]` is an idle-only TUI
 command backed by `engine/config`. It reads or atomically patches the same
@@ -318,7 +318,7 @@ bypass, and is not admitted by Plain, headless, ACP, administration slash,
 or standalone MCP discovery. See the
 [configuration guide](../../guides/configuration-and-providers.md#编辑持久默认值).
 
-## Execution And Safety Controls
+## 执行条件与安全限制
 
 `/model`, `/effort`, `/plan`, and `/permissions` converge on engine-owned
 control methods instead of entrypoint-local mutation:
@@ -347,7 +347,7 @@ The deprecated source-compatible `SetModel(string)` adapter remains for
 embedded callers; it reuses `ChangeModel` and therefore fails closed when no
 resolver is installed or another turn owns the boundary.
 
-## Workspace And Terminal Capabilities
+## 工作区与终端能力
 
 Workspace inspection, root mutation, prompt workflows, and terminal actions
 have distinct owners:
@@ -366,7 +366,7 @@ have distinct owners:
 headless, and ACP discovery. `/terminal-setup` is absent from the registry rather
 than retained as a successful-looking setup command.
 
-## Current Invariants
+## 必须保持的行为
 
 - one `QueryEngine` registry is the canonical active name/alias lookup for
   compiled core commands and the active bundled/configured prompt-command
@@ -446,7 +446,7 @@ The historical P16 inventory is
 The refreshed post-P16 comparison and selected simplification contract are in
 [`migration/reference/runtime/command-surface-simplification-audit.md`](../../migration/reference/runtime/command-surface-simplification-audit.md).
 
-## Code References
+## 源码入口
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -492,7 +492,7 @@ The refreshed post-P16 comparison and selected simplification contract are in
 | non-mutating generation validation | [`Registry.ValidatePromptCommandGeneration`](../../../engine/commands/registry.go) | Applies the same source/name/alias/live-registry collision checks and returns the retained live generation under one read lock. |
 | removed-command catalog | [`RemovedCommand`](../../../engine/commands/registry.go), [`registerRemovedDefaults`](../../../engine/commands/registry.go) | Returns cloned typed guidance with `ActionNone`, reserves unqualified removed names, and keeps `/logout` credential ownership non-mutating. |
 
-## Captured history commands
+## 历史命令
 
 [`registerWorkspaceHistoryCommands`](../../../engine/commands/workspace_history.go)
 registers TUI-only `/changes` and `/recap` as read-only UI actions, with no model
@@ -503,7 +503,7 @@ captured content to a draft.
 
 The removed `/summary` workflow remains a P21.2
 tombstone; `/recap` is a factual projection with no summarization request.
-The [session contract](../tui/contracts/sessions.md#captured-changes-and-execution-facts)
+The [session contract](../tui/contracts/sessions.md#已捕获的改动和执行结果)
 owns capture, persistence, coverage and replay semantics.
 
 
@@ -511,5 +511,5 @@ The history panel's **r** action is a separate engine-owned filesystem
 transition, not a side effect of dispatching `/changes`. Its preview confirms
 the bounded path set before a fresh native allow-once permission is requested;
 **t** and **b** prepare interrupted recovery with the same fences. These actions
-make no model request. The [guarded restore contract](../tui/contracts/sessions.md#guarded-file-restore)
+make no model request. The [guarded restore contract](../tui/contracts/sessions.md#文件恢复前的检查)
 owns their eligibility, durability, cancellation and read-guard behavior.

@@ -12,7 +12,7 @@
 
 1. 从[贡献指南](docs/contributing/README.md)选任务。一个 PR 只解决一个问题，把行为变更、回归测试和受影响的指南一起提交。
 2. 按[验证流程](docs/contributing/verification.md)核对本次差异，提交后确认检查结果仍与当前提交匹配。
-3. 填写[PR 模板](.github/pull_request_template.md)。说明影响哪些入口、怎样回退、实际跑过哪些检查。分开写本地结果、远端 CI、在线模型和真实界面验收，标出未测项。
+3. 填写[PR 模板](.github/pull_request_template.md)。说明哪些入口受到影响、怎样回退。把本地检查、远端 CI、在线模型、伪终端（PTY）与实机界面的结果分开写。未测或受阻的项目请写明原因。
 
 参考外部实现时，按[来源与署名规则](docs/publication/README.md)记录出处和许可义务。注明来源本身不授予复制权。
 

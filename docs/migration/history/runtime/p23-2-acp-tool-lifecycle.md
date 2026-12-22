@@ -1,22 +1,19 @@
-# P23.2 ACP Tool Lifecycle Projection
+# P23.2 向 ACP 转发工具事件
 
 **Status:** historical
 **Closed gaps:** G18
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for the engine-owned canonical tool
-> lifecycle producer and prompt-scoped ACP ledger. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); remaining
-> ACP work and executable order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 由引擎产生统一的工具事件，再按每次提示请求转换成 ACP 客户端所需的更新。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P23.2 was delivered under the **`combine`** decision:
 
@@ -31,7 +28,7 @@ P23.2 was delivered under the **`combine`** decision:
 - delete the old assistant/result/progress inference path in the same rollback
   slice rather than retaining parallel lifecycle owners.
 
-## Outcome
+## 交付结果
 
 One engine lifecycle builder now publishes four already-redacted canonical
 facts:
@@ -67,7 +64,7 @@ The ACP projector no longer infers tool lifecycle from assistant tool-call
 fragments, legacy progress events, or legacy result events. Fragmented provider
 JSON therefore cannot create repeated starts or malformed `rawInput`.
 
-## Evidence
+## 核验依据
 
 Focused lifecycle evidence passed:
 
@@ -100,7 +97,7 @@ rejection, delivery settlement, fragmented-provider isolation, and exact v1
 notification bytes. Seven canonical trace goldens were updated to include the
 new transport-neutral lifecycle facts.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 P23.2 changes ACP v1 tool updates from provider-fragment inference to the
 engine-owned lifecycle:
@@ -121,7 +118,7 @@ Rollback reverts the engine builder insertion points and ACP ledger/projector
 as one unit while retaining the P23.1 SDK characterization and historical wire
 fixture. It must not restore both projection owners concurrently.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -134,7 +131,7 @@ fixture. It must not restore both projection owners concurrently.
 | ledger fixtures | [`tool_lifecycle_test.go`](../../../../server/acp/tool_lifecycle_test.go) | Proves state transitions, alias identity, failure settlement, and session isolation |
 | v1 wire fixture | [`p23-2-tool-lifecycle.golden.json`](../../../../server/acp/testdata/p23-2-tool-lifecycle.golden.json) | Freezes exact canonical client notifications |
 
-## Next State
+## 后续状态
 
 No slice is executable after P23.2. P23.3 remains gated on current-source
 characterization of persisted logical-message identity, the complete projected

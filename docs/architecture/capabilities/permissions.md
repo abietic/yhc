@@ -1,15 +1,15 @@
-# Permissions
+# 工具调用如何获得授权
 
 **Status:** current
 **Last verified:** 2026-12-11
 
-> **Ownership:** QueryEngine permission coordinator; `engine/permission` primitives
+> **Ownership:** `QueryEngine` 协调权限请求，`engine/permission` 提供规则判断。
 
-> 权限决定一次调用为何获准、被拒绝或需要询问。模型可见和界面选择都不是最终授权，dispatch 前仍按当前策略复核。
+模型看得到一个工具，调用时仍可能需要确认。先核对工具和参数是否被 Hook 改写，再查当前规则、Plan 限制与权限模式如何决定最终结果。
 
-[决策顺序](#decision-order) · [模式](#modes) · [自动执行条件](#current-default-safe-and-auto-implementation-boundary) · [拒绝记录](#权限拒绝记录属于哪个会话) · [Plan 审批](#plan-approval-entrypoints)
+[决策顺序](#判断顺序) · [模式](#权限模式) · [自动执行条件](#default-与-auto-的放行条件) · [拒绝记录](#权限拒绝记录属于哪个会话) · [Plan 审批](#plan-的审批入口)
 
-## Current Permission Pipeline
+## 工具权限的判断流程
 
 典型路径是模型提出工具调用，pre-tool hook 可重写输入，协调器按规则和模式做决定，
 获准后才执行。一个在 Tool Pool 中可见的工具仍可能被项目规则拒绝，或者在交互入口
@@ -29,7 +29,7 @@ projections. Tool and external transitions use the same serialized engine
 path; an external change fails without mutation while a turn or
 AwaitingApproval owns the boundary.
 
-## Decision order
+## 判断顺序
 
 1. Reject tools excluded by explicit built-in selection.
 2. Enforce the central Plan capability boundary. Explicit allow rules, bypass,
@@ -157,7 +157,7 @@ persisted HITL decisions remain valid across the upgrade. ProjectGraph derives
 its policy revision from this snapshot instead of maintaining a second hash
 owner.
 
-## Modes
+## 权限模式
 
 | Mode | Unmatched invocation behavior |
 |---|---|
@@ -214,7 +214,7 @@ Plan; and Bypass returns to Default. The confirmed path still loses to an
 active turn or AwaitingApproval owner. It cannot be invoked by a model tool and
 does not replace reviewed-byte `ExitPlanMode` approval.
 
-## Current Default-safe and Auto implementation boundary
+## Default 与 Auto 的放行条件
 
 The action construction and proof-bound Bash path remain synchronous and use
 the exact turn context in both Default and Auto. Other Auto branches retain
@@ -323,7 +323,9 @@ P22.2b adds a separately opted-in local measurement consumer:
    `retained_window`, or `partial`, separate source denominators, nearest-rank
    p50/p95 latency, unavailable/escalation/disagreement totals, and every
    retained false allow. Reviewer latency admits only retained event groups
-   that contain both an `attempt` and a `terminal` record. A terminal-only
+   that contain both an `attempt` and a `terminal` record.
+
+   A terminal-only
    setup or projection failure remains an outcome and lifecycle diagnostic but
    contributes no latency sample; with no retained pair, latency is unavailable
    and the percentile fields are omitted. Any retained dispatcher diagnostic
@@ -398,7 +400,7 @@ P22.2b delivery evidence is retained in the
 
 例如 A 连续拒绝三次后，Auto 会回到人工询问。此时暂存 B 再放弃，A 仍会询问。`sessionDenials` 在原有引擎锁内绑定这两种状态。项目审批记录、权限模块的否决和最终裁决继续遵循各自的规则。[会话绑定](../../../engine/session_denials.go) · [恢复与子代理回归](../../../engine/session_denials_test.go)
 
-## Plan approval entrypoints
+## Plan 的审批入口
 
 All conversation entrypoints share the ProjectGraph interrupt and engine
 settlement owner. Engine request/revision/path/digest checks remain canonical,
@@ -427,7 +429,7 @@ input for unchanged initial bytes. Current adapters never emit it,
 normalization clears it, and serialized canonical results omit it. Plan
 outcomes never create session or always-allow grants.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - Approvals are scoped by tool plus exact command/path/input fingerprint and
   root session; contained Read/Grep/Glob may retain an explicit recursive root
@@ -503,7 +505,7 @@ outcomes never create session or always-allow grants.
   before persistence; unknown option-looking arguments are rejected rather
   than treated as rule text.
 
-## Code references
+## 源码入口
 
 - [`QueryEngine.wrapCanUseTool`](../../../engine/engine.go)
 - [Canonical permission action](../../../engine/permission_action.go)
@@ -541,7 +543,7 @@ outcomes never create session or always-allow grants.
 - [Typed `/permissions` schema](../../../engine/commands/cmd_permissions.go)
 - [ACP mode and configuration projection](../../../server/acp/agent.go)
 
-## Related tracking
+## 相关记录
 
 Keep migration decisions in [`PLAN.md`](../../migration/PLAN.md) and reference
 evidence in [`migration/reference/`](../../migration/reference/README.md).

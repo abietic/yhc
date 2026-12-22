@@ -1,17 +1,15 @@
-# G11.D1 Markdown Profile Projection
+# G11.D1 固定 Markdown 渲染环境
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.D1 delivery result, App/Markdown render-environment
-> projection, cache identity, compatibility consequences, verification, and
-> rollback
+> **Ownership:** 由 `App` 选择渲染环境，把主题与显示宽度信息一起交给 Markdown 渲染路径。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Markdown And Cache Boundary](#markdown-and-cache-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Markdown And Cache Boundary](#markdown-and-cache-boundary) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice adds one immutable
 [`RenderEnvironment`](../../../../internal/tui/render_environment.go#L5) owned
@@ -48,7 +46,7 @@ do not select production Markdown geometry. Non-Markdown chat clipping,
 sticky output, final main/sidebar composition, status width, pill geometry,
 dialogs, and pickers remain unchanged for G11.D2-G11.E4.
 
-## Verification
+## 验证方法
 
 Focused lifecycle and compatibility evidence covers independent generation
 changes, renderer/stable/full cache identities, active/inactive/restored/future
@@ -74,7 +72,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Canonical Markdown/table source, visible default-profile output, non-Markdown
 final composition, runtime state, persisted data, and supported entrypoints

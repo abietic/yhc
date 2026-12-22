@@ -1,16 +1,15 @@
-# G11.D3 Shared Pill Geometry
+# G11.D3 让跳转提示与点击区域对齐
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.D3 delivery result, shared jump-pill render/hitbox
-> geometry, cache identity, verification, compatibility, and rollback
+> **Ownership:** 绘制跳转提示和判断鼠标落点时共用同一份字符宽度配置。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Shared Rendering And Hit Testing](#shared-rendering-and-hit-testing) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Shared Rendering And Hit Testing](#shared-rendering-and-hit-testing) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice extends the App-selected immutable
 [`DisplayCellProfile`](../../../../internal/tui/display_cell.go) through the
@@ -41,7 +40,7 @@ cluster or leaking control state.
 Modal, expanded-content, sidebar, and chat routing order did not change, so
 foreground surfaces continue to preempt the background pill hitbox.
 
-## Verification
+## 验证方法
 
 Focused and race evidence covers zero/one/many labels at
 40/80/120/150/180 columns; ASCII, tab, CJK, combining, Indic,
@@ -70,7 +69,7 @@ The source scan reports 460 production files / 157,919 lines, 412 test files /
 25,136 lines, and 57 `go list` packages including scripts. The reference
 manifest remains valid at 1,884 classified files with 816 mapped.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Canonical chat labels, scroll/follow transitions, append classification,
 rectangle allocation, runtime events, durable schemas, permissions, replay,

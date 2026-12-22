@@ -1,4 +1,4 @@
-# 第一次提交修改
+# 第一次向 YHC 提交修改
 
 **Status:** current
 
@@ -22,6 +22,8 @@
 准备提交时，按[从差异到提交的验证流程](verification.md)操作。安全问题请走[私密报告渠道](../../SECURITY.md)。
 
 ## 维护项目记录
+
+例如，修改了一项权限检查，先更新当前行为和回归测试。若还需解释当初为什么这样判断，从[设计与实施](../superpowers/README.md)找到原决定，保留当时的前提和验收结果。
 
 - 评估外部做法时，先按[项目方向](../../PROJECT_DIRECTION.md)记录取舍。已复现的缺口和已接受的计划各有[记录位置](../migration/README.md)。
 - 公开发布前核对[来源与许可](../publication/README.md)、[LICENSE](../../LICENSE) 和 [NOTICE](../../NOTICE)。追溯早期目录迁移时查[切换记录](public-canonical-cutover.md)。

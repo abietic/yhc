@@ -1,18 +1,16 @@
-# 从事件到可重放的快照
+# 从运行时事件到界面快照
 
 **Status:** current
 
 **Last verified:** 2026-10-09
 
-**Ownership:** `engine.QueryEngine` owns event identity and publication;
-[`RuntimeStateStore`](../../../../engine/runtime_state.go) owns bounded
-runtime truth; `internal/tui.App` owns presentation state.
+> **Ownership:** `engine.QueryEngine` 标识并发布事件，[`RuntimeStateStore`](../../../../engine/runtime_state.go) 保留有限的运行状态，`internal/tui.App` 负责展示。
 
 一条权限请求到达时，先查事件所属的会话、线程、回合与序号，再核对 `RuntimeStateStore` 的状态，最后看界面收到的更新。如果快照已经正确而界面还在等待，应优先检查订阅和选择逻辑，避免为刷新画面重新发起工具调用。
 
-[事件顺序](#identity-and-ordering) · [事件分类](#event-families-and-delivery) · [状态归并](#reducer-contract) · [重放](#replay) · [等待授权](#attention-and-permissions)
+[事件顺序](#标识与顺序) · [事件分类](#事件类别与投递) · [状态归并](#状态归并规则) · [重放](#历史回放) · [等待授权](#提醒与权限)
 
-## Boundary
+## 适用边界
 
 `QueryEngine.SubmitMessage` creates one
 [`turnEventEmitter`](../../../../engine/runtime_events.go) per turn. Query,
@@ -81,7 +79,7 @@ the source of runtime truth, a rejected event cannot leak a duplicate sequence,
 and a non-lossless send stopped by context cancellation does not erase the
 already accepted reducer state.
 
-## Identity and Ordering
+## 标识与顺序
 
 [`RuntimeEventEnvelope`](../../../../engine/events.go) carries:
 
@@ -104,7 +102,7 @@ Display names and descriptions are labels, never routing identifiers. The
 leader may default `ThreadID` to `SessionID`; child storage may default its
 session identity to the Agent identity. The fields remain distinct contracts.
 
-## Event Families and Delivery
+## 事件类别与投递
 
 [`QueryEvent.Family`](../../../../engine/events.go) groups the concrete
 event vocabulary for reducer and projection policy. The concrete
@@ -151,7 +149,7 @@ not by merging newer progress into older events. After context cancellation,
 non-lossless channel delivery is best effort, but reducer application still
 precedes that delivery attempt.
 
-## Reducer Contract
+## 状态归并规则
 
 [`RuntimeStateStore.Apply`](../../../../engine/runtime_state.go) validates
 and folds one event atomically. It rejects malformed identity, sequence gaps or
@@ -207,7 +205,7 @@ The reducer owns:
 - unresolved interactions keyed by stable request identity;
 - dropped counters for bounded eviction.
 
-## Bounds and Durability
+## 容量限制与持久化
 
 Default bounds are defined beside
 [`RuntimeStoreLimits`](../../../../engine/runtime_state.go):
@@ -321,7 +319,7 @@ time resumes only after the last excluded reason clears. Descendant concurrency
 never adds child time to the root counter. Paused, blocked, limited, terminal,
 and cold-restored intervals are excluded. No UI displays this value in P24.2b.
 
-## Replay
+## 历史回放
 
 [`RuntimeStateStore.Replay`](../../../../engine/runtime_state.go) calls the
 same `Apply` path over an ordered event slice. Replaying the same events into a
@@ -377,7 +375,7 @@ execution context, then allows an explicit future submission to create a new
 turn. It never executes historical tool calls. See
 [`sessions.md`](sessions.md).
 
-## Selectors
+## 按需读取状态
 
 Consumers use bounded selectors instead of cloning the full runtime store:
 
@@ -415,7 +413,7 @@ result; thread switches or generation rollover discard the old reply. Physical
 records are keyed by `TranscriptEntryID` (falling back only to the selector's
 message ID), never display text. Only `live_attach` routes mutation controls.
 
-## Attention and Permissions
+## 提醒与权限
 
 `RuntimeStateStore` keeps unresolved interactions in the owning thread.
 [`ThreadAttentionSnapshots`](../../../../engine/thread_attention.go) returns
@@ -493,7 +491,7 @@ Cancellation or a terminal event clears that label. QueryEngine remains the
 only shadow lifecycle owner, and neither the TUI nor replay can settle a review
 or convert it into permission authority.
 
-## Rendering Inventory Boundary
+## 渲染层可展示的内容
 
 Renderer completeness is measured against the default registry inventory, not
 the per-turn model-visible tool list. The focused inventory test classifies
@@ -504,7 +502,7 @@ Unknown, plugin, and dynamic tool names retain the generic fallback. Actual
 model visibility is filtered separately by tool selection, hidden state,
 disabled state, permissions, and runtime assembly.
 
-## Required Invariants
+## 必须保持的行为
 
 1. Decoration and reducer application happen before event publication.
 2. Accepted sequence and lineage are monotonic and immutable per thread.
@@ -542,7 +540,7 @@ disabled state, permissions, and runtime assembly.
     for offered retractable output, and the next `started` event before its
     dispatch; presentation notices never become assistant or durable state.
 
-## Evidence
+## 核验依据
 
 - reducer and replay: [`TestRuntimeStateStoreDeterministicReplayAndDefensiveSnapshot`](../../../../engine/runtime_state_test.go)
 - emitter identity and ordering: [`TestQueryEngineEmitsStableRuntimeIdentityAcrossTurns`](../../../../engine/runtime_events_test.go)

@@ -1,4 +1,4 @@
-# Headless Goal Execution Audit
+# 从无头进程继续目标
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-29; Eino-Agent `ee49540ff719`, Codex
@@ -6,15 +6,15 @@
 `411eff73f026`, and Crush `2af939d8e900`
 **Snapshot:** 2026-07-29
 
-> **Ownership:** source-backed evidence for one explicit bounded headless Goal
-> process contract. This report does not own current behavior or execution
-> order. Root [`migration/PLAN.md`](../../PLAN.md) owns promotion.
+> **Ownership:** 继续已保存的目标需要哪些独立的停止条件，普通单次请求应保留哪些行为？
 
 [对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[Frozen Question](#frozen-question) · [Current Eino-Agent Boundary](#current-eino-agent-boundary) · [Reference Evidence](#reference-evidence)
+相关资料　[执行队列](../../PLAN.md)
 
-## Conclusion
+[Frozen Question](#frozen-question) · [Current Eino-Agent Boundary](#current-eino-agent-boundary) · [对照依据](#对照依据)
+
+## 结论
 
 Eino-Agent needs a separate headless Goal runner, not a loop added to ordinary
 `exec` or compatibility `-p`. The runner should resume one saved root Session,
@@ -89,7 +89,7 @@ eligible cursor exists, persistence is uncertain, or a process-level bound has
 been reached. A process result therefore cannot treat `active` as success or
 invent a lifecycle transition.
 
-## Reference Evidence
+## 对照依据
 
 ### Codex: exact turn completion and process failure
 
@@ -149,7 +149,7 @@ right identity lesson. Eino-Agent should use its existing exact Goal cursor,
 Goal-turn identity, and durable terminal state rather than add Crush's
 client/server protocol or a second RunID store.
 
-## Evidence Matrix
+## 证据对照表
 
 | Concern | Verified evidence | Project decision |
 |---|---|---|
@@ -262,7 +262,7 @@ progress lines or resume hints.
 - **Retry persistence uncertainty:** rejected because another provider call
   could duplicate cost or work without an authoritative cursor/usage record.
 
-## Promotion Gate
+## 进入下一阶段的条件
 
 Implementation must prove exact CLI validation, no change to ordinary `exec`
 or `-p`, already-terminal no-provider behavior, multi-continuation success,

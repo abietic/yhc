@@ -1,18 +1,15 @@
-# P31.1b Authoritative WorkBoard
+# P31.1b 切换到 WorkBoard v2
 
 **Status:** historical
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for the authoritative WorkBoard v2
-> cutover, exact Task/Todo compatibility adapters, Session lifecycle binding,
-> forward-only reader floor, local recovery, and rollback boundary. P31.2 owns
-> any runtime replay or explorer projection.
+> **Ownership:** 每个持久化根会话及其派生会话共用一块工作板，统一记录逻辑任务。
 
 [交付档案](../README.md) · [同项验证](../../verification/p31-1b-authoritative-workboard.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
 
-[Outcome](#outcome) · [Authority And Failure Boundary](#authority-and-failure-boundary) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Authority And Failure Boundary](#authority-and-failure-boundary) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P31.1b completed the accepted `combine` slice. Each durable root Session
 lineage now owns one `workboard.LogicalWorkAdapter` and one serialized

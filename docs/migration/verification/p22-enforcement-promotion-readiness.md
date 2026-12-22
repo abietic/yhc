@@ -1,19 +1,17 @@
-# P22 Enforcement And Promotion Readiness
+# P22 能否启用强制评审
 
 **Status:** verification
 **Last verified:** 2026-08-01
 
-> **Ownership:** reproducible evidence for the P22.1c and P22.3a-P22.6
-> planning decision. Current permission behavior belongs in the architecture
-> and guide owners; execution order belongs in [`PLAN.md`](../PLAN.md); the
-> detailed decision and future re-entry gate belong in
-> [`p22-auto-permission-review.md`](../plans/p22-auto-permission-review.md#p22-remaining-slice-defer-decision).
+> **Ownership:** 当时的证据不足以启用 P22.1c 和 P22.3a 至 P22.6。旁路评审的观察结果不能直接作为强制拦截的依据。
 
 [验证索引](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Reproduction](#reproduction)
+相关资料　[执行队列](../PLAN.md) · [`p22-auto-permission-review.md`](../plans/p22-auto-permission-review.md#p22-remaining-slice-defer-decision)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [复现步骤](#复现步骤)
+
+## 交付结果
 
 P22.1c and P22.3a-P22.6 record `defer`. P22.H0-P22.2b already deliver the
 deterministic action/policy boundary, exact settlement, an explicitly enabled
@@ -56,7 +54,7 @@ G28 still records that allowed shell processes have ambient host authority.
 Keeping incomplete or ambiguous shell actions human-required preserves the
 current safety contract.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 The project keeps the P22 `combine` core and makes two explicit decisions:
 
@@ -78,7 +76,7 @@ the promotion report non-empty. Those mechanisms would add privacy, retention,
 cost, and maintenance obligations without proving reduced prompt fatigue or a
 safer user outcome.
 
-## Reproduction
+## 复现步骤
 
 Inspect the current retained local window without constructing a provider:
 

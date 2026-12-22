@@ -1,22 +1,19 @@
-# P24.2a Goal Lifecycle Projection
+# P24.2a 跟踪同一目标的生命周期
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for P24.2a. Current Goal execution and
-> read-projection behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`sessions.md`](../../../architecture/state/sessions.md), and
-> [`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md).
-> Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 跨越 ProjectGraph 的权限中断与恢复时，仍能识别同一个目标，避免把恢复误计为新一轮目标。
 
 [交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Restore And Failure Semantics](#restore-and-failure-semantics) · [Evidence](#evidence)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [从运行时事件到界面快照](../../../architecture/tui/contracts/runtime-events.md) · [执行队列](../../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [实际交付范围](#实际交付范围) · [Restore And Failure Semantics](#restore-and-failure-semantics) · [核验依据](#核验依据)
+
+## 用户遇到的问题
 
 P24.1 made Goal intent durable but deliberately left it opaque and inert. The
 engine could not identify one logical Goal turn across a ProjectGraph
@@ -29,7 +26,7 @@ continuation, provider usage accounting, model tools, slash commands, runtime
 items, transport capabilities, or UI consumption. Completion intent therefore
 remains pending until a later accounting slice can prove its gate.
 
-## Delivered Contract
+## 实际交付范围
 
 One QueryEngine-owned Goal lifecycle now provides:
 
@@ -69,7 +66,7 @@ revisions, incomplete identities, generation mismatches, invalid phases,
 non-monotonic active time, and terminal sequences that do not match their
 Goal snapshot.
 
-## Evidence
+## 核验依据
 
 The implementation and focused fixtures are owned by:
 
@@ -105,7 +102,7 @@ entry. Focused race evidence and the final independent re-review found no
 remaining issue. Final repository gates are recorded in the root PLAN closeout
 entry.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The event envelope, runtime projection, and descendant Session binding are
 additive. Existing consumers that do not understand Goal events continue to

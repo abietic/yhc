@@ -1,17 +1,15 @@
-# P31.1a Reversible WorkBoard Shadow
+# P31.1a 并行试写工作板
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for the off-by-default WorkBoard format,
-> comparison shadow, failure isolation, Session-sidecar deletion, and rollback
-> boundary. P31.1b still owns any authoritative cutover.
+> **Ownership:** 通过默认关闭的 `WorkBoardShadow` 试写新状态，先比较差异，再决定何时切换正式数据来源。
 
 [交付档案](../README.md) · [同项验证](../../verification/p31-1a-reversible-workboard-shadow.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
 
-[Outcome](#outcome) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P31.1a completed the first `combine` slice without replacing current
 logical-work owners. `tools.TaskManager` and the trusted

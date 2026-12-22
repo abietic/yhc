@@ -1,22 +1,18 @@
-# P30.1b Strict Legacy Image Admission
+# P30.1b 统一旧图像入口的校验
 
 **Status:** historical
 **Completed:** 2026-07-29
 **Last verified:** 2026-07-29
 
-> **Ownership:** completed P30.1b `project-native` decision, strict legacy
-> image-admission envelope, provenance containment, compatibility consequence,
-> verification, and rollback. Current behavior belongs in
-> [`input-queue.md`](../../../architecture/runtime/input-queue.md) and
-> [`model-providers.md`](../../../architecture/platform/model-providers.md);
-> later ordered input and durable media work belongs in
-> [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
+> **Ownership:** 直接提交和忙碌时排队的图像需要遵守相同的输入限制，避免通过不同入口绕过检查。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[运行时输入协调与生效时机](../../../architecture/runtime/input-queue.md) · [模型提供方、路由解析与凭据隔离](../../../architecture/platform/model-providers.md) · [P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 Direct `SubmitMessageWithImages`, busy user-input queue admission, durable
 runtime-input enqueue/recovery, and safe-point projection now share one strict
@@ -35,7 +31,7 @@ Malformed, truncated, mismatched, animated, trailing-payload, unsupported, and
 over-limit images fail with `UserImageValidationError`. The error exposes only
 the zero-based image index and stable reason code.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.1b used `project-native` within P30's accepted `combine` program. The
 project-wide 5 MiB ceiling aligns direct callers with the existing TUI byte
@@ -64,7 +60,7 @@ constraint. Module resolution upgrades indirect `golang.org/x/text` from
 v0.30.0 to v0.39.0. Selecting x/image v0.44.0 would also force the unrelated
 x/sync v0.22.0 upgrade, so it was rejected for this atomic slice.
 
-## Verification
+## 验证方法
 
 Closeout passed the frozen focused, race, repository, documentation, manifest,
 and diff gates:
@@ -94,7 +90,7 @@ complete-text-then-images order; and unchanged P30.1a terminal behavior.
 The repository suite passed 5,990 tests with only the opt-in physical-terminal
 diagnostic skipped.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback may replace the decoder implementation but must retain equivalent
 strict validation and provenance redaction at every current image entrypoint.

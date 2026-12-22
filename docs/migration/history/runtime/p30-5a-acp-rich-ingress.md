@@ -1,20 +1,17 @@
-# P30.5a ACP Rich Ingress
+# P30.5a 从 ACP 接收图文输入
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for live ACP ResourceLink, image, and
-> embedded-resource prompt ingress. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md),
-> [`transcripts.md`](../../../architecture/state/transcripts.md), and
-> [`sessions.md`](../../../architecture/state/sessions.md). Rich ACP
-> load/replay remains owned by the queued P30.5b contract.
+> **Ownership:** ACP v1 宣告所支持的光栅图像与内嵌上下文类型，并按传入顺序处理混合内容。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Outcome](#outcome) · [Durable And Lifecycle Boundary](#durable-and-lifecycle-boundary) · [Compatibility And Rollback](#compatibility-and-rollback) · [Verification](#verification)
+相关资料　[对话记录持久化与上下文重置边界](../../../architecture/state/transcripts.md) · [会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md)
 
-## Outcome
+[交付结果](#交付结果) · [Durable And Lifecycle Boundary](#durable-and-lifecycle-boundary) · [兼容性与回退](#兼容性与回退) · [验证方法](#验证方法)
+
+## 交付结果
 
 P30.5a completed a `project-native` slice inside P30's accepted `combine`
 program. ACP v1 now advertises safe-raster image and embedded-context support
@@ -50,7 +47,7 @@ history contains a rich prompt still fails before its first update; no-replay
 resume accepts new rich input without duplicating history. P30.5b owns rich
 historical replay.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The slice preserves the ACP v1 wire, structural-validation precedence,
 selected-route capability authority, Session prompt serialization, QueryEngine
@@ -62,7 +59,7 @@ returns explicit unsupported-input errors. Version-2 readers and lifecycle
 support must remain so already committed Sessions stay resumable, branchable,
 exportable, collectible, and deletable.
 
-## Verification
+## 验证方法
 
 Focused engine, transcript, Session, recovery, ACP, official TypeScript SDK
 v1, selected-model, restart, no-replay resume, malformed-input, redaction, and

@@ -1,16 +1,15 @@
-# P48.4 MCP Environment Identity Verification
+# P48.4 MCP 环境变量名的比较
 
 **Status:** verification
 **Last verified:** 2026-08-07
 
-> **Ownership:** reproducible evidence that ACP admission, setup fingerprints,
-> and stdio process overlay share one OS-aware environment-key identity
+> **Ownership:** 分别核对不同系统下重名变量的校验、配置指纹与进程实际收到的环境。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../superpowers/plans/2026-08-07-p48-4-mcp-environment-identity.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 `engine/mcp.CanonicalEnvironmentKey` maps Windows names to uppercase and keeps
 non-Windows names exact. ACP uses that identity to reject semantic duplicates
@@ -23,7 +22,7 @@ The repair does not change server identity, command/argument validation,
 descriptor bounds, environment values, Unix case sensitivity, persistence,
 or manager and process lifecycle.
 
-## Deterministic Evidence
+## 可重复的验证
 
 `TestCanonicalEnvironmentKeyForOS` executes both Windows and Unix identity
 branches without depending on the host OS. `TestInheritedEnvironmentWithOverlay`
@@ -42,7 +41,7 @@ Focused race, complete MCP/ACP package tests, the official TypeScript ACP SDK
 v1.3.0 subprocess harness, contract tests, and repository gates cover the
 surrounding ownership and wire boundaries.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/mcp/ -run '^(TestCanonicalEnvironmentKeyForOS|TestInheritedEnvironmentWithOverlay)$' -count=1
@@ -69,7 +68,7 @@ git diff --check
 All commands pass on the closeout tree. The Windows `go test -c` command
 produces a compile artifact only.
 
-## Evidence Limits
+## 证据能说明什么
 
 Native local tests prove non-Windows behavior and execute the pure Windows
 canonicalization branch. The Windows-tagged ACP tests and cross-platform build

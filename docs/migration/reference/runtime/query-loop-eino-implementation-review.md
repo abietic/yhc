@@ -1,19 +1,15 @@
-# Query Loop Eino Implementation Review
+# Eino 迁移后的查询循环
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-26; Eino-Agent `1dbfc13c2e39a370a035bc2be91326d1e2d3085c`,
 Eino pinned `v0.9.12`, latest stable Eino `v0.9.13`
 (`c5e6aef927cca02bea934541f8dff2ea711b2ca7`)
 
-> **Ownership:** this report evaluates the current Query Loop implementation,
-> compares it with stable Eino SDK/framework primitives, and recommends
-> selective next steps. Current implementation ownership belongs in
-> [`architecture/runtime/query-engine.md`](../../../architecture/runtime/query-engine.md);
-> accepted execution order belongs only in [`migration/PLAN.md`](../../PLAN.md);
-> reproduced unresolved gaps belong only in
-> [`migration/REMAINING.md`](../../REMAINING.md).
+> **Ownership:** 首轮迁移后，生产查询实际经过了哪些 Eino 组件？
 
 [对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+
+相关资料　[执行队列](../../PLAN.md) · [未解决的缺口](../../REMAINING.md)
 
 [Question and evidence boundary](#question-and-evidence-boundary) · [Defects, risks, and missing proof](#defects-risks-and-missing-proof) · [Review acceptance checklist](#review-acceptance-checklist)
 
@@ -123,7 +119,7 @@ flowchart TD
     accTitle: 框架机制与项目执行约定
     accDescr: 图、流与中断由 Eino 提供。适配层衔接项目的顺序、权限、记录和恢复要求。
     subgraph Framework["Eino framework mechanics"]
-        G["Compose Graph<br/>nodes, edges, branches"]
+        G["Compose Graph · 节点、边与分支"]
         I["Invoke + local state"]
         H["checkpoint + interrupt/resume"]
         MS["model/schema/stream primitives"]
@@ -132,7 +128,7 @@ flowchart TD
     subgraph Adapter["Project/Eino adaptation seam"]
         K["projectGraphQueryKernel"]
         CR["canonicalQueryRuntime"]
-        PB["classic ↔ Agentic<br/>provider bridge"]
+        PB["提供方转换 · classic 与 Agentic"]
     end
 
     subgraph Contract["Project-owned observable contract"]
@@ -260,17 +256,17 @@ This sequence expresses dependency and risk, not accepted delivery order.
 flowchart LR
     accTitle: 模型边界替换前的验证顺序
     accDescr: 先固定多模态兼容用例，再根据无损转换证据决定能否替换。
-    A["R0: freeze provider-boundary<br/>multimodal conformance tests"] --> B{"Lossless classic → Agentic<br/>conversion proven?"}
-    B -- no --> B1["Fix conversion and normalization<br/>without changing wider message owner"] --> B
-    B -- yes --> C["R1: Eino v0.9.13<br/>dependency-only canary"]
-    C --> D{"Canonical traces, HITL,<br/>cancellation, all gates pass?"}
-    D -- no --> D1["Keep v0.9.12 and record<br/>minimal reproduction"] --> C
-    D -- yes --> E["R2: Runner facade<br/>over ProjectGraph"]
-    E --> F["R3: middleware +<br/>tool adapter cuts"]
-    F --> G["R4: ChatModelAgent<br/>shadow + cutover"]
-    G --> H["R5: TurnLoop<br/>runtime-input cutover"]
-    H --> I["R6: AgentTool, Skill,<br/>PlanTask, Filesystem"]
-    I --> J["R7: AgenticMessage<br/>end-to-end"]
+    A["R0 固定提供方的多模态兼容测试"] --> B{"能否从 classic 无损转成 Agentic？"}
+    B -- no --> B1["只修复转换和规范化，保留消息归属"] --> B
+    B -- yes --> C["R1 只升级 Eino v0.9.13 做小范围验证"]
+    C --> D{"轨迹、人工介入、取消和所有检查都通过吗？"}
+    D -- no --> D1["保留 v0.9.12 并记录最小复现"] --> C
+    D -- yes --> E["R2 用 Runner 封装 ProjectGraph"]
+    E --> F["R3 拆分中间件与工具适配"]
+    F --> G["R4 ChatModelAgent 旁路对照后切换"]
+    G --> H["R5 将运行时输入切换到 TurnLoop"]
+    H --> I["R6 AgentTool、Skill、PlanTask 与 Filesystem"]
+    I --> J["R7 端到端使用 AgenticMessage"]
 ```
 
 ### R0: close the provider-boundary fidelity defect

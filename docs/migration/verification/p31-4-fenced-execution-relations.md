@@ -1,17 +1,14 @@
-# P31.4 Fenced Execution Relations Verification
+# P31.4 工作项与执行的关联
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P31.4 only
 
-> **Ownership:** reproducible acceptance evidence for the forward-only
-> WorkBoard v3 relation boundary, ordered Agent admission, exact-generation
-> controls, settlement and Session lifecycle fencing, TUI request/result
-> handling, and rollback.
+> **Ownership:** 核对 WorkBoard v3 中记录的执行关系，确保控制请求可以定位到指定的执行实例。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p31-4-fenced-execution-relations.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -25,7 +22,7 @@
 | Compatibility | Unlinked WorkBoard v2 Sessions and Agent launches retain existing behavior and Task/Todo bytes. Plain/headless and ACP remain read-only degradation; standalone MCP stays isolated. |
 | Review | Independent review found one replay-only continuation leak. The capability declaration and forged-request regression closed it; final re-review reported no findings. |
 
-## Commands
+## 执行命令
 
 ```text
 go test -race ./engine/internal/workboard/ -run 'TestExecutionLink' -count=1

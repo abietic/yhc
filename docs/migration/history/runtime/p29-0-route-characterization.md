@@ -1,18 +1,15 @@
-# P29.0 Route-Isolation Characterization
+# P29.0 路由隔离的基线测试
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for P29.0's behavior-preserving
-> characterization and compatibility fixtures. Current provider behavior
-> remains owned by the linked source and architecture documents; later P29
-> slices own any production portfolio behavior.
+> **Ownership:** 先用并发与竞态测试固定不同路由间的隔离行为。该阶段只增加测试，没有改变实际路由。
 
 [交付档案](../README.md) · [同项验证](../../verification/p29-0-route-characterization.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P29.0 completed a test-only `combine` slice inside the accepted P29 program.
 It preserved current config merging, provider resolution, provider-specific
@@ -23,7 +20,7 @@ The slice adds no production configuration field, named account/profile,
 credential destination, client cache key, provider request, diagnostic field,
 entrypoint behavior, session record, role routing, or failover policy.
 
-## Evidence
+## 核验依据
 
 The characterization fixtures:
 
@@ -41,7 +38,7 @@ The characterization fixtures:
 The full fixture-to-contract map and exact reproduction commands are in
 [`p29-0-route-characterization.md`](../../verification/p29-0-route-characterization.md).
 
-## Verification
+## 验证方法
 
 The focused `TestP290` matrix and provider race target passed. Repository
 format, lint, test, and cross-platform build gates passed; the full test gate
@@ -49,7 +46,7 @@ completed 6,197 tests with one documented opt-in physical-terminal diagnostic
 skip. Documentation, migration-manifest, source-scan, and diff gates are part
 of the same closeout.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Current runtime and durable data are unchanged. Rollback deletes the four
 `_test.go` fixtures plus this verification/history record and restores the

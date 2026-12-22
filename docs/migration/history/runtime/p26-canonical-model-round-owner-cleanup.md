@@ -1,21 +1,17 @@
-# P26 Canonical Model-Round Owner Cleanup
+# P26 统一模型回合的执行路径
 
 **Status:** historical
 **Closed gaps:** G23
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** completed P26.1 `project-native` decision, deleted duplicate
-> ownership, compatibility evidence, and rollback boundary. Current behavior
-> belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md) and
-> [`model-and-tool-execution.md`](../../../architecture/runtime/model-and-tool-execution.md).
+> **Ownership:** 删除 `runCanonicalModelRound` 中生产环境无法到达的即时工具执行分支，保留实际使用的调度路径。
 
 [交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Delivered Boundary](#delivered-boundary) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Delivered Boundary](#delivered-boundary) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P26.1 removed the production-unreachable immediate tool executor from the
 canonical model round. `runCanonicalModelRound` now has one job at the stream
@@ -44,7 +40,7 @@ preserves model order, safe parallel batches, serial barriers, call identity,
 patched arguments, permission and hook ordering, Plan admission, durable HITL,
 events, transcripts, terminals, and cancellation behavior.
 
-## Evidence
+## 核验依据
 
 The implementation and regression evidence are owned by:
 
@@ -71,7 +67,7 @@ The implementation and regression evidence are owned by:
 Closeout also passed the repository formatting, lint, test, build, new-lint,
 documentation, migration-ledger, scanner, race, and diff gates.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The change deletes an unreachable implementation; it changes no public API,
 provider request, tool schema, dependency, durable session, transcript,
@@ -84,7 +80,7 @@ selectable branch and cleanup state without a data migration. The last safe
 production behavior remains deferred-only, so rollback does not create a
 supported immediate-execution mode.
 
-## Current Replacements
+## 当时采用的替代方案
 
 - Current query ownership:
   [`query-engine.md`](../../../architecture/runtime/query-engine.md)

@@ -1,17 +1,17 @@
-# P48.1 ACP Observed Session-Root Delete
+# P48.1 从正确的项目根目录删除 ACP 会话
 
 **Status:** historical
 **Closed gaps:** G42
 **Completed:** 2026-08-07
 **Adoption:** `project-native`
 
-> **Ownership:** completion record for P48.1/G42; current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
-> [`sessions.md`](../../../architecture/state/sessions.md)
+> **Ownership:** 连接可能先后访问多个项目。删除非活动会话时，优先使用进程已确认的会话与规范项目根目录的对应关系。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-1-acp-session-root-delete.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-1-acp-session-root-delete.md)
 
-## Outcome
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md)
+
+## 交付结果
 
 ACP now keeps one synchronized process-local locator from Session ID to a
 canonical project root. Successful new, resume, load, fork, and returned list
@@ -29,7 +29,7 @@ Different canonical roots for the same ID make the locator monotonically
 ambiguous. Delete then returns a privacy-safe typed Session conflict and
 touches neither tree. Canonical clean and symlink aliases remain one root.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 ACP v1 request/response shapes, default-CWD deletion for unknown IDs, opaque
 safe Session IDs, active-session rejection, owned-sidecar containment, and
@@ -40,7 +40,7 @@ A squash revert removes the locator and observation calls and restores
 default-CWD-only targeting. It requires no data rollback, but reopens G42 and
 allows cross-project deletion to false-succeed again.
 
-## Evidence
+## 核验依据
 
 Public cross-CWD new/close/delete, fresh-Agent list reconstruction, same-ID
 multi-root no-mutation, locator alias/ambiguity/forget/concurrency, existing

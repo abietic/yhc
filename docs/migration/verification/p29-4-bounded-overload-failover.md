@@ -1,18 +1,15 @@
-# P29.4 Bounded Overload Failover
+# P29.4 过载切换的上限
 
 **Status:** verification
 **Last verified:** 2026-08-02
 
-> **Ownership:** reproducible acceptance evidence for the P29.4 logical-request
-> coordinator, overload-only switching, shared budgets, immutable provider
-> requests, attempt-scoped output, usage attribution, entrypoint commitment,
-> and retained ProjectGraph tool ownership.
+> **Ownership:** 检查只有符合条件的过载才会切换路由，且多次尝试共用原请求与预算。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p29-4-bounded-overload-failover.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Reproduction](#reproduction) · [Security, Recovery, And Persistence Boundary](#security-recovery-and-persistence-boundary) · [Boundary](#boundary)
+[结果](#结果) · [复现步骤](#复现步骤) · [Security, Recovery, And Persistence Boundary](#security-recovery-and-persistence-boundary) · [适用边界](#适用边界)
 
-## Result
+## 结果
 
 P29.4 maps the promoted `combine` contract to production behavior:
 
@@ -40,7 +37,7 @@ admission, and output-disposition facts. It deliberately omits latency and
 failed output bytes. The Eino v0.9.12 failover wrapper remains rejected as an
 owner; provider-specific Eino models stay as leaf dispatchers.
 
-## Reproduction
+## 复现步骤
 
 Focused behavior and race checks:
 
@@ -87,7 +84,7 @@ that call ambiguous. No new Session migration or recovery owner is introduced.
 P30.3 media recovery disables the generic coordinator for its separately
 bounded selected-route and fallback sequence.
 
-## Boundary
+## 适用边界
 
 Passing this matrix proves deterministic overload-only portfolio failover. It
 does not authorize switching on 429, transport, or timeout; Retry-After

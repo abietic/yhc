@@ -1,4 +1,4 @@
-# P38 Provider Reasoning Origin
+# P38 私有推理的来源与续接
 
 **Status:** historical
 **Slice:** P38.0 complete
@@ -6,19 +6,15 @@
 **Gap:** G34
 **Completed:** 2026-08-02
 
-> **Ownership:** historical implementation contract for same-origin private
-> provider continuation. Comparative evidence is in
-> [`provider-reasoning-origin-audit.md`](../reference/runtime/provider-reasoning-origin-audit.md).
-> Current behavior belongs in
-> [`model-providers.md`](../../architecture/platform/model-providers.md), and
-> delivery evidence is in
-> [`p38-0-provider-reasoning-origin.md`](../history/runtime/p38-0-provider-reasoning-origin.md).
+> **Ownership:** 恢复对话后，必须先确认路由与推理来源相符，才能决定是否向提供方回传私有推理数据。
 
 [设计契约](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Problem](#problem) · [Accepted owner and compatibility](#accepted-owner-and-compatibility) · [Required deterministic evidence](#required-deterministic-evidence) · [Rollback](#rollback)
+相关资料　[P38 私有推理的来源](../reference/runtime/provider-reasoning-origin-audit.md) · [P38.0 绑定提供方的推理来源](../history/runtime/p38-0-provider-reasoning-origin.md)
 
-## Problem
+[问题背景](#问题背景) · [Accepted owner and compatibility](#accepted-owner-and-compatibility) · [Required deterministic evidence](#required-deterministic-evidence) · [回退条件与步骤](#回退条件与步骤)
+
+## 问题背景
 
 The durable assistant message retains Agentic OpenAI reasoning text and its
 encrypted signature, but the next Responses request cannot prove that the
@@ -49,7 +45,7 @@ in the next Agentic OpenAI Responses request. Public assistant text, tool calls,
 permission behavior, routing choice, failover order, transcript display, ACP
 wire output, and non-Agentic providers remain unchanged.
 
-## Scope
+## 适用范围
 
 P38.0 is one implementation PR covering:
 
@@ -258,7 +254,7 @@ Generate/Stream path label. They exclude account/profile/reference names,
 provider endpoints, API model text, digests, credential-origin IDs, signatures,
 reasoning, prompts, tool inputs, and transcript content.
 
-## Frozen invariants
+## 需要保持的行为
 
 - Exact origin is conjunctive. Physical entry/index, logical ID, payload digest,
   and all origin fields must match; no single field, payload shape, or adapter
@@ -374,7 +370,7 @@ P38.0 was promoted because:
 This promotion did not assert that same-origin production continuation worked.
 That claim was established by the P38.0 implementation and closeout evidence.
 
-## Documentation ownership
+## 各类文档的职责
 
 This file owns the historical accepted contract. The comparative audit owns
 reference evidence. Root PLAN owns current queue state. Current provider
@@ -382,7 +378,7 @@ architecture owns delivered behavior, G34 is closed, and the history record
 owns closeout evidence. A later change must not reopen cross-origin private
 reuse by treating this historical contract as current route authority.
 
-## Rollback
+## 回退条件与步骤
 
 The schema is additive. Old readers ignore the private transcript sidecar; new
 readers treat an absent sidecar as ineligible. Rollback removes route-origin

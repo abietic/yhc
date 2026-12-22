@@ -1,18 +1,15 @@
-# P29.3 Capability-Admitted Agent-Role Routing
+# P29.3 按角色和能力选择模型
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for P29.3 fixed role selection,
-> selected-profile admission, child model identity and recovery, root-only
-> best-effort summaries, provider-neutral reasoning lowering, and bounded
-> usage projection.
+> **Ownership:** 保留可选角色是否被明确配置的信息，选择路由时再核对能力，避免过早使用主模型覆盖缺省值。
 
 [交付档案](../README.md) · [同项验证](../../verification/p29-3-capability-admitted-role-routing.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Provider And Usage Contract](#provider-and-usage-contract) · [Compatibility, Verification, And Rollback](#compatibility-verification-and-rollback)
+[交付结果](#交付结果) · [Provider And Usage Contract](#provider-and-usage-contract) · [Compatibility, Verification, And Rollback](#compatibility-verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P29.3 completed the frozen `combine` slice. The portfolio now retains whether
 an optional role was explicitly configured instead of materializing absence

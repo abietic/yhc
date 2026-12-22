@@ -1,33 +1,43 @@
-# Design Specification Index
+# 按问题查设计依据
 
 **Status:** active-plan
-**Last verified:** 2026-08-15
+**Last verified:** 2026-12-22
 
-> **Ownership:** discoverability and lifecycle routing for approved design
-> specifications written before implementation planning
+> **Ownership:** 解释方案选择、适用范围和原定验收条件，关联实施时留下的记录。
 
-这里保留设计获批时的范围、排除项和当时状态。查找具体回归用例时，进入对应的[实施步骤](../plans/README.md)。判断今天能否启动工作，请查[执行队列](../../migration/PLAN.md)。
+[设计与实施](../README.md) · [全部实施记录](../plans/README.md) · [当前执行队列](../../migration/PLAN.md)
 
-| 主题 | 现行依据 |
-|---|---|
-| 会话、权限和协议 | [会话](../../architecture/state/sessions.md) · [授权](../../architecture/capabilities/permissions.md) · [ACP](../../architecture/platform/acp-adapter.md) |
-| 桌面交互与后端 | [工作台架构](../../architecture/desktop-workbench.md) · [操作指南](../../guides/desktop-workbench.md) |
-| 测试、发布与工作区切换 | [验证流程](../../contributing/verification.md) · [公开源码](../../publication/README.md) · [恢复档案](../../contributing/public-canonical-cutover.md) |
+先找你要核实的决策，再沿着设计页中的链接查实施和验收。表中进度以当时的交付记录为准。判断当前支持范围，请查[使用指南](../../guides/README.md)和[源码地图](../../architecture/code-map.md)。
 
-## 按设计查原始范围
+## 会话、工具与隔离
 
-| 设计文档 | 评审范围 | 记录时的状态 |
+| 设计 | 要解决的问题 | 交付与限制 |
 |---|---|---|
-| [Public YHC Canonical Cutover Design](2026-08-15-public-canonical-cutover-design.md) | Public YHC development-home cutover, task continuity, private recovery inventory, archive preconditions, and Desktop deferral | Approved 2026-08-16; implementation planning active |
-| [YHC Desktop Workbench Forward-Port Design](2026-08-13-yhc-desktop-workbench-forward-port-design.md) | Public-history-safe Desktop forward-port, YHC identity and state adaptation, app-server authority, Node dependency clearance, and promotion gates | Approved; implementation planning active |
-| [Untracked SBOM Design](2026-08-13-untracked-sbom-design.md) | Remove the committed SBOM while retaining open-source licensing and fail-closed dependency-license checks | Historical; implemented 2026-08-13 |
-| [YHC Public Release And Identity Migration Design](2026-08-09-yhc-public-release-design.md) | Clean public repository, private archive, identity compatibility, source-mapping retention, and publication gates | Historical; implemented 2026-08-11 |
-| [Iteration Quality S5 Completion Design](2026-08-09-iteration-quality-s5-completion-design.md) | Residual plan/worktree hygiene, independent regression oracles, and local performance measurement after S1-S4 | Approved; F0 executed and S5A-S5C implementation is active |
-| [Todo And WorkBoard Transcript Mode Hotfix Design](2026-08-08-todo-workboard-transcript-mode-hotfix-design.md) | Legacy transcript-directory repair, truthful Todo runtime-state permission metadata, and Guest protection of `.eino-agent` writes | Implemented; retained as design and verification evidence |
-| [Iteration Quality Kernel Design](2026-08-08-iteration-quality-kernel-design.md) | Local-first change planning, risk-selected verification, context and skill consolidation, defect discovery, and incremental module boundaries | S1-S4 governance executed; product-module deepening remains intake-gated |
-| [Permission Runtime Remediation Design](2026-08-07-permission-remediation-design.md) | Three independent permission-runtime repairs for revision fencing and truthful non-blocking reviewer audit | Approved; implementation plans pending |
-| [Darwin Sandbox And Auto Permission Design](2026-08-07-darwin-sandbox-auto-permission-design.md) | Darwin Seatbelt Guest containment and later verified Auto Permission admission | Historical; P51.1 and P51.2 Core complete, Desktop projection deferred |
-| [Agent Runtime Instruction Freshness Design](2026-08-07-agent-runtime-instruction-freshness-design.md) | Root Agent instruction alignment with the production ProjectGraph owner | Approved; implementation plan pending |
-| [Closed Gap Traceability Design](2026-08-07-closed-gap-traceability-design.md) | Durable closed-gap-to-history mapping and validation | Approved; implementation plan pending |
-| [ACP v1 Cross-Boundary Remediation Design](2026-08-07-acp-boundary-remediation-design.md) | Five independent ACP v1 boundary repairs and their rollback boundaries | Approved; P48 contract and implementation plans ready |
-| [Desktop Session Creation Activation Design](2026-08-13-desktop-session-creation-activation-design.md) | Immediate new-session selection, non-focus-stealing background hydration, and explicit single-flight UI admission | Approved; implementation planning pending |
+| [ACP v1 的五处边界修复](2026-08-07-acp-boundary-remediation-design.md) | 如何让会话删除、Plan 权限请求、工具结果回放和 MCP 环境变量保持一致，并撤下私有会话迁移接口？ | P48.1 至 P48.5 分别交付。范围止于 ACP v1。 |
+| [Todo 与工作板的目录权限](2026-08-08-todo-workboard-transcript-mode-hotfix-design.md) | 旧版记录目录为什么会让首次写入失败？修复后，模型发起的 Bash 还能改动哪些路径？ | 兼容旧目录、修正权限描述与保护旧状态目录三项一并交付。 |
+| [权限结算、耗时统计与审计写入](2026-08-07-permission-remediation-design.md) | 如何避免策略在检查后发生变化，准确统计评审耗时，并防止审计存储拖慢权限决定？ | P50.1 至 P50.3 已分别交付。Auto 隔离准入另见 Darwin 设计。 |
+| [Darwin 进程隔离与 Auto 权限](2026-08-07-darwin-sandbox-auto-permission-design.md) | 模型发起的 Bash 能写入哪里？引擎需要哪些隔离证据，才能免去一次常规确认？ | P51.1 和 P51.2 Core 已完成。Desktop 展示在该次交付时延期。 |
+
+## Desktop 工作台
+
+| 设计 | 要解决的问题 | 交付与限制 |
+|---|---|---|
+| [Desktop 工作台的移植边界](2026-08-13-yhc-desktop-workbench-forward-port-design.md) | 如何在公开仓库里复用既有会话与权限路径，并让 Electron、Web UI 和本机服务分工明确？ | 已留存交付记录。移植计划中的提交检查和实机验收需分别查证。 |
+| [新建会话的激活顺序](2026-08-13-desktop-session-creation-activation-design.md) | 服务器已返回会话标识，为什么窗口仍停留在旧对话？怎样防止较慢的请求抢回焦点？ | 实施记录已包含实现和定向验证。提交后的检查与实机验收当时仍待确认。 |
+
+## 维护与验证
+
+| 设计 | 要解决的问题 | 交付与限制 |
+|---|---|---|
+| [让 Agent 指令与生产查询路径一致](2026-08-07-agent-runtime-instruction-freshness-design.md) | 根目录指令如何区分会话管理与实际执行查询的职责？ | 原仓库 PR #309 已交付指令和检查器，运行时行为不变。 |
+| [让已关闭的缺口可追溯](2026-08-07-closed-gap-traceability-design.md) | 如何从一个缺口编号找到唯一的历史交付记录，同时发现重复归属和未关闭项冲突？ | 原仓库 PR #312 已交付。设计以 G1 至 G37 为起点，合并时补入 G38。 |
+| [从 Git 差异选择本地验证](2026-08-08-iteration-quality-kernel-design.md) | 怎样从改动路径推导验证范围，并确认检查结果属于正在提交的版本？ | S1 至 S4 的治理工作已交付。产品模块仍需独立验收。 |
+| [迭代质量 S5 的收尾条件](2026-08-09-iteration-quality-s5-completion-design.md) | 怎样核对技能与工作树、独立验证运行时顺序，并测量检查与钩子的开销？ | F0 已执行。A、B、C 分别保留各自的前提和验收要求。 |
+
+## 公开发布与工作区
+
+| 设计 | 要解决的问题 | 交付与限制 |
+|---|---|---|
+| [YHC 公开发布与身份迁移](2026-08-09-yhc-public-release-design.md) | 如何发布一棵独立的代码树，同时保留旧状态的恢复路径与协议兼容性？ | 公开发布于 2026-08-11 完成。仓库设置与扫描结果保留当时的快照。 |
+| [依赖检查按需生成 SBOM](2026-08-13-untracked-sbom-design.md) | 如何让依赖清单随当前代码生成，同时保留许可证检查和生成失败时的阻断条件？ | 2026-08-13 已实施并在本地验证。 |
+| [公开工作区切换与私有归档](2026-08-15-public-canonical-cutover-design.md) | 在变更项目指向或移动原工作区之前，怎样证明未提交的改动、引用和工作树都可以找回？ | 工具实现与实际切换分开核验。现场操作必须重新检查路径、占用与授权。 |

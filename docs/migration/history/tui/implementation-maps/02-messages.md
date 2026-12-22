@@ -1,19 +1,19 @@
-# TUI Implementation Map 02: Message Rendering and Conversation Display
+# 终端实现对照 02 · 消息
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 追溯用户输入、助手输出和对话历史各自的渲染路径，核对消息在屏幕上的排列方式。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+[后续界面改造的范围](#后续界面改造的范围) · [证据要求](#证据要求)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -27,7 +27,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### Assistant Messages
 
@@ -101,7 +101,7 @@ Reference `normalizeMessages()` and `reorderMessagesInUI()` ensure:
 5. System messages (compact boundaries, rate limits)
 6. Error messages inline
 
-## Implementation State at Closeout
+## 结项时的实现
 
 - Assistant: `● first_line` / `  continuation` (green `●`, 2-space indent) ✅
 - User: `● user text` with `UserPrefix` style (bold orange `●`) ✅
@@ -132,7 +132,7 @@ fragment renders, and forces the next draw through the complete source. The
 same item then becomes the sole canonical rich/raw/transcript representation;
 the next assistant stream allocates a new item.
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Gap |
 |--------|-----------|---------|-----|
@@ -146,7 +146,7 @@ the next assistant stream allocates a new item.
 | Collapsed read/search | Multiple reads → single summary | Collapsed tool groups with summary line ✅ | Done |
 | Interruption display | `"Request interrupted."` styled | `InterruptionMessage` with `⏎` amber icon ✅ | Done |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Depends on ordered `engine.QueryEvent` delivery and transcript/session message
   semantics.
@@ -155,7 +155,7 @@ the next assistant stream allocates a new item.
 - Headless and ACP output need equivalent semantic events even when their
   rendering differs.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -266,7 +266,7 @@ a new group).
 
 ---
 
-## Post-Parity Modernization Boundary
+## 后续界面改造的范围
 
 This section's structural message workflow originally targeted one visible
 leader conversation. Runtime thread identity, deterministic bounded replay,
@@ -280,11 +280,11 @@ accepted event contract is in
 [`runtime-events.md`](../../../../architecture/tui/contracts/runtime-events.md); the target rendering/event split is documented in
 [`migration/reference/tui/modern-coding-agent-synthesis.md`](../../../reference/tui/modern-coding-agent-synthesis.md).
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Assistant messages use `●` bullet (not `⏺`)
 - [x] User messages use `●` prefix (adapted from reference `❯` for consistency)
@@ -295,7 +295,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Multi-line user input wraps with 2-space continuation
 - [x] Existing markdown rendering and prefix cache remain functional
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/chat.go` — Message type rendering, spacing, compact boundary
 - `internal/tui/tools.go` — Gutter format alignment

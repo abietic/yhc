@@ -1,18 +1,17 @@
-# Tool Registry and Model-Visible Pool
+# 工具注册与模型可见性
 
 **Status:** current
 **Last verified:** 2026-12-01
 
-> **Ownership:** `tools.Registry` for dispatch; QueryEngine and `AssembleToolPool` for model visibility
+> **Ownership:** `tools.Registry` 负责派发，`QueryEngine` 与 `AssembleToolPool` 决定模型能看到哪些工具。
 
-> Tool Pool 决定模型看到什么，registry 和执行链决定调用能否运行。隐藏工具不会授予或撤销执行权限。
+`AllowedNames` 可以让模型看不到 Bash。要判断一次调用最终能否运行，还需核对注册表与权限策略。
 
-[构建工具池](#assembly-contract) · [注册与执行](#registration-and-execution) · [配置读写](#shared-config-tool) · [边界情况](#invariants-and-edge-cases) · [后台命令](#background-command-feedback)
+[构建工具池](#构建工具池) · [注册与执行](#注册与执行) · [配置读写](#共享的-config-工具) · [边界情况](#必须保持的行为与边界情况) · [后台命令](#后台命令如何反馈进度)
 
-## Current Tool Boundary
+## 工具调用经过哪些检查
 
-例如，`AllowedNames` 可以让模型本轮看不到 Bash，但直接伪造一个 Bash 调用也必须先在
-registry 解析，再经过参数、Plan、hook 和权限检查。可见性过滤不是安全边界。
+即使外部调用方直接构造 Bash 请求，也要先从注册表解析工具，再核对参数、Plan 限制、Hook 和权限。
 
 The runtime tool registry and the model-visible tool list are deliberately
 different objects:
@@ -26,7 +25,7 @@ Hiding a tool from the model is not authorization. The execution path still
 resolves the registry entry and applies validation, plan/repeated guards, hooks,
 and permissions.
 
-## Assembly contract
+## 构建工具池
 
 `AssembleToolPool` snapshots enabled, non-hidden registry entries, then applies:
 
@@ -83,7 +82,7 @@ Plan-file identity even when the current `HOME` differs; the engine carries
 that capability through canonical tool context instead of letting tools
 recompute another path.
 
-## Registration and execution
+## 注册与执行
 
 File-tool read credit has an optional context-scoped owner. `WithFileReadGuards`
 binds a `FileReadGuards` instance to Read/Write/Edit execution; callers without
@@ -110,7 +109,7 @@ mutation; this does not make writes descriptor-pinned transactions. See the
 [cold-recovery guide](../../guides/workspace-session-cold-recovery.md) for the
 explicit launch and authority boundaries.
 
-## Unified assembly and ownership
+## 工具装配与职责分工
 
 `RuntimeProfile.NewToolRegistry` is the production construction boundary. It
 installs the built-in baseline first, then atomically adds enabled Go module
@@ -136,8 +135,8 @@ flowchart LR
     accTitle: Tool registry ownership
     accDescr: A host merges the built-in baseline, selected Go modules and connected package MCP servers into one dispatch inventory.
     B["built-in baseline"] --> R["host tool registry"]
-    G["selected Go module<br/>RuntimeModule.Tools"] --> R
-    P["installed package<br/>mcpServers"] --> M["MCP connection generation"]
+    G["模块工具 RuntimeModule.Tools"] --> R
+    P["安装包中的 mcpServers"] --> M["MCP connection generation"]
     M --> R
     R --> E["QueryEngine dispatch"]
     R --> C["child Agent scope"]
@@ -334,7 +333,7 @@ QueryEngine phase, exact-file identity, reviewed-byte settlement, or
 interactive resume owner, so even a custom executable alias carrying the
 transition marker cannot expose Enter/Exit through standalone MCP.
 
-## Shared Config tool
+## 共享的 Config 工具
 
 `ConfigTool` is a normal permission-gated write tool, not a separate settings
 store or a runtime-control shortcut. It uses `engine/config.SettingsSnapshot`
@@ -367,7 +366,7 @@ historical serialized format, not an automatic runtime-defaults migration.
 Examples and recovery guidance are in the
 [configuration guide](../../guides/configuration-and-providers.md#用-config-工具修改设置).
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - Registry completeness is required for dispatch even when a tool is not model
   visible in the current iteration.
@@ -402,7 +401,7 @@ Examples and recovery guidance are in the
   AgentID injected by `QueryEngine.toolExecutor`; model input cannot select
   another Session or Agent. Leader and child lists therefore remain distinct.
 
-## Code references
+## 源码入口
 
 - [`Registry` and `ToolImpl`](../../../tools/registry.go)
 - [`Registry.Register`](../../../tools/registry.go)
@@ -428,12 +427,12 @@ Examples and recovery guidance are in the
 - [`standaloneMCPToolExposable`](../../../server/mcp/server.go)
 - [Canonical refresh boundary](../../../engine/round_lifecycle.go)
 
-## Related tracking
+## 相关记录
 
 Tool-call ordering is documented in [`model-and-tool-execution.md`](../runtime/model-and-tool-execution.md).
 Migration decisions remain in [`migration/PLAN.md`](../../migration/PLAN.md).
 
-## Background command feedback
+## 后台命令如何反馈进度
 
 Background Bash exposes a bounded preview of recent captured output through
 `BashOutput` and `Monitor` while the command runs. Both tools return the preview

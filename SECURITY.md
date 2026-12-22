@@ -1,6 +1,6 @@
 # Security Policy
 
-请通过 [GitHub 私密安全报告](https://github.com/abietic/yhc/security/advisories/new)提交疑似漏洞。修补前请勿在公开 issue 或 PR 披露细节。
+请通过 [GitHub 私密安全报告](https://github.com/abietic/yhc/security/advisories/new)提交疑似漏洞。修补前请勿在公开 issue 或 PR 披露细节。请附上受影响的版本、系统和入口，用模拟数据说明复现步骤、预期行为与实际影响。分享日志或截图前，移除密钥、私有路径、仓库内容和无关对话。
 
 ## Reporting a vulnerability
 

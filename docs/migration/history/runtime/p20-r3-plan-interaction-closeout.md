@@ -1,21 +1,19 @@
-# P20.R3 Plan Interaction Closeout
+# P20.R3 复核方案交互并关闭 G10
 
 **Status:** historical
 **Closed gaps:** G10
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** corrected final delivery evidence for the P20 Plan interaction
-> program and G10 closure. Current behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md),
-> [`editing.md`](../../../architecture/tui/contracts/editing.md), and
-> [`terminal-lifecycle.md`](../../../architecture/tui/contracts/terminal-lifecycle.md).
+> **Ownership:** 引擎管理恢复、审阅内容与结算，TUI、Plain 和 ACP 负责各自的交互。无头入口与独立 MCP 不提供人工审批界面。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Consolidated Acceptance Matrix](#consolidated-acceptance-matrix) · [Repository Gates](#repository-gates) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[编辑、撤销与草稿归属](../../../architecture/tui/contracts/editing.md) · [终端能力、退出与恢复](../../../architecture/tui/contracts/terminal-lifecycle.md)
 
-## Outcome
+[交付结果](#交付结果) · [Consolidated Acceptance Matrix](#consolidated-acceptance-matrix) · [Repository Gates](#repository-gates) · [兼容性与回退](#兼容性与回退)
+
+## 交付结果
 
 P20.R3 closed G10 under the existing `combine` decision. QueryEngine remains
 the sole Plan lifecycle, recovery, reviewed-byte, and settlement owner. TUI,
@@ -78,7 +76,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The visible confirmation repair changes presentation only; submitted Plan
 bytes, typed outcomes, engine settlement, recovery, and persistence remain
@@ -87,7 +85,7 @@ change, but that reintroduces an invisible security-sensitive decision and is
 therefore an explicit G10 regression. A safe emergency fallback is to omit the
 bypass action, not restore an invisible or single-action approval.
 
-## Current Replacement
+## 当时采用的替代方案
 
 This record owns P20.R3 delivery evidence. The compatibility-retained detailed
 contract is

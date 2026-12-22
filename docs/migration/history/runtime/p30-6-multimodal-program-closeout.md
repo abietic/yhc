@@ -1,19 +1,16 @@
-# P30.6 Multimodal Program Closeout
+# P30.6 多模态读写与隐私验收
 
 **Status:** historical
 **Closed gaps:** G32
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for the final P30 writer, reader,
-> lifecycle, privacy, and bounded-cost closeout. Current behavior belongs in
-> the linked architecture documents. Provider-rich assistant replay remains
-> G20 and is not claimed here.
+> **Ownership:** G32 的验收覆盖媒体写入、读取、生命周期和隐私处理，保留已交付的入口能力。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Bounded-Cost Evidence](#bounded-cost-evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Bounded-Cost Evidence](#bounded-cost-evidence) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P30.6 completed a `preserve` slice inside P30's accepted `combine` program and
 closed G32. It changed no multimodal wire capability, prompt-record version,
@@ -96,7 +93,7 @@ by part metadata and fixed-size refs rather than image payload bytes. The
 second measures scoped read materialization only; it is not a production
 latency or resident-memory service-level objective.
 
-## Verification
+## 验证方法
 
 Focused P30.6 owner, typed-admission, legacy decode, compaction/restart,
 privacy, ACP migration, and cross-entrypoint matrices passed. The benchmark
@@ -119,7 +116,7 @@ that entire interval. The test now leaves almost the complete one-second
 early-stall window available without changing production timing or rendering;
 50 instrumented repetitions pass.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Existing version-1 and version-2 prompt records, including legacy inline queue
 JSON, remain readable without format migration or conversion to a new

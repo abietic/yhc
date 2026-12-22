@@ -1,19 +1,19 @@
-# P23 ACP Adapter Hardening
+# P23 ACP 适配器的会话状态
 
 **Status:** historical
 **Execution state:** P23.H0-P23.5 are complete
 **Created:** 2026-07-26
 **Snapshot:** 2026-07-28
 
-> **Ownership:** accepted observable contract and ordered implementation
-> slices for ACP safety, conformance, and IDE presentation. Root
-> [`migration/PLAN.md`](../PLAN.md) remains the only execution-order owner.
+> **Ownership:** 客户端需要从同一个会话取得工具事件、命令列表和回放内容。能力声明应与实际可用的接口一致。
 
 [设计契约](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
 
-[User Problem](#user-problem) · [Non-Goals](#non-goals) · [Canonical Event Contract](#canonical-event-contract) · [Acceptance Matrix](#acceptance-matrix)
+相关资料　[执行队列](../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [不在本次范围内的事项](#不在本次范围内的事项) · [Canonical Event Contract](#canonical-event-contract) · [Acceptance Matrix](#acceptance-matrix)
+
+## 用户遇到的问题
 
 The program began with an ACP entrypoint whose protocol projection was too
 stateless to represent complete tool input, command discovery, tool failure, or
@@ -75,7 +75,7 @@ Compatibility consequences:
 - clients depending on the current unsafe or non-conformant load/delete
   behavior receive no compatibility guarantee.
 
-## Scope
+## 适用范围
 
 Likely implementation scope:
 
@@ -90,7 +90,7 @@ Likely implementation scope:
 - provider/stream diagnostics only to establish byte provenance; and
 - current architecture, status, gap, and closeout documents.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - rewriting QueryEngine as an ACP-native loop;
 - copying OpenCode or Codex persistence, actor, command, or permission owners;
@@ -108,7 +108,7 @@ wire semantics. A future v2 handler must negotiate per connection, remain
 feature-flagged, and must not reuse v1 prompt-completion, load, tool-create, or
 message-ID assumptions.
 
-## Target Ownership
+## 预期职责分工
 
 ```mermaid
 flowchart TD
@@ -158,7 +158,7 @@ unnecessarily, implement the smallest internal normalized lifecycle envelope
 shared by ACP and transcript projection. Do not keep both old inference and
 new canonical projection as permanent production owners.
 
-## Invariants
+## 必须保持的行为
 
 1. **Exact bytes:** assistant text is emitted in engine order with no trimming,
    added newline, paragraph folding, or Unicode normalization.
@@ -241,7 +241,7 @@ new canonical projection as permanent production owners.
   prompt settlement path must synthesize one terminal update from engine-owned
   outcome state; it may not leave a visible pending card indefinitely.
 
-### Commands
+### 执行命令
 
 - Read
   `GetCommandRegistry().ListForContext(ctx, EntrypointACP, Engine.CommandContext())`.
@@ -806,7 +806,7 @@ became active; the inactive envelope did not become a parallel runtime.
 | Client initializes with protocol version 2 | v1-only adapter answers version 1 and emits no v2 shape |
 | Delete ID contains traversal or separators | No path outside the session root is touched |
 
-## Verification
+## 验证方法
 
 During implementation, use scoped tests for fast iteration, then run:
 

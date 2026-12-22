@@ -1,20 +1,18 @@
-# Team and Private Memory Parity Audit
+# P8 团队与私有记忆
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-12
 **Result:** P8 adaptation complete at this snapshot
 
-> **Ownership:** This report owns source-backed comparison and the accepted Go
-> adaptation for P8 team/private memory. Current implementation facts belong in
-> [`architecture/state/memory-directory.md`](../../../architecture/state/memory-directory.md);
-> closeout evidence belongs in
-> [`migration/history/runtime/p1-p8.md`](../../history/runtime/p1-p8.md).
+> **Ownership:** 没有托管后台时，项目共享记忆和个人私有记忆应怎样分开保存？
 
 [对照研究](../README.md) · [当前文档 · 记忆目录](../../../architecture/state/memory-directory.md)
 
-[Observable Question](#observable-question) · [Reference Contract](#reference-contract) · [Go State at the Assessment Boundary](#go-state-at-the-assessment-boundary) · [Acceptance Criteria](#acceptance-criteria)
+相关资料　[P1–P8 早期迁移记录](../../history/runtime/p1-p8.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Reference Contract](#reference-contract) · [Go State at the Assessment Boundary](#go-state-at-the-assessment-boundary) · [验收条件](#验收条件)
+
+## 要核实的行为
 
 How do private and team memory paths become model-visible, searchable, safe to
 write, and synchronized, and which parts can a provider-neutral Go runtime
@@ -78,7 +76,7 @@ OAuth, ETags, server entry caps, and GitHub-only repository identity. Those
 hosted protocol files remain excluded; direct shared storage is the sync
 boundary and must not be described as Anthropic organization sync.
 
-## Acceptance Criteria
+## 验收条件
 
 - Disabled auto memory disables team memory even when a shared root is set.
 - Relative, empty, root-level, traversal, NUL, and symlink-escaping team paths

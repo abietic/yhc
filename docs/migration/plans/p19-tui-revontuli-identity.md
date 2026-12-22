@@ -1,17 +1,15 @@
-# P19 Revontuli TUI Identity
+# P19 Revontuli 主题与视觉规则
 
 **Status:** historical
 **Created:** 2026-07-23
 **Completed:** 2026-07-25
 **Last updated:** 2026-07-25 (P19.3.5 and program closeout)
 
-> **Ownership:** historical contract, ordered slice boundaries, acceptance
-> gates, and rollback evidence for the completed P19 TUI visual identity
-> ("Revontuli") program
+> **Ownership:** 把配色、图形标记和动效分别落实到组件，同时保留低动效与无色模式的可读性要求。
 
 [设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[User Outcome](#user-outcome) · [Scope And Non-Goals](#scope-and-non-goals) · [Program Invariants](#program-invariants) · [Promotion Gates](#promotion-gates)
+[用户能看到的变化](#用户能看到的变化) · [范围与排除项](#范围与排除项) · [Program Invariants](#program-invariants) · [Promotion Gates](#promotion-gates)
 
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Current TUI ownership belongs in
@@ -21,7 +19,7 @@ dynamics specs, mascot spec, feasibility review, and rendered demos — is
 [`p19-tui-revontuli-design/README.md`](p19-tui-revontuli-design/README.md)
 with HTML demos under [`p19-tui-revontuli-design/demo/`](p19-tui-revontuli-design/demo/index.html).
 
-## User Outcome
+## 用户能看到的变化
 
 The TUI stops presenting another product's identity. The interface ships its
 own aurora visual system (Polar Night / Daybreak themes), its own mascot (Eno
@@ -121,7 +119,7 @@ completed program:
   composer mode border, user-message panel, and capability-aware welcome
   wordmark. The composed visual matrix closes the program-level gap.
 
-## Decision
+## 当时的决定
 
 P19 is a mixed adoption program, per element:
 
@@ -137,7 +135,7 @@ P19 is a mixed adoption program, per element:
 | Status-line productization, toast lifecycle, resize/debug tooling | `defer` — out of this program per review |
 | Thin-bar cursor, chat-history gradients, bubbletea v2, sync output | `defer`/`reject` per design §11 |
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P19 owns the TUI visual identity contract in `internal/tui/`: theme palettes
 and semantic tokens, complete theme propagation, mascot art/animation, glyph
@@ -179,7 +177,7 @@ P19 does not:
 8. Golden-file and pinned-string tests are updated in the same PR as the
    rendering change they pin.
 
-## Ordered Slices
+## 分步实施顺序
 
 Fourteen atomic slices in four tracks. Every slice names exactly one
 observable contract, its deterministic acceptance test, and its rollback
@@ -229,7 +227,9 @@ consumer may reference the new fields in this slice.
 Replace `dark`/`light` palette values with the Polar Night / Daybreak sets
 (design §4), alias `dark`→`polar-night` and `light`→`daybreak` for one
 release, retone `aubergine`/`snowy` onto the new token names (kept, not
-dropped), and update the ANSI palettes to the fallback mapping. Daybreak
+dropped), and update the ANSI palettes to the fallback mapping.
+
+Daybreak
 accent values are **provisional**: this slice adds an automated design-swatch
 test (accent and inactive text-side token on the documented `bg0` reference
 swatch ≥ 4.5:1 for both truecolor themes) and adjusts the provisional values
@@ -278,7 +278,9 @@ Add one `App`-owned gated timer chain (pattern: `ensureSpinnerTick`) that fires
 only while the welcome state and a mascot-bearing tier are visible, motion is
 allowed, and no animation owns the viewport. A generation-bearing idle message
 must make uncancellable `tea.Tick` results inert after a state change, resize,
-click, or reschedule. Delay and sequence choice use injected deterministic
+click, or reschedule.
+
+Delay and sequence choice use injected deterministic
 sources: each accepted idle beat waits 3–5s, then chooses a blink
 (`●`→`▄`, three 60ms frames = 180ms) or an occasional 420–540ms left/right
 glance. The existing click sequence may preempt idle animation; idle never
@@ -369,7 +371,9 @@ HR in `border-subtle`; ANSI themes map to their 16-color equivalents.
   `StreamingMarkdown`; no package-global active theme exists. Renderer pooling
   keys width plus immutable palette identity, while nested stable/full caches
   invalidate before their exact-match fast path and retain finalized-source
-  lifecycle state. H1 uses brand teal, H2 sky, H3 violet, H4-H5 inactive,
+  lifecycle state.
+
+  H1 uses brand teal, H2 sky, H3 violet, H4-H5 inactive,
   H6 subtle, inline code sky on `element`, quotes a teal `▎` with inactive
   content, and rules `border-subtle`. Dark ANSI selects an ANSI-16 profile and
   disables Glamour's terminal256 Chroma path; the cached hot path remains

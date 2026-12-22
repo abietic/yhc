@@ -1,17 +1,13 @@
-# Query Engine
+# QueryEngine 与生产查询路径
 
 **Status:** current
 **Last verified:** 2026-10-14
 
-> **Ownership:** `engine.QueryEngine` for session lifetime and durable kernel
-> validation, Plan/Goal lifecycle serialization, and Session checkpoints; the
-> canonical lifecycle functions for round policy; and
-> `projectGraphQueryKernel` plus its protected checkpoint sidecar for the
-> single production traversal, durable HITL, and child execution
+> **Ownership:** `QueryEngine` 管理会话、内核校验、Plan、Goal 和检查点。`projectGraphQueryKernel` 负责唯一的生产遍历，以及中断与恢复时的状态衔接。
 
 一个会话可以接收多次输入。每次提交都要核对已保存的内核标记，再决定能否开始新的一轮。下表从可观察的结果定位实际执行点。
 
-[验证行为](#behavior-verification-guidance) · [持久目标](#durable-goal-state-and-projection) · [执行流程](#runtime-flow) · [查询图](#project-graph-kernel-boundary) · [异常与约束](#invariants-and-edge-cases)
+[验证行为](#怎样验证查询行为) · [持久目标](#goal-的保存与展示) · [执行流程](#查询流程) · [查询图](#projectgraph-内核的职责) · [异常与约束](#必须保持的行为与边界情况)
 
 ## 快速定位
 
@@ -22,7 +18,7 @@
 | 已保存会话如何继续 | [sessions](../state/sessions.md) | 准入或恢复失败时不重写 transcript |
 | 输入排队或取消 | [input queue](input-queue.md) | 不把旧的投影当成新的提交 |
 
-## Which boundary owns a conversation
+## 谁负责一段对话
 
 `QueryEngine` 保存跨轮状态，`SubmitMessage` 为一次输入建立事件流。根会话固定使用 `project_graph/v1` 的 `full` 阶段，恢复前验证持久化标记。旧 `legacy/v1` 和缺少标记的记录可检查或导出，继续请求会在执行模型、调用工具或改写记录前被拒绝。
 
@@ -34,7 +30,7 @@
 
 子会话的阶段由宿主选择。直接调用 `Query` 也使用运行时配置中的遍历实现。详见[模块选择与时序](core-module-composition.md)。
 
-## Behavior verification guidance
+## 怎样验证查询行为
 
 Default CLI identity and the built-in `general-purpose` and `verification`
 child prompts share the behavior-verification policy owned by
@@ -49,7 +45,7 @@ This guides model behavior; it does not mechanically prove task completion,
 automatically start another model, or override custom root prompts. Existing
 tool permissions and invocation budgets still govern any selected checks.
 
-## Completion and evaluation boundary
+## 完成条件与评测范围
 
 The normal ProjectGraph completion boundary applies Stop hooks and configured
 token continuation before returning `TerminalCompleted`. It does not launch an
@@ -70,7 +66,7 @@ The former independent-check configuration and CLI flags are removed. Old
 Session history and metadata are retained but do not restore that execution
 policy. Resume uses an explicit ordinary user request.
 
-## Durable Goal State And Projection
+## Goal 的保存与展示
 
 P24.1 added one internal `QueryEngine` Goal transition owner. It serializes
 create, edit, pause, resume, budget, and clear with the existing Plan boundary
@@ -254,7 +250,7 @@ the execution authority. The process emits one versioned text or JSON result
 and exits `0` only for durable `complete`. Ordinary `exec` and `-p` remain
 one-shot and cannot claim Goal work.
 
-## Runtime flow
+## 查询流程
 
 ```mermaid
 sequenceDiagram
@@ -315,9 +311,9 @@ A successful switch disposes the old attempt as `discarded`,
 optionally retracts only its exact TUI projection, then starts the admitted
 alternate. These events are reduced runtime facts, not Compose state, Session
 metadata, transcript history, or another traversal owner. See the
-[`provider failover contract`](../platform/model-providers.md#bounded-overload-failover).
+[`provider failover contract`](../platform/model-providers.md#过载时的切换上限).
 
-## Eino integration depth and ownership
+## Eino 负责哪些步骤
 
 Current query execution is **Eino-based at the orchestration control plane**, not
 an Eino ADK agent with project behavior attached as middleware. The distinction
@@ -332,7 +328,7 @@ flowchart TB
     subgraph Entry["Project entry and session plane"]
         QE["QueryEngine / Query"]
         PIN["kernel pin + session validation"]
-        RT["canonicalQueryRuntime<br/>hooks, budgets, cancellation,<br/>input coordinator, event owner"]
+        RT["canonicalQueryRuntime 管理钩子、预算、取消、输入与事件"]
     end
 
     subgraph Eino["Eino control plane"]
@@ -343,7 +339,7 @@ flowchart TB
         R["reconcile"]
         T["tool"]
         Z["finalize"]
-        CP["checkpoint store<br/>StatefulInterrupt / ResumeWithData"]
+        CP["检查点存储 StatefulInterrupt / ResumeWithData"]
         INV --> F --> P
         P --> M --> R
         R --> T --> R
@@ -352,10 +348,10 @@ flowchart TB
     end
 
     subgraph Project["Project-owned policy and data plane"]
-        PREP["round preparation<br/>compact, safe point, limits"]
-        MODEL["model round<br/>routing, retry, stream commit"]
-        SCHED["toolSchedule<br/>stable batching and identity"]
-        EXEC["executeToolCall<br/>policy, permission, hooks, dispatch"]
+        PREP["回合准备 · 压缩、安全点、限制"]
+        MODEL["模型调用 · 路由、重试、流式提交"]
+        SCHED["toolSchedule 稳定分批并保留标识"]
+        EXEC["executeToolCall 核对策略、权限与钩子后派发"]
         STATE["QueryState + Transcript + QueryEvent"]
     end
 
@@ -389,7 +385,7 @@ runtime-input safe points, recovery and event projection through project
 adapters. The reviewed target and equivalence requirements are documented in
 [`p12-p21-eino-lossless-replacement-design.md`](../../migration/reference/runtime/p12-p21-eino-lossless-replacement-design.md).
 
-## Mapping from the retired Query Loop
+## 旧 Query Loop 的职责去向
 
 P13 changed the traversal owner without rewriting the hard-won lifecycle
 semantics. The table maps the previous imperative/experimental owners to the
@@ -417,7 +413,7 @@ recommendations are retained in
 [`query-loop-eino-implementation-review.md`](../../migration/reference/runtime/query-loop-eino-implementation-review.md);
 that reference snapshot does not override current source or the accepted plan.
 
-## Project Graph kernel boundary
+## ProjectGraph 内核的职责
 
 The project-owned Compose Graph is the only production traversal. Earlier ADK
 capability proofs and the Legacy imperative loop have been retired:
@@ -457,7 +453,7 @@ model/tool adapters, and proves that committed dispatch remains in
 `runCanonicalToolRound`. P26 delivery and rollback evidence is retained in
 [`P26 Canonical Model-Round Owner Cleanup`](../../migration/history/runtime/p26-canonical-model-round-owner-cleanup.md).
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - One `QueryEngine` represents one conversation; submitted turns share its
   history, approvals, runtime read model, transcript ownership, and pinned query
@@ -580,7 +576,7 @@ model/tool adapters, and proves that committed dispatch remains in
 - A checkpointed approval result is not authority. Any future resume must
   reconstruct the invocation and re-evaluate current project policy.
 
-## Code references
+## 源码入口
 
 - [`QueryEngine` and `QueryEngineConfig`](../../../engine/engine.go)
 - [`NewQueryEngine`](../../../engine/engine.go)
@@ -630,7 +626,7 @@ model/tool adapters, and proves that committed dispatch remains in
 - [`turnEventEmitter.Emit`](../../../engine/runtime_events.go)
 - [`QueryEngine.Close`](../../../engine/engine.go)
 
-## Related tracking
+## 相关记录
 
 Use [`migration/PLAN.md`](../../migration/PLAN.md) for accepted architecture changes and
 [`migration/REMAINING.md`](../../migration/REMAINING.md) for unresolved gaps.

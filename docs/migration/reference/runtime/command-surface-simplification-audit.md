@@ -1,18 +1,15 @@
-# Command Surface Simplification Audit
+# P16 之后的命令精简
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-25; Eino-Agent `47d07aaf0111` and six local reference repositories
 
-> **Ownership:** source-backed evidence for the post-P16 command discovery,
-> compatibility-retirement, and default-workflow simplification decision.
-> Current behavior belongs in
-> [`architecture/capabilities/commands.md`](../../../architecture/capabilities/commands.md);
-> completed delivery evidence belongs in
-> [`p21-command-surface-simplification.md`](../../history/runtime/p21-command-surface-simplification.md).
+> **Ownership:** 命令已经能正确执行后，注册表中还有哪些重复入口和过时名称？
 
 [对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
 
-[Snapshot Boundary](#snapshot-boundary) · [Exclusions](#exclusions) · [Evidence](#evidence)
+相关资料　[P21 精简命令列表](../../history/runtime/p21-command-surface-simplification.md)
+
+[快照范围](#快照范围) · [Exclusions](#exclusions) · [核验依据](#核验依据)
 
 ## Answer
 
@@ -46,7 +43,7 @@ make distinct diagnostics, session shortcuts, Agent views, and TUI controls
 harder to remember. Consolidation requires later usage evidence and is not P21
 scope.
 
-## Snapshot Boundary
+## 快照范围
 
 | Repository | Verified revision | Command evidence reviewed |
 |---|---|---|
@@ -211,7 +208,7 @@ remain unchanged.
 - No restoration of undo/rewrite/branch/rewind before their existing
   persistence and recovery gates close.
 
-## Evidence
+## 核验依据
 
 | Boundary | Current source |
 |---|---|
@@ -237,7 +234,7 @@ env GOCACHE=/tmp/eino-agent-go-cache go test ./internal/tui \
   -run 'TestCommandPalette'
 ```
 
-## Recommendation
+## 建议
 
 **Adoption decision: `combine`.** Preserve P16's strict typed execution and
 atomic dynamic generation, adapt reference-proven category/suggested/phase

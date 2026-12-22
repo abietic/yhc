@@ -1,16 +1,15 @@
-# G11 TUI Frame Integrity
+# G11 终端整帧的布局约定
 
 **Status:** historical
 **Snapshot:** 2026-07-26
 
-> **Ownership:** accepted G11 user outcome, contract boundaries, dependency
-> order, promotion gates, and whole-program closeout criteria
+> **Ownership:** 从 Markdown 内容到最终屏幕，绘制、测量和点击判断必须使用同一套显示宽度规则。
 
 [设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Contract Map](#contract-map) · [Non-Goals](#non-goals) · [Whole-Program Acceptance](#whole-program-acceptance)
+[交付结果](#交付结果) · [Contract Map](#contract-map) · [不在本次范围内的事项](#不在本次范围内的事项) · [Whole-Program Acceptance](#whole-program-acceptance)
 
-## Outcome
+## 交付结果
 
 G11 makes one selected display-cell contract authoritative from semantic
 content through final terminal composition and mouse geometry, while keeping
@@ -48,7 +47,7 @@ The source comparison and `combine` decision are owned by the
 [`migration/PLAN.md`](../../PLAN.md) is the only owner of which slice is
 currently `Ready`.
 
-## Scope
+## 适用范围
 
 Supported production scope:
 
@@ -64,7 +63,7 @@ G11 may change wrapping, padding, truncation, emoji presentation measurement,
 pill text placement, and the exact number displayed for unseen messages where
 the current state is inconsistent.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - Replacing Goldmark, Glamour, Bubble Tea, Lip Gloss, or Bubbles.
 - Rewriting editor grapheme deletion or cursor semantics.
@@ -94,7 +93,7 @@ G11 uses `combine`:
 - `reject` raw Markdown reparsing, post-hoc border repair, width-owner
   proliferation, and framework-level replacement.
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 1. Canonical Markdown and transcript bytes never change for presentation.
 2. Goldmark remains the only table grammar and inline-semantic owner.
@@ -121,7 +120,7 @@ G11 uses `combine`:
 12. Compact omission cannot remove the only route back to live follow.
 13. No engine event, persistent schema, permission, or replay behavior changes.
 
-## Dependency Graph
+## 依赖关系
 
 ```mermaid
 flowchart TD
@@ -262,7 +261,7 @@ removal conditions. G11.F2 is now complete.
 
 **Type:** test and documentation only; no production behavior
 
-### Problem
+### 问题背景
 
 Existing focused tests prove semantic runs and individual table geometry but
 do not reproduce the exact reported mixed-cell content through complete
@@ -343,7 +342,7 @@ All G11 slices are now complete.
 - `PLAN.md` selected G11.B first; after that independent state-owner slice
   closed, it promoted G11.C without creating a G11.B → G11.C dependency.
 
-### Rollback
+### 回退条件与步骤
 
 Revert only the evidence tests and G11.A tracker transition. No production or
 stored state exists.

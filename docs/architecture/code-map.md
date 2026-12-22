@@ -6,11 +6,11 @@
 
 > **Ownership:** 根据生产调用与 Go 依赖图，区分 CLI 实际使用的包、特定入口的能力和独立开发工具。
 
-从[入口](#composition-and-shared-runtime)找到调用方，再沿[引擎](#engine-modules)、[终端](#tui-modules)或[服务](#server-modules)追到具体符号。修改前找一次真实调用，并补一条拒绝、取消或恢复的测试。下面的依赖图是定位手段，单独的 import 无法证明某个功能已启用。
+从[入口](#入口与共享运行时)找到调用方，再沿[引擎](#引擎模块)、[终端](#终端模块)或[服务](#服务模块)追到具体符号。找到调用后，把发布入口和测试入口分开。修改行为时，选一条拒绝、取消或恢复路径做回归验证。下面的依赖图是定位手段，单独的 import 无法证明某个功能已启用。
 
 ## 在当前平台复核
 
-在仓库根目录运行下面两条命令。第一条列出本机默认构建可达的模块内包，第二条还包括[独立工具和示例](#packages-outside-the-released-cli-closure)。切换平台、build tags 或产品构建方式后应重新比较。
+在仓库根目录运行下面两条命令。第一条列出本机默认构建可达的模块内包，第二条还包括[独立工具和示例](#发布版-cli-无法调用的包)。切换平台、build tags 或产品构建方式后应重新比较。
 
 ```sh
 go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/yhc
@@ -19,7 +19,7 @@ go list ./...
 
 例如，`engine/filehistory` 确实出现在依赖中。沿 [`OpenRevisionJournal` 的调用方](../../engine/workspace_revisions.go)可以找到变更历史，沿[恢复入口](../../engine/workspace_restore.go)可以追到预览和执行。仅凭包名推断 `/rewind` 可用会得到错误结论。
 
-## Wiring labels
+## 如何理解接入状态
 
 - **active**: a production path constructs or invokes the stated responsibility.
 - **entrypoint-specific**: active only in the named transport or process.
@@ -35,7 +35,7 @@ The execution authority is [`QueryEngine`](../../engine/engine.go), durable
 and supported new or resumed Sessions enter that Graph. Retired Legacy and
 unpinned transcripts have no fallback executor.
 
-## Enforced module directions
+## 模块依赖的方向限制
 
 [quality/iteration.yaml](../../quality/iteration.yaml) 定义模块、受限依赖方向与风险检查。用 `make change-plan` 看本次差异归属，用 `go run ./scripts/iteration boundaries` 核对新增生产依赖。
 
@@ -52,7 +52,7 @@ introduced forbidden production edge or new flat-root package; existing edges
 remain diagnostics under `boundaries --all`, not an exception list to expand.
 This initial rule is deliberately narrower than a complete layer DAG.
 
-## Composition and shared runtime
+## 入口与共享运行时
 
 | 包与定位符号 | 适用范围与职责 | 详见 |
 |---|---|---|
@@ -68,7 +68,7 @@ This initial rule is deliberately narrower than a complete layer DAG.
 | `internal/browserpreview` · [`Serve`](../../internal/browserpreview/serve.go) | **entrypoint-specific** · 启动隔离浏览器预览。 | [desktop-computer-use](desktop-computer-use.md) |
 | `internal/nativeuse` · [`Serve`](../../internal/nativeuse/serve_darwin.go) | **entrypoint-specific** · 在 macOS 上连接选中的原生窗口。 | [desktop-native-use-dependency-handoff](desktop-native-use-dependency-handoff.md) |
 
-## Engine modules
+## 引擎模块
 
 | 包与定位符号 | 适用范围与职责 | 详见 |
 |---|---|---|
@@ -119,7 +119,7 @@ This initial rule is deliberately narrower than a complete layer DAG.
 | `engine/provider/agentickimi` · [`New`](../../engine/provider/agentickimi/model.go) | **active** · 创建 Kimi 适配器。 | [model-providers](platform/model-providers.md) |
 | `engine/scheduling` · [`Policy`](../../engine/scheduling/policy.go) | **active** · 约束并发与输入排序。 | [scheduling-policies](runtime/scheduling-policies.md) |
 
-## TUI modules
+## 终端模块
 
 Every package in this table is reachable only through the TUI entrypoint.
 
@@ -131,7 +131,7 @@ Every package in this table is reachable only through the TUI entrypoint.
 | `internal/tui/terminalcap` · [`Current`](../../internal/tui/terminalcap/capabilities.go) | **entrypoint-specific: TUI** · Terminal capability detection and conservative fallbacks. | [terminal lifecycle](tui/contracts/terminal-lifecycle.md) |
 | `internal/tui/vim` · [`New`](../../internal/tui/vim/vim.go) | **entrypoint-specific: TUI** · Composer Vim-mode state machine. | [editing contract](tui/contracts/editing.md) |
 
-## Server modules
+## 服务模块
 
 | 包与定位符号 | 适用范围与职责 | 详见 |
 |---|---|---|
@@ -139,7 +139,7 @@ Every package in this table is reachable only through the TUI entrypoint.
 | `server/mcp` · [`Serve`](../../server/mcp/server.go) | **entrypoint-specific: standalone MCP** · Dispatches tools directly and creates no conversation engine. | [MCP](capabilities/mcp.md) |
 | `server/appserver` · [`New`](../../server/appserver/server.go) | **entrypoint-specific: `serve app`** · Authenticated loopback app-server, bounded session admission, replay-only durable history, and typed Desktop projection. | [desktop workbench](desktop-workbench.md) |
 
-## Packages outside the released CLI closure
+## 发布版 CLI 无法调用的包
 
 These are real library, compatibility, experiment, or test surfaces. Their
 presence must not be reported as shipped runtime policy.
@@ -178,12 +178,12 @@ but they do not become runtime owners:
 | `examples/plugins/scoped-contributions` | 生命周期示例 | [模块装配](runtime/core-module-composition.md) |
 | `scripts/worktree_audit` | worktree/session routing inspection | [verification guide](../contributing/verification.md) |
 
-## Known partial boundaries
+## 只接入了部分能力的模块
 
 - Attachment enrichment is invoked but currently contributes nothing; TUI
   attachments are a separate active feature.
 - The durable file-state cache and checkpoint repair support resume
-  reconstruction. [Guarded restore](tui/contracts/sessions.md#guarded-file-restore) uses a separate revision journal for captured Write/Edit effects.
+  reconstruction. [Guarded restore](tui/contracts/sessions.md#文件恢复前的检查) uses a separate revision journal for captured Write/Edit effects.
 - Token, task, USD, context-window, and output limits have different wiring
   states; see [budgets and limits](runtime/budgets-and-limits.md).
 - `engine/services`, plugins, and prefetch each combine active seams with

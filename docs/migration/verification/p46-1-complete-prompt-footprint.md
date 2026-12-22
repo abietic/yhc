@@ -1,17 +1,15 @@
-# P46.1 Complete Prompt Footprint Verification
+# P46.1 完整请求的上下文占用
 
 **Status:** verification
 **Last verified:** 2026-08-06
 
-> **Ownership:** reproducible evidence that generic overload failover admits
-> candidates against the complete frozen input footprint before route
-> construction or dispatch
+> **Ownership:** 固定上下文阈值，比较仅消息能放下和加入系统提示、工具定义后超限的情形，观察是否在构建路由前跳过候选。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md) · [实施记录](../../superpowers/plans/2026-08-06-p46-1-complete-prompt-footprint.md)
 
-[Contract](#contract) · [Commands](#commands)
+[行为约定](#行为约定) · [执行命令](#执行命令)
 
-## Contract
+## 行为约定
 
 The production canonical model round supplies normalized messages after
 user-context prepend, the cloned system prompt, and the cloned complete tool
@@ -40,7 +38,7 @@ never start, never enter `PrepareModel`, and never reach the provider call. A
 4096-token alternate then starts as attempt/switch 1 and completes. Provider
 call count remains unchanged across the skipped candidate.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/ -run '^TestP461CompletePromptFootprintSkipsSmallerContextCandidates$' -count=1
@@ -59,7 +57,7 @@ git diff --check
 
 All commands pass on the closeout tree.
 
-## Evidence Limits
+## 证据能说明什么
 
 The fixture uses literal provider-neutral context thresholds and an in-process
 resolver/call seam. It proves request-fact construction, skip accounting,

@@ -1,24 +1,18 @@
-# P30.2c Session Media Lifecycle
+# P30.2c 管理会话媒体的生命周期
 
 **Status:** historical
 **Completed:** 2026-07-30
 **Last verified:** 2026-07-30
 
-> **Ownership:** completed P30.2c `project-native` decision within P30's
-> accepted `combine` program, ref-only lifecycle projections, rich Session
-> branching, sanitized export, ACP private-migration rejection, manual media
-> collection, verification, and rollback. Current transcript behavior belongs
-> in [`transcripts.md`](../../../architecture/state/transcripts.md), Session
-> behavior in [`sessions.md`](../../../architecture/state/sessions.md),
-> recovery ordering in
-> [`recovery.md`](../../../architecture/runtime/recovery.md), and ACP behavior
-> in [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md).
+> **Ownership:** 列出、分页和导出会话时按需处理媒体，避免无故读取或暴露私有图像字节。这一项采用 `project-native`，P30 整体采用 `combine`。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [请求失败分类、重试与过载切换](../../../architecture/runtime/recovery.md) · [ACP 协议适配与会话映射](../../../architecture/platform/acp-adapter.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 A saved rich Session can now be paged, listed, exported as a sanitized
 presentation, and branched without exposing or unnecessarily materializing its
@@ -33,7 +27,7 @@ automatic, offline, cross-Session, or multi-process. ACP private Session
 migration rejects ref-dependent transcript or queue state instead of issuing a
 token that cannot carry the private store.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.2c used `project-native` within P30's accepted `combine` program. It kept
 the existing owners:
@@ -116,7 +110,7 @@ changes nothing. After manifest commit, cleanup may conservatively retain
 bytes but cannot return a cancellation error that implies the committed prune
 was rolled back.
 
-## Verification
+## 验证方法
 
 Closeout ran the frozen focused suites, exact engine race gate, Windows
 cross-compilation, repository gates, documentation/ledger gates, and diff
@@ -153,7 +147,7 @@ processing/settled reachability, pre-commit faults and cancellation,
 active-owner rejection, private ACP export/import rejection, concurrency, and
 race execution.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback first disables manual collection and restores conservative rejection
 for ref-backed paging, branch, export, and private migration. It must retain

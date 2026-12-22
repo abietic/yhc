@@ -1,13 +1,13 @@
-# Configuration
+# 配置来源、优先级与生效范围
 
 **Status:** current
 **Last verified:** 2026-12-20
 
-> **Ownership:** file-backed settings in `engine/config`; CLI and ACP composition roots resolve runtime inputs from those settings.
+> **Ownership:** `engine/config` 读取配置，CLI 和 ACP 入口据此解析各自需要的运行参数。
 
-Configuration produces a layered, non-secret settings snapshot. It does not select a network endpoint, construct a model client, or prove that an entrypoint exposes a capability. Those decisions belong to [model providers](model-providers.md) and [entrypoints](entrypoints-and-transports.md).
+设置文件合并后得到一份不含密钥的快照。它能解释哪一项配置胜出。要确认客户端选择了哪个地址、入口是否支持对应能力，还要核对[模型路由](model-providers.md)和[进程入口](entrypoints-and-transports.md)。
 
-## Which setting wins
+## 配置优先级
 
 The default configuration selects model `default`, unlimited turns (`max_turns: 0`), standard permissions, automatic compaction and the `daybreak` light theme. A saved theme still takes precedence over this default.
 
@@ -22,7 +22,7 @@ The default configuration selects model `default`, unlimited turns (`max_turns: 
 
 `settings.local.json` has a loader but is outside the current two-layer `LoadEffectiveConfig` path. Treating it as a third layer would change current behavior.
 
-## What happens after loading
+## 加载后的处理
 
 ```mermaid
 flowchart LR
@@ -37,11 +37,11 @@ flowchart LR
 
 Provider flags, environment variables, credential stores and aliases are resolved later. Diagnostics may name a source, but must never show a credential value. `SettingsWatcher`, owned by `QueryEngine`, reloads permission-facing settings during engine lifetime.
 
-## Persistence and capability boundaries
+## 保存设置与启用能力的区别
 
 `SaveUserConfig` requests `0700` for a newly created directory and `0600` for a newly created settings file. Existing paths are not chmod'ed. Supported production roots enable Goal with no numeric token budget. A low-level `QueryEngine` with nil `GoalCapability` stays disabled. One-shot headless, unnegotiated ACP, child/review, administration, ephemeral and standalone MCP contexts cannot claim Goal work. ACP exposes its narrower surface only after the client negotiates its version-1 Goal extension.
 
-## Code references
+## 源码入口
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|

@@ -1,23 +1,18 @@
-# P30.3 Media-Size Recovery
+# P30.3 媒体超限后的恢复
 
 **Status:** historical
 **Completed:** 2026-07-30
 **Last verified:** 2026-07-30
 
-> **Ownership:** completed P30.3 `project-native` decision within P30's
-> accepted `combine` program, exact-turn historical projection, Recovery
-> Profile v1, durable activation, rich fallback admission, verification, and
-> rollback. Current behavior belongs in
-> [`recovery.md`](../../../architecture/runtime/recovery.md),
-> [`model-providers.md`](../../../architecture/platform/model-providers.md),
-> [`compaction.md`](../../../architecture/runtime/compaction.md), and
-> [`transcripts.md`](../../../architecture/state/transcripts.md).
+> **Ownership:** 在单次逻辑请求内处理媒体大小错误，保留当前问题的图片与已保存的原始媒体。这一项采用 `project-native`，P30 整体采用 `combine`。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[请求失败分类、重试与过载切换](../../../architecture/runtime/recovery.md) · [模型提供方、路由解析与凭据隔离](../../../architecture/platform/model-providers.md) · [上下文压缩与防死循环边界](../../../architecture/runtime/compaction.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 One exact rich logical round can now recover from a provider `media_size`
 result without removing media from the current question or rewriting canonical
@@ -31,7 +26,7 @@ recovery call, and one distinct exactly eligible fallback. A current-media
 failure either obtains a normal rich response or ends with a redacted image
 error; it cannot synthesize a text-only completion.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.3 used `project-native` within P30's accepted `combine` program and retained
 the existing owners:
@@ -102,7 +97,7 @@ call-level fallback options are disabled during this sequence. Unsupported,
 unknown, stale, reordered, text-only, or already attempted candidates make
 zero alternate calls.
 
-## Verification
+## 验证方法
 
 Closeout ran and passed the frozen focused suites, full engine race gate,
 Windows cross-compilation, repository gates, documentation/ledger gates, and
@@ -138,7 +133,7 @@ one logical usage round; fresh fallback resolution and dispatch guard;
 ineligible fallback with zero alternate calls; persistence failure; and
 cancellation immediately after commit.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback first disables the P30.3 projection and eligible fallback, returning
 every `media_size` result to P30.1a's terminal image error. It retains exact

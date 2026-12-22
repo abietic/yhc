@@ -1,17 +1,16 @@
-# P20.H0 Exact Plan Capability Precedence
+# P20.H0 当前方案文件的写入权限
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption decision, compatibility effect,
-> rollback, and verification evidence for exact Plan-file permission precedence
+> **Ownership:** 向当前活动方案文件执行精确的 `Write` 或 `Edit` 时，消除了多余的普通文件确认。该例外不适用于任意路径。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Adoption And Compatibility](#adoption-and-compatibility) · [Non-Goals](#non-goals) · [Verification](#verification)
+[交付结果](#交付结果) · [采纳与兼容](#采纳与兼容) · [不在本次范围内的事项](#不在本次范围内的事项) · [验证方法](#验证方法)
 
-## Outcome
+## 交付结果
 
 An exact active Plan Write/Edit no longer opens an ordinary filesystem
 permission prompt. `evaluatePlanToolPolicy` issues a typed internal capability
@@ -30,7 +29,7 @@ capability owner. The execution boundary still evaluates pre-tool
 stop/deny/permission-deny first and revalidates the Plan path after any input
 rewrite and immediately before execution.
 
-## Adoption And Compatibility
+## 采纳与兼容
 
 P20.H0 is a `combine` decision:
 
@@ -47,7 +46,7 @@ wrong paths, lexical aliases, traversal, symlinks, tool exclusion, and
 `ExitPlanMode` remain fail closed. Registered tool-name aliases canonicalize
 to the same Write/Edit capability and cannot evade a canonical deny.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - no Plan approval outcome, reviewed-byte digest, or prior-mode change;
 - no TUI dialog, feedback editor, viewport, or terminal lifecycle change;
@@ -55,7 +54,7 @@ to the same Write/Edit capability and cannot evade a canonical deny.
   or standalone MCP behavior; and
 - no generic permission-order change outside the exact Plan capability.
 
-## Verification
+## 验证方法
 
 Focused tests cover:
 
@@ -73,7 +72,7 @@ Focused tests cover:
 Repository-wide formatting, lint, test, build, new-lint, documentation,
 manifest, and diff gates passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the typed `planToolPolicyClass`, the exact capability branch, and its
 tests as one unit. The previous exact containment and late Plan Write/Edit

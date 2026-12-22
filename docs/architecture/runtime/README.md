@@ -6,7 +6,7 @@
 
 > **Ownership:** 从会话提交找到模型调用、工具执行、排队、恢复和结束条件。
 
-从[查询入口](query-engine.md)出发。`QueryEngine` 负责会话，ProjectGraph 决定这一轮经过哪些步骤。工具执行后可能再次调用模型，取消或发生不可恢复的错误时则结束本轮。
+追踪一条输入，先看[查询入口](query-engine.md)何时接收它。`QueryEngine` 负责会话，ProjectGraph 决定这一轮经过哪些步骤。工具执行后可能再次调用模型，取消或发生不可恢复的错误时则结束本轮。
 
 ```mermaid
 flowchart TD

@@ -1,20 +1,18 @@
-# Trace and Session Workflow Convergence Audit
+# P10 并发会话与任务跟踪
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-14
 **Result:** P10 complete where the recorded evidence required implementation
 
-> **Ownership:** this report owns the source-backed P10 workflow evidence and
-> the resulting product decision. Current behavior belongs in
-> [`migration/STATUS.md`](../../STATUS.md), accepted future work belongs in
-> [`migration/PLAN.md`](../../PLAN.md), and unresolved gaps belong in
-> [`migration/REMAINING.md`](../../REMAINING.md).
+> **Ownership:** 主对话持续进行时，怎样找到需要用户处理的子任务和完成结果？
 
 [对照研究](../README.md) · [当前文档 · 会话](../../../architecture/state/sessions.md)
 
-[Observable Question](#observable-question) · [Measured Workflow](#measured-workflow) · [Scenario Evidence](#scenario-evidence)
+相关资料　[实现状态](../../STATUS.md) · [执行队列](../../PLAN.md) · [未解决的缺口](../../REMAINING.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Measured Workflow](#measured-workflow) · [Scenario Evidence](#scenario-evidence)
+
+## 要核实的行为
 
 Can a user with a long leader transcript and several concurrent Agents locate
 the Agent that needs attention, switch to a usable child transcript, resolve
@@ -32,7 +30,7 @@ The audit treats the following as separate claims:
 - **recovery:** live attach, replay-only restore, process restart, and fork do
   not create false actionability or lose lineage.
 
-## Decision
+## 当时的决定
 
 P10 found one observable navigation defect and no architecture-level trace or
 session gap. The picker rendered the leader as `main` but searched only stored
@@ -114,7 +112,7 @@ extra detail/thread action is a material workflow cost.
   or multi-process correctness failure;
 - opening a visual redesign from latency numbers already far below budget.
 
-## Primary Source Anchors
+## 主要源码入口
 
 ### Eino-Agent
 

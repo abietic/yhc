@@ -1,22 +1,19 @@
-# P43.0 Real-Repository Evaluation Baseline
+# P43.0 真实仓库评测的起点
 
 **Status:** historical
 **Execution state:** complete; G29 closed
 **Snapshot:** 2026-08-02
 **Promotion snapshot:** `03faac2575a0de6e17c54d1c310cfd4eba081649`
 
-> **Ownership:** the completed P43.0 harness, report, fixture, evidence, and
-> rollback contract. Delivery evidence is in
-> [`p43-0-real-repository-evaluation.md`](../history/runtime/p43-0-real-repository-evaluation.md).
-> The promotion reproduction belongs in
-> [`p43-0-real-repository-evaluation-promotion.md`](../verification/p43-0-real-repository-evaluation-promotion.md).
-> This document does not make an evaluation score authoritative.
+> **Ownership:** 用范围明确的仓库任务补充协议与内部轨迹检查，区分评测工具可运行和模型实际完成任务。
 
 [设计契约](README.md) · [当前文档 · 测试策略](../../contributing/testing-strategy.md)
 
-[Decision](#decision) · [Isolation Claim Boundary](#isolation-claim-boundary) · [Implementation Boundary](#implementation-boundary) · [Evidence And Owners](#evidence-and-owners)
+相关资料　[P43.0 真实仓库评测基线](../history/runtime/p43-0-real-repository-evaluation.md) · [P43.0 真实仓库评测原型](../verification/p43-0-real-repository-evaluation-promotion.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Isolation Claim Boundary](#isolation-claim-boundary) · [实现范围](#实现范围) · [Evidence And Owners](#evidence-and-owners)
+
+## 当时的决定
 
 P43.0 completed under `combine`:
 
@@ -181,7 +178,7 @@ separate bounded buffers; truncation is explicit. An existing output path,
 link, non-regular file, insecure parent, or replacement race fails before
 publication.
 
-## Implementation Boundary
+## 实现范围
 
 P43.0 is one non-production harness PR:
 
@@ -226,7 +223,7 @@ Final closeout runs the focused evaluation tests, `make fmt`, `make lint`,
 `make lint-new`, and `git diff --check`. The opt-in baseline command must also
 run twice successfully from a clean checkout.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback removes only `scripts/evaluation`, its fixture, the opt-in invocation,
 P43.0 closeout documentation, and G29 closure. Production code, QueryEngine,

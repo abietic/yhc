@@ -1,16 +1,15 @@
-# G11.E3 Content Projection Geometry
+# G11.E3 内容的水平布局
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.E3 delivery result, content render-environment projection,
-> focused evidence, compatibility, and rollback
+> **Ownership:** 水平裁剪和补齐从同一渲染环境取得列宽计算规则，避免不同内容各自猜测可用宽度。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility Boundary](#compatibility-boundary) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Compatibility Boundary](#compatibility-boundary) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice makes the App-selected immutable
 [`RenderEnvironment`](../../../../internal/tui/render_environment.go) the
@@ -57,7 +56,7 @@ truncation, tab expansion, control balancing, and welcome mascot bounds follow
 the selected project display-cell grid rather than byte/rune length,
 `x/ansi`, or Lip Gloss width selection.
 
-## Verification
+## 验证方法
 
 Focused evidence covers:
 
@@ -97,7 +96,7 @@ files / 26,668 lines, and 57 live `go list` packages including scripts. The
 complete Makefile test gate passes 5,035 tests. An independent bounded review
 found no blocking regression and accepted the slice.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback reverts the content-geometry owner, exact-environment history adapter,
 tool/diff/error propagation, direct App expanded/raw/welcome/notification

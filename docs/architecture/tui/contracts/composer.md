@@ -4,16 +4,15 @@
 
 **Last verified:** 2026-10-26
 
-**Ownership:** `internal/tui` owns one mutable active-draft projection;
-`QueryEngine` owns accepted prompt and queued-input truth.
+> **Ownership:** `internal/tui` 维护当前草稿，`QueryEngine` 记录已接收的提示和排队输入。
 
 粘贴一段日志后，用户还可以移动光标、附上图片或撤销修改。提交时，界面把当时的文字和结构化内容作为一份快照交给引擎。排查丢字或重复发送，先对照提交时的快照和接收结果，再检查返回时的草稿是否仍属于同一条对话。
 
-[编辑与撤销](editing.md) · [运行中的输入](busy-queue.md) · [历史记录](#persistence-and-sanitization)
+[编辑与撤销](editing.md) · [运行中的输入](busy-queue.md) · [历史记录](#保存与脱敏)
 
-[编辑与同步](#editing-and-reconciliation) · [命令参数](#command-arguments) · [输入建议](#next-prompt-ghost) · [输入来源](#input-sources) · [提交顺序](#ordered-submission) · [旁路提问](#side-questions)
+[编辑与同步](#编辑与状态同步) · [命令参数](#命令参数) · [输入建议](#下一条输入的灰字建议) · [输入来源](#输入来源) · [提交顺序](#按原顺序提交) · [旁路提问](#旁路提问)
 
-## Model
+## 草稿状态
 
 Each thread view owns text, cursor, and a bounded set of
 [`threadComposerElement`](../../../../internal/tui/thread_view_state.go)
@@ -36,7 +35,7 @@ Image:  element ID -> one draft-media entry; range -> visible label
 Paste:  range -> visible label; Value -> retained source text
 ```
 
-## Invariants
+## 必须保持的行为
 
 1. `text[Start:End]` in rune coordinates equals `Label` exactly.
 2. Live element ranges do not overlap and image IDs are unique.
@@ -58,7 +57,7 @@ The bounds come from
 [`attachments.MaxAttachmentBytes`](../../../../internal/tui/attachments/attachments.go)
 and [`composer_elements.go`](../../../../internal/tui/composer_elements.go).
 
-## Editing And Reconciliation
+## 编辑与状态同步
 
 [`reconcileComposerElements`](../../../../internal/tui/composer_elements.go)
 finds one contiguous edit using the longest common rune prefix and suffix.
@@ -72,7 +71,7 @@ recalled submitted rich row restores only sanitized text and an explicit
 `image content not restored` label; it never reconstructs image elements.
 Detailed editing behavior is owned by [`editing.md`](editing.md).
 
-## Command arguments
+## 命令参数
 
 Command-name completion reads the engine command registry and matches canonical
 names and aliases. Tab accepts the selected row, or the first row when none is
@@ -169,7 +168,7 @@ Candidate and terminal regressions are in
 [`argument_completion_test.go`](../../../../internal/tui/argument_completion_test.go)
 and [`argument_completion_pty_unix_test.go`](../../../../internal/tui/argument_completion_pty_unix_test.go).
 
-## Next-prompt ghost
+## 下一条输入的灰字建议
 
 After an ordinary leader turn completes successfully, the TUI may request one
 model-generated next prompt from
@@ -194,7 +193,7 @@ The manual path displays progress and a bounded explanation when the request
 is suppressed, empty, filtered, timed out, cancelled, failed, or invalidated
 by a route change. Automatic post-turn requests remain quiet when they produce
 no candidate. The shared result and reason-code owner is
-[`Interactive prompt suggestions`](../../platform/runtime-services.md#interactive-prompt-suggestions).
+[`Interactive prompt suggestions`](../../platform/runtime-services.md#交互式输入建议).
 
 Pressing the shortcut again while a request is pending exposes its progress
 without starting another call. Typing, `Esc`, or `Ctrl+C` dismisses the
@@ -212,7 +211,7 @@ with the user's actual edit. YHC exposes one candidate and does not cycle
 alternatives. The ordinary `Ask anything...` initial placeholder remains local
 and is not generated from Git history.
 
-## Input Sources
+## 输入来源
 
 - A paste over 800 runes becomes a compact placeholder and retains its bounded
   source text
@@ -472,7 +471,7 @@ the attachment total. Counts do not trim context, block submission or trigger
 compaction. Short viewports keep warnings, sort state, row estimates and close
 controls ahead of optional summary/detail rows.
 
-## Ordered Submission
+## 按原顺序提交
 
 [`captureComposerSubmission`](../../../../internal/tui/composer_submission.go)
 performs one stable rune walk over the validated draft:
@@ -517,7 +516,7 @@ QueryEngine independently performs authoritative format, decoded-byte,
 aggregate, pixel, animation, MIME, capability, generation, and
 terminal-boundary admission.
 
-## Persistence And Sanitization
+## 保存与脱敏
 
 Prompt-recall history is separate from transcript truth.
 `expandComposerElementsForPersistence` expands paste text and converts file,
@@ -534,7 +533,7 @@ Pending leader input follows [`busy-queue.md`](busy-queue.md). The TUI
 rebuilds a bounded sanitized descriptor preview from engine truth; no separate
 rich preview exists.
 
-## Evidence
+## 核验依据
 
 - ordered validation, image-only input, missing/overlapping media, async-load
   fencing, admission settlement, GC, and sanitized rewrite:
@@ -559,7 +558,7 @@ rich preview exists.
 The cross-entrypoint program and remaining ACP work are owned by
 [`P30 Cross-Entrypoint Multimodal Input`](../../../migration/plans/p30-cross-entrypoint-multimodal-input.md).
 
-## Side questions
+## 旁路提问
 
 `/btw [question]` is TUI-only, available during ordinary leader turns as well
 as idle input. The registry owns availability metadata and a typed UI action;

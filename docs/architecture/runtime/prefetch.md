@@ -1,18 +1,16 @@
-# Query Prefetch
+# 记忆与 Skill 的异步预取
 
 **Status:** current
 **Wiring:** query enrichers are active; the standalone runner is outside production wiring
 **Last verified:** 2026-12-11
 
-> **Ownership:** This file owns asynchronous memory/skill enrichment used by
-> canonical ProjectGraph round preparation and the separate generic prefetch library. Prompt construction
-> order belongs in [`context-assembly.md`](context-assembly.md); memory and skill stores
-> belong in [`memory-directory.md`](../state/memory-directory.md) and
-> [`skills.md`](../capabilities/skills.md).
+> **Ownership:** 区分 ProjectGraph 准备请求时使用的异步结果与通用预取库的能力。
+
+相关资料　[模型请求中的上下文顺序](context-assembly.md) · [长期记忆目录与 Worktree 隔离](../state/memory-directory.md) · [Skill 加载、隔离与调用](../capabilities/skills.md)
 
 排查“记忆文件存在，模型却没看到”时，分别核对项目根、预取完成时间和本轮实际消费的结果。异步任务已经启动，只能证明收集开始了。
 
-## Active Query Path
+## 查询期间的预取
 
 The canonical ProjectGraph lifecycle uses two small best-effort prefetchers, not
 `PrefetchRunner`.
@@ -91,10 +89,10 @@ Discovery runs in a background worker; collection waits for an accepted
 `Start`. At the after-tool safe point, `CollectMissing` filters identical skill
 attachments already present in the active model context. The matching,
 collection, source-generation, and re-delivery contracts are owned by
-[Skills](../capabilities/skills.md). Explicit `Skill` invocation remains the
+[Skill 加载、隔离与调用](../capabilities/skills.md). Explicit `Skill` invocation remains the
 path for a requested invocation rather than automatic discovery.
 
-## Standalone Prefetch Library
+## 独立预取库
 
 `PrefetchRunner` and `PrefetchCache` implement a separate library surface:
 TTL/priority caching plus Git status, `CLAUDE.md`/`AGENTS.md`/settings reads,
@@ -108,7 +106,7 @@ and skill-directory listings. No production composition root constructs a
 | `PrefetchRunner` | Outside the production call path. |
 | `PrefetchCache` | Used by `PrefetchRunner`; not the cache behind active memory/skill prefetch. |
 
-## Code References
+## 源码入口
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -119,7 +117,7 @@ and skill-directory listings. No production composition root constructs a
 | library runner | [`PrefetchRunner.RunPrefetch`](../../../engine/prefetch/runner.go) | Implements the disconnected generic runner. |
 | cache eviction | [`PrefetchCache.Set`](../../../engine/prefetch/cache.go) | Defines TTL/priority library behavior. |
 
-## Example
+## 示例
 
 A user prompt containing a skill name can receive the skill body as a
 `skill_prefetch` attachment after a tool round. Code that requires the skill

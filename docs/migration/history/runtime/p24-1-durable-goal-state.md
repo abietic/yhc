@@ -1,22 +1,19 @@
-# P24.1 Durable Goal State
+# P24.1 保存 Goal 状态
 
 **Created:** 2026-07-28
 **Completed:** 2026-07-28
 **Status:** historical
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for P24.1. Current Goal state and recovery
-> behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`sessions.md`](../../../architecture/state/sessions.md), and
-> [`recovery.md`](../../../architecture/runtime/recovery.md). Executable order
-> belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 为已保存的根会话添加带版本的目标记录，让跨轮执行能在同一份持久状态上继续。
 
 [交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Restore And Failure Semantics](#restore-and-failure-semantics) · [Evidence](#evidence)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [请求失败分类、重试与过载切换](../../../architecture/runtime/recovery.md) · [执行队列](../../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [实际交付范围](#实际交付范围) · [Restore And Failure Semantics](#restore-and-failure-semantics) · [核验依据](#核验依据)
+
+## 用户遇到的问题
 
 A saved root Session had no typed, versioned Goal record. Later cross-turn
 continuation could therefore not bind objective, lifecycle revision, status,
@@ -26,7 +23,7 @@ P24.1 closes only that prerequisite. It adds no QueryEvent, model tool, slash
 command, runtime item, automatic continuation, provider admission/accounting,
 transport capability, or UI. A persisted Goal cannot start work.
 
-## Delivered Contract
+## 实际交付范围
 
 One saved root Session may own one unfinished Goal. The internal QueryEngine
 service creates, edits, pauses, resumes, changes a budget, or clears it under
@@ -71,7 +68,7 @@ engine on delivery or commit failure. A failed command delivery therefore
 leaves no live registration or process-local restore owner while the durable
 paused Goal converges on retry.
 
-## Evidence
+## 核验依据
 
 The implementation and focused fixtures are owned by:
 
@@ -96,7 +93,7 @@ normalization, then the false-abort risk across two durable owners, and finally
 the ACP cleanup leak. The corrected retry-only commit state and close-on-
 failure integration passed re-review with no remaining finding.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The nested Goal record is additive. A rollback binary ignores it and continues
 ordinary explicit-turn Session behavior; it neither resumes nor deletes Goal

@@ -1,16 +1,14 @@
-# P31.1b Authoritative WorkBoard Verification
+# P31.1b 切换到 WorkBoard v2
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P31.1b only
 
-> **Ownership:** reproducible acceptance evidence for WorkBoard v2 authority,
-> exact Task/Todo compatibility, marker-last cutover, Session lifecycle,
-> forward-only recovery, failure isolation, and source-owner boundaries.
+> **Ownership:** 核对 Task 和 Todo 是否从同一块工作板读取与写入，并检查切换和恢复后的数据。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p31-1b-authoritative-workboard.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -24,7 +22,7 @@
 | Concurrency | Focused race tests cover root/child Task/Todo mutation, cutover, lifecycle gates, independent engines, Task inspection, Session deletion, and adapter/store access. |
 | Review | Independent review found and closed post-rename retry duplication, legacy child Todo omission, marked in-memory scope divergence, and cross-restart quarantine gaps. Final re-review reported no findings. |
 
-## Commands
+## 执行命令
 
 ```text
 go test ./engine/internal/workboard ./tools ./engine/session ./engine ./cmd/eino-agent/cmd -run 'Test(P311b|LogicalWorkAdapter|StoreCutover|StoreMarker|StoreVisible|StoreInspect|ArtifactStore|ExplicitNonSession|DeleteSession_WorkBoard|ChildTaskLifecycle|ConcurrentTaskInspection|ConcurrentEnginesOwn|SessionsRecoverWorkBoard|SessionsDelete)' -count=1 -timeout=8m

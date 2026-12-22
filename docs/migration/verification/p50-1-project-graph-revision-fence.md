@@ -1,17 +1,15 @@
-# P50.1 ProjectGraph Rebuilt-Revision Fence Verification
+# P50.1 重建权限动作后的版本检查
 
 **Status:** verification
 **Last verified:** 2026-08-07
 
-> **Ownership:** reproducible evidence that one ProjectGraph resume batch
-> rejects policy drift introduced after its live check but before action
-> rebuild, without adding a global policy lock
+> **Ownership:** 在首次检查和动作重建之间修改策略，观察同批恢复中的旧决定是否被拒绝。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-1-project-graph-revision-fence.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../superpowers/plans/2026-08-07-p50-1-project-graph-revision-fence.md)
 
-[Contract](#contract) · [Test-First And Interleaving Evidence](#test-first-and-interleaving-evidence) · [Failure, Cancellation, And Late-Submit Evidence](#failure-cancellation-and-late-submit-evidence)
+[行为约定](#行为约定) · [Test-First And Interleaving Evidence](#test-first-and-interleaving-evidence) · [Failure, Cancellation, And Late-Submit Evidence](#failure-cancellation-and-late-submit-evidence)
 
-## Contract
+## 行为约定
 
 Ordinary ProjectGraph decisions retain one immutable base policy revision and
 one batch-local current revision. Under the existing batch mutex, QueryEngine
@@ -60,7 +58,7 @@ persists no rule, leaves no queued decision, and executes zero tools. Reusing
 the late claimed item then returns `persistence_error` because no active
 interrupt remains and still executes zero tools.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/ -run '^(TestP501|TestProjectGraphHITLExecution)' -count=1 -timeout=60s
@@ -82,7 +80,7 @@ git diff --check
 All listed commands pass on the final closeout tree. Remote CI remains a
 separate merge gate.
 
-## Evidence Limits
+## 证据能说明什么
 
 The fixtures prove process-local ProjectGraph settlement, settings persistence,
 public resume cancellation, late-item rejection, exact rule contents, and race

@@ -1,16 +1,13 @@
-# Memory Directories
+# 长期记忆与工作树隔离
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** This file owns persistent private, team, and custom-Agent
-> memory directories, indexes, prompt policy, snapshot seeding, and shared-write
-> safety. Session-derived compaction memory and effective config/auth resolution
-> are separate owners.
+> **Ownership:** 定位私有、团队与自定义 Agent 的记忆目录，核对索引和注入时机。
 
 会话转到临时 worktree 后，工作目录与长期记忆根可能不同。写入前先核对项目根、记忆作用域和索引文件，避免把长期资料留在即将删除的目录里。
 
-## Runtime Boundary
+## 运行时职责
 
 Persistent file memory is independent from transcript and compaction memory:
 
@@ -27,7 +24,7 @@ worktree that clean completion removes. Filesystem tools, project rules, and
 project skills use the child worktree CWD independently. Session resume updates
 the stable memory root to the restored session CWD.
 
-## Path and Scope Model
+## 路径与作用域
 
 | Scope | Root |
 |---|---|
@@ -41,7 +38,7 @@ Auto memory is disabled by the explicit disable flag or simple/bare mode.
 Library callers opt in through `QueryEngineConfig.EnablePersistentMemory`; that
 keeps embedded runtimes from acquiring an implicit home-directory write owner.
 
-## Prompt Assembly
+## 记忆如何进入模型请求
 
 `BuildUnifiedMemoryPrompt` creates enabled roots, emits the private/team write
 policy, reads each `MEMORY.md` independently, and injects private before team.
@@ -60,7 +57,7 @@ flowchart LR
     Agent --> Child["child Agent system prompt"]
 ```
 
-## Topic Discovery and Snapshots
+## 主题发现与快照
 
 `ScanMemoryFiles` recursively discovers Markdown topic files, excludes every
 `MEMORY.md`, reads bounded frontmatter, sorts newest first, and caps results.
@@ -75,14 +72,14 @@ Keep advances only the marker. Replace removes only top-level local Markdown,
 preserves other content, installs direct snapshot files, then advances the
 marker after success.
 
-## Shared-Write Safety
+## 共享写入的保护措施
 
 Team-memory Write/Edit paths must pass both logical and filesystem-resolved
 containment, including symlink chains and non-existent tails. The proposed full
 content is scanned for bounded high-confidence credential formats before
 persistence. Generic words such as `token` are not treated as credentials.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -94,7 +91,7 @@ persistence. Generic words such as `token` are not treated as credentials.
 | Write/Edit guards | [`tools/write.go`](../../../tools/write.go), [`tools/edit.go`](../../../tools/edit.go) |
 | child stable-memory/worktree split | [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go) |
 
-## Example
+## 示例
 
 ```markdown
 ---

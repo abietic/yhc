@@ -1,21 +1,17 @@
-# P47.4 Mixed Rows and Stable Selection
+# P47.4 在同一列表区分工作项与执行实例
 
 **Status:** historical
 **Advanced gap:** G41 remains open for P47.5-P47.7
 **Completed:** 2026-08-07
 **Adoption:** `project-native`
 
-> **Ownership:** completion evidence for the mixed Ctrl+T row projection,
-> exact presentation selection, compatibility boundaries, and partial G41
-> closure. Current behavior belongs in the [Task and Agent runtime
-> architecture](../../../architecture/runtime/tasks-and-agents.md) and the
-> [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 工作项描述要做的事，执行行表示某一次具体尝试。两类行用文字区分，排序稳定，选择跟随行的完整标识。当时只完成了 G41 的一部分。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-4-mixed-rows.md)
 
-[Outcome](#outcome) · [Compatibility](#compatibility) · [Rollback](#rollback)
+[交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 P47.4 keeps `QueryEngine.TaskExplorerSnapshot` as the ordered runtime read
 model and deepens only the `TaskExplorerPanel` Module. Ctrl+T now opens one
@@ -30,7 +26,7 @@ only that exact value. A missing row selects the clamped prior cursor; an empty
 projection clears cursor, selection, detail, and offset; resize changes only
 the visible offset.
 
-## Compatibility
+## 兼容性
 
 The engine snapshot, group ordering, action declaration, public API, durable
 state, replay, WorkBoard, transcript, permission, ACP, and wire contracts did
@@ -44,7 +40,7 @@ P47.5 still owns local filters, focus regions, mouse/key parity, and resolved
 hints. P47.6/P47.7 still own snapshot tabs and lazy transcript/output/lineage
 I/O. G41 therefore remains open.
 
-## Proof And Review
+## 验证与评审
 
 Collision-heavy tests cover same-label WorkItems, same-thread executions, and
 multiple generations; insertion, reorder, removal, empty state, and resize;
@@ -61,7 +57,7 @@ changes no terminal protocol or process lifecycle, so it claims no new PTY,
 physical-terminal, live-provider, or real-repository acceptance. Remote CI
 remains a separate protected-master PR gate.
 
-## Rollback
+## 回退条件与步骤
 
 A squash revert can route Ctrl+T back to the logical-only private projection
 and remove the mixed labels and identity tightening without durable migration.

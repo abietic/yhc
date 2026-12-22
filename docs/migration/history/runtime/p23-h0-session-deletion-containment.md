@@ -1,22 +1,19 @@
-# P23.H0 Session Deletion Containment
+# P23.H0 统一会话删除路径
 
 **Status:** historical
 **Closed gaps:** G15
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** delivery evidence for contained engine and ACP session
-> deletion. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); remaining
-> ACP work and executable order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** ACP 改由 `engine/session.DeleteSession` 处理删除，移除协议层自行拼接文件路径的做法。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+相关资料　[P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+
+## 当时的决定
 
 P23.H0 was delivered under the **`combine`** decision:
 
@@ -29,7 +26,7 @@ P23.H0 was delivered under the **`combine`** decision:
 - preserve the established non-transactional failure semantics after a valid
   deletion starts.
 
-## Outcome
+## 交付结果
 
 `DeleteSession` now resolves the configured transcript root and preflights the
 transcript, `.tmp`, runtime-input, and ProjectGraph-checkpoint paths before
@@ -46,7 +43,7 @@ idempotent success for a missing durable session.
 No public protocol version, durable schema, transcript format, provider route,
 or non-ACP session-administration command changed.
 
-## Evidence
+## 核验依据
 
 Focused engine tests prove:
 
@@ -113,7 +110,7 @@ Rollback is one code-and-test unit. Disabling the advertised ACP delete
 capability is the safe operational fallback; restoring the previous direct
 handler would reopen G15.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -123,7 +120,7 @@ handler would reopen G15.
 | engine negative matrix | [`delete_test.go`](../../../../engine/session/delete_test.go) | Proves containment, target ownership, zero-mutation rejection, and valid cleanup |
 | ACP entrypoint matrix | [`agent_session_test.go`](../../../../server/acp/agent_session_test.go) | Proves active/inactive/missing behavior, import ordering, and registry safety |
 
-## Next State
+## 后续状态
 
 G15 is closed. P23.H1-P23.5 remain queued; none becomes executable until root
 `PLAN.md` explicitly selects one next slice.

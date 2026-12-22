@@ -1,20 +1,18 @@
-# P30.0 Multimodal Characterization And Owner Seam
+# P30.0 固定多模态行为基线
 
 **Status:** historical
 **Completed:** 2026-07-29
 **Last verified:** 2026-07-29
 
-> **Ownership:** completed P30.0 `combine` decision, characterization outcome,
-> owner inventory, compatibility boundary, verification, and rollback. Current
-> behavior remains in the architecture documents; later P30 execution belongs
-> in [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md)
-> and root [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 记录已有请求和媒体处理行为，为后续变化提供对照。该阶段保留原有 API、存储格式和界面。
 
 [交付档案](../README.md) · [同项验证](../../verification/p30-0-multimodal-characterization.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md) · [执行队列](../../PLAN.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 P30.0 proved the accepted G32 premises without changing production behavior,
 public APIs, persisted schemas, provider requests, capability advertisement,
@@ -40,7 +38,7 @@ compaction/recovery, ACP ingress, capability, and provider-lowering ownership
 map is retained in
 [`p30-0-multimodal-characterization.md`](../../verification/p30-0-multimodal-characterization.md).
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.0 used `combine`:
 
@@ -55,7 +53,7 @@ Compatibility is unchanged because the slice added tests and documentation
 only. It did not accept a new media kind, advertise ACP image/embedded support,
 fetch ResourceLinks, move bytes, alter recovery, or make P30.1 executable.
 
-## Verification
+## 验证方法
 
 Closeout passed the focused P30 suites, all package race suites required by the
 promotion freeze, and repository/documentation gates:
@@ -84,7 +82,7 @@ Passing these fixtures proves the current mismatch and owner map. It does not
 prove P30's target ordered input, capability resolver, private media
 durability, ACP rich path, or safe recovery.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback removes the P30.0 tests, test-only target types, verification record,
 and tracker/history updates. There is no production or durable-state rollback.
@@ -93,7 +91,7 @@ P30.1-P30.6 remain accepted but queued. No successor became `Ready` as a side
 effect of this closeout; root `PLAN.md` must perform a separate evidence-backed
 selection.
 
-## Current Replacements
+## 当时采用的替代方案
 
 - Current TUI composer behavior:
   [`composer.md`](../../../architecture/tui/contracts/composer.md)

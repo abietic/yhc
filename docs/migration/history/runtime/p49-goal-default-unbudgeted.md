@@ -1,20 +1,21 @@
-# P49 Default-Enabled Budget-Optional Goal
+# P49 默认开启 Goal，允许省略预算
 
 **Status:** historical
 **Closed gaps:** G21, G47
 **Completed:** 2026-08-07
 **Adoption:** `adapt`
 
-> **Ownership:** completion record for P49/G21/G47; current behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`sessions.md`](../../../architecture/state/sessions.md), and
-> [`configuration.md`](../../../architecture/platform/configuration.md)
+> **Ownership:** 在受支持的 TUI 和 Plain 入口中，已保存的根会话在未指定开关时默认启用 Goal。创建目标可以省略 token 预算，恢复后仍保留这一选择。显式预算必须为正数。
 
-[交付档案](../README.md) · [同项验证](../../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
+[交付档案](../README.md) · [同项验证](../../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md) · [实施记录](../../../superpowers/plans/2026-08-07-p49-goal-default-unbudgeted.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback) · [Evidence](#evidence)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [分层配置快照与生效边界](../../../architecture/platform/configuration.md)
 
-## Outcome
+早期评估　[P24.6 为什么暂缓默认开启](../../verification/p24-6-default-promotion-readiness.md)
+
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退) · [核验依据](#核验依据)
+
+## 交付结果
 
 Supported saved-root TUI and Plain composition roots now project Goal as
 enabled when configuration omits the field. An explicit create without a token
@@ -38,7 +39,7 @@ continue remain mandatory. Ordinary headless, unnegotiated ACP, child/review,
 administration, Plan, standalone MCP, and generic runtime-item paths gain no
 Goal authority.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Explicit `goal.enabled: false` remains the kill switch. Default enablement
 alone creates no Goal and makes no provider call. Direct low-level
@@ -52,7 +53,7 @@ restart fixture proves that this order leaves an unbudgeted Goal paused with no
 wake channel, claim, or dispatch. New schema versions have no downgrade writer;
 older readers fail closed until P49 is restored or the Goal is cleared.
 
-## Evidence
+## 核验依据
 
 State, continuation, provider-admission, configuration, TUI, Plain, Headless,
 ACP, disable-first, quiesced-restart, race, and Unix PTY fixtures pin the

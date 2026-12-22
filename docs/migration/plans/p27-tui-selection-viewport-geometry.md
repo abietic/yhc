@@ -1,17 +1,14 @@
-# P27 TUI Selection Viewport Geometry
+# P27 终端选区与视口
 
 **Status:** historical
 **Created:** 2026-07-26
 **Last updated:** 2026-07-28
 
-> **Ownership:** accepted G30 selection-geometry, extraction, and clipboard
-> contract; ordered atomic slices; promotion gates; and rollback boundaries.
-> Root [`migration/PLAN.md`](../PLAN.md) alone owns executable order and slice
-> state.
+> **Ownership:** 用户滚动后复制的文字应该对应当前看见的行。坐标换算、文本提取与剪贴板写入需要分开核对。
 
 [设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Invariants](#frozen-invariants)
+[用户能看到的变化](#用户能看到的变化) · [已复现的问题](#已复现的问题) · [范围与排除项](#范围与排除项) · [需要保持的行为](#需要保持的行为)
 
 The source and reference evidence is frozen in
 [`selection-viewport-geometry-audit.md`](../reference/tui/selection-viewport-geometry-audit.md).
@@ -33,7 +30,7 @@ slice.
 This is a post-G11 interaction defect and does not reopen or rewrite the
 completed G11 frame-integrity history.
 
-## User Outcome
+## 用户能看到的变化
 
 Selecting visible transcript text copies exactly that text in every supported
 sticky-header, padding, scrolling, overlay, ANSI, and Unicode frame. Visual
@@ -42,7 +39,7 @@ all resolve through one final-frame geometry owner. Chrome cannot silently
 become transcript content, and clipboard feedback does not claim success when
 no delivery path completed.
 
-## Reproduced Problem
+## 已复现的问题
 
 At the frozen pre-fix snapshot, when the chat was scrolled away from follow
 mode, [`ChatView.Render`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1410)
@@ -64,7 +61,7 @@ Current tests cover sticky rendering, selection mapping without sticky chrome,
 and grapheme cell slicing separately. They do not combine the reported
 sticky-header frame with hit, highlight, and copy assertions.
 
-## Decision
+## 当时的决定
 
 P27 uses `combine`:
 
@@ -85,7 +82,7 @@ Codex's terminal-native behavior remains an escape path, not the primary
 solution: the requested application-managed highlight and copy experience must
 continue to work without Shift.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P27 owns:
 
@@ -191,7 +188,7 @@ reflow inputs. Scroll-only frame changes may reproject an endpoint with the
 same `contentGen`; a changed `contentGen` must either produce an exact
 documented reprojection or clear/fail the selection.
 
-## Frozen Invariants
+## 需要保持的行为
 
 - Screen row to transcript point and transcript point to final row consume the
   same immutable projection produced with the visible frame.
@@ -302,7 +299,7 @@ This inventory is exhaustive for rows published by `ChatView`. Status, footer,
 sidebar, modal, and out-of-rectangle cells remain App-owned outer chrome and
 never enter the chat projection.
 
-## Ordered Slices
+## 分步实施顺序
 
 ### P27.1 — Final-frame projection and sticky-header correctness (completed 2026-07-28)
 
@@ -602,7 +599,9 @@ and doubles the inner OSC escape byte. With `STY` and no tmux marker, GNU
 screen DCS passthrough is exactly
 `\x1bP\x1b]52;c;<base64>\x07\x1b\\`: it has no `tmux;` prefix and does not
 double the inner OSC escape byte. tmux takes precedence when both marker
-classes exist. With neither multiplexer marker, the unwrapped packet is
+classes exist.
+
+With neither multiplexer marker, the unwrapped packet is
 written through `TerminalOutput`. These wrappers prove only the bytes sent to
 the selected transport. tmux `allow-passthrough`, screen configuration,
 terminal support, permission, and final clipboard contents remain environment
@@ -663,7 +662,7 @@ composition roots remain out of scope.
 Rollback reverts the command/result adapter and restores the previous dual
 attempt. It does not roll back P27.1 geometry or P27.2 extraction.
 
-## Verification Matrix
+## 验证场景与结果
 
 Each implementation PR runs its focused tests plus:
 

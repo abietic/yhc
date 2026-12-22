@@ -1,4 +1,4 @@
-# eino-agent TUI Baseline Snapshot Report
+# 2026-07-10 终端实现基线
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-10
@@ -6,13 +6,11 @@
 **Scope:** `internal/tui`, engine/TUI event binding, sessions, permissions,
 tasks, Agents, input, rendering, and tests
 
-> **Ownership:** eino-agent TUI baseline at the named repository snapshot;
-> current behavior lives in
-> [`architecture/tui/README.md`](../../../architecture/tui/README.md)
+> **Ownership:** 这次对照开始时，eino-agent 已经支持哪些界面行为？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Permissions and User Questions](#permissions-and-user-questions) · [Verification Strategy](#verification-strategy) · [Architectural Risks](#architectural-risks)
+[Permissions and User Questions](#permissions-and-user-questions) · [验证策略](#验证策略) · [Architectural Risks](#architectural-risks)
 
 > **Closeout follow-up (2026-07-14):** This report preserves the initial audit
 > snapshot. The resulting M0-M7 program is complete; its delivery evidence is
@@ -120,7 +118,7 @@ tasks, Agents, input, rendering, and tests
   Verification passes 3515 tests, focused race, four builds,
   lint, manifest, golden, and diff gates.
 
-## Executive Summary
+## 主要结论
 
 `eino-agent` already has a substantial TUI. It is not a minimal chat demo. The
 current implementation includes streaming assistant/thinking output, tool
@@ -165,7 +163,7 @@ The largest production files are `app.go`, `chat.go`, `markdown.go`,
 `permission_prompt.go`, `background_tasks.go`, `teams.go`, and
 `error_display.go`.
 
-## Architecture
+## 架构
 
 ```mermaid
 flowchart TD
@@ -196,7 +194,7 @@ There are currently several parallel state planes:
 The system works for a single visible leader conversation, but no layer is yet
 the canonical multi-thread runtime projection.
 
-## Primary Source Anchors
+## 主要源码入口
 
 | Concern | Primary source |
 |---|---|
@@ -462,7 +460,7 @@ Current limitations relative to the references:
 These are polish and compatibility items after the runtime state model, not the
 first blocker for Agent UX.
 
-## Verification Strategy
+## 验证策略
 
 The TUI has focused tests for input, dialogs, permissions, resume, streaming,
 Markdown, tools, selection, scroll, Vim, welcome lifecycle, and rendering
@@ -515,7 +513,7 @@ tests rather than one combinatorial golden file.
 - lazy transcript session preview;
 - broad golden/PTY Agent workflows.
 
-## Strengths
+## 适用场景与优势
 
 - Broad feature coverage in a native Go TUI.
 - Strong imperative query-loop fidelity.
@@ -555,7 +553,7 @@ The complete historical phased recommendation is in
 [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md). Current
 work is owned by [`migration/PLAN.md`](../../PLAN.md).
 
-## Related Reports
+## 相关报告
 
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`codex.md`](codex.md)

@@ -37,7 +37,7 @@ that an unlogged run cannot support measured delegation or ROI claims.
    behavior rather than current project source.
 6. Use `$human-agent-docs` when reader-task structure, terminology, examples,
    tables, diagrams, or accessibility need substantive improvement. This skill
-   retains ownership of Eino facts and document routing.
+   owns YHC source verification and document routing.
 
 ## Select exactly one fact owner
 

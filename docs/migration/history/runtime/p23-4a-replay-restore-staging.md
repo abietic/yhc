@@ -1,22 +1,18 @@
-# P23.4a Replay Snapshot and Restore Staging
+# P23.4a 回放快照与恢复准备
 
 **Status:** historical
 **Completed:** 2026-07-28
 **Last verified:** 2026-07-28
 
-> **Ownership:** delivery evidence for the immutable session replay snapshot
-> and non-persisting restore-staging lifecycle. Current behavior belongs in
-> [`sessions.md`](../../../architecture/state/sessions.md) and
-> [`transcripts.md`](../../../architecture/state/transcripts.md); remaining ACP
-> work and executable order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** `LoadSessionReplay` 读取与版本绑定的不可变快照，供后续加载和恢复步骤使用。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [对话记录持久化与上下文重置边界](../../../architecture/state/transcripts.md) · [P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P23.4a was delivered as a **`project-native`** prerequisite inside the accepted
 P23 **`combine`** program:
@@ -34,7 +30,7 @@ The slice did not advertise ACP load, send replay notifications, paginate
 session listing, implement stdio MCP, change the durable schema, adopt ACP v2,
 or replace QueryEngine.
 
-## Outcome
+## 交付结果
 
 `LoadSessionReplaySnapshot` reads the same transcript and selects the same
 final active lifecycle context as ordinary resume. Each ordered item retains
@@ -68,7 +64,7 @@ decision wins, and a pre-commit close is a non-persisting abort.
 Ordinary and administration construction, resume ordering, checkpointing, and
 close behavior remain unchanged. ACP does not consume either primitive yet.
 
-## Evidence
+## 核验依据
 
 Focused snapshot, staging, deferred-activation, durable-byte, cancellation,
 ordinary-regression, and transition-race tests passed:
@@ -103,7 +99,7 @@ idempotent abort, one-way commit, blocked pre-commit runtime including `/new`,
 deferred catalog/hook/MCP/watcher/service activation, ordinary persistence,
 and `Commit`/`Abort`/`Close` race linearization.
 
-## Compatibility and Rollback
+## 兼容性与回退
 
 No ACP client-visible capability or notification changed. Ordinary embedders
 continue to use `NewQueryEngine`, `ResumeSession`, and persistent `Close`;
@@ -117,7 +113,7 @@ producer and consumer must roll back together so ACP cannot advertise load
 without validation and non-persisting failure cleanup. No durable migration or
 data rollback is required.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -129,7 +125,7 @@ data rollback is required.
 | replay fixtures | [`replay_snapshot_test.go`](../../../../engine/session/replay_snapshot_test.go) | Proves identity, strict validation, clone isolation, cancellation, and exact read-only behavior |
 | staging fixtures | [`restore_staging_test.go`](../../../../engine/restore_staging_test.go) | Proves persistence boundaries, deferred activation, ordinary regressions, and transition races |
 
-## Next State
+## 后续状态
 
 P23.4a left the live queue with no slice currently executable. Its completion
 satisfies P23.4b's prerequisite, but root `PLAN.md` must promote P23.4b in a

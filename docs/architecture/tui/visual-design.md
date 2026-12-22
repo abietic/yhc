@@ -6,7 +6,7 @@
 
 > **Ownership:** 说明如何把语义样式映射为可读、可选择的终端内容。
 
-同一段对话要在窄屏、无色模式和正常彩色终端中保持可读。从[终端总览](README.md)进入这里时，先确认问题发生在内容、布局还是最后一帧。用相同的会话和终端宽度复现，一次只改变一个条件。
+同一段对话要在窄屏、无色模式和正常彩色终端中保持可读。先对照[终端事件流](README.md)，确认问题出在消息内容、布局计算还是最终画面。用相同的会话和终端宽度复现，一次只改变一个条件。
 
 | 现象 | 先查哪一层 |
 |---|---|
@@ -14,9 +14,9 @@
 | 关闭颜色后看不出消息来源 | [语义色](#semantic-color-boundary) · [用户消息面板](#user-message-panel) · [无障碍约定](contracts/accessibility.md) |
 | 切换输入模式后提示不清楚 | [输入框边框](#composer-mode-border) |
 | Markdown 表格在中文或 emoji 处错位 | [表格显示宽度](#markdown-table-display-cell-boundary) · [响应式布局](contracts/responsive-layout.md) |
-| 等待动画在低动效模式仍刷新 | [等待动画](#spinner-motion-ownership) · [角色图案](#mascot-ownership) |
+| 等待动画在低动效模式仍刷新 | [等待动画](#加载动画) · [角色图案](#吉祥物) |
 
-## Theme Ownership
+## 主题配置
 
 Startup resolution is `EINO_THEME` → config → terminal capability. Canonical
 IDs and the one-release `dark`/`light` aliases retain their existing behavior.
@@ -463,7 +463,7 @@ or its byte offsets. `renderMarkdownFragment` now sends Glamour output directly
 to semantic-island splicing, so grammar, streaming, nested-container, cache,
 and final table geometry each have one owner.
 
-## Identity Glyph Ownership
+## 身份标记
 
 [`styles.go`](../../../internal/tui/styles.go) owns the two project identity
 glyph constants: outline `✧` for system voice and filled `✦` for agent voice.
@@ -486,7 +486,7 @@ preserve the exact mapping, semantic ANSI brand style, continuation
 indentation, and bounded status width; normalized chat/status goldens preserve
 the visible text contract.
 
-## Spinner Motion Ownership
+## 加载动画
 
 [`spinner.go`](../../../internal/tui/spinner.go) owns one project-native
 eight-tick breathing sequence. The existing 120ms activity tick is the only
@@ -527,7 +527,7 @@ does not create a second glyph or clock owner. Text, effort/elapsed/token
 suffixes, the three-second thinking delay, layout, and runtime state remain
 unchanged.
 
-## Mascot Ownership
+## 吉祥物
 
 [`mascot.go`](../../../internal/tui/mascot.go) owns Eno's seven fixed 15×6
 poses, tone-to-glyph mapping, click/idle frame sequences, and click-over-idle

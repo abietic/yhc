@@ -1,18 +1,17 @@
-# Plan Mode Interaction And Permission Audit
+# Plan 模式交互与授权
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-24
 
-> **Ownership:** source-backed comparison of Plan Mode permission precedence,
-> approval interaction, further-planning feedback, external-editor handoff,
-> focus, and scroll restoration. Accepted execution belongs in
-> [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 切换到 Plan 模式后，怎样只允许写入当前方案，并保留用户原有的权限选择？
 
 [对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Observable Question](#observable-question) · [Audit-Snapshot Eino-Agent Findings](#audit-snapshot-eino-agent-findings) · [Important Source Evidence](#important-source-evidence)
+相关资料　[执行队列](../../PLAN.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Audit-Snapshot Eino-Agent Findings](#audit-snapshot-eino-agent-findings) · [Important Source Evidence](#important-source-evidence)
+
+## 要核实的行为
 
 What project-owned contract should make Plan Mode safe and usable across these
 observable boundaries?
@@ -202,7 +201,7 @@ is treated as a closed deterministic reproduction.
 P20 must repair precedence and presentation without replacing those P17
 boundaries.
 
-## Cross-Reference Matrix
+## 各项目对照
 
 | Reference | Plan mutation authorization | Exit / further-planning interaction | External-editor and restoration evidence | Decision |
 |---|---|---|---|---|
@@ -340,7 +339,7 @@ Plan-safe. A hook or explicit rule deny remains authoritative.
 - `defer` a new-thread/fresh-context implementation handoff until a separate
   session-history user outcome is accepted.
 
-## Adoption Decision
+## 采纳决定
 
 `combine`, with the detailed implementation contract in
 [`migration/plans/p20-plan-mode-interaction.md`](../../plans/p20-plan-mode-interaction.md).

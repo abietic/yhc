@@ -1,36 +1,33 @@
-# Iteration Quality S5A Context And Workspace Implementation Plan
+# S5A 校准计划状态与工作树清单
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `$write-docs` for lifecycle
-> ownership and `$iteration-workflow` for test-first execution, diff-bound
-> verification, and closeout.
+> **For agentic workers:** REQUIRED SUB-SKILL: `$write-docs`、`$iteration-workflow`。仅在对应任务获准后使用。
 
 **Status:** active-plan
 **Created:** 2026-08-09
-**Plan state at review:** Active; F0 executed and A1 is the current lifecycle slice
+**评审时状态**　Active · F0 已执行，后续按 A1–A3 核对。
 
-> **Ownership:** implementation sequence for the documentation lifecycle and
-> report-only worktree audit accepted by the
-> [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md)
+> **Ownership:** 保留 S5A 评审时的前提、验证顺序与尚未确认的结果。
 
-[实施步骤](README.md) · [设计依据](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+[实施记录](README.md) · [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md) · [当前执行队列](../../migration/PLAN.md)
 
-[Frozen invariants](#frozen-invariants) · [PR F0: expose a fail-closed evidence assertion](#pr-f0-expose-a-fail-closed-evidence-assertion)
+先核实提交证据能否阻止放行，再检查计划状态、技能归属和 Git 工作树。只读清单给出需要保留的线索。
 
-**Goal:** Make plan state and skill ownership truthful and machine-checkable,
-then give maintainers a safe read-only inventory for deciding which Git
-worktrees require preservation or manual cleanup review.
+## 评审时的验收条件
 
-**Architecture:** `scripts/docs_check` compares the explicit plan index with
+F0 已执行。按 A1 至 A3 检查文档状态、技能引用与工作树占用。即使报告显示干净，也不能据此删除工作树。
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+`scripts/docs_check` compares the explicit plan index with
 linked lifecycle metadata and resolves only top-level required project skills.
 A separate `scripts/worktree_audit` deep module hides Git porcelain parsing and
 classification behind one report interface. Neither command mutates product or
 Git state. A prerequisite Make wrapper turns the existing CLI
 `--require-ready` behavior into the shared fail-closed closeout command.
 
-**Tech stack:** Go 1.26.5 standard library, current Markdown lifecycle fields,
-Git porcelain output, white-box Go tests, and repository Make targets.
-
-## Frozen invariants
+### 需要保持的行为
 
 - Preserve every unrelated dirty or untracked file and every existing
   worktree/branch.
@@ -47,9 +44,9 @@ Git porcelain output, white-box Go tests, and repository Make targets.
 - Ordinary `make change-evidence` remains diagnostic; only
   `make change-evidence-ready` can complete an iteration.
 
-## PR F0: expose a fail-closed evidence assertion
+### PR F0: expose a fail-closed evidence assertion
 
-### Task 1: freeze the Make contract before editing it
+#### Task 1: freeze the Make contract before editing it
 
 - [x] Confirm the CLI already rejects missing explicit head, stale plan
   identity, and non-ready evidence through the existing
@@ -62,7 +59,7 @@ Git porcelain output, white-box Go tests, and repository Make targets.
 go test ./scripts/iteration -run 'TestRun.*RequireReady|Test.*RequireReady' -count=1
 ```
 
-### Task 2: add one public strict wrapper
+#### Task 2: add one public strict wrapper
 
 - [x] Add phony `change-evidence-ready` to `Makefile` with the exact command:
 
@@ -89,7 +86,7 @@ Expected before merge verification: the first command may render a non-ready
 state; the second must fail. After committing and running `make verify-merge`,
 the strict command must succeed.
 
-### Task 3: close F0
+#### Task 3: close F0
 
 ```bash
 make fmt
@@ -103,9 +100,9 @@ make change-evidence-ready
 - [x] Commit only Make, its regression, and the three workflow owners. Merge F0
   before starting A1, B1, or C1.
 
-## PR A1: repair lifecycle and skill routing
+### PR A1: repair lifecycle and skill routing
 
-### Task 1: prove the current drift
+#### Task 1: prove the current drift
 
 - [ ] Run the narrow source scan and retain its output in the PR evidence, not
   in a new repository artifact:
@@ -118,7 +115,7 @@ rg -n 'Status:|Plan state:|superpowers:subagent-driven-development|superpowers:e
 - [ ] Confirm the plan index says S1-S4 executed while their headers remain
   active/queued. Do not edit code in this task.
 
-### Task 2: make completed plans historical
+#### Task 2: make completed plans historical
 
 - [ ] In the four `2026-08-08-iteration-quality-s*` plans, set
   `**Status:** historical`, add `**Completed:** 2026-08-09`, and replace stale
@@ -134,7 +131,7 @@ rg -n 'Status:|Plan state:|superpowers:subagent-driven-development|superpowers:e
   S1-S4 governance is executed and S4 module acceptance remains intake-gated.
   Do not change migration queue state.
 
-### Task 3: verify and commit A1
+#### Task 3: verify and commit A1
 
 ```bash
 make docs-check-ci
@@ -147,9 +144,9 @@ make verify-focused
   `make verify-merge` and `make change-evidence-ready` through
   `$iteration-workflow`.
 
-## PR A2: enforce plan lifecycle semantics
+### PR A2: enforce plan lifecycle semantics
 
-### Task 1: add failing checker fixtures
+#### Task 1: add failing checker fixtures
 
 Modify `scripts/docs_check/main_test.go` first.
 
@@ -169,7 +166,7 @@ Expected first result: the negative fixtures fail because the semantic
 validators do not yet exist. If they unexpectedly pass, strengthen only the
 independent fixture oracle; do not assert implementation helpers.
 
-### Task 2: implement the smallest validators
+#### Task 2: implement the smallest validators
 
 Modify `scripts/docs_check/main.go`.
 
@@ -191,7 +188,7 @@ go test ./scripts/docs_check -count=1
 make docs-check-ci
 ```
 
-### Task 3: close A2
+#### Task 3: close A2
 
 ```bash
 make fmt
@@ -206,9 +203,9 @@ make build
 - [ ] Finish with `make change-evidence-ready`; rendered status alone is not
   acceptance.
 
-## PR A3: add the report-only worktree audit
+### PR A3: add the report-only worktree audit
 
-### Task 1: write the classification tests first
+#### Task 1: write the classification tests first
 
 Create `scripts/worktree_audit/main_test.go` in white-box package `main`.
 
@@ -228,7 +225,7 @@ go test ./scripts/worktree_audit -count=1
 
 Expected first result: package or symbols are missing.
 
-### Task 2: implement one deep report module
+#### Task 2: implement one deep report module
 
 Create `scripts/worktree_audit/main.go` and keep the external interface to one
 `run` path plus CLI flags.
@@ -249,7 +246,7 @@ go run ./scripts/worktree_audit --base origin/master --format json
 make worktree-audit
 ```
 
-### Task 3: close A3 without deleting anything
+#### Task 3: close A3 without deleting anything
 
 ```bash
 make fmt
@@ -265,7 +262,7 @@ git diff --check
   and verification owner, then produce committed diff-bound evidence.
 - [ ] Finish with `make change-evidence-ready` on the committed head.
 
-## Completion
+### Completion
 
 S5A is complete when F0 and A1-A3 are historical in the plan index, the
 checker rejects a reproduced mismatch, the worktree report is deterministic,

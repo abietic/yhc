@@ -1,19 +1,15 @@
-# Sessions
+# 会话发现、导出与恢复
 
 **Status:** current
 **Last verified:** 2026-12-02
 
-> **Ownership:** This file owns session discovery, inspection, resume, branch,
-> export, immutable replay selection, restore staging, metadata including the
-> versioned root-thread Goal record and inert descendant Goal binding,
-> presentation-sidecar, contained deletion, WorkBoard recovery, and archive
-> exclusion boundaries. JSONL record
-> semantics belong in [`transcripts.md`](transcripts.md); live reducer state
-> belongs in [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md).
+> **Ownership:** 查找会话来源、回放选择、恢复准备、目标绑定、工作板和删除范围。
+
+相关资料　[对话记录持久化与上下文重置边界](transcripts.md) · [从运行时事件到界面快照](../tui/contracts/runtime-events.md)
 
 会话能出现在列表里，只说明找到了来源。要继续执行，还要验证记录与运行时兼容性。需要管理命令时查看[继续、分叉、导出与删除](../../guides/sessions-and-transcripts.md)。
 
-[调用关系](#symbol-flow) · [存储分工](#persistence-split) · [目标元数据](#durable-goal-metadata-and-descendant-binding) · [各入口限制](#entrypoint-boundary) · [示例](#example)
+[调用关系](#关键符号与调用顺序) · [存储分工](#存储分工) · [目标元数据](#根会话的目标与子会话绑定) · [各入口限制](#各入口的限制) · [示例](#示例)
 
 ## 先按结果选入口
 
@@ -26,7 +22,7 @@
 
 例如，操作员可以导出一个旧 Session 的可见内容，也可能因 kernel pin 或恢复证据不满足而无法继续该 Session。这是预期的安全边界，导出并不等于恢复授权。
 
-## Current Boundary
+## 当前范围
 
 Session creation, inspection, export, replay, resume and fork use the backend selected by `core.persistence`. See the [session backend diagram and configuration example](../runtime/core-module-composition.md).
 
@@ -133,7 +129,7 @@ flowchart TD
     View["会话的 .view.json"] --> UI["仅恢复展示状态"]
 ```
 
-## Symbol Flow
+## 关键符号与调用顺序
 
 | Flow | Current behavior |
 |---|---|
@@ -161,7 +157,7 @@ flowchart TD
 | Delete | The administrative `DeleteSession` boundary preflights the transcript, exact WorkBoard marker/record/backup, optional shadow, and complete expected MediaStore tree without following links. Unknown entries, links, unsafe modes, identity mismatch, or root replacement reject before mutation. It removes the transcript first, then marker, authority, backup, shadow, and private media. A later failure returns a typed cleanup-pending result; an exact retry may finish validated owned artifacts after the transcript is absent. Deleting the active owner closes and detaches its recorder so `Close` cannot recreate the transcript. |
 | Presentation restore | `SaveSessionViewState` / `LoadSessionViewState` persist bounded drafts, cursor, scroll, follow, active thread, and detail-tab state only. Runtime queues and interactive requests are excluded. |
 
-## Persistence Split
+## 存储分工
 
 | Durable artifact | Authority | Not authoritative for |
 |---|---|---|
@@ -193,7 +189,7 @@ ledger bytes unchanged. Once a prepared commit begins, multiple monotonic
 owners may advance separately; failure is retry-or-next-process recovery, not
 a falsely atomic abort.
 
-## Durable Goal Metadata And Descendant Binding
+## 根会话的目标与子会话绑定
 
 `goal_state` in `SessionMetadataFull` is currently version 4. Its optional
 continuation cursor/runtime payload is version 2, and its pending provider
@@ -262,7 +258,7 @@ capability only after private Goal v1 negotiation while the Goal capability is
 enabled (the supported composition default); ACP adds protocol methods and
 notifications, not another durable owner.
 
-## Entrypoint Boundary
+## 各入口的限制
 
 TUI, plain, and headless slash execution can use `/new`, `/clear`, `/compact`,
 canonical `/sessions`, direct `/resume [session-id]`, and `/fork [name]`
@@ -338,7 +334,7 @@ fallback before the shared contained delete, and it is not a slash command.
 `/redo`, `/rewrite`, and `/rewind` remain unavailable; durable fork does not
 provide their reversible-history semantics.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -378,7 +374,7 @@ provide their reversible-history semantics.
 | execution-context rebind and Agent projection restore | [`QueryEngine.resumeSessionWithOptionsForTurn`](../../../engine/engine.go), [`resolveResumedExecutionContext`](../../../engine/session_restore.go), [`reloadResumedExecutionContext`](../../../engine/session_restore.go), [`restoreSessionAgents`](../../../engine/session_restore.go) |
 | presentation sidecar schema | [`engine/session/view_state.go`](../../../engine/session/view_state.go) |
 
-## Example
+## 示例
 
 ```go
 resumed, err := session.ResumeSession(ctx, session.ResumeOptions{

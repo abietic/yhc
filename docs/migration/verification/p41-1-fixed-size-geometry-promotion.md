@@ -1,17 +1,16 @@
-# P41.1 Fixed-Size Geometry Promotion Evidence
+# P41.1 固定尺寸控件的布局偏差
 
 **Status:** verification
 **Snapshot:** `bc7ce07e127dfbb03924ad9da18212a2117d288f`
 **Measured:** 2026-08-02
 
-> **Ownership:** the promotion-snapshot differential reproduction, evidence
-> limits, and commands that make the P41.1 owner-deletion contract executable
+> **Ownership:** 用相同输入对比文本占用的列宽、内边距和可点击区域，复现测量结果与实际画面不一致的情况。
 
 [验证索引](README.md) · [同项交付结果](../history/tui/p41-1-fixed-size-geometry-owner.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Result](#result) · [Reproduce The Promotion Evidence](#reproduce-the-promotion-evidence) · [Target Fixture Matrix](#target-fixture-matrix)
+[结果](#结果) · [Reproduce The Promotion Evidence](#reproduce-the-promotion-evidence) · [Target Fixture Matrix](#target-fixture-matrix)
 
-## Result
+## 结果
 
 P41.1 is ready because deterministic fixtures now reproduce actual geometry
 differences, not merely a structural second owner:

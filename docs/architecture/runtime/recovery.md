@@ -1,16 +1,13 @@
-# Recovery
+# 请求失败后的重试与模型切换
 
 **Status:** current
 **Last verified:** 2026-12-12
 
-> **Ownership:** canonical ProjectGraph lifecycle recovery transitions;
-> `runCanonicalModelRound` model retry/fallback execution; `engine/recovery`
-> bounded decisions; and QueryEngine restore staging plus Goal cold
-> normalization for Session activation
+> **Ownership:** ProjectGraph 处理恢复状态，`runCanonicalModelRound` 决定模型请求如何重试或切换。
 
 同一句“请求失败”可能需要完全不同的处理。请求过大时先核对内容变换，过载时核对尝试次数与路由，用户取消时核对终态。每次重新发送前都要能说明发生了什么变化、上一次尝试如何收尾。
 
-[重试顺序](#ordered-cascades) · [目标冷恢复](#durable-goal-cold-recovery) · [跨项目切换](#从项目-a-恢复到-b哪些资源会切换) · [会话资源](#一次恢复怎样处理四种会话资源) · [子代理与记忆](#从项目-a-切到-b子代理和记忆何时使用-b)
+[重试顺序](#失败后的处理顺序) · [目标冷恢复](#冷启动后恢复-goal) · [跨项目切换](#从项目-a-恢复到-b哪些资源会切换) · [会话资源](#一次恢复怎样处理四种会话资源) · [子代理与记忆](#从项目-a-切到-b子代理和记忆何时使用-b)
 
 ## 失败后先检查什么
 
@@ -33,7 +30,7 @@ fixtures. P13.6b retired those construction and attempt adapters after the
 project-owned staged Graph rollout demonstrated that production recovery needs only
 `runCanonicalModelRound`, `CallModelWithRetry`, and `RecoveryManager`.
 
-## Ordered cascades
+## 失败后的处理顺序
 
 ### Overload retry and profile failover
 
@@ -57,7 +54,7 @@ only for offered retractable TUI output, then the next `started` before
 dispatch. A switched attempt does not also emit `failed`. Plain/headless, ACP,
 and default library projection cannot switch after visible assistant output.
 The detailed attempt and entrypoint contract belongs to
-[`model-providers.md`](../platform/model-providers.md#bounded-overload-failover).
+[`model-providers.md`](../platform/model-providers.md#过载时的切换上限).
 
 P30.3 media recovery disables this generic coordinator because it owns a
 separate exact `1 + 1 + 1` sequence. Legacy `fallback_model` otherwise compiles
@@ -185,7 +182,7 @@ conversation-recovery library. They have focused tests but no current
 production composition-root caller; the live query path uses the three
 category-specific `Try*Recovery` cascades above.
 
-## Durable Goal cold recovery
+## 冷启动后恢复 Goal
 
 P24.1 recovery never resumes Goal work. A supported saved-root Goal in a
 terminal, paused, blocked, or usage-limited state restores inertly. A saved
@@ -237,7 +234,7 @@ flowchart TD
 
 `prepareSessionInputs` 使用传入的目标记录器决定队列与媒体归属。`bindSessionFileState` 处理启动、恢复和清空，子代理启动时复制读取记录。`preparedSessionRebind` 管理输入、记忆及项目资源的发布。宿主决定每一项持久提交的时刻。[输入绑定](../../../engine/session_inputs.go) · [文件状态](../../../engine/session_file_state.go) · [恢复发布](../../../engine/session_rebind.go) · [失败与重试测试](../../../engine/session_rebind_test.go)
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - Recovery state is query-local and bounded by category. Media projection and
   fallback attempt bits cannot reopen later in the same query.
@@ -269,7 +266,7 @@ flowchart TD
   path. Maximum-output-cap escalation currently changes only query-local state;
   it has no recovery-specific public event.
 
-## Code references
+## 源码入口
 
 - [Prompt-too-long integration](../../../engine/round_lifecycle.go)
 - [Media-size integration](../../../engine/round_lifecycle.go)
@@ -294,7 +291,7 @@ flowchart TD
 - [`QueryEngine.CollectSessionMedia`](../../../engine/media_lifecycle.go)
 - [`mediastore.Store.Collect`](../../../engine/internal/mediastore/store.go)
 
-## Related tracking
+## 相关记录
 
 Compaction transforms are documented in [`compaction.md`](compaction.md).
 Unresolved parity belongs in

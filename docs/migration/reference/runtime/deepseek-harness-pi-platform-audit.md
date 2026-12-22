@@ -1,17 +1,16 @@
-# DeepSeek Harness, Pi, and Platform Architecture Audit
+# DeepSeek Harness、Pi 与平台架构
 
 **Status:** reference-snapshot
 **Snapshot:** DeepSeek Harness `b150a551b8d4`; Pi `a69bef789bc9`; Codex `2161ec272a7d`; YHC `41c4b5ad2a32`; 2026-08-24
 **Adoption:** `adapt`
 
-> **Ownership:** comparative evidence for how DeepSeek Harness and Pi compose
-> an agent runtime, interpreted through OpenAI's Codex-as-a-platform boundary.
-> Current YHC behavior belongs in [`architecture/`](../../../architecture/README.md);
-> executable order belongs in [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 如何区分 Agent 内核、扩展接口与平台服务各自负责的能力？
 
 [对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
 
-[Codex's platform boundary sharpens the decision](#codexs-platform-boundary-sharpens-the-decision) · [Evidence and current owners](#evidence-and-current-owners) · [Verification boundary](#verification-boundary)
+相关资料　[执行队列](../../PLAN.md)
+
+[Codex's platform boundary sharpens the decision](#codexs-platform-boundary-sharpens-the-decision) · [Evidence and current owners](#evidence-and-current-owners) · [验证范围](#验证范围)
 
 The decision is selective: preserve YHC's single `QueryEngine`/ProjectGraph
 runtime, adapt a versioned JSONL lifecycle projection for bounded headless
@@ -171,7 +170,7 @@ Headless remains non-interactive and cannot fabricate an approval.
 | P52.1 outward projection | [`ProjectLifecycleEvent`](../../../../engine/transport/lifecycle_jsonl.go) |
 | P52.1 process adapter | [`runHeadless`](../../../../cmd/yhc/cmd/headless.go) |
 
-## Verification boundary
+## 验证范围
 
 This audit traced production roots, helpers, and focused tests in both local
 references. It did not run either full upstream suite or a live provider. DSH's
@@ -179,7 +178,7 @@ event-order and cancellation behavior is source/test verified at the pinned
 commit; Pi's generic harness is source/test verified as a scaffold. Any later
 commit may invalidate those facts.
 
-## Recommendation
+## 建议
 
 **`adapt`: keep P52.1 as the only accepted implementation from this audit.**
 It supplies the smallest useful platform seam without changing the agent loop,

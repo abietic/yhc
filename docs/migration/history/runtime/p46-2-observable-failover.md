@@ -1,19 +1,19 @@
-# P46.2 Observable Attempt Discard And Switch
+# P46.2 切换模型时如何收尾与提示
 
 **Status:** historical
 **Closed gaps:** G37
 **Completed:** 2026-08-06
 **Adoption:** `preserve`
 
-> **Ownership:** completion record for P46.2/G37; current behavior belongs in
-> [`model-providers.md`](../../../architecture/platform/model-providers.md) and
-> [`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md)
+> **Ownership:** 过载重试可能已经产生流式事件。引擎先处理失败尝试，再只发一次安全的切换提示，最终回答仍由成功的尝试决定。
 
-[交付档案](../README.md) · [同项验证](../../verification/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+[交付档案](../README.md) · [同项验证](../../verification/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md) · [实施记录](../../../superpowers/plans/2026-08-06-p46-2-observable-failover.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback) · [Evidence](#evidence)
+相关资料　[从运行时事件到界面快照](../../../architecture/tui/contracts/runtime-events.md)
 
-## Outcome
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退) · [核验依据](#核验依据)
+
+## 交付结果
 
 The existing attempt coordinator remains the sole failover authority. After it
 confirms a switch-eligible overload and constructable alternate, it emits the
@@ -30,7 +30,7 @@ profile/switch notice only to stderr. ACP emits one `model_fallback`
 typed events without a forced writer; standalone MCP remains unchanged because
 it has no model runtime.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The repair changes no portfolio configuration, candidate order, provider
 adapter, retry/switch/deadline budget, route construction, usage settlement,
@@ -46,7 +46,7 @@ Rollback removes the four presentation projections and changes successful
 switch disposal back to `failed` plus output disposition. It requires no data
 migration but reopens G37 and makes successful fallback silent again.
 
-## Evidence
+## 核验依据
 
 Production-path zero/partial-output fixtures pin discarded/tombstone/started
 ordering before fallback dispatch. Reducer/replay, exact TUI retraction,

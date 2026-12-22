@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -277,10 +278,8 @@ func isAcceptedPlanIndexState(state string) bool {
 }
 
 func isPlanIndexHeader(cells []string) bool {
-	return len(cells) == 3 &&
-		cells[0] == "Plan" &&
-		cells[1] == "Owning accepted contract" &&
-		cells[2] == "State"
+	return slices.Equal(cells, []string{"实施记录", "所属设计或契约", "评审时状态"}) ||
+		slices.Equal(cells, []string{"Plan", "Owning accepted contract", "State"})
 }
 
 func markdownTableCells(line string) []string {

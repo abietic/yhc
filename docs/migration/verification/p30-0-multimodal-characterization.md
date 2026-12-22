@@ -1,18 +1,15 @@
-# P30.0 Multimodal Characterization And Owner Inventory
+# P30.0 图文输入的基线差异
 
 **Status:** verification
 **Last verified:** 2026-07-30
 
-> **Ownership:** reproducible P30.0 evidence for the current cross-entrypoint
-> multimodal mismatch and the complete production owner inventory. This file
-> does not claim that P30's target ordered input, media store, capability
-> resolver, ACP rich input, or current-turn-safe recovery is implemented.
+> **Ownership:** 沿输入、排队、保存和模型请求逐项查找不同入口之间的差异，为后续修复保留对照。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p30-0-multimodal-characterization.md) · [当前文档 · 对话记录](../../architecture/state/transcripts.md)
 
-[Result](#result) · [Reproduction](#reproduction)
+[结果](#结果) · [复现步骤](#复现步骤)
 
-## Result
+## 结果
 
 P30.0 proves the accepted premise without changing production behavior:
 
@@ -71,7 +68,7 @@ message or JSON record. No session-private `MediaRef` or media store exists.
   capability provenance, and route selection. P30.0 only characterizes the
   current static TUI lookup and does not introduce a P29 schema.
 
-## Reproduction
+## 复现步骤
 
 The focused characterization commands are:
 

@@ -3,7 +3,7 @@
 **Status:** current
 **Last verified:** 2026-12-12
 
-> **Ownership:** 本页说明哪些能力可按配置替换、哪些由会话统一管理、哪些仍由宿主直接编排。配置角色、资源所有者或恢复入口变化时更新。
+> **Ownership:** 区分按名称选用的模块、会话统一管理的资源和宿主直接编排的能力。
 
 要判断一个模块能否替换，先看宿主是否按名称选择实现，再查实例由谁创建和释放。例如，替换存储角色时，创建会话、关闭记录器和跨进程恢复需要一起验证。实际配置见[核心模块装配](core-module-composition.md)。
 
@@ -111,7 +111,7 @@ flowchart LR
 | 会话资源 | 已统一的生命周期 | 对外可用范围 |
 |---|---|---|
 | AgentRunner、WorkBoard | 根会话管理 runner 和任务权威，子代理借用；恢复时重检目标任务绑定。共享 runner 按所属根绑定执行器及删除准入 | 嵌入方可注入 runner，任务交接与结算由宿主负责。[绑定示例](core-module-composition.md#两个会话能共用一个-agentrunner-吗) |
-| 设置监听、项目 Shell Hooks、Skills、提示命令 | 切换项目时更新监听与项目资源。Hooks 冻结目标配置，暂存提交后安装；Skills 在暂存回放前绑定目标视图 | 工厂、加载内容或目录可选，各自的切换时机由会话管理。[Hooks 时序](../capabilities/hooks.md#which-project-supplies-shell-hooks-after-restore) · [Skills 示例](../capabilities/skills.md#跨项目恢复时技能属于谁) |
+| 设置监听、项目 Shell Hooks、Skills、提示命令 | 切换项目时更新监听与项目资源。Hooks 冻结目标配置，暂存提交后安装；Skills 在暂存回放前绑定目标视图 | 工厂、加载内容或目录可选，各自的切换时机由会话管理。[Hooks 时序](../capabilities/hooks.md#恢复后从哪个项目加载-shell-hook) · [Skills 示例](../capabilities/skills.md#跨项目恢复时技能属于谁) |
 | MCP 连接、Agent 定义查询 | 根会话管理连接，子代理按归属借用。已链接插件通过 `engine.agent-definitions` 查询当前会话，取得独立只读快照 | MCP 服务可配置；Agent 查询接口提供当前视图，修改和生效由宿主管理。[连接归属](../capabilities/mcp.md#恢复会话时谁持有连接) · [只读查询](tasks-and-agents.md#会话插件怎样读取-agent-目录) |
 | 输入队列、文件读取状态、大工具结果文件 | 从目标记录器绑定队列、投递凭据和媒体目录；文件读取历史从快照重建，子代理复制当前缓存；大结果按会话延迟落盘 | 调度策略可选，队列账本、读取缓存和本地 `tool_results` 使用内置实现。[输入与文件恢复](recovery.md#从项目-a-恢复到-b哪些资源会切换) · [结果文件](../state/large-tool-results.md#会话绑定与恢复) |
 | 恢复时发布资源 | `preparedSessionRebind` 持有输入、记忆发布动作、目标 Hooks 和 MCP 状态，普通与暂存恢复共用项目资源发布入口。WorkBoard 复核、Goal 检查点和提交顺序由内核控制 | 当前用于宿主内部。插件作用域另有依赖启动、失败回滚与释放契约。[资源发布](../../../engine/session_rebind.go) · [暂存提交](../../../engine/restore_staging.go) · [作用域](../../../engine/plugins/scope.go) |

@@ -1,18 +1,22 @@
-# Agent Runtime Instruction Freshness Design
+# 让 Agent 指令与生产查询路径一致
 
-**Status:** active-plan
+**Status:** historical
 **Accepted:** 2026-08-07
 **Last verified:** 2026-08-07
 
-> **Ownership:** approved design for keeping root Agent instructions aligned
-> with the current production query owner; current runtime behavior remains
-> owned by the [Query Engine architecture](../../architecture/runtime/query-engine.md)
+> **Ownership:** 根目录指令如何区分会话管理与实际执行查询的职责？
 
-[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 架构索引](../../architecture/README.md)
+[设计说明](README.md) · [当前文档 · 架构索引](../../architecture/README.md)
 
-[Outcome](#outcome) · [Frozen Contract](#frozen-contract) · [Implementation Boundary](#implementation-boundary) · [Verification And Failure Behavior](#verification-and-failure-behavior)
+原仓库 PR #309 已交付指令和检查器，运行时行为不变。
 
-## Outcome
+**实施记录**　[让根目录指令跟上查询实现](../plans/2026-08-07-agent-runtime-instruction-freshness.md)
+
+**相关约束**　[查询引擎](../../architecture/runtime/query-engine.md)
+
+[设计目标](#设计目标) · [已确认的约定](#已确认的约定) · [实现范围](#实现范围) · [验证方法与失败处理](#验证方法与失败处理)
+
+## 设计目标
 
 Root Agent instructions must describe `QueryEngine` as the conversation and
 session boundary and `projectGraphQueryKernel` as the single production query
@@ -24,7 +28,7 @@ The repair changes no runtime behavior, public API, durable format, provider,
 permission, or entrypoint contract. It corrects instructions consumed by coding
 agents and adds a narrow documentation regression guard.
 
-## Problem
+## 问题背景
 
 `AGENTS.md` currently says that `engine/` is "not graph-based" and that
 `engine/query.go` remains the production-loop authority. Current source proves
@@ -41,7 +45,7 @@ This drift does not change the current binary, but it can cause future coding
 agents to review or implement against a retired owner and recreate duplicate
 execution paths.
 
-## Decision And Alternatives
+## 选择与备选方案
 
 Use the current architecture owner plus a small `docs-check` invariant.
 
@@ -52,7 +56,7 @@ Use the current architecture owner plus a small `docs-check` invariant.
 - The selected design keeps the prose human-owned, links the current
   architecture owner, and checks only the stable production-owner boundary.
 
-## Frozen Contract
+## 已确认的约定
 
 `AGENTS.md` must:
 
@@ -72,7 +76,7 @@ The guard deliberately does not parse Go call graphs or claim that prose can
 prove runtime wiring. Current source and the existing P13.10 production-kernel
 tests remain the runtime oracle.
 
-## Implementation Boundary
+## 实现范围
 
 One independently reviewable documentation-governance change may modify:
 
@@ -83,7 +87,7 @@ One independently reviewable documentation-governance change may modify:
 No architecture document needs a behavior rewrite because the current Query
 Engine document already describes the production owner correctly.
 
-## Verification And Failure Behavior
+## 验证方法与失败处理
 
 Focused proof must cover:
 
@@ -105,7 +109,7 @@ make docs-check
 Final closeout still runs the repository Makefile gates because the checker is
 Go code.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback removes the narrow instruction validator and restores the prior
 instruction text. It requires no data migration, but it reopens the risk that

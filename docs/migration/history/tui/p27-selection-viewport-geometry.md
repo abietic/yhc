@@ -1,21 +1,19 @@
-# P27 Selection Viewport Geometry And Clipboard Closeout
+# P27 选区与剪贴板
 
 **Status:** historical
 **Closed gaps:** G30
 **Completed:** 2026-07-28
 **Last verified:** 2026-07-28
 
-> **Ownership:** final delivery evidence for the completed P27 `combine`
-> program and G30 closure. Current behavior belongs in
-> [`architecture/tui/README.md`](../../../architecture/tui/README.md);
-> executable order and remaining gaps belong in
-> [`PLAN.md`](../../PLAN.md) and [`REMAINING.md`](../../REMAINING.md).
+> **Ownership:** 按当前帧的视口位置确定选区，核对复制出去的文字是否与用户选中的内容相符。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[执行队列](../../PLAN.md) · [未解决的缺口](../../REMAINING.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P27 completed under `combine`:
 
@@ -67,7 +65,7 @@ oversized, unavailable, timeout, cancellation, partial/closed output, and
 failure paths never claim success or expose selected text, stderr, a command
 string, or a host path.
 
-## Evidence
+## 核验依据
 
 Focused fake and App tests prove:
 
@@ -109,7 +107,7 @@ git diff --check
 The verified source, test, TUI, suite, and reference counts are recorded in
 [`STATUS.md`](../../STATUS.md).
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Mouse and expand-view copy retain visible selection. Keyboard copy clears only
 after validation and admission; busy or oversized attempts retain it.

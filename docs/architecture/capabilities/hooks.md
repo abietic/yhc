@@ -1,13 +1,13 @@
-# Hooks
+# Hook 的触发、阻断与清理
 
 **Status:** current
 **Last verified:** 2026-12-12
 
-> **Ownership:** `engine/hooks.Executor`, with canonical QueryEngine/ProjectGraph lifecycle integration
+> **Ownership:** `engine/hooks.Executor` 执行 Hook，`QueryEngine` 和 ProjectGraph 把结果纳入当前回合。
 
-> Hook 参与工具生命周期，不能绕过权限。阻断结果、超时、取消和子进程回收都由调用阶段决定。
+一条 Shell Hook 返回非零退出码，会阻止工具运行吗？先找到触发阶段，再查它如何解释退出码、超时和取消。Hook 不能跳过权限检查。
 
-## Current Hook Lifecycle
+## Hook 生命周期
 
 一次正常工具调用依次经过 pre-tool hook、权限、工具执行和 post-tool hook。pre-tool
 shell hook 返回 `2` 时调用停止，其他非零结果会作为失败附件而不是伪装成成功。取消或
@@ -18,7 +18,7 @@ prompt, tool, compact, session, turn, notification, agent, stop, and async
 lifecycle events. QueryEngine owns the executor lifetime; `executeToolCall`
 owns the tool-hook ordering.
 
-## Tool lifecycle
+## 工具调用的各个阶段
 
 - Pre-tool programmatic hooks run before configured shell hooks. Results are
   aggregated; updated input flows to later hooks and permission checks.
@@ -32,7 +32,7 @@ owns the tool-hook ordering.
 - `continue: false` is represented as a stop/prevent-continuation decision and
   must survive through the query terminal decision.
 
-## Shell and async lifecycle
+## Shell 与异步执行
 
 Shell hooks use their configured timeout or `DefaultShellHookTimeout`. On Unix,
 the child starts in a process group so cancellation/timeout can terminate
@@ -56,7 +56,7 @@ Tool and prompt execution, plus read-only `/hooks` inspection, each consume a
 detached snapshot of the exact executor-owned generation. Inspection therefore
 does not re-read configuration files as an alternate runtime truth.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - Tool order is pre-hook, permission, execution, post-hook. Changing this is an
   observable contract change.
@@ -67,7 +67,7 @@ does not re-read configuration files as an alternate runtime truth.
 - Stop hooks and long-session memory services are QueryEngine-owned and are not
   present in the independent MCP server.
 
-## Code references
+## 源码入口
 
 - [`Executor`](../../../engine/hooks/hooks.go)
 - [`Executor.ExecutePreTool`](../../../engine/hooks/hooks.go)
@@ -79,12 +79,12 @@ does not re-read configuration files as an alternate runtime truth.
 - [`executeToolCall` hook ordering](../../../engine/tool_execution.go)
 - [`RunStopHooks`](../../../engine/hooks/stop_hooks.go)
 
-## Related tracking
+## 相关记录
 
 Do not encode planned hook behavior as current. Use [`migration/PLAN.md`](../../migration/PLAN.md)
 and [`migration/REMAINING.md`](../../migration/REMAINING.md) for unfinished depth work.
 
-## Which project supplies shell hooks after restore?
+## 恢复后从哪个项目加载 Shell Hook
 
 Suppose project A configures a pre-tool hook for `Read`, and B has no hook file. Starting in A enables its hook. Resuming B clears A's shell hooks. If B's file contains invalid JSON, resume reports the loader error and A stays active.
 

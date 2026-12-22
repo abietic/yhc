@@ -1,18 +1,16 @@
-# P32.1 Plugin File Authority
+# P32.1 限制插件的文件访问范围
 
 **Status:** historical
 **Closed gaps:** G4
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for descriptor-relative plugin discovery,
-> manifest and prompt materialization, plugin-skill identity fencing, G4
-> closure, and the retained no-new-capability rollback boundary.
+> **Ownership:** 通过 `os.Root` 固定每个已配置的插件根目录，后续访问沿用打开时确认的根。
 
 [交付档案](../README.md) · [同项验证](../../verification/p32-1-plugin-file-authority.md) · [当前文档 · 插件](../../../architecture/capabilities/plugins.md)
 
-[Outcome](#outcome) · [Verification and Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Verification and Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P32.1 completed the accepted `project-native` contract. Each configured plugin
 root is opened once as an `os.Root`; a configured root symlink binds its opened

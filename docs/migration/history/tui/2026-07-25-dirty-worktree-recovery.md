@@ -1,18 +1,16 @@
-# 2026-07-25 Dirty-Worktree Recovery
+# 2026-07-25 找回工作区中的未提交改动
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption decision, compatibility effect,
-> rollback, and verification evidence for recovering useful behavior from the
-> pre-reset P19/TUI workspace
+> **Ownership:** 集成分支重置到 `origin/master` 后，团队逐项核对尚未进入可评审提交的行为，区分需要恢复的内容和应当舍弃的临时状态。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[User Problem](#user-problem) · [Compatibility And Safety](#compatibility-and-safety) · [Verification](#verification) · [Rollback](#rollback)
+[用户遇到的问题](#用户遇到的问题) · [Compatibility And Safety](#compatibility-and-safety) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## User Problem
+## 用户遇到的问题
 
 Resetting the integration checkout to `origin/master` removed useful
 uncommitted behavior that had not yet entered a reviewable PR. The visible
@@ -21,7 +19,7 @@ bottom and Shift+Tab no longer completing the explicit yolo-mode cycle. A
 broader 83/86-file workspace also needed an auditable disposition instead of
 another all-or-nothing checkout.
 
-## Decision
+## 当时的决定
 
 This recovery is `project-native` for current runtime ownership and `combine`
 for the retained G9 design:
@@ -71,7 +69,7 @@ charged; a new running event starts a fresh active segment.
 The recovery changes no Eino/Eino-ext dependency, Graph topology, provider
 route, transcript format, or permission grant scope.
 
-## Verification
+## 验证方法
 
 Focused tests cover:
 
@@ -86,7 +84,7 @@ Focused tests cover:
 Repository formatting, lint, test, build, new-lint, documentation, manifest,
 and diff gates passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the recovery as one unit. Do not restore the raw snapshot tree over
 current `master`: that would also roll back later P19/P20 behavior. If only

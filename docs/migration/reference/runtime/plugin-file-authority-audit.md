@@ -1,21 +1,19 @@
-# Plugin File Authority Audit
+# 插件文件访问
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-31; Eino-Agent
 `e334f06b995b6119d0792d44b8fc420bb661cffe`, Claude Code Ripe
 `4b9d30f79532`, Codex `66bd101fff6f`, and Crush `2af939d8e900`
 
-> **Ownership:** source-backed evidence for deciding how plugin roots,
-> manifests, and file-backed contributions are authorized before loading. The
-> accepted contract and execution order belong in
-> [`p32-plugin-file-authority.md`](../../plans/p32-plugin-file-authority.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 先检查路径再读取和通过 `os.Root` 访问文件，对目录变化的处理有何区别？
 
 [对照研究](../README.md) · [当前文档 · 插件](../../../architecture/capabilities/plugins.md)
 
-[Decision](#decision) · [Pre-P32 reproduced failure](#pre-p32-reproduced-failure) · [Explicit exclusions](#explicit-exclusions)
+相关资料　[P32 插件文件访问范围](../../plans/p32-plugin-file-authority.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Pre-P32 reproduced failure](#pre-p32-reproduced-failure) · [Explicit exclusions](#explicit-exclusions)
+
+## 当时的决定
 
 Adopt a **project-native** file authority based on Go's `os.Root`. Keep the
 existing whole-generation validation and rollback behavior, but replace the
@@ -89,7 +87,7 @@ The implementation still needs portable manifest-path normalization and
 regular-file checks. `os.Root` does not prohibit bind mounts, mounted
 filesystems, `/proc` special files, or device files by itself.
 
-## Comparative evidence
+## 对照证据
 
 | Source | Useful mechanism | Adoption consequence |
 |---|---|---|
@@ -159,7 +157,7 @@ generation remains available.
   already opened regular file's bytes;
 - changing direct user/project skill directories outside plugin bootstrap.
 
-## Source anchors
+## 源码定位
 
 | Boundary | Evidence |
 |---|---|
@@ -171,7 +169,7 @@ generation remains available.
 | Current production wiring | [`plugins.md`](../../../architecture/capabilities/plugins.md) |
 | Completed delivery | [`p32-1-plugin-file-authority.md`](../../history/runtime/p32-1-plugin-file-authority.md) |
 
-## Current replacement
+## 当时采用的替代方案
 
 P32.1 completed this audit's `project-native` decision on 2026-07-31. Current
 plugin behavior is owned by

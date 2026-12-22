@@ -154,6 +154,28 @@ func TestCheckRepositoryAllowsMissingAgentInstructions(t *testing.T) {
 	}
 }
 
+func TestChinesePlanIndexKeepsLifecycleChecks(t *testing.T) {
+	for _, tt := range []struct {
+		name, state, want string
+	}{
+		{"active", "Active · 等待实机验收", ""},
+		{"wrong lifecycle", "Historical", "executed plan index entry requires Status historical"},
+		{"unknown state", "Pending", "unknown Implementation Plan Index state"},
+		{"missing skill", "Accepted", "accepted plan requires REQUIRED SUB-SKILL"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePlanLifecycleFixture(t, root, "", "active-plan", "",
+				"\n## 工作台\n\n| 实施记录 | 所属设计或契约 | 评审时状态 |\n|---|---|---|\n"+
+					"| [窗口激活](plan.md) | 设计 | "+tt.state+" |\n")
+			got := errorsText(checkRepository(root).errs)
+			if (tt.want == "" && got != "") || !strings.Contains(got, tt.want) {
+				t.Fatalf("errors %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCheckRepositoryRejectsPlanIndexLifecycleMismatch(t *testing.T) {
 	root := t.TempDir()
 	writePlanLifecycleFixture(t, root, "Executed and retained as closeout evidence", "active-plan", "", "")

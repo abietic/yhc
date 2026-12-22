@@ -1,15 +1,14 @@
-# P51.3 Linux Guest Bubblewrap
+# P51.3 Linux Guest 的 Bubblewrap 隔离
 
 **Status:** historical
 **Completed:** 2026-08-26
 **Adoption:** `adapt`
 
-> **Ownership:** completion record for prompt-approved Linux Guest containment;
-> current behavior belongs in architecture and operator documentation
+> **Ownership:** 为 Linux amd64 和 arm64 增加工作区可写的 Bubblewrap 适配器。运行仍要求人工批准，Linux 隔离未纳入 Auto 的 Bash 放行条件。
 
 [交付档案](../README.md) · [同项验证](../../verification/p51-3-linux-guest-bubblewrap.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
 
-## Outcome
+## 交付结果
 
 Linux amd64/arm64 `workspace-write` Guest Bash now uses the fixed
 `/usr/bin/bwrap` executable when its immutable policy and real capability probe
@@ -39,7 +38,7 @@ Environment credentials, hard memory/file-descriptor/process limits, shell
 hooks, stdio MCP, Windows, and application helpers remain outside this subset.
 G28 remains open without an accepted successor.
 
-## Evidence
+## 核验依据
 
 Platform-neutral unit, engine, ACP, tool, race, contract, documentation,
 publication, and committed-tree gates passed. Linux amd64/arm64 test binaries

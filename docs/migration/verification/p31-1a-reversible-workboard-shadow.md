@@ -1,16 +1,14 @@
-# P31.1a Reversible WorkBoard Shadow Verification
+# P31.1a 工作板并行试写
 
 **Status:** verification
 **Last verified:** 2026-07-30
 **Scope:** P31.1a only
 
-> **Ownership:** reproducible acceptance evidence for the P31.1a reversible
-> WorkBoard comparison shadow, failure isolation, Session lifecycle exclusion,
-> exact sidecar deletion, and rollback boundary.
+> **Ownership:** 比较新旧工作板的结果，单独检查试写失败是否会干扰正式路径，以及怎样停止试写。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p31-1a-reversible-workboard-shadow.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -25,7 +23,7 @@
 | Baseline and deletion | A shadow-unaware engine reopens the unchanged transcript while ignoring the removable sidecar. Delete removes only the exact regular sidecar and rejects links or appearance races before transcript mutation. |
 | Concurrency | Focused race tests cover serialized concurrent observers, tool hooks, engine activation, and deletion boundaries. |
 
-## Commands
+## 执行命令
 
 ```text
 make fmt

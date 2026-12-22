@@ -4,8 +4,7 @@
 **Last verified:** 2026-10-22
 
 > **Ownership:** 当前工作台的信息架构、设置交互与实现边界。
-> 运行时与信任边界见 [Desktop architecture](desktop-workbench.md)，
-> 操作方法见 [Desktop guide](../guides/desktop-workbench.md)。
+> 运行时与信任边界见[工作台架构](desktop-workbench.md)，操作方法见[工作台指南](../guides/desktop-workbench.md)。
 
 ## 先定位设置的作用范围
 
@@ -115,7 +114,7 @@ renderer 不接收或回显已保存的 API key。打开凭证管理或取消确
 显式 Suggest next step 复用共享偏好和 QueryEngine 生成器；不在后台自动生成。
 候选接受是一次可撤销编辑，Send 仍须另行执行。输入、会话或执行状态改变会使旧候选
 失效。费用、取消和关闭边界见
-[interactive suggestions](platform/runtime-services.md#interactive-prompt-suggestions)。
+[interactive suggestions](platform/runtime-services.md#交互式输入建议)。
 
 命令候选复用 Go registry 的 app-server capability admission、参数元数据与引用规则。
 候选只读，不 attach 历史、不调用 provider、不发送 turn。前端按会话、草稿、选区和

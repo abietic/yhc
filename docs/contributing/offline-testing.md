@@ -6,18 +6,18 @@
 
 > **Ownership:** 解释测试能发现哪些缺陷，以及如何复核一次已结束评测的计量、评分和文件。
 
-先确认输入已经封存，避免读到仍在写入的日志。保留原始数据在本地，分享时仅使用脱敏摘要。运行下列命令前，根据各节说明准备测试数据、镜像或已有记录。
+等日志停止写入并封存后再开始校准，避免把半条记录当作一次失败。保留原始数据在本地，分享时仅使用脱敏摘要。运行下列命令前，根据各节说明准备测试数据、镜像或已有记录。
 
 | 需要做的判断 | 入口 |
 |---|---|
-| 测试能否识别一处刻意引入的错误 | [离线校准](#offline-verification-fixture-calibration) |
-| 两次运行是否可以比较 | [对照报告](#offline-harness-diagnostics) · [轨迹与用量](#轨迹用量和预算读回) |
+| 测试能否识别一处刻意引入的错误 | [离线校准](#校准离线验证数据) |
+| 两次运行是否可以比较 | [对照报告](#排查离线评测故障) · [轨迹与用量](#轨迹用量和预算读回) |
 | 分数来自哪个输入 | [独立评分](#验证独立评分) · [文件副本](#检查上传文件与容器副本) |
 | 何时应该停止新的调用 | [批次预算](#为新一批任务设置预算) · [流式失败](#处理流式请求失败) |
 
 例如，评分报告缺少一笔调用时，先核对网关记录，再核对关闭回执。证据缺失时保留未知值。合成测试只说明检查机制能识别特定问题。用户任务的结果需要[独立复核](../guides/benchmark-verification.md)，本地测试选择见[测试策略](testing-strategy.md)。
 
-## Offline Verification Fixture Calibration
+## 校准离线验证数据
 
 The `keyed-store-v1` fixture under `scripts/evaluation/testdata/` combines
 independent progress, same-key exclusion, detached byte slices, and panic
@@ -76,7 +76,7 @@ arbitrary callback code. As with the keyed-store fixture, only `task.md` and
 oracle against repository-owned implementations, without invoking an agent or
 changing the production verification role.
 
-## Offline Harness Diagnostics
+## 排查离线评测故障
 
 The local operator-artifact adapters in
 [`compare_runs.py`](../../scripts/terminal_bench/compare_runs.py) compare DSH and

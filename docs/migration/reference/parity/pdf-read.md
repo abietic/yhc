@@ -1,20 +1,18 @@
-# PDF Read Parity Audit
+# P8 读取 PDF
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-12
 **Result:** P8 adaptation complete at this snapshot
 
-> **Ownership:** This report owns the reference comparison and accepted Go/Eino
-> adaptation for P8 PDF reads. Current implementation belongs in
-> [`architecture/capabilities/tool-registry.md`](../../../architecture/capabilities/tool-registry.md);
-> closeout evidence belongs in
-> [`migration/history/runtime/p1-p8.md`](../../history/runtime/p1-p8.md).
+> **Ownership:** 怎样限制要读取的页码和资源消耗，并让调用方分清文件损坏与读取能力缺失？
 
 [对照研究](../README.md) · [当前文档 · 工具注册](../../../architecture/capabilities/tool-registry.md)
 
-[Observable Question](#observable-question) · [Reference Contract](#reference-contract) · [Acceptance Criteria](#acceptance-criteria) · [Non-Goals](#non-goals)
+相关资料　[P1–P8 早期迁移记录](../../history/runtime/p1-p8.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Reference Contract](#reference-contract) · [验收条件](#验收条件) · [不在本次范围内的事项](#不在本次范围内的事项)
+
+## 要核实的行为
 
 What does the model receive when `Read` targets a PDF, how are page ranges and
 resource limits enforced, and how does the runtime recover when native PDF or
@@ -74,7 +72,7 @@ across Anthropic, OpenAI, Gemini, Qwen, DeepSeek, and other adapters whose file
 part support is not uniform. Text-first with image fallback gives one stable
 model-visible contract.
 
-## Acceptance Criteria
+## 验收条件
 
 - PDF bytes are never returned as line-numbered text.
 - Page parsing covers single, closed, open-ended, malformed, inverted, zero,
@@ -92,7 +90,7 @@ model-visible contract.
 - Focused tests, race tests, all Makefile gates, manifest validation, and diff
   checks pass.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - OCR for scanned page images;
 - password prompts or PDF mutation;

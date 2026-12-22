@@ -1,8 +1,8 @@
-# Desktop 图标来源与检查
+# 桌面图标的来源与尺寸检查
 
 [`icon.svg`](icon.svg) 是项目自行绘制的矢量原稿。[`icon.png`](icon.png) 是在 macOS 上用 `sips` 从原稿生成的 1024 × 1024 像素资源。[桌面打包配置](../package.json)引用 PNG，两者都没有复用第三方产品标识。
 
-在仓库根目录检查打包所用文件，输出的 `pixelWidth` 和 `pixelHeight` 应均为 1024。
+在 macOS 上，从仓库根目录检查打包实际使用的 PNG。输出中的 `pixelWidth` 和 `pixelHeight` 都应为 1024。
 
 ```sh
 sips -g pixelWidth -g pixelHeight desktop/assets/icon.png

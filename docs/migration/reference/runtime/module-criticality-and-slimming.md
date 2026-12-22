@@ -1,15 +1,14 @@
-# Module Criticality and Slimming
+# P11–P12 模块关键度与精简实验
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-14
 **Result:** P11 audit and P12 disconnected TUI removal complete at this snapshot
 
-> **Ownership:** this report classifies module criticality and proposes bounded
-> slimming experiments and records P11/P12 evidence. Executable scope remains
-> authoritative in [`migration/PLAN.md`](../../PLAN.md), and current implementation facts
-> belong in [`migration/STATUS.md`](../../STATUS.md).
+> **Ownership:** 哪些模块适合先做小范围精简？实验用什么结果决定保留或回退？
 
 [对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
+
+相关资料　[实现状态](../../STATUS.md)
 
 [Objective Function](#objective-function) · [Recommendations at the Snapshot Boundary](#recommendations-at-the-snapshot-boundary)
 
@@ -126,16 +125,10 @@ row preserves the P12 removal baseline.
 | Disconnected TUI scaffolds | Retired by P12 | 0 current | 0 | 18 packages, 19 files, and 3,602 lines removed |
 | **Current total** | 11 engine packages | **6,655** | **6,185** | Separate API/behavior decision pending |
 
-The removed TUI cohort expanded to
-`internal/tui/collapse`, `internal/tui/components/agents`,
-`internal/tui/components/design`, `internal/tui/components/diff`,
-`internal/tui/components/help`, `internal/tui/components/mcp`,
-`internal/tui/components/messages`, `internal/tui/components/permissions`,
-`internal/tui/components/prompt`, `internal/tui/components/select` (package
-`selectcomp`), `internal/tui/components/settings`,
-`internal/tui/components/shell`, `internal/tui/components/spinner`,
-`internal/tui/components/tasks`, `internal/tui/input`,
-`internal/tui/rendering`, `internal/tui/state`, and `internal/tui/ui`.
+本次移除的终端包分布在两处。
+
+- `internal/tui/components/` 下的 `agents`、`design`、`diff`、`help`、`mcp`、`messages`、`permissions`、`prompt`、`select`（包名 `selectcomp`）、`settings`、`shell`、`spinner`、`tasks`。
+- `internal/tui/` 下的 `collapse`、`input`、`rendering`、`state`、`ui`。
 
 Notable duplication:
 

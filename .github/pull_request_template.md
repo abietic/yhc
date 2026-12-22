@@ -1,6 +1,6 @@
 ## Problem and scope
 
-<!-- What problem does this PR solve? What is intentionally out of scope? -->
+<!-- Describe the observable problem, affected entrypoints, and scope. -->
 
 ## Behavior and design
 
@@ -18,14 +18,18 @@
 
 ## Verification
 
-- [ ] `make fmt`
-- [ ] `make lint`
-- [ ] `make test`
-- [ ] `make build`
-- [ ] `make docs-check`
-- [ ] Relevant focused tests were added or updated
-- [ ] Focused validation is recorded below
-- [ ] Migration/status documentation was updated when behavior or parity changed
-- [ ] No unrelated working-tree changes are included
+<!-- Link each result to the tested commit. Mark skipped or blocked checks and explain why. -->
 
-<!-- Record exact focused tests, negative checks, or acceptance steps. -->
+- [ ] `make change-plan` covers the intended paths and no unrelated changes.
+- [ ] `make verify-focused` passes for the reviewed change.
+- [ ] `make verify-merge` passes on the clean committed tree.
+- [ ] `make change-evidence-ready` confirms the evidence matches this commit.
+- [ ] Related regression tests and behavior documentation are up to date.
+
+| Check | Result and evidence |
+|---|---|
+| Local checks and negative cases | |
+| Remote CI | |
+| Live provider | |
+| PTY | |
+| Physical UI | |

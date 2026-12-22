@@ -1,19 +1,19 @@
-# TUI Implementation Map 09: Styling and Theming
+# 终端实现对照 09 · 样式与主题
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 追溯配色和样式规则在 Go 客户端中的落点。后来对主题的调整要按对应的交付记录核实。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Evidence Rule](#evidence-rule) · [Decisions Deferred at Closeout](#decisions-deferred-at-closeout)
+[证据要求](#证据要求) · [Decisions Deferred at Closeout](#decisions-deferred-at-closeout)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -25,7 +25,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### Theme System
 
@@ -81,7 +81,7 @@ Reference gives each tool a distinct background color on its name badge:
 - Grep/Glob: search color
 - Agent: agent color
 
-## Implementation State at Closeout
+## 结项时的实现
 
 ```go
 // Current color palette (styles.go defaultStyles()):
@@ -103,7 +103,7 @@ No inline color literals outside styles.go. Semantic roles: brand, success, erro
 warning, subtle, dim, diff (added/removed). Future theme switching possible by
 replacing the `Styles` struct.
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Gap |
 |--------|-----------|---------|-----|
@@ -122,7 +122,7 @@ replacing the `Styles` struct.
 | User-configurable colors | EINO_THEME env / config | `ResolveTheme()` with env + config ✅ | Done |
 | Customizable status line | Hook-based | `StatusLineFunc` hook in Config ✅ | Done |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Depends on semantic status roles from messages, tools, permissions, and
   provider capability/error presentation.
@@ -131,7 +131,7 @@ replacing the `Styles` struct.
 - Theme/configuration choices belong in shared configuration, not ad hoc TUI
   globals.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -260,11 +260,11 @@ the supported terminal/color-profile matrix.
 
 ---
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] All colors are defined in `defaultStyles()` (no inline color literals)
 - [x] Semantic roles clear: brand, success, error, warning, info, subtle

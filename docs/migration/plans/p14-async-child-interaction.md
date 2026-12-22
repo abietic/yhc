@@ -1,16 +1,14 @@
-# P14 Async Child Interaction Plan
+# P14 异步子 Agent 交互
 
 **Status:** historical
 **Completed:** 2026-07-22
 **Last verified:** 2026-07-23
 
-> **Ownership:** completed contracts, dependencies, acceptance gates, and
-> rollback boundaries for the P14 foreground-detach, child-completion,
-> durable-transcript, and multi-Agent TUI program
+> **Ownership:** 前台离开、子任务完成和结果写入是不同事件。恢复会话时需要分清任务是否结束以及用户是否已经看到结果。
 
 [设计契约](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-[Decision](#decision) · [Frozen Program Invariants](#frozen-program-invariants)
+[当时的决定](#当时的决定) · [各阶段必须保持的行为](#各阶段必须保持的行为)
 
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Current runtime and TUI facts belong in
@@ -22,7 +20,7 @@ and [`migration/reference/tui/pi.md`](../reference/tui/pi.md).
 This is a frozen historical contract. Present-tense checklist language below
 records the acceptance boundary used during delivery; it is not ready work.
 
-## Decision
+## 当时的决定
 
 P14 is a `combine` decision. It combines Grok Build's explicit child-session
 lineage, foreground/background distinction, idempotent completion, lazy replay,
@@ -35,7 +33,7 @@ auto-wake loop, or Pager renderer. It starts only after P13.10 leaves one kernel
 owner, because implementing new child behavior before the cutover would require
 maintaining it in both Legacy and ADK paths.
 
-## Current Baseline And Gap
+## 当时的基线与差距
 
 Verified current behavior:
 
@@ -61,7 +59,7 @@ The accepted P14 product gaps are now closed:
 2. P14.3 added a compact read-only monitor and bounded peek without creating a
    second runtime owner.
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 1. `AgentRunner` remains lifecycle mutation authority; `RuntimeStateStore` and
    the TUI remain projections.
@@ -81,7 +79,7 @@ The accepted P14 product gaps are now closed:
 8. Owner-thread permission and question settlement is unchanged. A read-only
    peek cannot answer another thread's interaction.
 
-## Dependency Graph
+## 依赖关系
 
 ```mermaid
 flowchart TD
@@ -601,7 +599,7 @@ records remain valid.
   coordinator;
 - `reject`: loading every child transcript eagerly to simplify rendering.
 
-## Per-Slice Closeout
+## 分阶段验收
 
 Every P14 slice must run focused race/restart/replay tests plus `make fmt`,
 `make lint`, `make test`, and `make build`; then run `make docs-check`, manifest

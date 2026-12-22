@@ -1,16 +1,15 @@
-# G11.F1 Geometry Owner Deletion
+# G11.F1 移除过渡期的布局逻辑
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.F1 compatibility-owner deletion, residual source
-> classification, focused evidence, compatibility, and rollback
+> **Ownership:** 清理 G11.E4 以后残留的临时尺寸计算路径，减少同一块内容被重复测量的机会。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Classified Production Boundary](#classified-production-boundary) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Classified Production Boundary](#classified-production-boundary) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The accepted G11 `combine` program's `project-native` deletion slice removes
 the short-lived geometry owners left after G11.E4:
@@ -61,7 +60,7 @@ selection, low-level profile iterator policy, Bubbles textarea adapters, or
 rendered-widget row accounting. Every allowlist entry names its current owner,
 removal condition, and exact expected call count; stale entries fail the gate.
 
-## Compatibility
+## 兼容性
 
 The production default profile, semantic Markdown/table grammar, renderer
 cache keys, content bytes, selection/cursor contracts, runtime state, durable
@@ -71,7 +70,7 @@ transcript rendering instead of being reinterpreted through rune or library
 width. This is the already-accepted G11 ownership contract, not a new profile
 selection policy.
 
-## Verification
+## 验证方法
 
 Focused and race evidence:
 
@@ -87,7 +86,7 @@ validation, and `git diff --check`. The final migration scanner records 463
 production files/159,512 lines, 417 test files/143,540 lines, 92 TUI
 production files/41,576 lines, and 114 TUI test files/27,745 lines.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback restores the last coherent G11.E4 profile projection. A deleted
 compatibility adapter may return only with its exact production owner and a

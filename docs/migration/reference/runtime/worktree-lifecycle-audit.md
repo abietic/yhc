@@ -1,17 +1,15 @@
-# Worktree Lifecycle Audit
+# 隔离工作树的生命周期
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-18
 
-> **Ownership:** source-backed comparison of worktree creation, owner binding,
-> execution CWD, dirty handoff, cleanup, cancellation, persistence, and
-> recovery; current execution order belongs in `PLAN.md`
+> **Ownership:** 如何判断工作树属于哪个会话，取消后怎样处理未提交改动和重启恢复？
 
 [对照研究](../README.md) · [当前文档 · 会话](../../../architecture/state/sessions.md)
 
-[Observable Question](#observable-question) · [Current Eino-Agent Evidence](#current-eino-agent-evidence) · [Cross-Reference Matrix](#cross-reference-matrix)
+[要核实的行为](#要核实的行为) · [当时的项目证据](#当时的项目证据) · [各项目对照](#各项目对照)
 
-## Observable Question
+## 要核实的行为
 
 What project-owned contract should govern coding-Agent worktree creation,
 owner/session binding, execution directory, cancellation, dirty state, terminal
@@ -38,7 +36,7 @@ The audit distinguishes:
 
 These are local research snapshots, not claims about current upstream heads.
 
-## Current Eino-Agent Evidence
+## 当时的项目证据
 
 | Boundary | Verified behavior | Consequence |
 |---|---|---|
@@ -69,7 +67,7 @@ Manager/Agent tests cover create, explicit child CWD, clean cleanup, and dirty
 retention, but not process-global entrypoints, cancellation, collision, restart
 ownership, or cleanup retry.
 
-## Cross-Reference Matrix
+## 各项目对照
 
 | Reference | Managed creation | Owner/CWD | Dirty, cleanup, recovery | Verdict for this question |
 |---|---|---|---|---|
@@ -154,7 +152,7 @@ Unresolved and deliberately deferred:
 - automatic commit, merge, cherry-pick, or patch application;
 - worktree pools and non-Git backends.
 
-## Adoption Decision
+## 采纳决定
 
 `combine`: combine complementary worktree-isolation behaviors behind one
 Eino-Agent service. This decision is local to the worktree subsystem and does

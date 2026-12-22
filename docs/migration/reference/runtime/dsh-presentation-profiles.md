@@ -8,6 +8,8 @@
 
 [对照研究](../README.md) · [当前文档 · 工作台](../../../architecture/desktop-workbench.md)
 
+命令行安装、桌面启动和会话运行分别由哪些进程负责？
+
 | 用户动作 | DSH 的入口与所有者 | YHC 当前的实现 |
 |---|---|---|
 | 启动交互式终端 | CLI 创建 Cordis 根上下文，按 profile 装配 bundle，将其余参数交给应用。终端应用可单独安装；官方示例为 `turtle-ui`。 | `runTUI` 创建 QueryEngine 和 Bubble Tea Program。 |

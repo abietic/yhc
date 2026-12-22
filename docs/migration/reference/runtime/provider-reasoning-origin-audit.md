@@ -1,4 +1,4 @@
-# Provider Reasoning Origin Audit
+# P38 私有推理的来源
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-08-02; Eino-Agent
@@ -8,18 +8,15 @@ Eino-ext Agentic OpenAI `v0.2.0-beta.1`, Codex
 `4b9d30f7953273e567a18eb819f4eddd45fcc877`, and OpenCode
 `411eff73f026d4950c07947c4d983788cb615baa`
 
-> **Ownership:** source-backed evidence for P38 provider-bound private
-> continuation. The accepted contract and queue state belong in
-> [`p38-provider-reasoning-origin.md`](../../plans/p38-provider-reasoning-origin.md)
-> and [`PLAN.md`](../../PLAN.md). This audit does not authorize production
-> reuse of reasoning text, signatures, encrypted continuation, or adapter
-> metadata.
+> **Ownership:** 从历史消息恢复提供方的推理数据时，怎样避免跨账号或跨路由复用？
 
 [对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Decision](#decision) · [Reproduced current path](#reproduced-current-path) · [Lifecycle and failure matrix](#lifecycle-and-failure-matrix)
+相关资料　[P38 私有推理的来源与续接](../../plans/p38-provider-reasoning-origin.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Reproduced current path](#reproduced-current-path) · [Lifecycle and failure matrix](#lifecycle-and-failure-matrix)
+
+## 当时的决定
 
 Use `adapt`. Preserve Eino-ext Agentic OpenAI's rule that provider-specific
 reasoning is accepted only from a self-generated message, but replace its
@@ -81,7 +78,7 @@ contract merely to reuse it.
 | Adapter `openai-generated` boolean | Durable route provenance and caller authenticity | Generate only after exact proof; never persist as authority |
 | Reasoning/signature payload shape | Any origin fact | Reject |
 
-## Comparative evidence
+## 对照证据
 
 | Source | Verified behavior | Adoption consequence |
 |---|---|---|
@@ -156,7 +153,7 @@ Diagnostics are bounded reason codes. They never contain account references,
 endpoints, route digests, credential IDs, signatures, encrypted content, model
 input, or credential material.
 
-## Source anchors
+## 源码定位
 
 | Boundary | Evidence |
 |---|---|
@@ -173,7 +170,7 @@ input, or credential material.
 | OpenCode exact provider/model metadata forwarding | `.reference/opencode/packages/opencode/src/session/message-v2.ts` |
 | Codex encrypted reasoning request/history | `.reference/codex/codex-rs/core/src/client.rs` and `context_manager/history.rs` |
 
-## Recommendation
+## 建议
 
 Promote P38.0 as one `Ready` implementation slice under `adapt`. It may add the
 private origin sidecar, route-owned capture/recheck, attempt-local marker, and

@@ -1,16 +1,15 @@
-# P19.3.2 Revontuli Semantic Colors
+# P19.3.2 集中管理主题色值
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, and rollback for
-> the completed P19.3.2 semantic-color slice
+> **Ownership:** 将直接声明的颜色值集中到 `theme.go`，界面组件按用途选择颜色。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 `theme.go` is now the only production TUI file that may declare literal hex
 colors or construct `lipgloss.Color` from a string literal. `defaultStyles`
@@ -34,7 +33,7 @@ adoption decision was `adapt`: retain useful severity/category distinctions
 while eliminating the borrowed literal color table and keeping the
 project-owned explicit theme-identity boundary.
 
-## Preserved Boundary
+## 保留的边界
 
 - `App` remains the only active-theme owner; no package-global active theme was
   restored from the earlier combined candidate.
@@ -47,7 +46,7 @@ project-owned explicit theme-identity boundary.
 - Search overlays use the existing raised `Element` surface; this slice does
   not pre-implement the P19.3.4 `UserMessageBlock` presentation.
 
-## Evidence
+## 核验依据
 
 [`semantic_color_test.go`](../../../../internal/tui/semantic_color_test.go)
 recursively rejects production TUI hex literals and literal
@@ -81,7 +80,7 @@ git diff --check
 The manifest classification does not change: this slice changes the current
 TUI presentation owner and adds no reference-derived capability mapping.
 
-## Rollback
+## 回退条件与步骤
 
 Reverting this slice restores the scattered literal color sources, warning-
 colored running state, and duplicate `defaultStyles` palette. P19.0.0-P19.3.1

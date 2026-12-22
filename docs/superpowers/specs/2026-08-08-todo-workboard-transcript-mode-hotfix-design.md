@@ -1,4 +1,4 @@
-# Todo And WorkBoard Transcript Mode Hotfix Design
+# Todo 与工作板的目录权限
 
 **Status:** historical
 **Review:** approved 2026-08-09
@@ -8,18 +8,19 @@
 `1bff5539d733ac1370f75e1f99cd14e96fc0a291`
 **Adoption:** `project-native`
 
-> **Ownership:** reviewed hotfix design for private transcript-directory
-> compatibility, truthful Todo permission metadata, and Guest protection of
-> engine-owned `.eino-agent` state; current behavior remains owned by
-> [`tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md),
-> [`transcripts.md`](../../architecture/state/transcripts.md), and
-> [`p42-host-execution-containment.md`](../../migration/plans/p42-host-execution-containment.md)
+> **Ownership:** 旧版记录目录为什么会让首次写入失败？修复后，模型发起的 Bash 还能改动哪些路径？
 
 [设计说明](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-[User Problem](#user-problem) · [Observable Contract](#observable-contract) · [Verification](#verification) · [Rollback](#rollback)
+兼容旧目录、修正权限描述与保护旧状态目录三项一并交付。
 
-## User Problem
+**实施记录**　[修复 Todo 和工作板首次写入失败](../plans/2026-08-09-todo-workboard-transcript-mode-hotfix.md)
+
+**相关约束**　[`transcripts.md`](../../architecture/state/transcripts.md) · [P42 隔离契约](../../migration/plans/p42-host-execution-containment.md)
+
+[用户遇到的问题](#用户遇到的问题) · [可观察的行为](#可观察的行为) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
+
+## 用户遇到的问题
 
 `TodoWrite` is admitted without an ordinary permission prompt, but its first
 durable WorkBoard mutation fails when an existing transcript directory has
@@ -36,7 +37,7 @@ The same area has two related contract drifts:
   control-plane state, because the workspace write root currently contains no
   matching denial.
 
-## Selected Approach
+## 采用的方案
 
 Use one narrow compatibility repair at the mutation-capable WorkBoard adapter
 boundary, correct the permission capability vocabulary without changing the
@@ -50,7 +51,7 @@ Two alternatives are rejected:
   fork, resume, delete, and recovery risk while transcript files still depend
   on a private transcript root.
 
-## Observable Contract
+## 可观察的行为
 
 1. A missing transcript directory is created with mode `0700` before a
    mutation-capable `LogicalWorkAdapter` becomes usable.
@@ -71,7 +72,7 @@ Two alternatives are rejected:
 All configured transcript roots are private runtime stores. Selecting a custom
 transcript root does not opt it out of the `0700` invariant.
 
-## Components And Data Flow
+## 组件与数据流
 
 ### Private transcript directory preparation
 
@@ -127,7 +128,7 @@ This hotfix adds write protection only. Expanding the containment policy with
 a distinct host-private no-read root is a separate security design and is not
 claimed here.
 
-## Error Handling
+## 错误处理
 
 - Directory preparation wraps errors with the WorkBoard authority boundary and
   stage: inspect, create, open, identity revalidation, chmod, or final mode.
@@ -136,7 +137,7 @@ claimed here.
 - A sandbox denial remains an ordinary contained Bash failure and never causes
   ambient retry or permission-driven escalation.
 
-## Verification
+## 验证方法
 
 Regression tests must cover:
 
@@ -169,14 +170,14 @@ git diff --check
 Darwin enforcement tests, cross-platform build evidence, remote CI, and real
 product acceptance remain separately reported evidence.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the directory preparation, capability correction, and `.eino-agent`
 deny as one hotfix. Existing `0700` directories and WorkBoard artifacts remain
 compatible; rollback does not require a data migration. A directory already
 tightened from `0755` to `0700` stays private after rollback.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - P51.2 Auto prompt reduction.
 - Reviewer enforcement or classifier changes.

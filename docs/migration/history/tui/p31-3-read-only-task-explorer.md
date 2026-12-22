@@ -1,18 +1,15 @@
-# P31.3 Read-only Task Explorer
+# P31.3 只读任务浏览器
 
 **Status:** historical
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for the presentation-only Task Explorer,
-> exact-generation compatibility fence, responsive TUI projections, and
-> rollback boundary. P31.4 owns durable execution-link admission and
-> engine-declared mutation controls.
+> **Ownership:** 用户可以从 `Ctrl+T` 查看任务快照。工作板写入与执行控制仍由运行时负责。
 
 [终端档案](README.md) · [同项验证](../../verification/p31-3-read-only-task-explorer.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility And Identity Fence](#compatibility-and-identity-fence) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Compatibility And Identity Fence](#compatibility-and-identity-fence) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P31.3 completed the accepted `combine` slice without moving runtime or durable
 authority. Ctrl+T now opens one responsive, read-only explorer whose only

@@ -1,18 +1,15 @@
-# P24 Durable Goal Lifecycle
+# P24 持久目标的生命周期
 
 **Status:** historical
 **Current execution:** P24.1-P24.5c complete; P24.6 default promotion deferred
 **Created:** 2026-07-26
 **Last updated:** 2026-08-01
 
-> **Ownership:** completed opt-in contract, historical slice decisions,
-> entrypoint semantics, verification gates, and rollback boundaries for
-> persisted Goal execution. Root [`migration/PLAN.md`](../PLAN.md) alone owns
-> executable order and slice state.
+> **Ownership:** 为显式启用的 Goal 约定保存、继续、暂停与停止的条件。默认开启和可选预算由后来的 P49 另行处理。
 
 [设计契约](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
 
-[User Outcome](#user-outcome) · [Scope And Non-Goals](#scope-and-non-goals) · [Durable Continuation Contract](#durable-continuation-contract) · [Verification Matrix](#verification-matrix)
+[用户能看到的变化](#用户能看到的变化) · [范围与排除项](#范围与排除项) · [Durable Continuation Contract](#durable-continuation-contract) · [验证场景与结果](#验证场景与结果)
 
 Comparative evidence is frozen in
 [`durable-goal-lifecycle-audit.md`](../reference/runtime/durable-goal-lifecycle-audit.md)
@@ -61,7 +58,7 @@ P24.5c is complete. P24.6 closed the default-on promotion decision as
 `defer`: no shipped numeric budget, default change, measurement store, or
 compatibility-seam deletion is accepted. The opt-in contract remains current.
 
-## User Outcome
+## 用户能看到的变化
 
 A user can attach one measurable objective to a saved root thread and let the
 agent continue across several turns without repeatedly typing “continue”.
@@ -75,7 +72,7 @@ not lose an eligible Goal or duplicate a continuation. Goal execution never
 expands tool visibility, permission, sandbox, worktree, provider, or child
 authority.
 
-## Decision
+## 当时的决定
 
 P24 is `adapt`:
 
@@ -94,7 +91,7 @@ P24 does not copy Codex's SQLite/App Server structure. It does not accept Grok
 Build's planner/strategist/summarizer/classifier harness, actor rewrite, or
 automatic child wake-up.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P24 owns:
 
@@ -497,7 +494,7 @@ diagnostic and cannot signal or admit another turn.
 | Non-retryable engine error | System `blocked` with bounded reason | Stop |
 | Feature disabled or rollback drain | Durable `paused` | Cancel/settle Goal items before older binary rollback |
 
-## Entrypoint Contract
+## 各入口的行为约定
 
 | Entrypoint | Accepted target | Promotion boundary |
 |---|---|---|
@@ -1289,7 +1286,7 @@ explicit price provenance, defined continuation-latency boundaries, approved
 budgets, an independent lifecycle/security review, and a rehearsed kill-switch
 rollback. Root `PLAN.md` must accept that proposal before implementation.
 
-## Ordered Slices
+## 分步实施顺序
 
 Only a slice promoted in root [`PLAN.md`](../PLAN.md) is executable.
 P24.1-P24.5c are complete and P24.6 is deferred. This program has no
@@ -1311,7 +1308,7 @@ No slice combines a durable schema mutation with its first UI reader. No slice
 may promote itself by editing this detailed contract; root `PLAN.md` owns the
 decision.
 
-## Verification Matrix
+## 验证场景与结果
 
 ### State And Persistence
 
@@ -1422,7 +1419,7 @@ continuation test blocks promotion. Product friction or latency may change
 presentation and defaults; it cannot weaken identity, permission, persistence,
 or budget gates.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 - P24.1 nested metadata is additive. Older readers ignore it and continue
   ordinary sessions; newer readers fail closed on unsupported Goal versions.
@@ -1448,7 +1445,7 @@ or budget gates.
 Rollback does not erase completed Goal history or lower consumed usage. A
 manual repair never marks a Goal complete merely to make old code load.
 
-## Documentation Ownership
+## 各类文档的职责
 
 | Lifecycle point | Required owner update |
 |---|---|

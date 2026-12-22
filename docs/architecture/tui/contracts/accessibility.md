@@ -4,13 +4,11 @@
 
 **Last verified:** 2026-08-07
 
-**Ownership:** terminal capability/config selects accessibility mode;
-`internal/tui.App` applies final-frame and interaction behavior; renderers own
-semantic text and width safety.
+> **Ownership:** 终端能力和配置决定可用模式，`internal/tui.App` 负责交互与最终画面，渲染组件保留文字语义和显示宽度。
 
 把同一条待批准请求分别放在彩色终端与 `NO_COLOR=1` 环境中。两种画面都应能从文字辨认请求、等待状态和可选动作。再单独改变宽度或动效设置，避免把截断问题误判为配色问题。
 
-## No-Color
+## 无色模式
 
 `NO_COLOR` or `TERM=dumb` selects `terminalcap.ColorNone`. Every `App.View`
 return passes through [`finalizeView`](../../../../internal/tui/app.go),
@@ -27,7 +25,7 @@ caret distinction and the current character remains visible. This projection
 does not mutate draft bytes, rune cursor, undo, focus, viewport, or runtime
 state.
 
-## Reduced Motion
+## 低动效模式
 
 Reduced motion is enabled by effective config, `YHC_REDUCED_MOTION`, or
 `YHC_ACCESSIBILITY` at
@@ -40,7 +38,7 @@ textual progress may still change. The Plan feedback textarea uses the same
 visible caret cell statically under reduced motion while retaining text
 editing and submission.
 
-## Textual Semantics
+## 用文字区分状态
 
 Color and glyphs may reinforce state but cannot be the only carrier. Status,
 tool/task/Agent rows, sidebar entries, waiting state, and raw/expanded mode all
@@ -48,7 +46,7 @@ include text. The generic tool renderer, for example, emits textual pending,
 running, completed, or failed status
 ([`renderGenericHistoryHeader`](../../../../internal/tui/tool_history_renderer.go)).
 
-## Raw History
+## 原始历史记录
 
 The conversation expand view starts in expanded mode. Its `r` action toggles a
 raw projection generated from canonical chat items. Raw mode is ANSI-free,
@@ -58,7 +56,7 @@ copy-friendly, searchable, and does not mutate conversation history
 Session-transcript inspection from the resume picker is a separate immutable
 projection and does not advertise the conversation raw/expanded toggle.
 
-## Unicode and Width
+## Unicode 与显示宽度
 
 Final layout composition uses the App-selected display-cell profile
 ([`fitLayoutColumnLine`](../../../../internal/tui/layout.go)); editor
@@ -125,13 +123,13 @@ cursor-position result only when the invocation names the terminal, terminal
 version, font, and fallback; any result applies only to that observed
 combination.
 
-## Scope
+## 适用范围
 
 This contract covers terminal-observable accessibility available in the
 current Bubble Tea architecture. It does not claim screen-reader protocol
 integration or terminal image rendering.
 
-## Invariants
+## 必须保持的行为
 
 1. No-color output contains no styling/control escapes from the final frame.
 2. Reduced motion suppresses decoration, not state delivery or deadlines.
@@ -143,7 +141,7 @@ integration or terminal image rendering.
 7. Automated PTY output is never presented as terminal/font physical-grid
    evidence.
 
-## Evidence
+## 核验依据
 
 - no-color, reduced motion, textual status, raw, and Unicode matrix:
   [`TestNoColorFinalFrameContainsNoTerminalStyles`](../../../../internal/tui/accessibility_test.go)

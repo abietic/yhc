@@ -29,20 +29,25 @@ session content.
 | Scenario | Automated owner | Primary command | Supplementary only |
 |---|---|---|---|
 | S1 Read-Edit-Test Loop | `scripts/e2e` | `go test ./scripts/e2e -run '^TestReadEditTest$' -count=1` | No; live providers and OS containment remain outside this oracle. |
-| S2 Task and Child-Agent Lifecycle | None: the catalog has prose but no named executable oracle | None | No automation claim. |
+| S2 Task and Child-Agent Lifecycle | `tools` | `go test ./tools -run '^TestAgentRunnerReconstructsDurableCompletionForExactParent$' -count=1` | Covers durable completion for the exact parent. Check dependencies and cancellation separately. |
 | S3 Permission and Mode Transition | `scripts/e2e`, `engine` | `go test ./scripts/e2e -run '^TestPermissionRejectedNoWrite$' -count=1`; `go test -race ./engine -run '^TestPermissionCoordinatorClassifierWinsUserRaceExactlyOnce$' -count=1` | Cross-entrypoint mode coverage remains scenario-specific. |
-| S4 Queue, Follow-Up, and Restart | `scripts/e2e` | `go test ./scripts/e2e -run '^TestSessionResumePreservesExactToolResult$' -count=1` | Queued-follow-up ordering has no catalog-wide executable oracle. |
+| S4 Queue, Follow-Up, and Restart | `scripts/e2e` | `go test ./scripts/e2e -run '^TestSessionResumePreservesExactToolResult$' -count=1` | For queue ordering and single persistence, run `go test ./engine -run '^TestQueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce$' -count=1`. |
 | S5 File History and Session Replay | `engine/session`, `cmd/yhc/cmd` | `go test ./engine/session -run '^TestP234aReplaySnapshotMatchesResumeAndIsMutationIsolated$' -count=1`; `go test ./cmd/yhc/cmd -run '^TestSessionsCLILifecycleUsesCanonicalServiceWithoutTUI$' -count=1` | Destructive operations require test-owned storage. |
-| S6 Cancellation, Recovery, and Compaction | `scripts/e2e` | `go test ./scripts/e2e -run '^TestCancellationTerminatesOwnedTreeWithoutWrite$' -count=1`; `go test ./scripts/e2e -run '^TestFailoverDisposition$' -count=1` | Compaction-specific behavior has no catalog-wide executable oracle. |
+| S6 Cancellation, Recovery, and Compaction | `scripts/e2e` | `go test ./scripts/e2e -run '^TestCancellationTerminatesOwnedTreeWithoutWrite$' -count=1`; `go test ./scripts/e2e -run '^TestFailoverDisposition$' -count=1` | For restart after compaction, run `go test ./engine -run '^TestAutoCompactRestartUsesDurableBoundaryNotOriginalHistory$' -count=1`. |
 | S7 Session CLI Lifecycle | `cmd/yhc/cmd` | `go test ./cmd/yhc/cmd -run '^TestSessionsCLILifecycleUsesCanonicalServiceWithoutTUI$' -count=1` | Export remains excluded unless disclosure is the contract. |
-| S8 ACP Replay and Stdio MCP Lifecycle | `server/acp` | `go test ./server/acp -run '^(TestP234bACPReplayProjectionPreservesOrderBytesAndToolFacts|TestP235ACPStdioLoadResumeAndExactActiveReconnect)$$' -count=1` | No desktop claim. |
+| S8 ACP Replay and Stdio MCP Lifecycle | `server/acp` | `go test ./server/acp -run '^(TestP234bACPReplayProjectionPreservesOrderBytesAndToolFacts|TestP235ACPStdioLoadResumeAndExactActiveReconnect)$' -count=1` | No desktop claim. |
 | S9 TUI Terminal Lifecycle and Workflow | `cmd/yhc/cmd`, `internal/tui` | `make test-pty` | Physical terminal appearance is not covered. |
 | S10 UI-Only Desktop Check | None | None | Computer Use for font, clipboard, focus, and window integration only after its structured or PTY gate passes. |
 
-`TestMalformedToolInput` is the S2 malformed-input oracle:
-`go test ./scripts/e2e -run '^TestMalformedToolInput$' -count=1`. These commands
-are focused oracles; route final change gates through `make verify-focused`,
-then commit, then `make verify-merge` before evidence handoff.
+For malformed `Write` arguments, run
+`go test ./scripts/e2e -run '^TestMalformedToolInput$' -count=1`. The
+[scenario](../../../../scripts/e2e/testdata/malformed-input/scenario.json)
+expects a clean working tree with no `no.txt` file. It exercises tool input
+validation. S2 covers a separate child lifecycle.
+
+Use these checks to reproduce specific behaviors. Follow
+[the iteration workflow](../../iteration-workflow/SKILL.md) to verify the
+complete change and its committed state.
 
 The [blind forward-test cases](forward-test-cases.md) validate the investigation
 route without embedding a known cause or repair. Escalate each case in this

@@ -1,22 +1,19 @@
-# P37 ProjectGraph Exact Permission Settlement Chain
+# P37 同批权限请求的结算顺序
 
 **Status:** historical
 **Accepted:** 2026-08-01
 **Completed:** 2026-08-01
 **Adoption:** `preserve`
 
-> **Ownership:** completed contract for retaining distinct exact permission
-> decisions in one ProjectGraph resume batch without accepting unexplained
-> policy drift. Current behavior belongs in
-> [`permissions.md`](../../architecture/capabilities/permissions.md); delivery
-> evidence is in
-> [`p37-1-project-graph-permission-settlement-chain.md`](../history/runtime/p37-1-project-graph-permission-settlement-chain.md).
+> **Ownership:** 多个决定可以属于同一批恢复操作。要分清前一项结算造成的预期变化与其他来源修改策略的情况。
 
 [设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Reproduced Failure](#reproduced-failure) · [Delivered Contract](#delivered-contract) · [Scope And Non-goals](#scope-and-non-goals)
+相关资料　[P37.1 同批权限决定的结算顺序](../history/runtime/p37-1-project-graph-permission-settlement-chain.md)
 
-## Outcome
+[交付结果](#交付结果) · [Reproduced Failure](#reproduced-failure) · [实际交付范围](#实际交付范围) · [范围与排除项](#范围与排除项)
+
+## 交付结果
 
 P37.1 is complete. A ProjectGraph resume batch now settles ordinary permission
 decisions through one revision chain. Every decision remains bound to the
@@ -45,7 +42,7 @@ was silently discarded. A persistence lock could not repair the earlier
 action-binding rejection, and allowing arbitrary snapshot drift would have
 weakened authorization.
 
-## Delivered Contract
+## 实际交付范围
 
 [`projectGraphHITLExecution`](../../../engine/graph_hitl.go) owns one resume
 batch:
@@ -94,7 +91,7 @@ transport boundaries. Non-interactive headless cannot fabricate a decision,
 and standalone MCP remains outside scope because it has neither QueryEngine
 ProjectGraph nor this interaction owner.
 
-## Scope And Non-goals
+## 范围与排除项
 
 P37.1 changed only ProjectGraph permission resume execution and focused engine/
 ACP tests. It added no rule schema, cross-process file lock, alternate policy
@@ -107,7 +104,7 @@ independently bound and can reject later drift. It also does not treat an
 arbitrary policy update as part of the batch merely because it produced the
 same revision shape.
 
-## Verification
+## 验证方法
 
 Focused proof covers:
 
@@ -132,7 +129,7 @@ late-submit, repetition, and race evidence. P37's original settlement-chain
 claim remains unchanged; the successor proof is recorded in the
 [P50.1 closeout](../history/runtime/p50-1-project-graph-revision-fence.md).
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Compatibility changes are narrow. Within one verified ProjectGraph resume
 batch, a later exact decision is rebuilt on the revision produced by an earlier

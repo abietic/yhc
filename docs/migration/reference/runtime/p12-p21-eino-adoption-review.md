@@ -1,4 +1,4 @@
-# P12-P21 Eino Adoption Review
+# P12–P21 Eino 采纳情况
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-26; `origin/master`
@@ -6,13 +6,11 @@
 latest stable Eino `v0.9.13`
 (`c5e6aef927cca02bea934541f8dff2ea711b2ca7`)
 
-> **Ownership:** this report reviews Eino adoption coverage across P12-P21. It
-> does not define runtime truth or schedule work. Verified facts belong in
-> [`migration/STATUS.md`](../../STATUS.md), confirmed unresolved gaps belong in
-> [`migration/REMAINING.md`](../../REMAINING.md), and accepted execution order
-> belongs only in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 哪些生产路径已经使用 Eino，哪些能力仍由项目代码承担？
 
 [对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
+
+相关资料　[实现状态](../../STATUS.md) · [未解决的缺口](../../REMAINING.md) · [执行队列](../../PLAN.md)
 
 [P12-P21 matrix](#p12-p21-matrix) · [Overall adoption recommendation](#overall-adoption-recommendation)
 
@@ -79,17 +77,17 @@ flowchart TD
     accDescr: 分开比较直接使用框架、需要适配以及缺少对应实现的能力。
     subgraph Direct["Existing direct ownership"]
         P13["P13 Query Loop"]
-        Compose["Compose Graph<br/>stream/schema/checkpoint/HITL"]
+        Compose["Compose Graph · 流、模式、检查点、人工介入"]
         P13 --> Compose
     end
 
     subgraph Adapt["Adapter-backed replacement surface"]
-        P14["P14 children<br/>AgentTool + Runner"]
-        P16["P16 model tools/skills<br/>ToolSearch + Skill"]
-        P17["P17 Plan transport/tasks<br/>Runner + PlanTask"]
-        P18["P18 leaf file tools<br/>Filesystem backend"]
-        P20["P20 decision transport<br/>Runner + TurnLoop"]
-        P21["P21 model discovery<br/>ToolSearch + Skill"]
+        P14["P14 子任务 · AgentTool + Runner"]
+        P16["P16 工具与技能 · ToolSearch + Skill"]
+        P17["P17 方案与任务 · Runner + PlanTask"]
+        P18["P18 文件工具 · Filesystem 后端"]
+        P20["P20 决定传递 · Runner + TurnLoop"]
+        P21["P21 模型发现 · ToolSearch + Skill"]
     end
 
     subgraph NonOverlap["No direct Eino implementation"]

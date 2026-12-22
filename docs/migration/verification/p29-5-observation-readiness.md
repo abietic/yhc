@@ -1,19 +1,17 @@
-# P29.5 Observation Readiness
+# P29.5 能否度量路由表现
 
 **Status:** verification
 **Last verified:** 2026-08-01
 
-> **Ownership:** readiness evidence for deciding whether retained local data can
-> satisfy P29.5's profile/role/attempt baselines. This file does not own routing
-> behavior, promote P29.5, or authorize adaptive health. The owning planning
-> outcome is the
-> [`P29.5 Defer Decision`](../plans/p29-model-portfolio-routing.md#p295-defer-decision).
+> **Ownership:** 当时尚不具备测量条件。进程内已经有事件，仍需确认指标的样本、采集范围与保存方式。
 
 [验证索引](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Evidence Boundary](#evidence-boundary) · [Reproduction](#reproduction) · [Limitations](#limitations)
+相关资料　[`P29.5 Defer Decision`](../plans/p29-model-portfolio-routing.md#p295-defer-decision)
 
-## Result
+[结果](#结果) · [证据范围](#证据范围) · [复现步骤](#复现步骤) · [Limitations](#limitations)
+
+## 结果
 
 P29.5 is not measurement-ready. Current production execution emits a safe,
 process-local attempt event, but no retained owner preserves the complete
@@ -38,7 +36,7 @@ At readiness review, this result kept P29.5 blocked. The later owning decision
 records `defer`, so `rate_limited`, `transport_unavailable`, Retry-After
 cooldown, half-open behavior, and P29.6 remain outside executable scope.
 
-## Evidence Boundary
+## 证据范围
 
 | Required P29.5 fact | Current retained evidence | Readiness result |
 |---|---|---|
@@ -53,7 +51,7 @@ The current runtime contract explicitly states that attempt events and
 tombstones are process-local and are not reconstructed after restart; see
 [`runtime-events.md`](../../architecture/tui/contracts/runtime-events.md).
 
-## Reproduction
+## 复现步骤
 
 First verify the source-owned schemas and the deterministic P29.4 behavior:
 

@@ -1,9 +1,9 @@
-# Platform Architecture
+# 平台 · 从进程入口查依赖
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** change-oriented index for composition roots, configuration, providers, onboarding, notifications, and services
+> **Ownership:** 按进程查找配置、模型、首次启动、通知和后台服务的创建位置。
 
 先按入口检查实际创建的对象。比如 `doctor` 可以解析配置，`serve mcp` 可以调度一组工具，两者都无需执行模型请求。
 

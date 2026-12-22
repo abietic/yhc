@@ -1,18 +1,16 @@
-# Grok Build Agent Core and TUI Reference Report
+# Grok Build 的 Agent 内核与终端
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-16; `.reference/grok-build` at `b189869b7755d2b482969acf6c92da3ecfeffd36`
 **Snapshot:** 2026-07-17
 
-> **Ownership:** source-backed evidence about Grok Build's session actor, turn
-> recovery, tool runtime, goal harness, subagent lifecycle, and Pager TUI; this
-> report does not own Eino-Agent's current architecture or execution plan.
+> **Ownership:** 多个会话和异步子 Agent 如何向终端交付状态与结果？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Research Boundary](#research-boundary) · [Goal Harness](#goal-harness)
+[研究范围](#研究范围) · [Goal Harness](#goal-harness)
 
-## Conclusion
+## 结论
 
 Grok Build is the stronger of the two new references for asynchronous
 subagents and multi-session TUI interaction. Its distinctive design is not
@@ -41,7 +39,7 @@ session/subagent/TUI semantics that close real UX gaps, while keeping the
 current Go/Eino runtime, Bubble Tea projection, tool package, and permission
 authority.
 
-## Research Boundary
+## 研究范围
 
 This report is a static source and test audit of the named local revision. It
 does not claim upstream-latest behavior. No Cargo test suite or interactive PTY
@@ -458,7 +456,7 @@ contract audit and terminal-lifecycle verification, not a wholesale actor,
 registry, goal-harness, or renderer migration. This report does not schedule
 any PLAN item.
 
-## Related Reports
+## 相关报告
 
 - [`pi.md`](pi.md)
 - [`claude-code-ripe.md`](claude-code-ripe.md)

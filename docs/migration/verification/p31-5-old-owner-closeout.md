@@ -1,19 +1,16 @@
-# P31.5 Old-Owner Closeout Verification
+# P31.5 旧任务存储的退出条件
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P31.5 only
 
-> **Ownership:** reproducible acceptance evidence for explicit Task/Todo/Agent
-> owners, package and AppState fallback deletion, canonical task-facing
-> projections, standalone isolation, exact queued-input cancellation,
-> entrypoint labels, and the retained WorkBoard reader floor.
+> **Ownership:** 分别核对 Task、Todo 与 Agent 的数据来源，检查是否仍存在可以绕过统一工作板的旧路径。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p31-5-old-owner-closeout.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+[验收依据](#验收依据) · [仓库验收](#仓库验收)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -28,7 +25,7 @@
 | Lifecycle and rollback | Resume, fork, delete, compaction, v3 relations, settlement, eviction, and recovery retain P31.1b-P31.4 behavior. P31.5 adds no artifact or reader-floor transition and rollback cannot restore a package global or AppState owner. |
 | Review | Independent review first challenged the retained exported ID-only Go compatibility methods. Production-call evidence plus a new static TUI source gate proved the frozen boundary deletes their TUI provider wiring, not the explicit QueryEngine API; re-review withdrew the finding and reported no findings. |
 
-## Source Gates
+## 源码检查
 
 ```text
 test -z "$(rg -n --glob '*.go' 'DefaultTaskManager|DefaultAgentRunner|RegisterAgentExecutor|RuntimeTaskSnapshotCurrent|GetBackgroundAgent|BackgroundAgentEntry|GetTodoItems|SetTodoItems|TaskAgentSnapshot|AppStateTask|SelectTaskAgentSnapshot|addAppStateTask' engine internal/tui server tools || true)"
@@ -36,7 +33,7 @@ test -z "$(rg -n --glob '*.go' --glob '!**/*_test.go' 'TaskManager|AgentRunner|S
 go test ./internal/tui -run TestP315TUIHasNoLegacyTaskOrAgentMutationProvider -count=1
 ```
 
-## Focused Commands
+## 定向验证命令
 
 ```text
 go test ./tools -count=1
@@ -50,7 +47,7 @@ go test ./server/mcp -run 'TestStandaloneMCPExposesExactExplicitOwnerAllowlist|T
 go test ./internal/tui -run 'TestP315BackgroundAndTeamUseExactGenerationActions|TestP315TUIHasNoLegacyTaskOrAgentMutationProvider|TestAgentThreadComposerSendsToChildWithoutInterruptingLeader' -count=1
 ```
 
-## Repository Closeout
+## 仓库验收
 
 ```text
 make fmt

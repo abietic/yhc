@@ -1,16 +1,14 @@
-# P18 Worktree Isolation Lifecycle
+# P18 隔离工作树的生命周期
 
 **Status:** historical
 **Completed:** 2026-07-20
 **Last verified:** 2026-07-23
 
-> **Ownership:** completed contracts, dependencies, acceptance gates, and
-> rollback boundaries for the P18 Agent worktree containment,
-> lifecycle service, handoff, cleanup, and recovery program
+> **Ownership:** 创建工作树时绑定所有者。取消、发生未提交改动或重启后，按状态判断能否回收。
 
 [设计契约](README.md) · [当前文档 · 会话](../../architecture/state/sessions.md)
 
-[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen State Contract](#frozen-state-contract) · [Verification](#verification)
+[当时的决定](#当时的决定) · [范围与排除项](#范围与排除项) · [Frozen State Contract](#frozen-state-contract) · [验证方法](#验证方法)
 
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Current Agent ownership belongs in
@@ -23,7 +21,7 @@ Comparative evidence is frozen in
 This is a frozen historical contract. Present-tense checklist language below
 records the acceptance boundary used during delivery; it is not ready work.
 
-## Decision
+## 当时的决定
 
 P18 is a `combine` decision inside the worktree-isolation subsystem. It combines:
 
@@ -39,7 +37,7 @@ the current top-level Enter/ExitWorktree behavior as a target: those unsafe
 tools are contained first, and session-level worktree switching remains
 `defer` pending a separate user-outcome and project-identity decision.
 
-## User Outcome
+## 用户能看到的变化
 
 An Agent can run in an isolated Git worktree without changing the process
 working directory or another session's filesystem context. Creation,
@@ -47,7 +45,7 @@ cancellation, retained changes, cleanup failure, and crash recovery remain
 observable and recoverable. The parent receives an explicit handoff for changed
 work rather than an automatic merge or silent deletion.
 
-## Current Baseline And Gap
+## 当时的基线与差距
 
 P18.H0-P18.2 are complete. Process-global Enter/ExitWorktree names are
 unavailable, and `AgentRunner` now consumes the QueryEngine-owned durable
@@ -61,7 +59,7 @@ authority; interrupted Creating/Removing records are classified at explicit
 recovery; and continuation/cleanup retry revalidate exact durable ownership and
 fresh Git state.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P18 owns the existing Agent worktree-isolation promise, Git lifecycle service,
 owner binding, handoff, cleanup, and recovery.
@@ -119,7 +117,7 @@ Display names are not ownership identities. The record does not grant arbitrary
 filesystem access; normal tool and permission policies still apply to the
 effective child CWD.
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 1. No production worktree operation calls `os.Chdir`. Every Git command and
    child QueryEngine receives an explicit directory.
@@ -147,7 +145,7 @@ effective child CWD.
 11. P17 Plan Mode and P18 worktrees remain independently enterable,
     cancellable, persistable, and recoverable.
 
-## Dependency Graph
+## 依赖关系
 
 ```mermaid
 flowchart TD
@@ -499,7 +497,7 @@ by P18. It requires a separate decision covering:
 
 Until that contract is accepted, the names remain unavailable.
 
-## Verification
+## 验证方法
 
 Each slice runs focused tests for its boundary. Final P18 closeout additionally
 runs:
@@ -515,7 +513,7 @@ make docs-check
 git diff --check
 ```
 
-## Source Owners
+## 实现位置
 
 | Boundary | Source |
 |---|---|

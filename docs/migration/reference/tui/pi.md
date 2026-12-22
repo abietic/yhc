@@ -1,18 +1,16 @@
-# Pi Agent Core and TUI Reference Report
+# Pi 的 Agent 内核与终端
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-16; `.reference/pi` at `c6d8371521fc8357958bb21fd43552c15f46c7f4`
 **Snapshot:** 2026-07-17
 
-> **Ownership:** source-backed evidence about Pi's production coding-agent
-> runtime, reusable Agent SDK, session model, provider layer, and terminal UI;
-> this report does not own Eino-Agent's current architecture or execution plan.
+> **Ownership:** 精简的命令式内核如何把每轮事件交给界面，并安排工具执行？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Research Boundary](#research-boundary) · [Subagent Boundary](#subagent-boundary) · [Adoption Decisions](#adoption-decisions)
+[研究范围](#研究范围) · [Subagent Boundary](#subagent-boundary) · [Adoption Decisions](#adoption-decisions)
 
-## Conclusion
+## 结论
 
 Pi is most useful as a reference for a small imperative agent kernel with
 explicit turn events, safe tool-call handling, a navigable session tree, and a
@@ -37,7 +35,7 @@ semantics where they improve observable behavior, retain Eino-Agent's current
 runtime and permission ownership, and implement TUI/subagent behavior through
 project-native contracts.
 
-## Research Boundary
+## 研究范围
 
 This report is a static source and test audit of the named local revision. It
 does not claim upstream-latest behavior. No Pi test suite or interactive PTY
@@ -362,7 +360,7 @@ Eino-Agent's current owners are documented in
 provider, and session requirements without becoming a replacement runtime or
 TUI architecture. This report does not schedule any PLAN item.
 
-## Related Reports
+## 相关报告
 
 - [`grok-build.md`](grok-build.md)
 - [`claude-code-ripe.md`](claude-code-ripe.md)

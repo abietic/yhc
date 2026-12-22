@@ -1,19 +1,16 @@
-# P41.1 Fixed-Size Geometry Owner
+# P41.1 固定尺寸控件的布局规则
 
 **Status:** historical
 **Execution state:** complete; G25 closed
 **Snapshot:** 2026-08-02
 
-> **Ownership:** the completed P41.1 target contract and rollback boundary.
-> Current behavior belongs in the [TUI architecture](../../architecture/tui/README.md),
-> and delivery evidence is in the
-> [P41.1 closeout](../history/tui/p41-1-fixed-size-geometry-owner.md).
+> **Ownership:** 由应用选择显示宽度配置，同一帧的文字、行数与可点击区域沿用相同的测量结果。
 
 [设计契约](README.md) · [同项验证](../verification/p41-1-fixed-size-geometry-promotion.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Decision](#decision) · [Frozen Observable Contract](#frozen-observable-contract) · [Implementation Boundary](#implementation-boundary) · [Evidence And Owners](#evidence-and-owners)
+[当时的决定](#当时的决定) · [Frozen Observable Contract](#frozen-observable-contract) · [实现范围](#实现范围) · [Evidence And Owners](#evidence-and-owners)
 
-## Decision
+## 当时的决定
 
 P41.1 completed under `project-native`: the App-selected
 `DisplayCellProfile` owns the final cell rectangle, while Lip Gloss remains
@@ -126,7 +123,7 @@ If a single cluster cannot fit, omission at a whole-cluster boundary is the
 accepted compatibility consequence for a fixed box. Splitting a cluster or
 letting a second owner widen the box is not.
 
-## Invariants
+## 必须保持的行为
 
 - The immutable App `DisplayCellProfile` identity and `RenderEnvironment`
   generation remain unchanged.
@@ -148,7 +145,7 @@ letting a second owner widen the box is not.
   fallback, and concurrency behavior remain byte-compatible and separately
   rollbackable.
 
-## Implementation Boundary
+## 实现范围
 
 P41.1 was one behavior PR:
 
@@ -185,7 +182,7 @@ touched shared TUI state. Final closeout runs `make fmt`, `make lint`,
 `make test`, `make build`, the migration-manifest check, documentation checks,
 and `git diff --check`.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback restores `contentRenderStyleWidth`/`contentRenderStyleBox` as the
 single Lip Gloss compatibility seam and restores the two exact G11.F1

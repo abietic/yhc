@@ -1,20 +1,19 @@
-# P36 ACP Provider-Rich Assistant Replay
+# P36 在 ACP 中回放富媒体助手消息
 
 **Status:** historical
 **Accepted:** 2026-08-01
 **Completed:** 2026-08-01
 **Adoption:** `combine`
 
-> **Ownership:** compatibility-retained completed contract for replaying the current
-> provider-rich public assistant text through ACP v1 without exposing private
-> reasoning or weakening load settlement. Completion evidence is in
-> [`p36-1-acp-rich-assistant-replay.md`](../history/runtime/p36-1-acp-rich-assistant-replay.md).
+> **Ownership:** 助手消息同时包含公开文本和私有推理时，应保留可展示内容，防止回放暴露私有部分。
 
 [设计契约](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
 
-[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
+相关资料　[P36.1 在 ACP 中回放助手的富媒体输出](../history/runtime/p36-1-acp-rich-assistant-replay.md)
 
-## Problem
+[问题背景](#问题背景) · [不在本次范围内的事项](#不在本次范围内的事项) · [需要保持的行为](#需要保持的行为)
+
+## 问题背景
 
 The Agentic provider path persists a complete assistant message containing
 public `Content`, ordered text output parts, and optional reasoning parts with
@@ -48,7 +47,7 @@ projection before the first transport update. The existing load transaction,
 capabilities, live text stream, transcript format, and no-replay Resume
 contract do not change.
 
-## Scope
+## 适用范围
 
 P36.1 may change:
 
@@ -66,7 +65,7 @@ The supported production entrypoint is ACP v1 `session/load`. Restored engine
 context remains available to all existing Session continuation paths, but
 P36.1 changes no other entrypoint's presentation.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 P36.1 does not:
 
@@ -85,7 +84,7 @@ P36.1 does not:
   snapshots, Session listing, branching, export/import, or deletion; or
 - permit cross-provider/model reuse of reasoning signatures.
 
-## Frozen Invariants
+## 需要保持的行为
 
 ### Authority and ordering
 
@@ -142,7 +141,7 @@ P36.1 does not:
 6. Cancellation and concurrent load/close/delete retain the existing Session
    lifecycle serialization.
 
-### Compatibility
+### 兼容性
 
 - Plain assistant messages keep one unchanged text update.
 - Prompt-record-backed rich user replay remains byte-, metadata-, and
@@ -151,7 +150,7 @@ P36.1 does not:
 - Existing transcripts need no migration or backfill.
 - A pre-P36 binary continues to fail safely on the same provider-rich Session.
 
-## Deterministic Proof
+## 可重复的验证
 
 Focused tests must cover:
 

@@ -1,11 +1,9 @@
-# Runtime Input Coordinator
+# 运行中的输入何时生效
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** one session-scoped `engine.RuntimeInputCoordinator` owns live
-> input around ProjectGraph invocations; the transcript owns
-> successful model-visible delivery.
+> **Ownership:** 每个会话用一个 `engine.RuntimeInputCoordinator` 管理查询期间收到的输入。
 
 用户在工具运行期间补一句“先别修改”，当前工具仍会执行到安全点。定位这条输入何时生效，要分别查接收、领取和写入对话的记录。具体交互见[忙碌时的输入选择](../tui/contracts/busy-queue.md)。
 
@@ -38,7 +36,7 @@ fail closed on missing, corrupt, or mismatched media. The older simple-text
 runtime-item form remains readable; rich input has no inline-byte or
 process-local fallback.
 
-## Scheduling And Safe Points
+## 调度与安全点
 
 - `PriorityNow`, `PriorityNext`, then `PriorityLater` defines scheduling order.
   FIFO is preserved within a priority.
@@ -76,7 +74,7 @@ flowchart TD
     Settle --> Completed["completed event"]
 ```
 
-## Durability And Replay
+## 持久化与回放
 
 Coordinator mutation uses an atomic `0600` temp-file, file sync, rename, and
 directory sync sequence. File state is committed before the corresponding
@@ -125,7 +123,7 @@ peek the source outbox, durably enqueue the complete batch, then acknowledge the
 same stable IDs. Async exit-code-2 rewakes follow the same rule and cannot fall
 through the ordinary hook-message drain.
 
-## Stop And Transport Behavior
+## 停止请求与入口差异
 
 `RuntimeStopGraceful` waits for a canonical round boundary.
 `RuntimeStopImmediate` also invokes the active abort controller. Neither mode
@@ -152,7 +150,7 @@ supersession checkpoints the Goal rejection before the coordinator records
 `rejected` and settles the item; a checkpoint-write failure remains retryable
 and may return the same item to pending.
 
-## Code References
+## 源码入口
 
 - [`RuntimeItem` and coordinator](../../../engine/input_coordinator.go)
 - [`EnqueuePromptInput` and `QueuedPromptSnapshot`](../../../engine/queued_input.go)
@@ -166,7 +164,7 @@ and may return the same item to pending.
 - [Transcript settlement](../../../engine/engine.go)
 - [TUI idle subscription](../../../internal/tui/queued_input.go)
 
-## Evidence
+## 核验依据
 
 - [Coordinator priority, recovery, replay, and persistence tests](../../../engine/input_coordinator_test.go)
 - [Queued rich-input admission, edit, and recovery tests](../../../engine/queued_input_test.go)

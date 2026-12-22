@@ -1,4 +1,4 @@
-# YHC Public Release And Identity Migration Design
+# YHC 公开发布与身份迁移
 
 **Status:** historical
 **Review:** approved 2026-08-09
@@ -9,18 +9,27 @@ publication evidence)
 **Adoption:** `project-native`, with `preserve` for observable runtime behavior
 and source-mapping evidence
 
-> **Ownership:** historical approved publication boundary, repository topology, identity
-> contract, compatibility rules, and promotion gates for releasing the current
-> private Eino-Agent project as the public YHC project; current runtime behavior
-> remains owned by [`docs/architecture/`](../../architecture/README.md), and
-> task-level execution will be owned by the implementation plan written after
-> this design is reviewed
+> **Ownership:** 如何发布一棵独立的代码树，同时保留旧状态的恢复路径与协议兼容性？
 
 [设计说明](README.md) · [当前文档 · 发布审查](../../publication/README.md)
 
-[Decision](#decision) · [Frozen Invariants](#frozen-invariants) · [Public Content Boundary](#public-content-boundary) · [Security, Dependency, And Provenance Gates](#security-dependency-and-provenance-gates)
+公开发布于 2026-08-11 完成。仓库设置与扫描结果保留当时的快照。
 
-## Decision
+| 实施记录 | 当时需要核对的结果 |
+|---|---|
+| [从私有历史发布 YHC](../plans/2026-08-09-yhc-public-release-program.md) | 复查时分别核对根提交、归档隔离、仓库设置和验证结果。历史授权只对当次操作有效。 |
+| [核对公开内容和依赖许可](../plans/2026-08-09-yhc-publication-readiness.md) | 加入未归类的路径或未评审的扫描命中，发布检查应停止。SBOM 的存放方式随后另有调整。 |
+| [统一产品、命令和模块名称](../plans/2026-08-09-yhc-core-identity.md) | 分别测试新变量、旧变量和两者同时存在。确认兼容读取没有把旧产品名带回默认输出和新构建产物。 |
+| [确定状态目录与迁移单位](../plans/2026-08-09-yhc-state-foundation.md) | 检查显式路径覆盖、目标冲突和未通过校验的输入。配置、按键等非密钥内容的兼容处理不授予复制凭据的权限。 |
+| [延续已有会话和后台状态](../plans/2026-08-09-yhc-state-continuity.md) | 在导入中途失败后重试，检查恢复后的关联关系、写入位置和旧文件。能列出历史会话不代表可以继续运行。 |
+| [协商 ACP 与 MCP 的兼容名称](../plans/2026-08-09-yhc-protocol-compatibility.md) | 分别连接新旧客户端，确认一次调用只产生一份结果。名称兼容不能改变 Goal 或 MCP 的执行语义。 |
+| [切换到独立的公开仓库](../plans/2026-08-09-yhc-clean-root-cutover.md) | 检查公开根与私有历史没有可达交集。准备内容、向远端写入和更改可见性是独立操作，各自需要授权。 |
+
+**相关约束**　[现行文档](../../architecture/README.md)
+
+[设计决定](#设计决定) · [需要保持的行为](#需要保持的行为) · [可公开的内容](#可公开的内容) · [安全、依赖与来源检查](#安全依赖与来源检查)
+
+## 设计决定
 
 Release the project as **YHC — Yet Hooked on Coding** in a new public
 `<public-repository>`. The existing repository is renamed to
@@ -38,7 +47,7 @@ provider behavior, and supported CLI, TUI, ACP, and MCP workflows must retain
 their current observable contracts except for the explicitly listed identity
 and compatibility changes.
 
-## Reader Task And Freshness
+## 适用任务与时效
 
 A maintainer reading this specification must be able to decide:
 
@@ -54,7 +63,7 @@ owner, target name, license choice, state schema, protocol namespace, source
 provenance rule, GitHub visibility model, or promotion gates change. Refresh all
 dated security and remote-state observations immediately before publication.
 
-## Problem And Success Conditions
+## 问题与成功条件
 
 The private repository's hosted CI currently cannot start required jobs because
 of an account billing or spending-limit condition. That makes a correct pull
@@ -85,7 +94,7 @@ The migration succeeds only when all of these conditions hold:
    is either completed in the archive or deliberately forward-ported through
    the public-content gate.
 
-## Verified Starting Gaps
+## 初始缺口
 
 The 2026-08-09 audit of the source snapshot established the following blockers.
 They are evidence for this design, not claims that remain current indefinitely.
@@ -113,7 +122,7 @@ The old repository also contains private review and Actions state that cannot
 be made safe by editing only the current checkout. This is why changing the
 existing repository's visibility is rejected.
 
-## Frozen Invariants
+## 需要保持的行为
 
 ### Runtime behavior stays project-owned
 
@@ -152,7 +161,7 @@ remain when their implementations are cleared. A mapping is updated or removed
 only when the corresponding behavior is deliberately replaced or the mapping
 itself is inaccurate.
 
-## Identity Contract
+## 产品身份约定
 
 | Boundary | Public canonical identity | Compatibility consequence |
 |---|---|---|
@@ -173,7 +182,7 @@ renamed. A historical old name stays when changing it would falsify the cited
 snapshot; current links, package imports, commands, examples, and public-facing
 copy use YHC.
 
-## Compatibility Rules
+## 兼容规则
 
 ### State owners migrate their own artifacts
 
@@ -258,7 +267,7 @@ server-name alias. Existing MCP launch configuration remains usable through the
 command, environment, `.mcp.json`, and `.claude` compatibility boundaries; tool
 names, transport, authorization, and lifecycle semantics do not change.
 
-## Current Source Owners
+## 当时的源码分工
 
 These snapshot anchors explain why the compatibility matrix is broader than a
 single directory rename. They identify current owners; the implementation plan
@@ -276,7 +285,7 @@ must update them without turning this design into the owner of runtime behavior.
 | ACP negotiation | [`negotiateACPGoalCapability`](../../../server/acp/goal_extension.go) and [`Agent.Initialize`](../../../server/acp/agent.go) | Select the capability and advertise the corresponding agent contract. |
 | MCP declaration | [`mcp.Serve`](../../../server/mcp/server.go) and [`MCPClient.Connect`](../../../engine/mcp/sdk_client.go) | Declare local implementation names without an inbound name namespace. |
 
-## Repository Topology And Cutover
+## 仓库布局与切换
 
 The old Git repository and the new public project remain separate object stores:
 
@@ -322,7 +331,7 @@ work. Each still-active private branch finishes in the archive or has a reviewed
 patch forward-ported into a YHC branch after the publication sieve; old commits
 are never merged into the fresh public graph.
 
-## Public Content Boundary
+## 可公开的内容
 
 Every candidate path receives one of these decisions before the root commit is
 created:
@@ -354,7 +363,7 @@ Cleared reference research may remain, but long excerpts are replaced by a
 short paraphrase and a mapping. Tests and golden files receive the same review
 as production code; calling content a fixture does not lower its provenance bar.
 
-## Licensing And Public Governance
+## 许可与公开治理
 
 The clean root adds an Apache-2.0 `LICENSE` for cleared project-owned work and a
 `NOTICE` that records required project and third-party attribution. Existing
@@ -377,7 +386,7 @@ Contributors must affirm that submitted work is theirs to license or is
 properly identified third-party material. This design does not add a CLA; a CLA
 would require a separate governance decision.
 
-## Security, Dependency, And Provenance Gates
+## 安全、依赖与来源检查
 
 ### Publication gates before visibility changes
 
@@ -439,7 +448,7 @@ After visibility changes, verify through the GitHub API and a logged-out view:
 The repository is not declared canonical merely because its visibility field
 says `PUBLIC`.
 
-## Failure Handling And Rollback
+## 失败处理与回退
 
 Before the visibility flip, any failed gate keeps both repositories private.
 The staging repository is retained for diagnosis unless the user separately
@@ -457,7 +466,7 @@ non-canonical while fixes are made through a short-lived branch. The private
 archive and untouched `.eino-agent` state provide the rollback path for ongoing
 work; no reverse state migration is required.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - Publishing or rewriting the old repository history, issues, pull requests,
   reviews, Actions artifacts, releases, or tags.
@@ -472,7 +481,7 @@ work; no reverse state migration is required.
 - Guaranteeing that public CI has unlimited capacity or can never be affected
   by GitHub policy, abuse limits, outages, or future pricing changes.
 
-## Planning Handoff
+## 后续实施安排
 
 The implementation plan written from this specification must separate at least
 these review boundaries: provenance inventory, identity and compatibility,

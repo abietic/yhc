@@ -1,19 +1,16 @@
-# P31.5 Old-Owner Deletion and Cross-Entrypoint Closeout
+# P31.5 统一各入口的工作板
 
 **Status:** historical
 **Closed gaps:** G33
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for explicit QueryEngine and standalone
-> Task/Todo/Agent owners, canonical task-facing projections, exact
-> queued-input cancellation, entrypoint labels, G33 closure, and the retained
-> no-global rollback boundary.
+> **Ownership:** 关闭 G33 时，各入口共用根会话的工作板，旧状态不再与它争夺写入权。
 
 [交付档案](../README.md) · [同项验证](../../verification/p31-5-old-owner-closeout.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
 
-[Outcome](#outcome) · [Verification and Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Verification and Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P31.5 completed the accepted `combine` program. A root QueryEngine lineage now
 owns one durable WorkBoard compatibility facade and one AgentRunner, and every

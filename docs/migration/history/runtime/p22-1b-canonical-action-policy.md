@@ -1,22 +1,18 @@
-# P22.1b Canonical Action Policy
+# P22.1b 授权与最终执行的动作
 
 **Status:** historical
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for the registry-aware canonical permission
-> action, exact Auto authority, full permission-result rewrite cycle, and final
-> dispatch binding. Current behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md);
-> remaining reviewer work and executable order belong in
-> [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 把权限决定绑定到实际工具和参数。重写动作后重新核对，防止授权针对一个动作、执行却落到另一个动作。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Decision](#decision) · [Canonical Action And Capability Boundary](#canonical-action-and-capability-boundary) · [Entrypoint And Compatibility Evidence](#entrypoint-and-compatibility-evidence) · [Compatibility, Exclusions, And Rollback](#compatibility-exclusions-and-rollback)
+相关资料　[P22 自动权限评审](../../plans/p22-auto-permission-review.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Canonical Action And Capability Boundary](#canonical-action-and-capability-boundary) · [Entrypoint And Compatibility Evidence](#entrypoint-and-compatibility-evidence) · [兼容性、排除项与回退](#兼容性排除项与回退)
+
+## 当时的决定
 
 P22.1b was delivered under the **`combine`** decision:
 
@@ -134,7 +130,7 @@ ask/modes/grants, preserving P20 behavior. Pre-tool hooks run once. Permission
 rewrite, prompt, classifier, request/resolved events, persistence, and
 success/denial accounting do not duplicate.
 
-## Verification
+## 验证方法
 
 Focused and adversarial evidence covers:
 
@@ -185,7 +181,7 @@ description updates could advance an unrelated registry generation. The
 process-local persistence lock and engine-scoped registry update fixed both;
 the second-line re-review reported no remaining finding.
 
-## Compatibility, Exclusions, And Rollback
+## 兼容性、排除项与回退
 
 Compatibility changes are deliberate and narrow:
 
@@ -206,7 +202,7 @@ P22.1b did not separate the actor and reviewer, minimize reviewer input, add a
 strict response/deadline, record shadow data, or enforce a reviewer decision.
 G14 therefore remains open.
 
-## Next State
+## 后续状态
 
 P22.2a is the sole `Ready` slice. It owns an off-by-default,
 non-authoritative, separately routed reviewer shadow request with strict

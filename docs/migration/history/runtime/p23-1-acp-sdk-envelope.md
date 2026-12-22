@@ -1,22 +1,18 @@
-# P23.1 ACP SDK Characterization And Lifecycle Envelope
+# P23.1 ACP SDK 与生命周期事件
 
 **Status:** historical
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for the pinned ACP v1 SDK/wire
-> characterization and inactive canonical lifecycle envelope. Current behavior
-> belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); remaining
-> ACP work and executable order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 在 ACP v1 和固定的 SDK 版本上记录事件交互，明确工具开始、更新与结束如何对应。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [P23.2 Promotion Boundary](#p232-promotion-boundary) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [P23.2 Promotion Boundary](#p232-promotion-boundary) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P23.1 was delivered under the **`combine`** decision:
 
@@ -30,7 +26,7 @@ P23.1 was delivered under the **`combine`** decision:
 - keep that envelope inactive so characterization cannot silently repair or
   change current client output.
 
-## Outcome
+## 交付结果
 
 The production SDK connection now has focused fixtures for version negotiation,
 wire errors, generic request cancellation, notification ordering, fragmented
@@ -95,7 +91,7 @@ The inactive envelope is not accepted as a permanent parallel owner. P23.2
 must activate one producer and one session-local ACP ledger, then delete the
 old tool inference path in the same rollback slice.
 
-## Evidence
+## 核验依据
 
 Focused evidence passed:
 
@@ -121,7 +117,7 @@ go run ./scripts/migration_scan -reference .reference/claude-code-ripe -json
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Current ACP clients receive byte-identical output and retain the same v1
 capabilities, errors, cancellation, session behavior, and known stateless
@@ -134,7 +130,7 @@ If the pinned SDK is upgraded, the version, dispatcher, cancellation, ordering,
 and exact wire fixtures must be re-reviewed as a compatibility change rather
 than mechanically regenerated.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -145,7 +141,7 @@ than mechanically regenerated.
 | SDK and wire characterization | [`agent_sdk_characterization_test.go`](../../../../server/acp/agent_sdk_characterization_test.go) | Exercises the production connection, dispatcher, ordering, current projector, and delivery boundary |
 | current wire golden | [`p23-1-current-projection.golden.json`](../../../../server/acp/testdata/p23-1-current-projection.golden.json) | Freezes exact current notification payloads without claiming target behavior |
 
-## Next State
+## 后续状态
 
 P23.2 is the sole root-plan `Ready` slice. It owns the production canonical tool
 event builder, one session-local lifecycle ledger, start-before-permission,

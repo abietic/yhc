@@ -1,4 +1,4 @@
-# Modern Coding-Agent TUI Synthesis
+# 编程 Agent 的终端交互对照
 
 **Research baseline:** 2026-07-10
 **Decision sync:** 2026-07-14 after M0-M7 and P10-P12
@@ -9,16 +9,13 @@
 **Decision scope:** evolve `eino-agent` from broad Claude Code parity into a
 coherent modern multi-Agent TUI while retaining the Go/Eino/Bubble Tea runtime
 
-> **Ownership:** historical cross-reference synthesis and decision evidence;
-> current behavior and active work live in
-> [`architecture/tui/README.md`](../../../architecture/tui/README.md) and
-> [`migration/PLAN.md`](../../PLAN.md)
+> **Ownership:** 在相同的输入、浏览和状态提示任务下，各客户端做出了哪些不同选择？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Decision](#decision) · [Comparative Findings](#comparative-findings) · [Acceptance Metrics](#acceptance-metrics) · [Historical Non-Goals for the First Releases](#historical-non-goals-for-the-first-releases)
+[当时的决定](#当时的决定) · [Comparative Findings](#comparative-findings) · [Acceptance Metrics](#acceptance-metrics) · [Historical Non-Goals for the First Releases](#historical-non-goals-for-the-first-releases)
 
-## Decision
+## 当时的决定
 
 > **Historical decision boundary:** M0-M7 implemented this TUI direction. Its
 > decision to retain the imperative `QueryEngine` predates and is superseded by
@@ -317,7 +314,9 @@ must be removed or wired.
 Code's action/context/chord model, Codex's strict ambiguous/reserved-binding
 rejection, and Crush's active-keymap-driven Help. Eight product contexts resolve
 through one deterministic path with specific-context precedence and Global
-fallback. Ctrl+C remains a non-rebindable safety boundary; Vim editing precedes
+fallback.
+
+Ctrl+C remains a non-rebindable safety boundary; Vim editing precedes
 plain-character actions; Ctrl+J/Shift+Enter, Windows mode-cycle, and Alt Agent
 navigation fallbacks remain. Only actions with real handlers are defaults;
 M5.2 activates image paste and autocomplete dismissal while editor/history/
@@ -634,12 +633,16 @@ User outcome: the experience is dependable across terminals and long sessions.
 standard, and wide geometry is implemented. Wide mode consumes the canonical
 Agent/task selector in a 32-42 column unframed sidebar while preserving at
 least 100 main columns; compact mode prioritizes overlay/chat/editor/status and
-retains every command route. One terminal/focus capability source now drives
+retains every command route.
+
+One terminal/focus capability source now drives
 theme/hyperlink/mouse/focus decisions and focus-aware external notifications;
 platform degradation, idle-only suspend, Ctrl+D, panic cleanup, and real Unix
 PTY restoration are verified. Enhanced keys remain safely detected but
 disabled under Bubble Tea v1, and image protocol identity is not claimed as
-rendering. Reduced motion now freezes decoration while retaining functional
+rendering.
+
+Reduced motion now freezes decoration while retaining functional
 polling, no-color frames are escape-free, raw history is user-reachable, state
 meaning is textual, and Unicode width/integrity has a representative matrix.
 M7.4 is complete: reducer/replay randomized properties, Bubble Tea thread/modal
@@ -669,7 +672,7 @@ SQLite event sourcing, an app-server split, renderer replacement, terminal
 images, and extra panels remain deferred until a measured ownership, recovery,
 performance, or workflow gap exists.
 
-## Dependency Graph
+## 依赖关系
 
 ```mermaid
 flowchart TD
@@ -718,7 +721,7 @@ flowchart TD
 - widths 40/80/120/180 and heights 20/30/50 have no overlapping controls or
   inaccessible commands.
 
-### Verification
+### 验证方法
 
 - pure reducer tests for every event family and replay filter;
 - Agent lifecycle/integration tests for spawn, progress, queue, resume, abort,

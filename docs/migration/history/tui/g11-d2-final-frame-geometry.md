@@ -1,17 +1,15 @@
-# G11.D2 Final-Frame Geometry
+# G11.D2 用相同规则计算最终画面
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.D2 delivery result, final-frame/sidebar/status profile
-> projection, first-overflow diagnostics, verification, compatibility, and
-> rollback
+> **Ownership:** 把应用选定的显示宽度规则传到最后一帧，避免组件测量结果与屏幕实际占用的列数不同。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice extends the App-selected immutable
 [`DisplayCellProfile`](../../../../internal/tui/display_cell.go#L55) from the
@@ -58,7 +56,7 @@ It rejects a reintroduced
 selection in those migrated owners. Pill centering remains deliberately
 exempt for G11.D3.
 
-## Verification
+## 验证方法
 
 Focused and race evidence covers the 40/80/120/150/180 terminal-width matrix,
 exact table/sidebar separator X, origin-aware tabs, generic and Assistant
@@ -80,7 +78,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Canonical Markdown/transcript bytes, runtime events, permissions, replay,
 durable schemas, rectangle allocation, status text, sidebar ordering, and

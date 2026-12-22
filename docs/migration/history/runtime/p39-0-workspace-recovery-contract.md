@@ -1,20 +1,19 @@
-# P39.0 Workspace Recovery Contract
+# P39.0 工作区恢复的行为基线
 
 **Status:** historical
 **Completed:** 2026-08-02
 **Adoption:** `project-native`
 **Gap state:** G2 remains open
 
-> **Ownership:** closeout evidence for the test-backed workspace recovery
-> characterization contract. The frozen contract is
-> [`p39-workspace-recovery-contract.md`](../../plans/p39-workspace-recovery-contract.md).
-> This record does not claim a production writer or working `/rewind` command.
+> **Ownership:** 用测试固定文件权限和恢复冲突等行为。该阶段记录服务需要满足的约定，不能据此断言整个恢复流程已经可用。
 
 [交付档案](../README.md) · [同项验证](../../verification/p39-0-workspace-recovery-promotion.md) · [当前文档 · 工作区恢复](../../../architecture/tui/contracts/sessions.md)
 
-[Outcome](#outcome) · [Frozen Safety Boundary](#frozen-safety-boundary) · [Verification And Review](#verification-and-review) · [Rollback And Future Work](#rollback-and-future-work)
+相关资料　[P39.0 工作区恢复的行为约定](../../plans/p39-workspace-recovery-contract.md)
 
-## Outcome
+[交付结果](#交付结果) · [Frozen Safety Boundary](#frozen-safety-boundary) · [Verification And Review](#verification-and-review) · [Rollback And Future Work](#rollback-and-future-work)
+
+## 交付结果
 
 P39.0 replaces an ambiguous “add rewind” direction with one project-owned
 recovery contract. A future service must bind exact private file authority to

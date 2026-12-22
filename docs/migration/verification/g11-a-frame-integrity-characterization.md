@@ -1,21 +1,18 @@
-# G11.A Frame-Integrity Characterization
+# G11.A 固定整帧布局的基线
 
 **Status:** verification
 
 **Last verified:** 2026-07-26
 
-> **Ownership:** deterministic reproduction procedure and evidence boundary for
-> G11.A. Current TUI behavior belongs in
-> [`architecture/tui/`](../../architecture/tui/README.md), target behavior
-> belongs in the
-> [`G11 contract`](../plans/g11-tui-frame-integrity/README.md), and live order
-> belongs in [`PLAN.md`](../PLAN.md).
+> **Ownership:** 当时记录四项布局行为，便于随后逐项替换。复查时要区分仍有效的前三项和后来变化的观察结果。
 
 [验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Result](#result) · [Historical Follow And Projection Evidence](#historical-follow-and-projection-evidence)
+相关资料　[G11 终端整帧的布局约定](../plans/g11-tui-frame-integrity/README.md) · [执行队列](../PLAN.md)
 
-## Result
+[结果](#结果) · [Historical Follow And Projection Evidence](#historical-follow-and-projection-evidence)
+
+## 结果
 
 G11.A changed no production behavior. It originally froze four facts so later
 slices could replace them deliberately. The first three remain active geometry
@@ -126,7 +123,7 @@ cannot create a false unseen count. The completed contract remains in
 with closeout evidence in
 [`g11-b-scroll-follow-pill.md`](../history/tui/g11-b-scroll-follow-pill.md).
 
-## Reproduction
+## 复现步骤
 
 Run the focused characterization:
 

@@ -1,15 +1,30 @@
-# Public Canonical Cutover Recovery Implementation Plan
+# 归档前怎样证明工作区可恢复
 
-> **For agentic workers:** REQUIRED PROJECT SKILL: use
-> `$iteration-workflow` to implement this plan task by task. Use the checkbox
-> steps for tracking, preserve one reviewable behavior change per commit, and
-> run committed-tree evidence before push.
+**Status:** active-plan
+**Created:** 2026-08-16
+**评审时状态**　Active · 当时已有分支提交，未确认现场切换。
 
-**Goal:** Build a fail-closed, read-only capture and verification tool that
-proves the retained private-history checkout can be archived without losing a
-dirty path, stash, ref, worktree registration, or active process occupant.
+> **Ownership:** 工作区恢复清单的实现边界与现场核验条件。
 
-**Architecture:** A dedicated `scripts/cutover_recovery` command owns a private
+[实施记录](README.md) · [公开工作区切换与私有归档](../specs/2026-08-15-public-canonical-cutover-design.md#恢复清单与归档条件) · [当前文档 · 发布审查](../../publication/README.md) · [当前执行队列](../../migration/PLAN.md)
+
+只读工具采集引用、暂存记录、脏文件、工作树登记与占用进程，写入私有恢复清单。移动前、移动后及回退分别重新核验。
+
+当时已在主题分支提交实现，现场切换尚未确认。
+
+## 评审时的验收条件
+
+只要有路径遗漏、进程状态不明或现场与清单不符，就应停止。工具只提供证据，不能替代现场切换或执行清理。
+
+[切换与回退](../../contributing/public-canonical-cutover.md)
+
+**操作范围**　该方案只设计了采集与核验工具。代码变更按 `$iteration-workflow` 验证，移动目录和删除归档都需要另行授权。
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+A dedicated `scripts/cutover_recovery` command owns a private
 schema-v1 recovery envelope. Capture reads Git and process state, applies an
 explicit private cutover input, and atomically writes canonical JSON;
 verification re-reads live state for `pre-move`, `post-move`, or `rollback`
@@ -17,23 +32,7 @@ without moving, repairing, cleaning, or publishing anything. Existing
 `scripts/worktree_audit`, publication tooling, and iteration evidence remain
 separate owners.
 
-**Tech Stack:** Go 1.26.5, Git porcelain, `lsof` on Darwin, canonical JSON,
-SHA-256, GNU Make, repository iteration evidence.
-
-**Status:** active-plan
-**Created:** 2026-08-16
-**Plan state at review:** Implementation committed on a topic branch; the live cutover
-remains pending
-
-> **Ownership:** implementation steps for the private recovery envelope,
-> read-only inventory capture, and archive-phase verification defined by the
-> [public canonical cutover design](../specs/2026-08-15-public-canonical-cutover-design.md)
-
-[实施步骤](README.md) · [设计依据](../specs/2026-08-15-public-canonical-cutover-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 发布审查](../../publication/README.md)
-
-[Global Constraints](#global-constraints)
-
-## Global Constraints
+### 共同约束
 
 - The command is read-only with respect to Git, source paths, worktrees,
   stashes, remotes, processes, and archive paths; it may write only the
@@ -74,7 +73,7 @@ remains pending
   is admitted only on Darwin. Other platforms and a missing or unreadable
   `lsof` binary fail closed.
 
-## File Map
+### 文件与职责
 
 | File | Responsibility |
 |---|---|
@@ -88,7 +87,7 @@ remains pending
 
 ---
 
-### Task 1: Freeze the strict recovery envelope
+#### Task 1: Freeze the strict recovery envelope
 
 **Files:**
 
@@ -319,7 +318,7 @@ git commit -m "feat(cutover): define recovery manifest"
 
 Expected: PASS and a commit containing only the strict envelope owner.
 
-### Task 2: Capture exact Git inventory without content transfer
+#### Task 2: Capture exact Git inventory without content transfer
 
 **Files:**
 
@@ -432,7 +431,7 @@ git commit -m "feat(cutover): capture private git inventory"
 
 Expected: PASS; no captured file content appears in test output or fixtures.
 
-### Task 3: Capture process occupancy and verify archive phases
+#### Task 3: Capture process occupancy and verify archive phases
 
 **Files:**
 
@@ -554,7 +553,7 @@ git commit -m "feat(cutover): verify archive preconditions"
 
 Expected: PASS; process occupancy and all mismatches are fail-closed.
 
-### Task 4: Expose the two-command CLI and repository gates
+#### Task 4: Expose the two-command CLI and repository gates
 
 **Files:**
 

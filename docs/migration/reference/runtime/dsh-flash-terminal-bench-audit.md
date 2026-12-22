@@ -6,10 +6,12 @@
 
 > **Ownership:** 回答官方 Flash + DSH 成绩能否解释 YHC 的 WAL 失败，以及哪些差异值得做受控验证。
 > 本页不拥有产品默认行为、执行队列或稳定得分声明；当前运行时分别见
-> [Query Engine](../../../architecture/runtime/query-engine.md) 与
+> [QueryEngine 与生产查询路径](../../../architecture/runtime/query-engine.md) 与
 > [模型 Provider](../../../architecture/platform/model-providers.md)。
 
 [对照研究](../README.md) · [当前文档 · 测试策略](../../../contributing/testing-strategy.md)
+
+比较成绩时，模型、运行框架和任务环境有哪些必须对齐的差异？
 
 [采用结论与候选验证](#采用结论与候选验证) · [本轮验证边界](#本轮验证边界)
 
@@ -70,13 +72,13 @@ DSH Minimal。必须在隔离配置中核对实际组装的 persona、工具和 
 最新 YHC 样本单次输出最多 7,262 tokens，低于实验上限 16,384；没有观察到该上限触顶。
 因此不能仅凭 DSH 默认上限更大，就认定增加输出额度能修复本次失败。
 
-DSH 的
-[Minimal preset](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/bundle/web-app/presets/minimal.patch.yml)、
-[provider config](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/llm/llm-deepseek/src/config.ts)、
-[serialize](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/llm/llm-deepseek/src/serialize.ts)、
-[持久 bash](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/shell/tool-bash-persistent/src/index.ts)
-和 [headless runner](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/bundle/headless/src/index.ts)
-支持这些源码结论；没有在本轮运行 DSH 的真实模型调用。
+本轮只核对了 DSH 的源码，未实际调用模型。
+
+- [Minimal preset](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/bundle/web-app/presets/minimal.patch.yml)
+- [provider config](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/llm/llm-deepseek/src/config.ts)
+- [serialize](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/llm/llm-deepseek/src/serialize.ts)
+- [持久 bash](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/shell/tool-bash-persistent/src/index.ts)
+- [headless runner](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/bundle/headless/src/index.ts)
 
 官方 [deepseek-recipe](https://github.com/deepseek-ai/deepseek-recipe)
 把 Messages、Chat Completions、Responses 归一化为 Conversation 后编码。

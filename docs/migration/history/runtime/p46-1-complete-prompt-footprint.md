@@ -1,18 +1,17 @@
-# P46.1 Complete Prompt Footprint Admission
+# P46.1 备用模型能否装下完整请求
 
 **Status:** historical
 **Closed gaps:** G36
 **Completed:** 2026-08-06
 **Adoption:** `preserve`
 
-> **Ownership:** completion record for P46.1/G36; current behavior belongs in
-> [`model-providers.md`](../../../architecture/platform/model-providers.md) and
-> the accepted remaining repair belongs in
-> [`p46-model-failover-repair.md`](../../plans/p46-model-failover-repair.md)
+> **Ownership:** 只计算对话消息会漏掉系统提示和工具定义。备用路由还没构建时，先用同一份不可变请求估算总占用，再与候选模型声明的上下文窗口比较。
 
-[交付档案](../README.md) · [同项验证](../../verification/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
+[交付档案](../README.md) · [同项验证](../../verification/p46-1-complete-prompt-footprint.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md) · [实施记录](../../../superpowers/plans/2026-08-06-p46-1-complete-prompt-footprint.md)
 
-## Outcome
+相关资料　[P46 修正模型切换时的容量与提示](../../plans/p46-model-failover-repair.md)
+
+## 交付结果
 
 `runCanonicalModelRound` now passes one grouped immutable request to the
 existing model-attempt coordinator after messages, system prompt, and tool
@@ -28,7 +27,7 @@ route construction. It consumes no attempt, switch, provider call,
 provider-usage admission, or wait, and a later sufficiently large alternate
 can still own the first switch.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The repair changes no configuration, portfolio metadata, provider adapter,
 candidate order, retry/switch/deadline budget, error taxonomy, entrypoint
@@ -39,7 +38,7 @@ Rollback restores message-only requirements in the coordinator constructor. It
 requires no data migration but reopens G36 and can again waste a switch/provider
 call on a system- or tool-heavy smaller-context alternate.
 
-## Evidence
+## 核验依据
 
 The production-path fixture separately proves system-prompt and complete tool
 definition admission, including `Extra`; it pins no route construction or

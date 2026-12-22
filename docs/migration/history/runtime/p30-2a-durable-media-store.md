@@ -1,24 +1,18 @@
-# P30.2a Durable Media Store And Ref-Backed Transcript
+# P30.2a 分开保存媒体与对话引用
 
 **Status:** historical
 **Completed:** 2026-07-29
 **Last verified:** 2026-07-29
 
-> **Ownership:** completed P30.2a `project-native` decision within P30's
-> accepted `combine` program, Session-private image durability, ordered
-> transcript prompt identity, immediate rich restart, containment, lifecycle
-> rejection, verification, and rollback. Current format behavior belongs in
-> [`transcripts.md`](../../../architecture/state/transcripts.md), Session
-> orchestration belongs in
-> [`sessions.md`](../../../architecture/state/sessions.md), and later queue,
-> lifecycle, recovery, TUI, and ACP expansion remains in
-> [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
+> **Ownership:** 图像字节保存在会话私有目录，对话记录保存带版本的引用和原始图文顺序。这一项采用 `project-native`，P30 整体采用 `combine`。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Lifecycle Boundary](#lifecycle-boundary) · [Verification](#verification)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [Lifecycle Boundary](#lifecycle-boundary) · [验证方法](#验证方法)
+
+## 交付结果
 
 One immediate ordered text/image turn submitted to a saved Session now commits
 as private image bytes plus exactly one bounded version-1 `user-prompt`
@@ -37,7 +31,7 @@ mutation or provider entry. Lifecycle checkpoints and compatibility rewrites
 preserve prompt records and entry IDs rather than serializing the materialized
 Eino message inline.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.2a used `project-native` within P30's accepted `combine` program. It keeps
 QueryEngine as the immediate-turn owner, transcript as conversation-order
@@ -95,7 +89,7 @@ paging rejects before publishing rows. These guards preserve text-only and
 legacy-inline behavior while preventing a lifecycle consumer from silently
 dropping private reachability.
 
-## Verification
+## 验证方法
 
 Closeout uses the frozen focused, race, cross-platform, repository,
 documentation, manifest, and diff gates:
@@ -134,7 +128,7 @@ concurrent Store instances preserve every manifest row; and complete deletion,
 branch/export/paging rejection, cancellation, and link-replacement races retain
 their zero-partial-mutation contracts.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback may stop new `user-prompt` writes and disable the immediate rich API
 or route new input through the retained legacy writer. It must retain the

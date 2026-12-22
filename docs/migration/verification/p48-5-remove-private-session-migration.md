@@ -1,16 +1,15 @@
-# P48.5 Remove Private Session Migration Verification
+# P48.5 私有迁移接口的移除
 
 **Status:** verification
 **Last verified:** 2026-08-07
 
-> **Ownership:** reproducible evidence that the ACP extension dispatcher
-> rejects the former private Session-migration names without side effects
+> **Ownership:** 向已移除的导入与导出方法发请求，检查是否按未知扩展处理，并核对会话文件没有变化。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../superpowers/plans/2026-08-07-p48-5-remove-private-session-migration.md)
 
-[Contract](#contract) · [Test-First Evidence](#test-first-evidence)
+[行为约定](#行为约定) · [Test-First Evidence](#test-first-evidence)
 
-## Contract
+## 行为约定
 
 `Agent.HandleExtensionMethod` recognizes only negotiated Goal methods and the
 retained private `_session/status` extension. `_session/export` and
@@ -62,7 +61,7 @@ The first and third commands return no hits. The second returns only the two
 literal rows in the negative dispatcher test. `ExportSession` under
 `engine/session` is deliberately outside the removal scope.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./server/acp/ -run '^(TestExtensionHandlerRemovedSessionMigrationMethodsReturnMethodNotFound|TestExtensionHandler_SessionStatus|TestExtensionHandler_UnknownMethod|TestACP_DeleteSession.*)$' -count=1
@@ -84,7 +83,7 @@ git diff --check
 
 All commands pass on the closeout tree.
 
-## Evidence Limits
+## 证据能说明什么
 
 The final negative test proves dispatcher behavior, Session-map stability, and
 project-tree stability; source reachability proves that no engine-construction

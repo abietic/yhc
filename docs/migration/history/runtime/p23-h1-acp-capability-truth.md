@@ -1,21 +1,18 @@
-# P23.H1 ACP Capability Truth
+# P23.H1 让 ACP 声明与实际能力一致
 
 **Status:** historical
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for truthful ACP baseline capabilities and
-> fail-closed input admission. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); remaining
-> ACP work and executable order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 持久化回放尚未就绪时，初始化响应不应向客户端承诺可以加载会话。后续支持见 P23.4b。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+相关资料　[P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+
+## 当时的决定
 
 P23.H1 was delivered under the **`combine`** decision:
 
@@ -28,7 +25,7 @@ P23.H1 was delivered under the **`combine`** decision:
 - reject unsupported rich content, additional directories, MCP setup, and
   non-empty list cursors before model, registry, or filesystem state changes.
 
-## Outcome
+## 交付结果
 
 `Initialize` now advertises `loadSession=false` and reports the stable
 `eino-agent` name, `Eino Agent` title, and current build version. The retained
@@ -59,7 +56,7 @@ slice does not patch or upgrade the SDK. P23.1 must retain this exact
 client/server asymmetry instead of generalizing from the generated struct
 alone.
 
-## Evidence
+## 核验依据
 
 Engine fixtures prove:
 
@@ -118,7 +115,7 @@ remove the identity fields. That rollback would reopen ResourceLink loss,
 capability falsehood, and silent setup-input acceptance, so the safer
 operational fallback is to disable the ACP entrypoint.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -127,7 +124,7 @@ operational fallback is to disable the ACP entrypoint.
 | engine fixtures | [`engine/user_input_test.go`](../../../../engine/user_input_test.go) | Proves descriptor identity, ordering, bounds, metadata, and no content leakage |
 | ACP fixtures | [`agent_capability_truth_test.go`](../../../../server/acp/agent_capability_truth_test.go) | Proves wire errors, no mutation/model call, ResourceLink reachability, and capability fields |
 
-## Next State
+## 后续状态
 
 G17 is narrowed but remains open for isolated stdio MCP and bounded listing.
 P23.1 is the sole root-plan `Ready` slice and owns SDK/schema characterization,

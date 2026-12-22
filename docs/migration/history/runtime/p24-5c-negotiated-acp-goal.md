@@ -1,22 +1,19 @@
-# P24.5c Negotiated ACP Goal
+# P24.5c 协商 ACP 的 Goal 扩展
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** `combine` within P24 `adapt`
 
-> **Ownership:** completion evidence for P24.5c. Current engine behavior
-> belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md), and the
-> current transport contract belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md).
-> Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 只有客户端在初始化时协商了对应的私有协议版本，才能使用这组可选的目标操作。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Outcome](#outcome) · [Runtime Contract](#runtime-contract) · [Evidence](#evidence) · [Rollback](#rollback)
+相关资料　[QueryEngine 会话边界与内核校验](../../../architecture/runtime/query-engine.md) · [执行队列](../../PLAN.md)
 
-## Outcome
+[交付结果](#交付结果) · [Runtime Contract](#runtime-contract) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
+
+## 交付结果
 
 ACP clients may opt into one private version-1 Goal protocol without changing
 ordinary ACP:
@@ -58,7 +55,7 @@ first cross the engine-owned durable stop boundary while exact Session
 ownership is held, then cancel and join the event producer. A delivery-unknown
 client may inspect current truth but cannot replay the old revision/cursor.
 
-## Evidence
+## 核验依据
 
 - [connection negotiation, Session ownership, cancellation, and shared event
   driver](../../../../server/acp/agent.go)
@@ -75,7 +72,7 @@ closeout uses `make fmt`, `make lint`, `make lint-new`, `make test`,
 `make build`, `make docs-check`, `make docs-check-ci`, manifest validation,
 and `git diff --check`.
 
-## Rollback
+## 回退条件与步骤
 
 Stop advertising `eino-agent.goal`, reject the three request methods, and
 disable negotiated ACP Goal admission before removing the adapter. Existing
@@ -83,7 +80,7 @@ Goal state, usage, continuation cursors, TUI/Plain/headless consumers, old
 readers, and ordinary ACP remain unchanged. A restored active Goal stays
 durable and dormant until another supported consumer explicitly continues it.
 
-## Remaining Program
+## 当时的后续计划
 
 P24.6 measured default promotion remains queued. It requires real
 usage/cost/latency denominators and rollback evidence; P24.5c supplies no

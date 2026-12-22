@@ -1,16 +1,15 @@
-# P19.2.2 Aurora Spinner Shimmer
+# P19.2.2 加载提示的颜色变化
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, and rollback for
-> the completed P19.2.2 spinner-verb shimmer slice
+> **Ownership:** 在原有加载周期内使用 Revontuli 配色，让动词提示的颜色变化与等待状态同步。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The TUI replaced the borrowed amber/orange spinner-verb treatment with the
 Revontuli aurora sequence while preserving the existing spinner lifecycle.
@@ -28,7 +27,7 @@ The adoption decision was `adapt`: the useful reference glimmer and waiting
 outcomes remain, but their identity, period, fallback, and accessibility
 behavior are project-owned.
 
-## Preserved Boundary
+## 保留的边界
 
 - The fixed `✦` and eight-tick P19.2.1 foreground pulse remain the only glyph
   animation.
@@ -41,7 +40,7 @@ behavior are project-owned.
   styles; P19.2.2 changes only the main spinner verb and waiting/stalled
   treatment.
 
-## Evidence
+## 核验依据
 
 [`spinner_aurora_test.go`](../../../../internal/tui/spinner_aurora_test.go)
 pins the four truecolor palettes, both ANSI fallbacks, phase period, reduced
@@ -66,11 +65,11 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Rollback
+## 回退条件与步骤
 
 Reverting this slice restores the two-stop amber shimmer and subtle early
 waiting color. P19.2.1 remains the safe owner for the fixed glyph, semantic
 pulse, reduced-motion icon, inline running icons, and existing 120ms clock.
 
 Current spinner ownership is documented in
-[TUI visual design](../../../architecture/tui/visual-design.md#spinner-motion-ownership).
+[TUI visual design](../../../architecture/tui/visual-design.md#加载动画).

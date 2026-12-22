@@ -1,19 +1,17 @@
-# P33 MCP Live Tool Generation
+# P33 MCP 断线重连后的工具身份
 
 **Status:** historical
 **Accepted:** 2026-07-31
 **Completed:** 2026-07-31
 **Adoption:** `adapt`
 
-> **Ownership:** accepted atomic contract for making every QueryEngine-owned
-> MCP connection generation agree with the model-visible and executable tool
-> registry. Root [`PLAN.md`](../PLAN.md) alone owns live execution order.
+> **Ownership:** 连接断开或工具列表刷新后，旧调用不能无声地改用新连接里的同名工具。
 
 [设计契约](README.md) · [当前文档 · MCP](../../architecture/capabilities/mcp.md)
 
-[Outcome](#outcome) · [Scope and non-goals](#scope-and-non-goals) · [Frozen concurrency and identity invariants](#frozen-concurrency-and-identity-invariants)
+[交付结果](#交付结果) · [范围与排除项](#范围与排除项) · [Frozen concurrency and identity invariants](#frozen-concurrency-and-identity-invariants)
 
-## Outcome
+## 交付结果
 
 P33.1 gave project-configured MCP tools one capability owner:
 `tools.Registry`. Initial connect, `tools/list_changed`, reconnect, disconnect,
@@ -31,7 +29,7 @@ The reproduced behavior and comparative decision are in
 Current implementation behavior remains owned by
 [`mcp.md`](../../architecture/capabilities/mcp.md) until closeout.
 
-## Scope and non-goals
+## 范围与排除项
 
 P33.1 changed the project-configured MCP lifecycle in `tools/`, the exact
 client callback boundary in `engine/mcp/` when required, QueryEngine
@@ -207,7 +205,7 @@ The slice must:
 6. update current MCP architecture, user recovery guidance, `STATUS.md`,
    `REMAINING.md`, root `PLAN.md`, and one history/verification record.
 
-## Deterministic proof
+## 可重复的验证
 
 ### Focused behavior
 
@@ -260,7 +258,7 @@ Focused tests may run with raw `go test` while iterating, including
 `go test -race ./tools ./engine/mcp -count=1`. Final completion still requires
 the Makefile gates.
 
-## Compatibility and rollback
+## 兼容性与回退
 
 The intentional behavior change is fail-closed convergence. A disconnected,
 invalidly refreshed, colliding, or generation-raced server no longer leaves

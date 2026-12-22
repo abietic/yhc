@@ -97,7 +97,9 @@
 
 ### 实施计划的额外约束
 
-[实施计划索引](../superpowers/plans/README.md)用显式表格列出目录中除索引外的每份计划，每份恰好一次。[检查器](../../scripts/docs_check/main.go)按 `State` 首词核对文档状态。
+[实施记录索引](../superpowers/plans/README.md)按主题分表，每份计划在所有表中合计出现一次。设计页链接到对应的实施记录。结项后保留决策、复核方式、实际结果和未验收项，重复的操作清单可改为指向固定提交的链接。
+
+表头依次为“实施记录”“所属设计或契约”“评审时状态”。[检查器](../../scripts/docs_check/main.go)也识别原英文表头 `Plan`、`Owning accepted contract`、`State`。两种格式都按第三列首词核对状态。
 
 | 索引首词 | 文件的 `Status` | 首个顶层引用块 |
 |---|---|---|

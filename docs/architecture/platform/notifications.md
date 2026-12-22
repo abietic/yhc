@@ -1,13 +1,13 @@
-# Notifications
+# 通知投递与界面提示
 
 **Status:** current
 **Last verified:** 2026-12-20
 
-> **Ownership:** engine notification dispatch and CLI/TUI adapters. The TUI owns toast insertion, expiry and rendering after delivery. Agent-completion commands are a separate event surface.
+> **Ownership:** 引擎分发通知，TUI 决定提示的显示与清理时机。Agent 完成命令使用独立事件。
 
-Notifications are best-effort projections of engine events. They do not change turn settlement. A completed turn with no visible alert normally means the entrypoint did not install a handler, its focus policy suppressed an external handler, or that handler failed.
+一轮对话完成后没有看到提醒，先检查入口是否安装了通知处理器、焦点策略是否抑制外部提醒，以及处理器是否报错。通知投递失败不会改变回合的结算结果。
 
-## Delivery keeps handlers independent
+## 各通知处理器如何独立投递
 
 ```mermaid
 flowchart LR
@@ -36,9 +36,9 @@ The engine currently emits the completion notification. Error and permission
 convenience emitters are available but have no production engine caller. A
 model-fallback warning intentionally bypasses this manager and is projected as a
 safe `EventModelAttempt` notice by TUI, Plain/Headless or ACP. Its contract lives
-in [model providers](model-providers.md#bounded-overload-failover).
+in [model providers](model-providers.md#过载时的切换上限).
 
-## Code references
+## 源码入口
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|

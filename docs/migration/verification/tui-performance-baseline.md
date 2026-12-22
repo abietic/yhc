@@ -1,19 +1,17 @@
-# TUI Performance Baseline
+# 终端交互的性能基线
 
 **Status:** verification
 **Acceptance:** M7.4, the P10 workflow audit, and G11.F2
 **Measured:** 2026-07-26
 **Machine baseline:** Darwin arm64, Apple M5 Pro
 
-> **Ownership:** reproducible TUI benchmark baseline and portable performance
-> gates; current rendering behavior lives in
-> [`architecture/tui/README.md`](../../architecture/tui/README.md)
+> **Ownership:** 区分用户交互的 p95 预算与诊断用基准。万条消息用例会主动使视口缓存失效，测到的是可见行重组开销。
 
 [验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Contract](#contract) · [Reproduction](#reproduction)
+[行为约定](#行为约定) · [复现步骤](#复现步骤)
 
-## Contract
+## 行为约定
 
 The benchmark numbers below are diagnostic baselines, not portable pass/fail
 thresholds. The ordinary test gate owns user-visible p95 budgets:
@@ -114,7 +112,7 @@ hiding frozen-item re-segmentation or a full-history render.
   bounded by its viewport even when the runtime selector contains 100 live
   rows.
 
-## Reproduction
+## 复现步骤
 
 Run the benchmark command above after changes to `ChatView`, runtime selectors,
 thread view cloning, event batching, session inspection, or responsive

@@ -1,18 +1,15 @@
-# P29.3 Capability-Admitted Agent-Role Routing
+# P29.3 角色路由的准入条件
 
 **Status:** verification
 **Last verified:** 2026-07-30
 
-> **Ownership:** reproducible acceptance evidence for P29.3 role authority,
-> selected-profile admission, child durability/recovery, trusted side-model
-> compatibility, root-only tool summaries, provider effort lowering, bounded
-> usage identity, and explicit owner exclusions.
+> **Ownership:** 对照角色权限、所选模型能力和子 Agent 恢复路径，确认显式配置与默认选择能被区分。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p29-3-capability-admitted-role-routing.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Reproduction](#reproduction) · [Security And Recovery Boundary](#security-and-recovery-boundary) · [Boundary](#boundary)
+[结果](#结果) · [复现步骤](#复现步骤) · [Security And Recovery Boundary](#security-and-recovery-boundary) · [适用边界](#适用边界)
 
-## Result
+## 结果
 
 P29.3 maps the promoted contract to production behavior:
 
@@ -40,7 +37,7 @@ stage, file-state/worktree scope, parent cancellation, terminal replay, and
 owned close. P29.3 changes only the admitted model identity carried through
 those owners.
 
-## Reproduction
+## 复现步骤
 
 Focused behavior and provider/session/concurrency checks:
 
@@ -92,7 +89,7 @@ P29.3 identity fails closed and is not repaired from current runner arguments.
 An old record with neither role nor binding retains the legacy path and
 upgrades only at a newly admitted execution.
 
-## Boundary
+## 适用边界
 
 Passing this matrix proves capability-admitted deterministic role selection
 and exact provider effort lowering. It does not execute a failover policy,

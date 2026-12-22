@@ -1,13 +1,10 @@
-# TUI Sub-Agent Runtime Reference Research
+# 终端中的子 Agent
 
 **Status:** reference-snapshot
 **Date:** 2026-07-10
 **Scope:** `.reference/claude-code-ripe`, `.reference/crush`, `.reference/codex`, `.reference/opencode`, and current `eino-agent`
 
-> **Ownership:** snapshot research that led to the completed sub-Agent/TUI
-> program; current behavior lives in
-> [`tasks-and-agents.md`](../../../architecture/runtime/tasks-and-agents.md) and
-> [`architecture/tui/README.md`](../../../architecture/tui/README.md)
+> **Ownership:** 不同运行时如何处理子任务的启动、完成通知和主会话恢复？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 

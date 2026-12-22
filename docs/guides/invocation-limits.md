@@ -1,4 +1,4 @@
-# 为 exec 限制调用、时间和估算费用
+# 为 exec 设置调用、时间与费用上限
 
 **Status:** current
 
@@ -6,7 +6,7 @@
 
 > **Ownership:** 解释单次调用的准入、在途请求、预留与用量缺失。
 
-一条任务可能触发多次模型请求。调用次数、耗时、token 和费用各自回答不同的问题。先用[脚本示例](automation.md)确认能识别退出码，再增加约束。
+一条任务可能触发多次模型请求。限制调用次数不能同时限制总耗时，估算费用也需要单独核对。先用[脚本示例](automation.md)确认能识别退出码，再增加约束。
 
 | 要限制的对象 | 参数 | 到达限制时 |
 |---|---|---|
@@ -81,7 +81,7 @@ In-flight responses can exceed this stopping threshold.
 The public price-card
 schema, exact route-selector matching, incomplete-cost behavior and explicit
 Harbor continuation grants are owned by
-[budgets and limits](../architecture/runtime/budgets-and-limits.md#native-currency-estimates-and-stopping-threshold).
+[budgets and limits](../architecture/runtime/budgets-and-limits.md#按原币种估算与停止).
 A price card records an estimate; it does not read the provider's account bill.
 
 For a conservative pre-dispatch ceiling on that estimate, add
@@ -139,7 +139,7 @@ included only when supported typed response metadata actually reports it;
 request settings do not supply it.
 
 This adds no separate write-token price.
-The [invocation usage contract](../architecture/runtime/budgets-and-limits.md#invocation-usage-and-per-call-history)
+The [invocation usage contract](../architecture/runtime/budgets-and-limits.md#调用用量与逐次记录)
 explains identity, privacy, truncation, and supported entrypoint boundaries.
 
 The collector is invocation-local and distinct from durable Goal accounting.
@@ -149,4 +149,4 @@ See [`RunUsage`](../../engine/execution/run_usage.go),
 [provider admission](../../engine/execution/provider_usage.go), and
 [headless composition](../../cmd/yhc/cmd/headless.go).
 
-要汇总多段运行或处理评测环境的超时，见 [Harbor 续跑与成本报告](benchmark-accounting.md)。
+要汇总多段运行或处理评测环境的超时，见 [Harbor 续跑与成本核对](benchmark-accounting.md)。

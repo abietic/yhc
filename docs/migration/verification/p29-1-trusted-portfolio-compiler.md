@@ -1,17 +1,15 @@
-# P29.1 Trusted Portfolio Compiler And Route Identity
+# P29.1 按来源编译模型配置
 
 **Status:** verification
 **Last verified:** 2026-07-30
 
-> **Ownership:** reproducible acceptance evidence for P29.1 production source
-> authority, compiler, named credential, metadata, route identity/cache,
-> configured CLI/ACP startup, legacy compatibility, and redaction.
+> **Ownership:** 分别核对配置权限、凭据引用、模型元数据和路由标识，检查不同账号是否会错误地共用缓存。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p29-1-trusted-portfolio-compiler.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Reproduction](#reproduction) · [Boundary](#boundary)
+[结果](#结果) · [复现步骤](#复现步骤) · [适用边界](#适用边界)
 
-## Result
+## 结果
 
 P29.1 maps the P29.0 target fixtures to production behavior:
 
@@ -35,7 +33,7 @@ Named `ResolveModel` accepts only the startup profile in P29.1. Tests use the
 internal route fixture to prove unselected-profile cache equality and
 isolation without making manual switching observable.
 
-## Reproduction
+## 复现步骤
 
 ```bash
 go test ./engine/config ./engine/model ./engine/auth ./engine/provider \
@@ -61,7 +59,7 @@ The secret gate scans changed non-test/runtime artifacts and captured command
 output for the unique compiler/runtime sentinels and their SHA-256 digests.
 Sentinel literals exist only in focused test sources.
 
-## Boundary
+## 适用边界
 
 Passing this matrix proves configured startup, not P29.2 inventory or manual
 switching. It does not persist profile identity in a Session, route roles,

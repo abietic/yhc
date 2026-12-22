@@ -1,16 +1,15 @@
-# Terminal Output Resilience Verification
+# P15 终端输出阻塞与关闭
 
 **Status:** verification
 **Last verified:** 2026-07-17
 
-> **Ownership:** reproducible P15 terminal-writer, teardown, late-frame, PTY,
-> runtime-state, and bounded-cleanup verification procedure
+> **Ownership:** 在 Bubble Tea v1.3.10 中复现写入被阻塞时的退出问题，区分进程结束与用户实际看到了哪些输出。
 
 [验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Result](#result) · [Reproduction](#reproduction) · [Scenario Matrix](#scenario-matrix) · [Evidence Boundary](#evidence-boundary)
+[结果](#结果) · [复现步骤](#复现步骤) · [Scenario Matrix](#scenario-matrix) · [证据范围](#证据范围)
 
-## Result
+## 结果
 
 P15.0 reproduced deterministic blocked-writer shutdown and silent writer-error
 handling in Bubble Tea v1.3.10. P15.1 closed the production-path gate with one
@@ -24,7 +23,7 @@ production seam now fails closed, stops the writer before fallback restore,
 and emits no bytes after that boundary. No renderer replacement, project frame
 queue, or lossy runtime-event coalescing was introduced.
 
-## Reproduction
+## 复现步骤
 
 Run the bounded adapter and production-path probes:
 
@@ -81,7 +80,7 @@ git diff --check
 The categories are the golden evidence. Wall-clock duration is an environment
 observation only and is not used as expected test text.
 
-## Evidence Boundary
+## 证据范围
 
 The portable barrier writer deterministically models a blocked terminal sink;
 it does not claim that every real terminal will fill its kernel PTY buffer at

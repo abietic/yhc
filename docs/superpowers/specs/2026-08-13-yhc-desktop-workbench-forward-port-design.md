@@ -1,4 +1,4 @@
-# YHC Desktop Workbench Forward-Port Design
+# Desktop 工作台的移植边界
 
 **Status:** active-plan
 **Accepted:** 2026-08-13
@@ -6,13 +6,15 @@
 `origin/master`, both reviewed 2026-08-13
 **Adoption:** `adapt` and `project-native`
 
-> **Ownership:** the public-history boundary, YHC identity and state adaptation,
-> Desktop runtime contract, dependency clearance, and promotion gates for
-> forward-porting the approved Desktop workbench into public YHC
+> **Ownership:** 如何在公开仓库里复用既有会话与权限路径，并让 Electron、Web UI 和本机服务分工明确？
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
 
-[Decision](#decision) · [Scope and exclusions](#scope-and-exclusions) · [Public identity is canonical at every new boundary](#public-identity-is-canonical-at-every-new-boundary) · [Promotion evidence and claim boundary](#promotion-evidence-and-claim-boundary)
+已留存交付记录。移植计划中的提交检查和实机验收需分别查证。
+
+**实施记录**　[将 Desktop 工作台移植到公开代码树](../plans/2026-08-13-yhc-desktop-workbench-forward-port.md)
+
+[设计决定](#设计决定) · [范围与排除项](#范围与排除项) · [统一使用公开产品名称](#统一使用公开产品名称) · [验收证据与结论范围](#验收证据与结论范围)
 
 A maintainer reading this specification should be able to forward-port the
 Desktop workbench without publishing private Git history, creating a second
@@ -20,7 +22,7 @@ Agent runtime, or allowing the Desktop process to write legacy state. Update
 this specification if the public identity, session-admission owner, app-server
 trust boundary, Node dependency policy, or release-artifact scope changes.
 
-## Decision
+## 设计决定
 
 Forward-port the approved Desktop workbench as a YHC-native product surface.
 Start from the current public `master`, move only reviewed source expression,
@@ -40,7 +42,7 @@ outside the public release boundary. Implementation uses an owner-aware final
 tree comparison and reviews every transferred path against the current public
 tree.
 
-## What counts as complete
+## 验收条件
 
 The forward-port is complete only when all of these outcomes hold:
 
@@ -67,7 +69,7 @@ The forward-port is complete only when all of these outcomes hold:
 9. The source and unsigned local package can be reviewed without claiming that
    signing, notarization, or public distribution is complete.
 
-## Scope and exclusions
+## 范围与排除项
 
 ### Included
 
@@ -99,7 +101,7 @@ The forward-port is complete only when all of these outcomes hold:
 - automatic mutation, deletion, lease acquisition, or resume of legacy
   `.eino-agent` state.
 
-## Public identity is canonical at every new boundary
+## 统一使用公开产品名称
 
 New Desktop identifiers use the current identity owner rather than scattering
 legacy literals.
@@ -126,7 +128,7 @@ The existing private icon contains the old product initial. It is not forwarded
 as the public YHC icon. A project-owned YHC icon must be generated from a
 documented vector source and verified in the packaged application.
 
-## The app-server must be the only Desktop runtime authority
+## 工作台运行状态由 app-server 管理
 
 The implemented renderer must remain an unprivileged projection. It may own draft text, sheet and
 tab visibility, scroll position, and a paging cursor. It cannot authorize a
@@ -192,7 +194,7 @@ key when platform secure storage is available. It passes a decrypted key only
 to the backend child environment, never argv, renderer state, IPC responses,
 local storage, or logs. The Go backend still owns provider construction.
 
-## Saved history must not bypass YHC session admission
+## 从历史继续时重新检查会话
 
 All canonical transcript paths are resolved by the existing session and state
 owners. New code must not join a working directory with a hard-coded
@@ -235,7 +237,7 @@ for the same client turn coalesce or replay one receipt; conflicting payloads
 are rejected. A failed activation releases its reservation and leaves the
 draft and durable history available for a deliberate retry.
 
-## Typed interactions expose only their own authority
+## 交互按类型限制权限
 
 The protocol assigns a stable interaction kind at its producing owner. The
 renderer never guesses kind from tool text, and a generic permission fallback
@@ -258,7 +260,7 @@ such as turn lifecycle, tool lifecycle, terminal status, and attention state.
 It excludes raw protocol names and all model/user content. Changes remains a
 tracked-worktree diff projection and does not infer file truth from Activity.
 
-## Assistant Markdown has a construction boundary
+## 助手 Markdown 的构建与展示
 
 [Marked `18.0.9`](https://github.com/markedjs/marked/tree/v18.0.9) is vendored
 only as an MIT-licensed tokenizer. YHC code maps an allowlist of lexer tokens
@@ -276,7 +278,7 @@ Marked's retained license and notice are tracked beside the vendored assets and
 in the root `NOTICE`. All other npm packages remain package-manager
 dependencies; generated `node_modules` is not tracked.
 
-## Public dependency and CI policy expands with the product
+## 公开依赖与 CI 的覆盖范围
 
 The current public dependency gates cover Go only. A shipped Electron runtime
 cannot be excluded merely because npm records it under `devDependencies`.
@@ -299,7 +301,7 @@ code changes that can affect the packaged surface. JavaScript/Electron CodeQL
 coverage is evaluated during implementation; an unsupported CodeQL setup does
 not replace npm audit or the Electron security contract tests.
 
-## Implementation slices and rollback
+## 分步实施与回退
 
 Implementation proceeds in this order:
 
@@ -325,7 +327,7 @@ open, rollback is closing the PR or reverting the public squash commit through
 the protected workflow. Neither rollback path mutates the private archive or
 legacy local state.
 
-## Promotion evidence and claim boundary
+## 验收证据与结论范围
 
 The exact final commit must pass:
 

@@ -1,23 +1,19 @@
-# P23.3 ACP Assistant Identity and Command Snapshots
+# P23.3 ACP 助手消息标识与命令快照
 
 **Status:** historical
 **Closed gaps:** G19
 **Completed:** 2026-07-28
 **Last verified:** 2026-07-28
 
-> **Ownership:** delivery evidence for persisted logical assistant identity,
-> exact canonical ACP assistant projection, and registry/context-owned command
-> snapshots. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); remaining
-> ACP work and executable order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 从引擎取得稳定的助手消息标识，用它关联增量输出、持久记录和客户端看到的消息。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+相关资料　[P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P23.3 was delivered under the **`combine`** decision:
 
@@ -34,7 +30,7 @@ The slice did not add replay, legacy-ID repair, bounded session listing, stdio
 MCP, rich media, ACP v2, provider text normalization, or another command or
 session state owner.
 
-## Outcome
+## 交付结果
 
 `queryWithKernel` now wraps the production kernel with one concurrency-safe
 assistant projection emitter. The first assistant event after each stream
@@ -70,7 +66,7 @@ new-session deletion, restored-session close, or fork rollback owner;
 post-commit failures retain engine state and retry at the next boundary.
 `EINO_AGENT_DISABLE_ACP_COMMAND_UPDATES=1` disables only notifications.
 
-## Evidence
+## 核验依据
 
 Focused engine, registry, transcript, ACP boundary, SDK round-trip, raw-wire
 golden, failure-settlement, and rollback tests passed:
@@ -106,7 +102,7 @@ not emitted. Command fixtures prove complete-row digesting, hints, every
 required protocol refresh boundary, successful and failed generation
 settlement, initial cleanup, post-commit retention, and retry semantics.
 
-## Compatibility and Rollback
+## 兼容性与回退
 
 Clients that understand the optional unstable `messageId` can group live
 assistant chunks. Clients that ignore it still receive the same ordered bytes.
@@ -120,7 +116,7 @@ registry dispatch and assistant projection. Reverting the engine emitter alone
 while leaving ACP's canonical assistant path active would suppress assistant
 text, so code rollback must revert the producer and consumer together.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -133,7 +129,7 @@ text, so code rollback must revert the producer and consumer together.
 | session refresh boundaries | [`agent.go`](../../../../server/acp/agent.go) and [`streaming.go`](../../../../server/acp/streaming.go) | Forces setup snapshots and recomputes after committed protocol boundaries |
 | exact wire fixture | [`p23-3-assistant-tool-lifecycle.golden.json`](../../../../server/acp/testdata/p23-3-assistant-tool-lifecycle.golden.json) | Freezes assistant identity, exact bytes, and interleaved tool projection |
 
-## Next State
+## 后续状态
 
 P23.3 closed G19 and left the live queue. P23.4 remains non-executable until
 focused engine/session tests prove an immutable replay snapshot and a

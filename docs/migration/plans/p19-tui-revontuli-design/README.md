@@ -1,10 +1,9 @@
-# Revontuli — eino-agent TUI visual redesign
+# P19 Revontuli 终端视觉样稿
 
 **Status:** reference-snapshot
 **Last reviewed:** 2026-07-24
 
-> **Ownership:** target visual language, terminal mockups, and design rationale
-> for P19; executable order and acceptance gates remain in the linked contract
+> **Ownership:** 这里保留配色、动效与界面样稿，方便理解当时的取舍。实际交付范围需另查 P19 的分项记录。
 
 [设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 

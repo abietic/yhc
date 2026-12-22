@@ -1,4 +1,4 @@
-# Public YHC Canonical Cutover Design
+# 公开工作区切换与私有归档
 
 **Status:** active-plan
 **Last verified:** 2026-08-15
@@ -6,17 +6,17 @@
 **Written review:** approved 2026-08-16
 **Adoption:** `project-native`
 
-> **Ownership:** local development-home cutover from the private-history
-> checkout to the clean public YHC checkout, including task continuity,
-> recovery inventory, exclusion rules, archive preconditions, and promotion
-> evidence; product feature behavior remains owned by current architecture and
-> each feature's accepted design
+> **Ownership:** 在变更项目指向或移动原工作区之前，怎样证明未提交的改动、引用和工作树都可以找回？
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 发布审查](../../publication/README.md)
 
-[Decision](#decision) · [Evidence Snapshot](#evidence-snapshot) · [Scope And Non-Goals](#scope-and-non-goals)
+工具实现与实际切换分开核验。现场操作必须重新检查路径、占用与授权。
 
-## Decision
+**实施记录**　[归档前怎样证明工作区可恢复](../plans/2026-08-16-public-canonical-cutover-recovery.md) · [切换工作目录前后如何核对](../plans/2026-08-16-public-canonical-cutover-operations.md)
+
+[设计决定](#设计决定) · [当时的证据](#当时的证据) · [范围与排除项](#范围与排除项)
+
+## 设计决定
 
 The clean public `abietic/yhc` repository becomes the only home for new product
 iterations. The private-history checkout remains unchanged as a recovery source
@@ -33,7 +33,7 @@ rebase, retarget, or delete that PR or its source branch. The public Auto
 Permission branch may continue through a stacked Draft PR and independent
 review, but it must not merge while its Desktop base remains unmerged.
 
-## Reader Task And Freshness
+## 适用任务与时效
 
 A maintainer reading this specification must be able to decide:
 
@@ -50,7 +50,7 @@ archive move, worktree cleanup, or remote operation. Update this design if the
 public repository identity, private archive identity, Desktop deferral, Auto
 Permission dependency, or no-history-transfer rule changes.
 
-## Evidence Snapshot
+## 当时的证据
 
 The following observations are a 2026-08-15 snapshot, not permanent current
 state:
@@ -70,7 +70,7 @@ publication rules and reproducible checks are owned by
 [`docs/publication/`](../../publication/README.md) and
 [`quality/publication.yaml`](../../../quality/publication.yaml).
 
-## Scope And Non-Goals
+## 范围与排除项
 
 ### In scope
 
@@ -102,7 +102,7 @@ publication rules and reproducible checks are owned by
   has no public counterpart; and
 - deleting or pruning any branch, worktree, stash, archive, or task thread.
 
-## Canonical Topology
+## 目标仓库布局
 
 The public and private repositories remain separate object stores and separate
 workspace roles:
@@ -123,7 +123,7 @@ The old checkout's `origin` remains the private archive remote. Changing it to
 the public remote would leave private objects reachable locally and create an
 accidental-push path; it is therefore forbidden.
 
-## Content Classification
+## 内容分类
 
 Every retained private item receives exactly one decision before archive
 promotion:
@@ -153,7 +153,7 @@ Blob or patch inequality does not by itself create migration scope. Current YHC
 behavior, public production wiring, tests, and an accepted observable gap are
 required before a private difference becomes a candidate public delta.
 
-## Branch And Pull-Request Order
+## 分支与 PR 的先后顺序
 
 The cutover proceeds without merging Desktop:
 
@@ -174,7 +174,7 @@ The cutover proceeds without merging Desktop:
 No step cherry-picks a private SHA or adds the private repository as a public
 remote.
 
-## Task And Codex Project Continuity
+## 任务和 Codex 项目如何延续
 
 Adding the public checkout as a saved Codex project happens before removing or
 renaming the private entry. The transition obeys these rules:
@@ -196,7 +196,7 @@ renaming the private entry. The transition obeys these rules:
 The saved-project change does not prove Git migration. Git remotes, branches,
 worktrees, publication evidence, and task state are verified independently.
 
-## Recovery Manifest And Archive Promotion
+## 恢复清单与归档条件
 
 The recovery manifest is stored outside the public repository and contains no
 file bodies, prompts, transcripts, credentials, or secret-derived values. For
@@ -266,7 +266,7 @@ repair` from the restored main checkout with the original linked-worktree
 paths, and re-establish the pre-move inventory. Cleanup or pruning is a
 separate, later authorization; an archive move does not imply deletion.
 
-## Failure Semantics
+## 失败处理
 
 - A dirty or unknown path is preserved and blocks destructive cleanup; it is
   never discarded to satisfy a count.
@@ -284,7 +284,7 @@ separate, later authorization; an archive move does not imply deletion.
 - A mismatch between manifest counts, archive contents, refs, stashes, or
   worktree registrations stops the cutover and preserves both locations.
 
-## Verification And Promotion Gates
+## 验证与切换条件
 
 ### Specification and implementation changes
 
@@ -331,7 +331,7 @@ Remote CI, live-provider checks, PTY evidence, Desktop physical acceptance, and
 signed/notarized distribution evidence remain separate claims. This cutover
 does not promote an ad-hoc Desktop package to a public release.
 
-## Rollback
+## 回退条件与步骤
 
 Before archive promotion, rollback is simply to keep both saved projects and
 both checkout paths unchanged. Public topic branches are additive and the
@@ -350,7 +350,7 @@ to it.
 If a stacked Auto Permission Draft proves invalid, close or supersede that Draft
 without deleting its reviewed public branch. Desktop PR #14 remains unaffected.
 
-## Related Owners
+## 相关职责
 
 - [`YHC public release design`](2026-08-09-yhc-public-release-design.md): clean
   history, repository topology, identity compatibility, and original promotion

@@ -1,19 +1,16 @@
-# Plugins
+# 插件发现与加载
 
 **Status:** current
 **Wiring:** CLI hosts assemble compiled modules and explicitly installed packages from user configuration.
 **Last verified:** 2026-12-14
 
-> **Ownership:** This file owns plugin discovery, manifest capabilities, local
-> plugin management, and the actual production wiring boundary. Skill behavior,
-> command dispatch, hooks, and MCP runtime semantics remain in their subsystem
-> owners.
+> **Ownership:** 核对插件清单、安装状态和当前入口实际加载的能力。
 
-> 插件在宿主 profile 中提供能力。发现、安装、加载和启动是不同阶段，loader API 存在不代表每一种贡献都已接入默认运行时。
+查一个插件为什么没有生效，要依次核对发现、安装、加载与启动。加载器能读懂清单，仍需确认当前入口是否接入了清单中的能力。
 
-[链接 Go 模块](#composing-a-go-host) · [配置宿主](#configuring-a-host) · [发现插件](#discovery-model) · [跨项目恢复](#which-project-supplies-prompt-commands-after-restore) · [示例](#example)
+[链接 Go 模块](#组装-go-宿主) · [配置宿主](#配置宿主) · [发现插件](#如何发现插件) · [跨项目恢复](#恢复后从哪个项目加载提示命令) · [示例](#示例)
 
-## Composing a Go host
+## 组装 Go 宿主
 
 宿主先把编译模块合成为 `RuntimeProfile`，再由 CLI 或 `QueryEngine` 使用。模块缺少
 依赖或贡献冲突时 profile 构造失败，不能在半安装状态下静默跳过一部分能力。
@@ -78,7 +75,7 @@ The profile and its factory closures live for the host process. Session files
 retain their existing format. See [the Go host interface](../../../engine/plugins/runtime_profile.go)
 and [the cross-project resume test](../../../engine/runtime_profile_test.go).
 
-## Running modules in a session
+## 在会话中运行模块
 
 A compiled module can use `Configure` to change factories for the host,
 `Session` to acquire resources for one conversation engine, and `ToolServer`
@@ -173,7 +170,7 @@ This covers an in-process host with a scripted model. Packaged window
 permissions, live models and the absence of example modules from a production
 build need separate checks.
 
-## Configuring a host
+## 配置宿主
 
 Installed packages may provide graph step limits, tool denials, JSONL sync
 policies and external tools through `coreProviders` and `mcpServers`. A package
@@ -239,7 +236,7 @@ Module choices, skills, hooks and MCP declarations are captured when the host
 starts. Restart the host to apply changes to these capabilities. Prompt
 commands can refresh in an existing session with `/reload-plugins`.
 
-## Discovery Model
+## 如何发现插件
 
 `plugins.Loader` opens each configured root as one `os.Root` authority and
 scans it one directory level deep. The configured path may itself be a
@@ -260,7 +257,7 @@ unless every error is resolved.
 Configured root order defines deterministic override precedence for duplicate
 plugin names and records the override as a diagnostic.
 
-## Which project supplies prompt commands after restore?
+## 恢复后从哪个项目加载提示命令
 
 Suppose A and B both define `/review:greet`. Restoring B makes that command return B’s prompt. A child in C resolves C’s directories. An embedding host can instead pin `PluginDirs`; descendants inherit those roots and the host’s `DisableBundledWorkflows` setting. The default searches the user and project `.claude/plugins` directories, including packages added after startup.
 
@@ -298,7 +295,7 @@ profile, err := plugins.ComposeConfiguredRuntimeProfile(selection, append(plugin
 
 [Session binding](../../../engine/session_prompt_commands.go) · [Root, child and restore examples](../../../engine/session_prompt_commands_test.go) · [ACP replay projection](../../../server/acp/command_discovery_test.go)
 
-## Runtime contributions
+## 插件提供的运行时能力
 
 | Contribution | Active source | Lifecycle |
 |---|---|---|
@@ -344,7 +341,7 @@ package contributions and MCP name conflicts in the current project.
 reports `process_scope=inspection-host`. Use `/reload-plugins` in the running
 session to replace its own generation.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -363,7 +360,7 @@ session to replace its own generation.
 | atomic command generation | [`Registry.ReplacePromptCommandGeneration`](../../../engine/commands/registry.go) |
 | local manager | [`engine/plugins/manager.go`](../../../engine/plugins/manager.go), [`engine/plugins/manager.go`](../../../engine/plugins/manager.go) |
 
-## Example
+## 示例
 
 ```json
 {

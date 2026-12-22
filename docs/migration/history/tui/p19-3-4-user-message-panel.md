@@ -1,16 +1,15 @@
-# P19.3.4 Revontuli User-Message Panel
+# P19.3.4 用户消息面板
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, and rollback for
-> the completed P19.3.4 user-message panel slice
+> **Ownership:** 按用户消息的每一条可见行绘制面板，使跨行内容仍能辨认发言者。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 Every visible row of a user message now begins with the project-owned teal
 `▎` edge instead of the tool-status-like `●`. Polar Night and Daybreak keep the
@@ -22,7 +21,7 @@ The adoption decision is `project-native`: the panel follows the Revontuli
 message hierarchy, making human input visually distinct from agent and tool
 output.
 
-## Preserved Boundary
+## 保留的边界
 
 - `UserMessage` content, composer elements, history identity, finished/version
   state, raw projection, and cache ownership are unchanged.
@@ -34,7 +33,7 @@ output.
 - P19.3.5 welcome wordmark, P20 Plan interaction, and G9 display-cell work
   remain separate rollback units.
 
-## Evidence
+## 核验依据
 
 [`user_message_panel_test.go`](../../../../internal/tui/user_message_panel_test.go)
 checks every row's brand edge in Polar Night, Daybreak, and dark ANSI, verifies
@@ -70,7 +69,7 @@ git diff --check
 The manifest classification does not change: this slice changes the current
 TUI presentation owner and adds no reference-derived capability mapping.
 
-## Rollback
+## 回退条件与步骤
 
 Reverting this slice restores the first-row `●`, two-space continuation rows,
 and the `❯` sticky prefix. P19.0.0-P19.3.3 remain the safe owners for live

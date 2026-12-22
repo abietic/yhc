@@ -1,16 +1,15 @@
-# G9.D Streaming Table Convergence
+# G9.D 统一流式表格的渲染时机
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** G9.D delivery decision, visible streaming behavior,
-> verification, compatibility, and rollback evidence
+> **Ownership:** 由 `StreamingMarkdown` 管理表格片段的生命周期，区分仍在增长的片段与可以稳定显示的内容。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Container And Failure Boundary](#container-and-failure-boundary) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Container And Failure Boundary](#container-and-failure-boundary) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The `combine` decision made
 [`StreamingMarkdown`](../../../../internal/tui/markdown.go) the only table
@@ -57,7 +56,7 @@ Finalize performs one canonical complete-source reflow. This avoids a second
 table renderer and row-by-row layout churn while retaining the bounded
 stable-prefix cache.
 
-## Verification
+## 验证方法
 
 Focused tests cover:
 
@@ -95,7 +94,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Rollback
+## 回退条件与步骤
 
 Roll back the completeness-aware fragment routing, semantic-island projection,
 and cache identity together. Do not restore a mixed state in which stable or

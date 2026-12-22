@@ -1,19 +1,19 @@
-# TUI Implementation Map 08: Sessions, Tasks, and Agents
+# 终端实现对照 08 · 会话与任务
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 核对会话切换、任务列表和 Agent 视图之间的关系，按对应的测试定位当时的交付范围。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+[后续界面改造的范围](#后续界面改造的范围) · [证据要求](#证据要求)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -25,7 +25,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### Task List (TaskListV2)
 
@@ -85,7 +85,7 @@ When resuming, first message shows:
 
 Right-aligned dim text when background tasks are running.
 
-## Implementation State at Closeout
+## 结项时的实现
 
 - Resume dialog with search ✓
 - Basic session info display ✓
@@ -122,7 +122,7 @@ Right-aligned dim text when background tasks are running.
   evicted transcript projection; a separate process restart proves replay-only
   recovery with lineage and transcript intact ✓
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Priority |
 |--------|-----------|---------|----------|
@@ -135,7 +135,7 @@ Right-aligned dim text when background tasks are running.
 | Session branch | Fork/branch indicators | Branch indicator (⎇) shown per-session in resume dialog; Ctrl+B toggles branch filter to current git branch ✅ | **Done** |
 | Restore context | Messages plus runtime context | Model/permission/CWD/worktree/scope, safe view sidecar, request intersection, and live/replay Agent recovery ✅ | **Done** |
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -262,7 +262,7 @@ structured compact summary message (see Section 2, Step 2.5).
 
 ---
 
-## Post-Parity Modernization Boundary
+## 后续界面改造的范围
 
 The engine now provides one canonical bounded Agent/thread snapshot and
 deterministic in-memory event replay. Agent detail and exact `/agent` navigation
@@ -277,11 +277,11 @@ hardening are complete under the current
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md), with the full source comparison in
 [`migration/reference/tui/modern-coding-agent-synthesis.md`](../../../reference/tui/modern-coding-agent-synthesis.md).
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Active tasks render as a tree below spinner for bounded running-agent progress and local task-list lifecycle slices
 - [x] Task icons reflect basic local task-list status semantics (pending, in-progress, completed, failed, killed)
@@ -291,7 +291,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Resume dialog shows message preview (when data available)
 - [x] Performance: task rendering doesn't impact streaming
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Bounded task lifecycle events (create, update, stop) now flow through
   `EventTaskLifecycle` and fold into the engine-owned AppState task lifecycle
@@ -302,7 +302,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - Session message preview in metadata
 - These all require engine-side work before TUI can display them
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/app.go` — Task/agent state, render integration
 - `internal/tui/spinner.go` or new `internal/tui/tasks.go` — Task rendering

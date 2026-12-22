@@ -1,17 +1,16 @@
-# P20.1 Explicit Plan Review, Action, And Viewport State
+# P20.1 审阅方案时保留视口状态
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption, compatibility, rollback, and
-> verification evidence for Plan-dialog presentation state
+> **Ownership:** `PlanDialog` 统一管理每次审批的展示状态，区分方案内容和用户在对话框里的阅读位置。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Adoption And Compatibility](#adoption-and-compatibility) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [采纳与兼容](#采纳与兼容) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The TUI Plan approval path now has one explicit presentation owner.
 `PlanDialog` starts each request in Review and represents Review, Actions, and
@@ -45,7 +44,7 @@ height is known.
 
 Visible text is project-owned and no longer names Claude.
 
-## Adoption And Compatibility
+## 采纳与兼容
 
 P20.1 is a `combine` decision:
 
@@ -62,7 +61,7 @@ There is no engine/runtime/persistence, Graph, Eino/Eino-ext, dependency, ACP,
 plain, worktree, terminal lifecycle, or multiline feedback-editor change.
 P20.2 and P20.3 retain those editor and terminal outcomes.
 
-## Verification
+## 验证方法
 
 Focused tests cover all return modes, unique action targets, Review/Actions/
 Feedback key routing, page/line/Home/End behavior, coordinate-scoped wheel and
@@ -74,7 +73,7 @@ pass.
 Repository-wide format, lint, test, build, new-lint, documentation, manifest,
 and diff gates passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the explicit focus/viewport/geometry structs, dynamic action builder,
 responsive render, focused tests/golden, and documentation as one unit. The

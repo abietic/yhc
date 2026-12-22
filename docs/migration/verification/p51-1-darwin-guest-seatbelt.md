@@ -1,17 +1,15 @@
-# P51.1 Darwin Guest Seatbelt Verification
+# P51.1 Darwin Seatbelt 隔离
 
 **Status:** verification
 **Last verified:** 2026-08-09
 
-> **Ownership:** reproducible evidence for the P51.1 Darwin Guest execution
-> envelope; permission behavior and remaining host authority have separate
-> owners
+> **Ownership:** 分别检查不同入口的 Bash 绑定、工作区写入和子进程行为。隔离不可用时要核对是否在启动前停止。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md) · [实施记录](../../superpowers/plans/2026-08-07-p51-1-darwin-guest-seatbelt.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 TUI, Plain, headless, headless Goal, and ACP resolve one immutable matrix before
 ordinary execution. On Darwin amd64/arm64 its Guest binding is
@@ -28,7 +26,7 @@ project configuration, hooks, tool input, and ACP clients cannot broaden the
 matrix. P51.1 changes no Default, Plan, AcceptEdits, Auto, bypass, or DontAsk
 permission result.
 
-## Deterministic Evidence
+## 可重复的验证
 
 Focused fixtures prove:
 
@@ -68,7 +66,7 @@ settings, `.git/config`, Git hooks, and an existing
 their bytes. The `.eino-agent` rule is write-only and does not claim Guest
 read isolation.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/containment/ -run 'TestSeatbeltProbe|TestSeatbeltDarwinIntegration' -count=1
@@ -90,7 +88,7 @@ gates remain the repository-level acceptance; real Darwin tests are not
 substituted by mocks or cross-compilation. Remote CI remains a separate merge
 gate.
 
-## Evidence Limits
+## 证据能说明什么
 
 The Guest environment remains byte-for-byte ambient. Hard memory,
 file-descriptor, and process-count limits are absent. Shell hooks and configured

@@ -1,18 +1,17 @@
-# P46 Model Failover Contract Repair
+# P46 修正模型切换时的容量与提示
 
 **Status:** historical
 **Created:** 2026-08-05
 **Approved:** 2026-08-06
 **Completed:** 2026-08-06
 
-> **Ownership:** accepted model-failover repair contract and the promotion
-> boundary between P46.1 and P46.2
+> **Ownership:** 保留原有的过载切换策略，补齐完整请求的容量判断，并让失败尝试的收尾和切换提示可以被观察。
 
 [设计契约](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Decision](#decision) · [User Problem And Approval Evidence](#user-problem-and-approval-evidence) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Invariants](#frozen-invariants)
+[当时的决定](#当时的决定) · [User Problem And Approval Evidence](#user-problem-and-approval-evidence) · [范围与排除项](#范围与排除项) · [需要保持的行为](#需要保持的行为)
 
-## Decision
+## 当时的决定
 
 Preserve the completed P29.4 project-owned failover contract and repair two
 verified implementation gaps without broadening routing policy. P46 uses the
@@ -75,7 +74,7 @@ silently change profiles without one bounded user-visible notice.
 | Emit a generic attachment or assistant message | Reject | Risks transcript/model-history pollution and confuses routing diagnostics with user or model content. |
 | Add a second failover-specific event type | Reject | Duplicates attempt lifecycle ownership and creates avoidable reducer and entrypoint drift. |
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P46 changes only generic P29 overload failover. It does not change:
 
@@ -93,7 +92,7 @@ P46 changes only generic P29 overload failover. It does not change:
   adaptive health, Retry-After cooldown, or background probes; or
 - standalone MCP, which has no model runtime.
 
-## Frozen Invariants
+## 需要保持的行为
 
 1. The canonical round remains the only owner that can assemble model-visible
    messages, system prompt, and tools.
@@ -246,7 +245,7 @@ retain typed events without a forced writer. The
 [history record](../history/runtime/p46-2-observable-failover.md) own the
 reproducible and delivery evidence.
 
-## Promotion Gate
+## 进入下一阶段的条件
 
 The user approved this written contract on 2026-08-06. P46.1 and P46.2 closed
 with focused evidence and repository gates; P46 has no active queue row.

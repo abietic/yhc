@@ -1,16 +1,15 @@
-# G9 Markdown Display-Cell Geometry
+# G9 Markdown 表格的字符宽度
 
 **Status:** historical
 **Snapshot:** 2026-07-25
 
-> **Ownership:** accepted G9 user outcome, immutable display-cell and semantic
-> table target, ordered slices G9.A-G9.E, promotion gates, and rollback
+> **Ownership:** 含有组合字符或 emoji 的表格仍须按实际显示列对齐，解析单元格和绘制边框需要分别验收。
 
 [设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants) · [Verification](#verification)
+[问题背景](#问题背景) · [不在本次范围内的事项](#不在本次范围内的事项) · [需要保持的行为](#需要保持的行为) · [验证方法](#验证方法)
 
-## Problem
+## 问题背景
 
 Markdown tables can place inner or outer borders in different terminal
 columns when cells contain presentation-sensitive grapheme clusters. The same
@@ -24,7 +23,7 @@ whole Markdown stack. G9 closes the gap only when table parsing, measurement,
 wrapping, padding, border placement, cache identity, and final drawing consume
 one project-owned contract.
 
-## Decision
+## 当时的决定
 
 Use the `combine` decision established by the
 [`display-cell audit`](../reference/tui/markdown-table-display-cell-audit.md):
@@ -42,7 +41,7 @@ the segmentation and width-data versions it consumes. A future terminal
 override is valid only if it changes the same profile identity used by every
 table stage and cache; G9 does not infer font pixels or mutate source text.
 
-## Scope
+## 适用范围
 
 Affected production surfaces are finalized assistant Markdown, the mutable
 streaming assistant tail, compatibility streaming output, and Plan-dialog
@@ -60,7 +59,7 @@ internally inconsistent. It must preserve:
 - compact/standard/wide App layout budgets; and
 - engine, transcript, permission, replay, and runtime-state ownership.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - A general editor cursor/deletion rewrite.
 - Font or pixel measurement.
@@ -69,7 +68,7 @@ internally inconsistent. It must preserve:
 - Replacing Glamour for every non-table Markdown block.
 - Treating one reference implementation as the product specification.
 
-## Frozen Invariants
+## 需要保持的行为
 
 1. One Goldmark semantic table owner defines headers, alignments, rows, and
    inline cell content.
@@ -103,7 +102,7 @@ flowchart TD
     Encode --> Frame["final display-cell composition"]
 ```
 
-## Ordered Slices
+## 分步实施顺序
 
 ### G9.A — Independent Failing Evidence — Complete
 
@@ -277,7 +276,7 @@ and the non-table variability contract. G9 has left `REMAINING.md`; delivery
 evidence is in
 [`g9-e-table-repair-deletion.md`](../history/tui/g9-e-table-repair-deletion.md).
 
-## Verification
+## 验证方法
 
 Every slice runs its focused `internal/tui` tests. Production slices add
 applicable race, golden, benchmark, fuzz/property, and PTY evidence. Before
@@ -296,7 +295,7 @@ git diff --check
 The migration manifest check remains required when Claude reference mappings
 change.
 
-## Rollback
+## 回退条件与步骤
 
 - G9.A rolls back only its test oracle and plan/tracker evidence.
 - G9.B rolls back the width service and its call sites together; it must not
@@ -307,7 +306,7 @@ change.
 - G9.E is the deletion boundary. After it lands, rollback uses the last
   structured semantic renderer commit, not the deleted repair heuristic.
 
-## Source Owners
+## 实现位置
 
 | Boundary | Current owner |
 |---|---|

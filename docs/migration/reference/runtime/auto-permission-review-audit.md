@@ -1,4 +1,4 @@
-# Auto Permission Review Audit
+# 自动权限评审的不同做法
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-26
@@ -8,16 +8,13 @@ Eino-Agent adopt?
 **Result:** adopt a policy-first reviewer architecture; do not make the model
 the permission authority
 
-> **Ownership:** time-scoped source comparison, current-source gap evidence,
-> and the `combine` recommendation. Current Eino-Agent behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md);
-> accepted future behavior and order belong in
-> [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 不同项目说的自动授权分别由规则、模型还是隔离环境决定？
 
 [对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Evidence boundary](#evidence-boundary) · [Reproduced gaps](#reproduced-gaps) · [Adoption decision](#adoption-decision)
+相关资料　[P22 自动权限评审](../../plans/p22-auto-permission-review.md) · [执行队列](../../PLAN.md)
+
+[证据范围](#证据范围) · [Reproduced gaps](#reproduced-gaps) · [采纳决定](#采纳决定)
 
 ## Executive conclusion
 
@@ -53,7 +50,7 @@ Eino-Agent should therefore use `combine`:
 Broad bypass, a same-model self-review, raw transcript trust, speculative
 approval, and generic approval caching are rejected for the first version.
 
-## Evidence boundary
+## 证据范围
 
 | Source | Snapshot |
 |---|---|
@@ -311,7 +308,7 @@ P22 does not claim that a reviewer detects every unsafe action. OS sandboxing,
 tool schemas, explicit rules, protected-resource policy, and human-required
 operations remain separate controls.
 
-## Adoption decision
+## 采纳决定
 
 The decision is `combine`.
 

@@ -1,19 +1,16 @@
-# GLM Agentic Eino Adapter Audit
+# GLM Agentic 与 Eino
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-08-30
 **Snapshot:** Eino Ext `16ddf563ec68c4202994b67d86b574a2125cbb70` and current GLM official documentation
 
-> **Ownership:** comparative evidence and the adoption decision for GLM's Eino
-> adapter. Current runtime behavior belongs to
-> [`model-providers.md`](../../../architecture/platform/model-providers.md);
-> this snapshot does not schedule future work.
+> **Ownership:** 已有 GLM 适配器能否保留 Agentic 路径需要的内容和事件？
 
 [对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Observable question](#observable-question) · [Evidence](#evidence) · [Verification boundary](#verification-boundary)
+[要核实的行为](#要核实的行为) · [核验依据](#核验依据) · [验证范围](#验证范围)
 
-## Observable question
+## 要核实的行为
 
 Can YHC use an existing Eino Ext GLM agentic SDK for `glm-5.3-flash`, and if
 not, what provider-owned wire contract preserves Eino compatibility without
@@ -23,7 +20,7 @@ Success means a production-reachable Eino `AgenticModel` can use the exact
 model's reasoning, tools, streaming, image/video/file input, and Files API with
 bounded failures and without a silent protocol or model downgrade.
 
-## Evidence
+## 核验依据
 
 | Source | Observed fact | Consequence |
 |---|---|---|
@@ -33,7 +30,7 @@ bounded failures and without a silent protocol or model downgrade.
 | [GLM OpenAPI](https://docs.bigmodel.cn/openapi/openapi.json) | Chat Completion messages include provider fields such as `reasoning_content`, `thinking`, `reasoning_effort`, and multimodal file objects; streaming ends with `[DONE]`. | A direct codec can preserve GLM history and terminal semantics without importing OpenAI types. |
 | [GLM Files upload](https://docs.bigmodel.cn/api-reference/%E6%96%87%E4%BB%B6-api/%E4%B8%8A%E4%BC%A0%E6%96%87%E4%BB%B6), [list](https://docs.bigmodel.cn/api-reference/%E6%96%87%E4%BB%B6-api/%E6%96%87%E4%BB%B6%E5%88%97%E8%A1%A8), and [delete](https://docs.bigmodel.cn/api-reference/%E6%96%87%E4%BB%B6-api/%E5%88%A0%E9%99%A4%E6%96%87%E4%BB%B6) | Bearer-authenticated `/files` distinguishes `agent` resources from reusable `user_data` files and documents a separate format set for each purpose. The content endpoint is batch-only and is outside this client. | A separate bounded resource client must preserve purpose and format; Chat Completions `file_id` uses `user_data`, not an Agent API resource. |
 
-## Adoption decision
+## 采纳决定
 
 | Concern | Decision | Reason |
 |---|---|---|
@@ -49,7 +46,7 @@ The aggregate decision is **`project-native`**: retain the Eino Ext-style
 public interface, but implement and test GLM's official HTTP, SSE, reasoning,
 multimodal, tool, error, and file-resource contracts directly.
 
-## Verification boundary
+## 验证范围
 
 Local HTTP fixtures prove direct request bodies, authorization, exact-model and
 reasoning validation, preserved assistant reasoning, tools, usage, semantic

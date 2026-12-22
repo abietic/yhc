@@ -75,9 +75,9 @@ Preserve:
 
 ## Hook lifecycle
 
-Read `docs/architecture/capabilities/hooks.md`, the current PLAN entry, current
-production source, relevant accepted reference evidence, and tests before
-changing behavior.
+Read `docs/architecture/capabilities/hooks.md`, the production call sites and
+their tests. For a planned migration, also check its accepted queue entry and
+reference evidence.
 
 Freeze the contract for:
 
@@ -89,7 +89,8 @@ Freeze the contract for:
 - `continue=false`;
 - user-prompt and post-tool branches.
 
-Do not encode unfinished P4 implementation details as verified facts.
+Use the [P4 delivery record](../../../docs/migration/history/runtime/p1-p8.md#p4-hook-and-service-lifecycle-depth)
+for historical context. Verify each current claim against its production path.
 
 ## Verification
 

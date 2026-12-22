@@ -1,20 +1,20 @@
-# TUI Implementation Map 05: Permission UX
+# 终端实现对照 05 · 权限
 
 **Status:** historical
 **Last verified:** 2026-07-14
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 核对权限请求何时出现、如何选择以及确认后怎样返回对话。授权逻辑另查引擎实现。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Post-Parity Modernization Boundary](#post-parity-modernization-boundary) · [Evidence Rule](#evidence-rule)
+[后续界面改造的范围](#后续界面改造的范围) · [证据要求](#证据要求)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -26,7 +26,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### Permission Prompt Layout
 
@@ -81,7 +81,7 @@ Features:
 3. **Denied by classifier**: Brief message, no prompt shown
 4. **Allowed by classifier**: No UI shown (auto-approved)
 
-## Implementation State at Closeout
+## 结项时的实现
 
 Current implementation uses a **bottom-anchored inline dialog** with arrow-key selection:
 
@@ -117,7 +117,7 @@ Current implementation uses a **bottom-anchored inline dialog** with arrow-key s
 - Root/child session grants use explicit root-lineage identity, and concurrent
   project-local always commits are serialized before terminal resolution ✅
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Gap |
 |--------|-----------|---------|-----|
@@ -133,7 +133,7 @@ Current implementation uses a **bottom-anchored inline dialog** with arrow-key s
 | Auto-classifier | Shimmer animation state | Engine emits `classifier_status` events ✅; TUI renders shimmer spinner with "Auto classifier checking <tool>…" ✅ | Done |
 | Concurrent handling | One actionable request row per tool use | Engine coordinates concurrent requests; TUI serializes owner-scoped presentation without duplicating coordinator events ✅ | Adapted |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Depends on `engine/permission_interaction.go`, `engine/permission/`, scoped
   root-lineage approvals, project-local persistence, denial tracking, and
@@ -147,7 +147,7 @@ Current implementation uses a **bottom-anchored inline dialog** with arrow-key s
 - The dialog may format decisions but must not duplicate rule evaluation,
   persistence, lifecycle events, or terminal claims.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -326,7 +326,7 @@ navigation.
 
 ---
 
-## Post-Parity Modernization Boundary
+## 后续界面改造的范围
 
 The runtime emits typed permission request/resolution events and retains only
 unresolved requests in defensive per-thread snapshots. M3 now reports both
@@ -353,11 +353,11 @@ that frame rewires the upper frame's return state rather than dropping the user
 back to chat. Runtime-interaction dialogs answer/cancel before Ctrl+C continues
 to query interruption; passive overlays consume Ctrl+C after closing.
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Permission dialog shows at bottom (not dead center)
 - [x] Arrow keys (↑/↓) navigate permission options
@@ -375,7 +375,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Covered asynchronous permission removal preserves the upper dialog stack
 - [x] Modal mouse and keyboard input cannot leak to the chat beneath it
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/dialog.go` — Selection model with `permOption` type, `buildOptions()`, `dialogTitle()`, arrow-key `HandleKey()`, `❯` rendering in `Overlay()`
 - `internal/tui/dialog_test.go` — 8 tests: title, indicator, navigation, enter selection, accelerators, tool titles, session scope, option structure

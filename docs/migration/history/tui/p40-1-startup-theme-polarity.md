@@ -1,19 +1,17 @@
-# P40.1 Startup Theme Polarity
+# P40.1 保留启动时选择的明暗主题
 
 **Status:** historical
 **Closed gaps:** G12
 **Completed:** 2026-08-01
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for polarity-preserving startup theme
-> compatibility, visible invalid-value diagnostics, and G12 closure. Current
-> behavior belongs in the [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 修复明确选择浅色主题后仍以深色启动的问题，区分已识别的主题与未知配置的回退。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P40.1 closed the startup configuration path that could silently turn a known
 light theme request into the dark terminal default. The startup-only allowlist
@@ -45,7 +43,7 @@ No engine state, renderer, viewport, geometry, persisted configuration, theme
 palette, session, replay, permission, ACP, Plain, headless, or standalone-MCP
 behavior changed.
 
-## Proof And Review
+## 验证与评审
 
 Focused TUI tests prove:
 
@@ -64,7 +62,7 @@ Existing theme, palette, propagation, render-environment, and P35.1
 notification lifecycle tests remain green. Repository formatting, lint, test,
 build, documentation, manifest, and diff gates close the exact candidate.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Existing configuration remains readable and no durable schema changed. A
 squash revert removes the two-name startup allowlist, typed issue projection,

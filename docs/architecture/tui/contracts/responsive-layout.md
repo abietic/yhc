@@ -4,14 +4,13 @@
 
 **Last verified:** 2026-08-07
 
-**Ownership:** [`calculateLayout`](../../../../internal/tui/layout.go) owns
-base geometry; `App.View` owns composition; the dialog stack owns overlays.
+> **Ownership:** [`calculateLayout`](../../../../internal/tui/layout.go) 计算基础布局，`App.View` 组合画面，弹窗栈管理覆盖层。
 
 先记录终端列数、行数、弹层和当前选中的线程。保持同一份对话逐步缩窄窗口，检查弹层中的确认按钮是否仍可见、实际焦点是否和画面一致、恢复宽度后滚动位置是否合理。文字本身的宽度问题见[显示单元与表格](../visual-design.md#markdown-table-display-cell-boundary)。
 
-[布局模式](#modes) · [几何计算](#geometry) · [滚动跟随](#scroll-follow-boundary) · [性能](#steady-frame-performance) · [诊断](#status-diagnostics)
+[布局模式](#布局模式) · [几何计算](#尺寸与位置) · [滚动跟随](#何时跟随滚动) · [性能](#画面稳定后的性能) · [诊断](#状态诊断)
 
-## Modes
+## 布局模式
 
 [`responsiveLayoutDimensions`](../../../../internal/tui/layout.go) selects:
 
@@ -25,7 +24,7 @@ Below 40x12, `App.View` renders the window-too-small surface rather than normal
 layout ([`App.View`](../../../../internal/tui/app.go)). At exactly 80x24,
 the layout is standard unless the independent wide condition is met.
 
-## Geometry
+## 尺寸与位置
 
 One layout pass partitions non-overlapping header, chat, activity, hint,
 editor, status, sidebar, and full-screen overlay rectangles. The priority is:
@@ -58,7 +57,7 @@ terminal width. Its package-private development/test diagnostic records the
 selected profile policy and the first pre-clip overflow row; `App.View` remains
 side-effect-free and exposes no persistent diagnostic chrome.
 
-## Scroll Follow Boundary
+## 何时跟随滚动
 
 Downward chat scrolling clamps at the bottom screenful computed by
 [`ChatView.followOffset`](../../../../internal/tui/chat.go). Reaching that exact
@@ -86,7 +85,7 @@ and resize/theme/profile changes recompute only presentation. Modal, sidebar,
 and full-screen expand ownership is resolved before that hitbox, so clicks
 cannot leak through an overlay.
 
-## Compact and Wide Behavior
+## 窄屏与宽屏
 
 Compact mode retains at most seven autocomplete/history rows. While
 autocomplete is active, candidates precede queued-input previews inside that
@@ -173,7 +172,7 @@ canonical task/Agent rows. It consumes the same `TaskAgentSnapshot` used by
 other task surfaces. It shows bounded textual status and summary only; detail,
 transcript, controls, and runtime ownership remain elsewhere.
 
-## Steady-frame performance
+## 画面稳定后的性能
 
 `ChatView.Render` remains O(viewport), not O(history). Follow-offset discovery
 walks backward only until the visible row budget is filled; exact-width,
@@ -189,7 +188,7 @@ rows under a 50 ms p95 budget. Machine-specific ns/op and allocation values are
 diagnostic baselines, not portable gates; they live in
 [`tui-performance-baseline.md`](../../../migration/verification/tui-performance-baseline.md).
 
-## Status diagnostics
+## 状态诊断
 
 The status band calls the bounded engine usage projection rather than loading a
 full diagnostic snapshot on every frame. It displays context only when the
@@ -204,7 +203,7 @@ Message-size token estimates, generic provider prices, and the former
 price-derived warning dialog are absent; detailed state/source/freshness remains
 available through `/status`, `/context`, and `/usage`.
 
-## Invariants
+## 必须保持的行为
 
 1. Base rectangles do not overlap and fit the selected terminal size.
 2. Modal/overlay ownership covers both columns.
@@ -218,7 +217,7 @@ available through `/status`, `/context`, and `/usage`.
 8. PTY byte/lifecycle capture cannot be promoted into a terminal/font
    physical-grid claim.
 
-## Evidence
+## 核验依据
 
 The focused matrix covers widths 40, 80, 120, and 180 with heights 20, 30,
 and 50 in [`TestResponsiveLayoutSizeMatrix`](../../../../internal/tui/responsive_layout_test.go).

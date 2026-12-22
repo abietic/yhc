@@ -1,4 +1,4 @@
-# P12-P21 Eino Lossless Replacement Design
+# P12–P21 Eino 替换条件
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-26; Eino-Agent master
@@ -7,19 +7,15 @@ latest stable Eino `v0.9.13`
 (`c5e6aef927cca02bea934541f8dff2ea711b2ca7`); Eino-ext main
 `c9a5dc923462375b020ed7b2bbbbef9971d9ce6b`
 
-> **Ownership:** this document is a source-backed replacement design and
-> equivalence contract. It corrects the overly restrictive conclusion that the
-> absence of a one-to-one Eino primitive prevents migration. It does not change
-> current runtime truth or accept delivery order. Verified state belongs in
-> [`migration/STATUS.md`](../../STATUS.md), confirmed unresolved gaps belong in
-> [`migration/REMAINING.md`](../../REMAINING.md), and accepted execution order
-> belongs only in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 替换查询循环的某一步之前，必须证明哪些可观察行为保持一致？
 
 [对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
 
-[Conclusion](#conclusion) · [Source anchors](#source-anchors)
+相关资料　[实现状态](../../STATUS.md) · [未解决的缺口](../../REMAINING.md) · [执行队列](../../PLAN.md)
 
-## Conclusion
+[结论](#结论) · [源码定位](#源码定位)
+
+## 结论
 
 Most of the current Query Loop mechanics **can be migrated to stable Eino APIs
 without intentionally changing observable behavior**. The correct target is
@@ -76,21 +72,21 @@ compatibility scope:
 This is an equivalence claim over an observable contract, not a promise that
 two internal implementations are byte-for-byte identical.
 
-## Target ownership
+## 预期职责分工
 
 ```mermaid
 flowchart TB
     accTitle: 替换设计中框架与项目的边界
     accDescr: 入口和业务规则由项目定义，通过适配层连接候选的 Eino 运行组件。
     UI["TUI / plain / headless / ACP"]
-    Entry["Project entrypoint adapters<br/>commands, Plan UI, event projection"]
+    Entry["项目入口 · 命令、方案界面与事件展示"]
     Loop["Eino TurnLoop[RuntimeItem]"]
     Runner["Eino Runner + project CheckPointStore"]
     Agent["ChatModelAgent or projectAgent adapter"]
-    MW["Eino middleware<br/>retry, failover, summarization, reduction,<br/>tool search, skill, plan-task, filesystem"]
+    MW["Eino 中间件 · 重试、切换、摘要、精简、工具搜索、技能、计划任务与文件系统"]
     Model["Eino / Eino-ext models"]
-    Tools["Project tool policy adapters<br/>schedule, permission, hooks, durable children"]
-    Stores["Project stores and supervisors<br/>session, transcript, runtime items,<br/>AgentRunner, WorktreeService"]
+    Tools["工具策略 · 调度、权限、钩子与持久子任务"]
+    Stores["存储与监管 · 会话、记录、运行项、AgentRunner 和 WorktreeService"]
 
     UI --> Entry --> Loop --> Runner --> Agent --> MW
     MW --> Model
@@ -304,15 +300,15 @@ This is a dependency-aware design sequence, not accepted PLAN order.
 flowchart TD
     accTitle: 替换方案中的阶段依赖
     accDescr: 从依赖和能力验证逐步进入运行时适配，最后核对工具和多模态消息。
-    L0["L0 dependency + skills<br/>qualification"]
-    L1["L1 Runner facade<br/>over ProjectGraph"]
-    L2["L2 retry/failover,<br/>callbacks, patching"]
-    L3["L3 summarization<br/>and reduction"]
-    L4["L4 tool adapters,<br/>ToolSearch, schedule gate"]
-    L5["L5 ChatModelAgent<br/>shadow then cutover"]
-    L6["L6 TurnLoop<br/>runtime inputs"]
-    L7["L7 AgentTool, Skill,<br/>PlanTask, Filesystem"]
-    L8["L8 AgenticMessage<br/>end-to-end"]
+    L0["L0 验证依赖和技能"]
+    L1["L1 用 Runner 封装 ProjectGraph"]
+    L2["L2 重试、切换、回调与补丁"]
+    L3["L3 摘要与精简"]
+    L4["L4 工具适配、ToolSearch 与调度检查"]
+    L5["L5 ChatModelAgent 旁路对照后切换"]
+    L6["L6 TurnLoop 处理运行时输入"]
+    L7["L7 AgentTool、Skill、PlanTask 与 Filesystem"]
+    L8["L8 端到端使用 AgenticMessage"]
 
     L0 --> L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
 ```
@@ -382,7 +378,7 @@ Skills track how agents should use the SDK; they do not silently upgrade
 runtime dependencies. Provider upgrades remain a separately reviewed source
 change.
 
-## Source anchors
+## 源码定位
 
 ### Project
 

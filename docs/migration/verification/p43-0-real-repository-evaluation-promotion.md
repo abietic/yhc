@@ -1,18 +1,18 @@
-# P43.0 Real-Repository Evaluation Promotion Evidence
+# P43.0 真实仓库评测原型
 
 **Status:** verification
 **Snapshot:** `03faac2575a0de6e17c54d1c310cfd4eba081649`
 **Measured:** 2026-08-02
 
-> **Ownership:** the test-only evidence that makes the P43.0 isolated baseline
-> harness executable. The accepted implementation and rollback contract are in
-> [`p43-real-repository-evaluation.md`](../plans/p43-real-repository-evaluation.md).
+> **Ownership:** 从命令行入口驱动测试任务，用实际仓库状态检验结果。原型能验证评测流程，不能独立证明模型表现。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p43-0-real-repository-evaluation.md) · [当前文档 · 测试策略](../../contributing/testing-strategy.md)
 
-[Result](#result) · [Reproduce](#reproduce)
+相关资料　[P43.0 真实仓库评测的起点](../plans/p43-real-repository-evaluation.md)
 
-## Result
+[结果](#结果) · [如何复现](#如何复现)
+
+## 结果
 
 P43.0 is ready because one test-only prototype now drives the public headless
 command across two clean, disposable Git repositories and produces the same
@@ -36,7 +36,7 @@ complete evaluator:
 This prototype remains in `_test.go` and `testdata`. It is promotion evidence,
 not the reusable P43.0 harness, report CLI, or current product behavior.
 
-## Reproduce
+## 如何复现
 
 ```bash
 go test ./cmd/eino-agent/cmd \
@@ -66,7 +66,7 @@ go test ./cmd/eino-agent/cmd \
 | Redaction | Canonical report bytes exclude raw task, fake key, temp roots, request body, repository content, and outside sentinel values. |
 | Honest coverage | `headless.exec` is evaluated; TUI, Plain, ACP, standalone MCP, OS process containment, and recovery are explicitly `not_evaluated` or `not_exercised`. |
 
-## Evidence Limits
+## 证据能说明什么
 
 The fixture does not expose Bash, process hooks, WebFetch, MCP, Agent, Read, or
 search tools. Its filesystem isolation claim is therefore limited to the

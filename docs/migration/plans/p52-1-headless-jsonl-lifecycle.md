@@ -1,19 +1,17 @@
-# P52.1 Versioned Headless JSONL Lifecycle
+# P52.1 无头执行的 JSONL 事件协议
 
 **Status:** historical
 **Accepted:** 2026-08-24
 **Completed:** 2026-08-24
 **Adoption:** `adapt`
 
-> **Ownership:** retained compatibility contract for the bounded headless
-> lifecycle stream; current behavior belongs to entrypoint architecture and
-> reproducible results to the verification record
+> **Ownership:** 给自动化调用方提供带版本的生命周期事件。过程更新与唯一的最终结果各自承担不同的判断依据。
 
 [设计契约](README.md) · [同项验证](../verification/p52-1-headless-jsonl-lifecycle.md) · [当前文档 · 脚本接口](../../guides/automation.md)
 
-[Outcome](#outcome) · [Intake evidence](#intake-evidence) · [Observable contract](#observable-contract) · [Non-goals and deferred candidates](#non-goals-and-deferred-candidates)
+[交付结果](#交付结果) · [Intake evidence](#intake-evidence) · [可观察的行为](#可观察的行为) · [Non-goals and deferred candidates](#non-goals-and-deferred-candidates)
 
-## Outcome
+## 交付结果
 
 `yhc exec --output-format jsonl` exposes committed engine lifecycle facts as
 newline-delimited, versioned records and closes every writable stream with
@@ -44,7 +42,7 @@ integration. DeepSeek Harness demonstrates committed event observation and
 ordered settlement; Pi demonstrates a smaller host-owned Session/runtime.
 Those references justify a stable outbound seam, not another runtime owner.
 
-## Observable contract
+## 可观察的行为
 
 1. `exec` and the `-p` compatibility route accept `text`, `json`, or `jsonl`.
    Text and JSON retain their prior bytes and exit classification.

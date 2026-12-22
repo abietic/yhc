@@ -1,20 +1,17 @@
-# P25 Agentic Provider Input Fidelity
+# P25 保留 Agentic 提供方收到的用户输入
 
 **Status:** historical
 **Closed gaps:** G22
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** completed P25.1 `adapt` decision, delivery boundary,
-> verification evidence, compatibility consequences, and rollback for the
-> classic-message to Eino Agentic user-input bridge. Current behavior belongs
-> in [`model-providers.md`](../../../architecture/platform/model-providers.md).
+> **Ownership:** 修复输入在转换成提供方消息时丢失的问题，按原始用户消息核对转换结果。
 
 [交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Delivered Contract](#delivered-contract) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [实际交付范围](#实际交付范围) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P25.1 closed the deterministic user-input loss at the Agentic provider leaf.
 Every accepted classic user text, image, audio, video, and file/PDF part now
@@ -27,7 +24,7 @@ transcripts, runtime events, retry/fallback, and durable input coordination.
 P25.1 introduced no dependency upgrade, provider-specific fallback, public
 upload surface, durable schema, or runtime-owner cutover.
 
-## Delivered Contract
+## 实际交付范围
 
 The provider bridge now applies these rules:
 
@@ -58,7 +55,7 @@ The direct and durable image boundaries also converged:
 - `newUserMessage` projects every admitted image and no longer silently skips
   an invalid one.
 
-## Evidence
+## 核验依据
 
 The implementation and focused fixtures are owned by:
 
@@ -78,7 +75,7 @@ admission; provider regression tests; canonical ProjectGraph traces; focused
 race tests; and the repository, documentation, manifest, scanner, and diff
 gates.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The change is one source-compatible bridge correction. Existing classic
 messages, transcripts, runtime-input JSON, sessions, provider configuration,
@@ -89,7 +86,7 @@ Rollback is the single P25.1 squash commit. Reverting it restores the previous
 lossy bridge and silent invalid-image behavior without a data migration; it
 does not change the last safe owners for runtime state or provider routing.
 
-## Current Replacements
+## 当时采用的替代方案
 
 - Current provider behavior:
   [`model-providers.md`](../../../architecture/platform/model-providers.md)

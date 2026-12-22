@@ -1,4 +1,4 @@
-# Recent Delivery Remediation And Modern Agent Foundations
+# 核对既有交付与 Agent 基础能力
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-26
@@ -6,20 +6,15 @@
 **Reference snapshots:** Codex `66bd101fff6f`; Claude Code Ripe
 `4b9d30f79532`; OpenCode `411eff73f026`
 
-> **Ownership:** current-source evidence, repair
-> recommendations, atomic implementation boundaries, and promotion gates. It
-> does not declare runtime behavior complete, assign a P-number, or make a
-> slice executable. Reproduced gaps belong in
-> [`REMAINING.md`](../../REMAINING.md), accepted order and the sole `Ready`
-> slice belong in [`PLAN.md`](../../PLAN.md), current facts belong in
-> [`STATUS.md`](../../STATUS.md), and delivered evidence belongs in
-> [`history/`](../../history/README.md).
+> **Ownership:** 对照源码后，哪些交付说明需要收窄，哪些问题仍值得跟进？
 
 [对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
 
-[Result](#result) · [Evidence Boundary](#evidence-boundary) · [Repair Contract: G27 Result-Bound Recent Commands](#repair-contract-g27-result-bound-recent-commands) · [Exclusions](#exclusions)
+相关资料　[未解决的缺口](../../REMAINING.md) · [实现状态](../../STATUS.md) · [交付档案](../../history/README.md)
 
-## Result
+[结果](#结果) · [证据范围](#证据范围) · [Repair Contract: G27 Result-Bound Recent Commands](#repair-contract-g27-result-bound-recent-commands) · [Exclusions](#exclusions)
+
+## 结果
 
 The recent delivery baseline is substantial, but its documentation currently
 overstates four observable properties:
@@ -49,7 +44,7 @@ active authorization defect.
 > and current [`PLAN.md`](../../PLAN.md). The findings and queue wording below
 > remain the assessed snapshot.
 
-## Evidence Boundary
+## 证据范围
 
 The labels below are deliberate:
 
@@ -439,7 +434,7 @@ This audit deliberately does not:
 - claim CI, runtime, terminal, race, or performance gates that this
   documentation-only iteration did not execute.
 
-## Source Anchors
+## 源码定位
 
 | Boundary | Current source |
 |---|---|

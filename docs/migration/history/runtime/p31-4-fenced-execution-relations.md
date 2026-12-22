@@ -1,18 +1,15 @@
-# P31.4 Fenced Execution Relations and Controls
+# P31.4 将执行绑定到工作项
 
 **Status:** historical
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for immutable WorkItem/execution
-> relations, ordered Agent admission, exact-generation controls, settlement
-> and deletion fences, and the retained rollback floor. P31.5 owns old-owner
-> deletion and cross-entrypoint closeout.
+> **Ownership:** 可选的 `WorkItem` 引用把一次 Agent 执行关联到对应的工作项。控制操作必须核对关联身份。
 
 [交付档案](../README.md) · [同项验证](../../verification/p31-4-fenced-execution-relations.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
 
-[Outcome](#outcome) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P31.4 completed the accepted `combine` slice. WorkBoard remains the durable
 logical-work owner, `AgentRunner` remains the execution and settlement owner,

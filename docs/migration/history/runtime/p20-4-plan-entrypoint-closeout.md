@@ -1,16 +1,16 @@
-# P20.4 Plan Entrypoint And Recovery Closeout
+# P20.4 各入口的方案审批与恢复
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption, compatibility, rollback, and
-> verification evidence for the completed Plan supported-entrypoint and
-> recovery closeout
+> **Ownership:** 当时核对了 TUI、Plain 和 ACP 的审批行为。后来主线又复现了权限与交互缺陷，最终结果要结合 P20.R1–R3 阅读。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Entrypoint Matrix](#entrypoint-matrix) · [Verification](#verification) · [Rollback](#rollback)
+后续修复　[P20.R1 修正方案授权](p20-r1-plan-authorization.md) · [P20.R2 修复反馈框的光标显示](p20-r2-plan-feedback-cursor.md) · [P20.R3 复核方案交互并关闭 G10](p20-r3-plan-interaction-closeout.md)
+
+[交付结果](#交付结果) · [Entrypoint Matrix](#entrypoint-matrix) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
 ## Superseded Completion Note
 
@@ -26,7 +26,7 @@ completion. Current gaps and accepted repair order are owned by
 [`REMAINING.md`](../../REMAINING.md) and the reopened
 [`P20 contract`](../../plans/p20-plan-mode-interaction.md).
 
-## Outcome
+## 交付结果
 
 Plan approval now has one observable contract across supported conversation
 entrypoints. TUI, plain, and ACP present the same exact engine-owned request,
@@ -98,7 +98,7 @@ A same-process live checkpoint may reproject only its exact request. The
 process-local execution capability is not serialized and is regenerated only
 by settlement during the resumed tool invocation.
 
-## Verification
+## 验证方法
 
 Focused production-path tests cover:
 
@@ -117,7 +117,7 @@ and the real Plan-editor/TUI workflow PTY tests passed. The repository
 format/lint/test/build, new-lint, documentation, manifest, and diff gates also
 passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the plain event driver, request-bound settlement marker, adapter
 mapping/filter changes, focused tests, and documentation as one unit. Keep the

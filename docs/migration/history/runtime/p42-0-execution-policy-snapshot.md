@@ -1,20 +1,18 @@
-# P42.0 Execution Policy Snapshot
+# P42.0 启动进程前固定执行策略
 
 **Status:** historical
 **Completed:** 2026-08-02
 **Adoption:** `project-native`
 
-> **Ownership:** completion record for the behavior-preserving P42.0 identity
-> seam. The accepted contract remains
-> [`p42-host-execution-containment.md`](../../plans/p42-host-execution-containment.md).
-> Current lifecycle behavior belongs to the linked architecture owners. G28
-> remains open because this slice implements no OS sandbox.
+> **Ownership:** 启动 Guest 或扩展进程前先取得不可变的执行策略快照，保留原有执行结果。
 
 [交付档案](../README.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
 
-[Outcome](#outcome) · [Compatibility And Safety Evidence](#compatibility-and-safety-evidence) · [Current Owners And Rollback](#current-owners-and-rollback)
+相关资料　[P42 在宿主机上隔离执行](../../plans/p42-host-execution-containment.md)
 
-## Outcome
+[交付结果](#交付结果) · [Compatibility And Safety Evidence](#compatibility-and-safety-evidence) · [Current Owners And Rollback](#current-owners-and-rollback)
+
+## 交付结果
 
 The runtime now resolves one immutable `ExecutionPolicySnapshot` before a
 composition root can launch guest or configured-extension processes. P42.0

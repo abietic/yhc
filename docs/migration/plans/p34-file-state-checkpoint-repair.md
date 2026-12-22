@@ -1,19 +1,19 @@
-# P34 File-State Checkpoint Repair
+# P34 修复文件状态检查点
 
 **Status:** historical
 **Accepted:** 2026-07-31
 **Completed:** 2026-07-31
 **Adoption:** `preserve`
 
-> **Ownership:** accepted atomic contract for preserving file-interaction state
-> when its incremental transcript append fails after a successful file tool.
-> Root [`PLAN.md`](../PLAN.md) alone owns live execution order.
+> **Ownership:** 文件操作成功后，若增量历史写入不完整，应在回合结算前处理缺口，同时保留工具原本的返回结果。
 
 [设计契约](README.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
 
-[Outcome](#outcome) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
+相关资料　[执行队列](../PLAN.md)
 
-## Outcome
+[交付结果](#交付结果) · [不在本次范围内的事项](#不在本次范围内的事项) · [需要保持的行为](#需要保持的行为)
+
+## 交付结果
 
 P34.1 is complete. Read, Edit, and Write still update the cumulative
 `FileStateCache` and attempt the existing append-only snapshot. A failed
@@ -29,7 +29,7 @@ reproduction evidence is in
 and
 [`p34-1-file-state-checkpoint-repair.md`](../verification/p34-1-file-state-checkpoint-repair.md).
 
-## Problem
+## 问题背景
 
 A successful Read, Edit, or Write mutates the in-memory `FileStateCache`, then
 `maybeRecordFileState` appends a cumulative `file-history-snapshot`.
@@ -75,7 +75,7 @@ The signal may be carried by a narrow QueryDeps callback or an equivalent
 typed outcome, but it must reach the QueryEngine checkpoint decision without
 changing model-visible tool-result bytes.
 
-## Scope
+## 适用范围
 
 P34.1 may change:
 
@@ -93,7 +93,7 @@ QueryEngines that execute Read, Edit, or Write with a transcript recorder.
 Standalone MCP remains outside scope because it owns no QueryEngine Session
 transcript.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 P34.1 does not:
 
@@ -106,7 +106,7 @@ P34.1 does not:
 - add a background writer, second checkpoint owner, timer, queue, or durable
   sidecar.
 
-## Frozen Invariants
+## 需要保持的行为
 
 ### Ordering and authority
 
@@ -146,7 +146,7 @@ P34.1 does not:
 5. Cancellation, interruption, hook stop, max turns, and terminal model errors
    still run the final checkpoint path and cannot bypass an outstanding repair.
 
-### Compatibility
+### 兼容性
 
 - Successful file tools keep their current model-visible result and side
   effects.
@@ -156,7 +156,7 @@ P34.1 does not:
 - Compatibility rewrite APIs retain their documented explicit replacement
   semantics and are not used as a repair mechanism.
 
-## Deterministic Proof
+## 可重复的验证
 
 Focused tests must cover:
 

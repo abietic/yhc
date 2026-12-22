@@ -1,23 +1,28 @@
-# Permission Runtime Remediation Design
+# 权限结算、耗时统计与审计写入
 
-**Status:** active-plan
+**Status:** historical
 **Accepted:** 2026-08-07
 **Last verified:** 2026-08-07
 **Source snapshot:** `origin/master` at
 `de74294b29f40d19bfd0e37f09889bd6f8037d90`
 
-> **Ownership:** reviewed design and independent delivery boundaries for three
-> permission-runtime defects; current behavior remains owned by
-> [`permissions.md`](../../architecture/capabilities/permissions.md), P22 by
-> [`p22-auto-permission-review.md`](../../migration/plans/p22-auto-permission-review.md),
-> and P37 by
-> [`p37-concurrent-exact-permission-settlement.md`](../../migration/plans/p37-concurrent-exact-permission-settlement.md)
+> **Ownership:** 如何避免策略在检查后发生变化，准确统计评审耗时，并防止审计存储拖慢权限决定？
 
-[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+[设计说明](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Cross-Repair Invariants](#cross-repair-invariants) · [Delivery Order And Rollback](#delivery-order-and-rollback) · [Verification Boundary](#verification-boundary)
+P50.1 至 P50.3 已分别交付。Auto 隔离准入另见 Darwin 设计。
 
-## Outcome
+| 实施记录 | 当时需要核对的结果 |
+|---|---|
+| [P50.1 重建动作后复核权限版本](../plans/2026-08-07-p50-1-project-graph-revision-fence.md) | 在两个步骤之间主动改变权限策略，确认引擎不会把这次外部写入视为同一批次的正常更新。 |
+| [P50.2 只统计真正发生的评审耗时](../plans/2026-08-07-p50-2-reviewer-latency-denominator.md) | 混入未尝试和缺少终态的事件，重新计算样本数、p50 与 p95。三个结果必须使用同一组样本。 |
+| [P50.3 将审计写入移出权限决策路径](../plans/2026-08-07-p50-3-review-audit-dispatcher.md) | 让写入阻塞、队列饱和或写入者异常退出，分别观察授权结果、诊断与引擎关闭。审计缺口不能改变权限决定。 |
+
+**相关约束**　[`p22-auto-permission-review.md`](../../migration/plans/p22-auto-permission-review.md) · [`p37-concurrent-exact-permission-settlement.md`](../../migration/plans/p37-concurrent-exact-permission-settlement.md)
+
+[设计目标](#设计目标) · [三项修复的共同约束](#三项修复的共同约束) · [交付顺序与回退](#交付顺序与回退) · [验证范围](#验证范围)
+
+## 设计目标
 
 Repair three defects before host containment becomes an Auto Permission input:
 
@@ -31,7 +36,7 @@ therefore ship as three independently reviewable branches and pull requests.
 This design does not enable reviewer enforcement, promote P22.3, or change the
 migration queue.
 
-## Repair 1: Fence ProjectGraph Settlement At The Rebuilt Revision
+## 修复一 重建动作后复核权限版本
 
 ### Verified defect
 
@@ -83,7 +88,7 @@ Every fixture asserts revision state, exact persisted rules, zero duplicate
 persistence, and zero duplicate dispatch. The original two-Read ACP regression
 continues to pass at high repetition and under the race detector.
 
-## Repair 2: Use Reviewer Attempts As The Latency Denominator
+## 修复二 只统计实际发生的评审耗时
 
 ### Verified defect
 
@@ -122,7 +127,7 @@ Fixtures cover:
 The report must expose three attempts and three latency samples when a fourth
 eligible action terminates before reviewer launch.
 
-## Repair 3: Queue Reviewer Audit Without Blocking Permission
+## 修复三 异步写入评审审计
 
 ### Verified defect
 
@@ -177,7 +182,7 @@ fixtures cover full queue, sink panic, sink error, concurrent producers,
 bounded close, and exactly-once delivery for records actually accepted into
 the queue.
 
-## Cross-Repair Invariants
+## 三项修复的共同约束
 
 - QueryEngine remains the permission and dispatch owner.
 - Reviewer shadow remains opt-in and non-authoritative.
@@ -189,7 +194,7 @@ the queue.
   value, credential, digest nonce, or reviewer payload.
 - A green repository gate does not replace deterministic concurrency proof.
 
-## Delivery Order And Rollback
+## 交付顺序与回退
 
 | Order | Repair | Primary owner | Rollback boundary |
 |---:|---|---|---|
@@ -201,7 +206,7 @@ Each repair starts from then-current `origin/master`. This design does not
 promote itself into `docs/migration/queue.yaml`; migration intake and the
 one-Ready-slice rule remain separately owned.
 
-## Verification Boundary
+## 验证范围
 
 Each repair begins with a failing focused regression. Permission concurrency
 changes run focused race tests. Every code delivery closes with:
@@ -218,7 +223,7 @@ git diff --check
 Remote CI, repeated local stress, race evidence, and real entrypoint acceptance
 are reported separately.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - Reviewer enforcement or P22.3 promotion.
 - A new semantic reviewer projection or shell parser.

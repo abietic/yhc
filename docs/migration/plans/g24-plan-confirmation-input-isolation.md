@@ -1,17 +1,14 @@
-# G24 Plan Confirmation Input Isolation
+# G24 隔离方案确认时的输入
 
 **Status:** historical
 **Created:** 2026-07-28
 **Last updated:** 2026-07-28
 
-> **Ownership:** accepted Plan-dialog confirmation-input contract, the single
-> G24.1 rollback boundary, promotion evidence, and deterministic acceptance
-> gates. Root [`migration/PLAN.md`](../PLAN.md) alone owns executable order and
-> slice state.
+> **Ownership:** 在既有两步确认流程下，确认框应优先消费按键和点击，鼠标判断只能使用当前帧的按钮位置。
 
 [设计契约](README.md) · [当前文档 · 架构索引](../../architecture/README.md)
 
-[User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals) · [Geometry Contract](#geometry-contract)
+[用户能看到的变化](#用户能看到的变化) · [已复现的问题](#已复现的问题) · [范围与排除项](#范围与排除项) · [Geometry Contract](#geometry-contract)
 
 The pre-fix finding and initial repair contract are frozen in
 [`recent-delivery-remediation-audit.md`](../reference/runtime/recent-delivery-remediation-audit.md#repair-contract-g24-confirmation-input-isolation).
@@ -24,14 +21,14 @@ G24 completed under a `preserve` decision on 2026-07-28. G24.1 preserved the
 completed P20 two-step typed bypass decision and made the visible confirmation
 frame the exclusive owner of keyboard and pointer input.
 
-## User Outcome
+## 用户能看到的变化
 
 While the Plan bypass warning is visible, the user can choose only `No` or
 `Yes`. Paging, wheel, pointer, editor, and hidden action input cannot change
 the underlying review state or settle another action. `No` remains the
 default; bypass occurs only after an explicit visible `Yes`.
 
-## Reproduced Problem
+## 已复现的问题
 
 At the promotion baseline, the production owner was
 [`PlanDialog`](https://github.com/abietic/eino-agent/blob/3a35ad0534fa7d8141b6c7a87ac98907a42a3ff1/internal/tui/plan_dialog.go#L112).
@@ -64,7 +61,7 @@ This is a presentation-state correctness and safety defect. It does not bypass
 QueryEngine authorization directly: the existing typed Plan decision and
 settlement owner remain authoritative.
 
-## Decision
+## 当时的决定
 
 G24 uses `preserve`:
 
@@ -82,7 +79,7 @@ review, feedback, action, editor, and text input become exact no-ops while the
 confirmation is visible. Primary clicks on the visible `No` and `Yes` rows
 become supported and consume geometry from that same rendered frame.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 G24.1 owns only:
 

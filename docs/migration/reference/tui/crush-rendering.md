@@ -1,17 +1,15 @@
-# Crush TUI Rendering Architecture Reference
+# Crush 的终端渲染架构
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-10
 **Direction note:** 2026-07-16
 **Local snapshot:** `.reference/crush` at `d20e29ae7500`
 
-> **Ownership:** implementation reference for the native Go
-> TUI. It does not define product parity or current completion. See
-> [`architecture/tui/README.md`](../../../architecture/tui/README.md),
-> [`migration/history/tui/workstreams.md`](../../history/tui/workstreams.md), and
-> [`migration/STATUS.md`](../../STATUS.md).
+> **Ownership:** 同样用 Go 构建终端界面时，布局和渲染可以在哪些位置分开？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+相关资料　[终端结构与交互改造的历史分工](../../history/tui/workstreams.md) · [实现状态](../../STATUS.md)
 
 [1. Crush Overview](#1-crush-overview) · [8. Logic Mapping to Eino-Agent](#8-logic-mapping-to-eino-agent)
 

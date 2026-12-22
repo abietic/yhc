@@ -1,15 +1,14 @@
-# P52.1 Versioned Headless JSONL Lifecycle
+# P52.1 无头执行的 JSONL 事件流
 
 **Status:** historical
 **Completed:** 2026-08-24
 **Adoption:** `adapt`
 
-> **Ownership:** completed delivery narrative for the bounded headless
-> lifecycle stream; current behavior belongs to entrypoint architecture
+> **Ownership:** 让自动化调用方按版本读取生命周期事件，并从唯一的最终结果判断进程完成情况。
 
 [交付档案](../README.md) · [同项验证](../../verification/p52-1-headless-jsonl-lifecycle.md) · [当前文档 · 脚本接口](../../../guides/automation.md)
 
-## Outcome
+## 交付结果
 
 P52.1 added `jsonl` to `yhc exec --output-format` and the shared `-p`
 compatibility route. A new active `engine/transport` projector emits only
