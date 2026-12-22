@@ -196,6 +196,15 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 
 要核对原生取帧来源，在上面四条 `cross-session.cjs` 命令前加 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。[观察器](native-captures.cjs)仅订阅两个原生助手的调试类别，按本轮应用路径及子进程过滤。助手在启动服务和调用 `SCScreenshotManager.captureImage` 前分别发出固定的 `ready`、`capture` 标记。回执 `attempts[].nativeCaptures` 按通用窗口和 TextEdit 分列相对观察起点的毫秒数，不含画面、标题或进程号。缺少任一挂载的启动标记或日志流中断时为 `null`。用辅助核验检查严格组两项为零、主动 Watch 两项均有取帧。未开启观察器时不推断取帧次数。系统整机计数和实际弹窗单列。
 
+本地恢复和真实模型的单窗口场景也可显式设置 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。观察器只统计本次挂载的通用窗口助手。`attempts[].nativeCaptures` 带 `scope: "single-window"`，`computer` 记录相对毫秒，未挂载的 `textedit` 为 `null`。离线汇总中 `frames[].native.computer` 为次数，空数组对应 0。整个 `native` 为 `null` 表示未开启或无法确认，不能记成零。进程不符、缺少就绪或事件丢失时用未测，单窗口计数与业务判分分开。
+
+可先在原有授权下跑本地正反对照。两条命令各执行两轮，使用本机脚本服务，无需模型密钥。前者核对静默，后者等到实际显示原生窗口首帧再关闭，可能出现系统录屏提示。
+
+```sh
+YHC_ACCEPTANCE_NATIVE_FRAMES=1 npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch
+YHC_ACCEPTANCE_NATIVE_FRAMES=1 npm --prefix desktop run acceptance:cross-window -- --recovery --close-preview
+```
+
 真实模型和本地恢复批量使用 `--quiet-batch`，不可与旧开关叠加。可用 `npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch` 做本地恢复对照。原 `--no-preview` 只限制通用原生窗口的自动预览。各组保留选窗、单次审批、显式截图及业务判据。应用内窗口与帧记录不能证明系统未出现提示。
 
 ## 验收本机网页到授权窗口

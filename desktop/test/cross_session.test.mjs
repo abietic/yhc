@@ -89,3 +89,22 @@ test('native frame events belong to mounted helper processes, never the whole ma
   assert.equal(read(), null);
   assert.equal(captureCounts(new Map(), []), null);
 });
+
+test('single-window captures need exactly one owned computer and a complete log', async () => {
+  const {captureCounts} = await import('../browser-use/acceptance/native-captures.cjs');
+  const owners = new Map([[5,'computer']]);
+  const events = [{pid:5,kind:'computer',name:'ready',ms:10}];
+  const read = () => captureCounts(owners, events, 'single-window');
+  assert.deepEqual(read(), {scope:'single-window', computer:[], textedit:null});
+  assert.equal(captureCounts(owners, events), null);
+  events.push({pid:55,kind:'computer',name:'capture',ms:12}, {pid:5,kind:'computer',name:'capture',ms:13});
+  assert.deepEqual(read().computer, [13]);
+  owners.set(6,'computer');
+  assert.equal(read(), null);
+  owners.delete(6);
+  events.shift();
+  assert.equal(read(), null);
+  events.unshift({pid:5,kind:'textedit',name:'ready',ms:1});
+  assert.equal(read(), null);
+  assert.equal(captureCounts(owners, [], 'unknown'), null);
+});

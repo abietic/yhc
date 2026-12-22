@@ -93,6 +93,15 @@ function inspectCrossSession(report, record) {
 function frameSources(attempt) {
   const windows = (attempt.preview?.trace ?? attempt.cross?.trace)?.windows;
   const native = attempt.nativeCaptures;
+  const validTimes = times => Array.isArray(times) && times.every(ms => Number.isSafeInteger(ms) && ms >= 0);
+  let counts = null;
+  if (validTimes(native?.computer)) {
+    if (!attempt.cross && native.scope === 'single-window' && native.textedit === null) {
+      counts = {computer:native.computer.length, textedit:null};
+    } else if (native.scope === undefined && validTimes(native.textedit)) {
+      counts = {computer:native.computer.length, textedit:native.textedit.length};
+    }
+  }
   const batches = attempt.turn?.toolBatches;
   const tools = Array.isArray(batches) && batches.every(Array.isArray) ? batches.flat() : null;
   const preview = Array.isArray(windows) ? Object.fromEntries(
@@ -102,9 +111,7 @@ function frameSources(attempt) {
     ])) : null;
   return {
     preview,
-    native: ['computer','textedit'].every(kind => Array.isArray(native?.[kind]) &&
-      native[kind].every(ms => Number.isSafeInteger(ms) && ms >= 0)) ?
-      {computer:native.computer.length, textedit:native.textedit.length} : null,
+    native: counts,
     screenshotTools: tools && {
       computer:tools.filter(n => n === 'mcp__yhc-computer-use__screenshot').length,
       cdp:tools.filter(n => n === 'mcp__yhc-chat-browser__screenshot').length,
