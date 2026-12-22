@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createFloatingPreview } = require('../floating_preview.cjs');
 
-function fixture(manualWindowPreview = false) {
+function fixture(manualWindowPreview = false, watchOnly = false) {
   const windows = [];
   const handlers = new Map();
   const releases = [];
@@ -40,7 +40,7 @@ function fixture(manualWindowPreview = false) {
   const controls = [];
   let capture = async () => ({...binding, jpeg:'fixture'});
   const main = { getBounds: () => ({x:0,y:0,width:900,height:800}) };
-  const host = createFloatingPreview({ manualWindowPreview, BrowserWindow: Window, getMainWindow: () => main,
+  const host = createFloatingPreview({ manualWindowPreview, watchOnly, BrowserWindow: Window, getMainWindow: () => main,
     screen: () => ({getDisplayMatching: () => ({workArea:{x:0,y:0,width:1000,height:800}})}),
     assets:'/fixture/floating-preview', ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},
     browserControl: async (_dir, action) => { controls.push(action); return action === 'status' ? binding : ({...binding,epoch:1,state:'paused'}); },
@@ -212,4 +212,30 @@ test('normal window preview still auto-opens on attach and resume only', async (
   await f.host.openPassive(owner, target, f.binding, 'resume');
   assert.ok(f.host.bound('window'));
   f.host.close();
+});
+
+test('watch-only policy never creates a viewer implicitly, including a new binding in another chat', async () => {
+  const f = fixture(false, true);
+  let reads = 0;
+  f.setCapture(async () => { reads++; return {...f.binding, jpeg:'test'}; });
+  for (const [i, kind] of ['preview','computer','textedit','chrome'].entries()) {
+    const owner = f.host.select(i ? 'B' : 'A');
+    const target = {kind, id:'binding-' + i, directory:'/fixture/' + kind};
+    const invoke = action => kind === 'computer' || kind === 'chrome'
+      ? f.host.openPassive(owner, target, f.binding, action)
+      : f.host.open(owner, target, f.binding, action === 'pause', action);
+    owner.awaiting = target.id;
+    for (const action of ['status','pause','resume']) await invoke(action);
+    assert.equal(f.windows.length, i);
+    assert.equal(owner.awaiting, undefined);
+    await invoke('watch');
+    assert.equal(f.windows.length, i + 1);
+    assert.equal((await f.call('frame', f.windows[i])).jpeg, 'test');
+    await invoke('status');
+    await f.call('hide', f.windows[i]);
+    await invoke('resume');
+    await assert.rejects(f.call('frame', f.windows[i]), /Untrusted/);
+    assert.equal(f.windows.length, i + 1);
+    assert.equal(reads, i + 1);
+  }
 });

@@ -15,11 +15,18 @@ const { verifyDefaultPackage } = require('./plugin-packages.cjs');
 const { packageIdentity, samePackage } = require('./package-identity.cjs');
 const { desktopPanels, panelRefresh } = require('./panel-refresh.cjs');
 
+// Local workbench scenarios need a complete provider configuration at startup.
+// Neither the appearance probe nor the paired Web panel probe runs a turn.
+function offlineWorkbenchEnvironment(root) {
+  const isolated = makeIsolatedEnvironment(root);
+  return activeTurnFixtureEnvironment(isolated, 'http://127.0.0.1:1');
+}
+
 async function webPanels({app, chromiumPath, cli}) {
   const root = fs.mkdtempSync('/private/tmp/yhc-paired-web-');
   let server, browser;
   try {
-    const environment = activeTurnFixtureEnvironment(makeIsolatedEnvironment(root),'http://127.0.0.1:1');
+    const environment = offlineWorkbenchEnvironment(root);
     const workspace = path.join(root,'workspace');
     fs.mkdirSync(workspace);
     server = spawn(path.join(app,'Contents/Resources/bin/yhc'), ['serve','app','--web','--exit-on-stdin-close'],
@@ -102,6 +109,8 @@ async function main() {
     async ctx => desktopPanels({...ctx,cli})));
   await record('web', () => webPanels({app,chromiumPath,cli}));
 }
+
+module.exports = { offlineWorkbenchEnvironment };
 
 if (require.main === module) main().catch(error => {
   // Never print browser errors with a pairing URL, a title or a credential.

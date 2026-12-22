@@ -2059,6 +2059,30 @@ async function main() {
       await suffixUndo.close();
     });
     for (const surface of ['desktop', 'web']) {
+      await check(`${surface} wide inspector respects a newer composer focus and selection`, async () => {
+        const page = await createPage(surface, true);
+        try {
+          await page.setViewportSize({ width: 1520, height: 980 });
+          await page.locator('.session-row').first().click();
+          await page.locator('#prompt').fill('保留面板测试草稿');
+          const result = await page.evaluate(async () => {
+            const prompt = document.querySelector('#prompt');
+            const toggle = document.querySelector('#inspector-toggle');
+            toggle.focus();
+            toggle.click();
+            prompt.focus();
+            prompt.setSelectionRange(2, 4);
+            // Run beyond the two paint callbacks used to focus a newly opened sheet.
+            for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+            return [toggle.getAttribute('aria-expanded'), document.activeElement.id,
+              prompt.value, prompt.selectionStart, prompt.selectionEnd];
+          });
+          assert.deepEqual(result, ['true', 'prompt', '保留面板测试草稿', 2, 4]);
+          await page.locator('#inspector-toggle').click();
+          await page.locator('#inspector-toggle').click();
+          await focusIs(page, 'inspector-close');
+        } finally { await page.close(); }
+      });
       await check(`${surface} narrow sheets restore their triggering toggle after Settings closes`, async () => {
         const page = await createPage(surface, true);
         try {

@@ -107,6 +107,12 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，会话、草稿、焦点及输入选区保持。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
+### 复查工作台外观、草稿与偏好重启
+
+采用相同的 macOS 目录包和测试 Chrome 环境。在仓库根目录运行 `node desktop/browser-use/acceptance/workbench-appearance.cjs`。命令打印本轮 `appearance.json` 的路径，合成测试页面的截图保存在同一目录。它不参与模型计分。
+
+[外观验收](workbench-appearance.cjs)用独立临时目录首启，关闭主窗及预览窗的配色模拟。检查 Daybreak、Tools 键盘进入与退出、700×560 窄窗十行草稿、收起工具时仍可见的活动目标和断开后的草稿。通过设置切换浅 → 深 → 浅，确认已打开浮窗的页头和页脚跟随。再保存深色，重启同一测试配置检查偏好。输入区高度只记录实测值。
+
 ## 离线核对同包回执
 
 在仓库根目录显式传入需要对照的本地 JSON 文件。可以省略未测项目，缺项显示为 `untested`。例如
@@ -121,6 +127,16 @@ node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json
 - 对默认包已完成双挂载的回执逐轮核对网页断开后窗口仍就绪、两侧断开、测试目录移除和两项残留计数为零。原生同应用场景须有三次选窗，脚本恢复和真实模型每轮各一次。每次四步顺序固定、结果均为 `one`，累计毫秒数应为非负整数且不倒退。明细缺失或冲突时，`records` 中的 `round` 和 `field` 指明首个发现问题的轮次和字段。历史回执缺证据时仍保留原始结果。
 - 真实批次按 `--no-preview` 检查原定模型、轮数、授权、严格工具选择、首写与读回。订单和文本各 6，纯图 6，固定 6 和右移 1 单列。截图附件标记不能证明上游收到模型请求。支持当前回执中的 `deepseek-v4-pro` 和 `deepseek-flash` 标识。旧版缺少助手摘要时保留原成绩，标为 `unassigned`。
 - 文件不可读、身份不完整、混包、重复场景、缺轮、清理或任务失败等会列入 `issues` 并返回非零。重复提交同场景保留两次记录，不能用后一次成功替代首败。退出码 0 仅表示所给回执的核对没有发现问题。完整放行仍需另核真人、模型请求和发布条件。
+
+### 分开核对默认包、辅助场景和插件专用包
+
+```sh
+node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
+```
+
+[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+
+跨会话核对 15 步顺序、拒绝原因、单写读回、选窗与清理。静默组还要求直到断开的窗口和帧轨迹完整。首窗关闭前发出的请求必须能与成功回包和被拒请求对齐。关闭后新请求或成功回包均失败。关闭时被拒的旧请求单列。与主汇总相同，发现矛盾返回非零，退出码 0 不代表全部项目已测。
 
 ## 验收打包的 macOS Desktop
 
@@ -158,6 +174,22 @@ macOS 上，隔离预览的[启动器](../chromium-owner.cjs)为使用临时 Pro
 | 本轮资源是否已清理？ | `disconnect`、`drop`、`crash` 分别检查正常断开、驱动终止、Desktop 终止后的进程和目录。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
 
 2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
+
+## 复测批量观看边界
+
+以下四组跨会话验收只使用本地脚本和临时目标。先按前文配置 macOS 实包、测试 Chrome、编译工具及原生权限。在仓库根目录运行。
+
+```sh
+node desktop/browser-use/acceptance/cross-session.cjs --quiet-batch
+node desktop/browser-use/acceptance/cross-session.cjs --check-watch
+node desktop/browser-use/acceptance/cross-session.cjs
+node desktop/browser-use/acceptance/cross-session.cjs --automatic
+node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
+```
+
+`--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
+
+真实模型或本地恢复命令可将 `--no-preview` 替换为 `--quiet-batch`，不可叠加。可用 `npm --prefix desktop run acceptance:cross-window -- --recovery --quiet-batch` 做本地恢复对照。原 `--no-preview` 只限制通用原生窗口的自动预览。各组保留选窗、单次审批、显式截图及业务判据。应用内窗口与帧记录不能证明系统未出现提示。
 
 ## 验收本机网页到授权窗口
 

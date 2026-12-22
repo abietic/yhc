@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 // back issues a new owner, so a late handshake or frame cannot reopen it.
 const passive = kind => kind === 'chrome' || kind === 'computer';
 
-function createFloatingPreview({ manualWindowPreview = false, BrowserWindow, getMainWindow, screen, assets, ipcMain, browserControl, previewFrame, previewInput, releasePreviewInput }) {
+function createFloatingPreview({ manualWindowPreview = false, watchOnly = false, BrowserWindow, getMainWindow, screen, assets, ipcMain, browserControl, previewFrame, previewInput, releasePreviewInput }) {
   const file = path.join(assets, 'index.html');
   const fileURL = pathToFileURL(file).href;
   let owner = { chat: '' };
@@ -86,10 +86,10 @@ function createFloatingPreview({ manualWindowPreview = false, BrowserWindow, get
       }
       if (!pending && (action !== 'resume' || current)) return;
     }
-    await open(expected, reply, status);
+    await open(expected, reply, status, false, action);
   }
 
-  async function open(expected, reply, status, focus = false) {
+  async function open(expected, reply, status, focus = false, action) {
     if (owner !== expected || !owner.chat) return;
     if (passive(reply.kind) && status.state !== 'active') {
       // Chrome takeover happens in its real tab. Do not keep a stale image
@@ -97,8 +97,16 @@ function createFloatingPreview({ manualWindowPreview = false, BrowserWindow, get
       if (current && current.id === reply.id) close();
       return;
     }
+    const bound = current && current.id === reply.id && current.binding.session === status.session;
+    // Batch mode may refresh an explicitly watched binding. Attach, polling,
+    // pause and resume cannot create a viewer, even in another conversation.
+    if (watchOnly && action !== 'watch' && !bound) {
+      if (owner.awaiting === reply.id) owner.awaiting = undefined;
+      if (current?.id === reply.id) close();
+      return;
+    }
     owner.awaiting = undefined;
-    if (current && current.id === reply.id && current.binding.session === status.session) {
+    if (bound) {
       present(current, status, focus);
       return;
     }
