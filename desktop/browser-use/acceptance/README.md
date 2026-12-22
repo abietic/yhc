@@ -134,10 +134,12 @@ node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json
 ### 分开核对默认包、辅助场景和插件专用包
 
 ```sh
-node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
+node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json appearance.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
 ```
 
-[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列外观、跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+
+外观项读取[实包外观回执](workbench-appearance.cjs)，兼容未带场景名的旧文件。它要求与基准同包，核对首启浅色、Tools 键盘操作、草稿尺寸和溢出、活动目标、三次主题与浮窗颜色、重启偏好、断开和清理。输入高度不设固定像素门槛，窄窗长草稿应比短草稿高。未提供回执时 `appearance` 为 `untested`。重复、错包或字段矛盾时查看 `auxiliary.appearance.field`。它不能证明宽屏选区、真人输入或模型成绩。
 
 跨会话核对 15 步顺序、拒绝原因、单写读回、选窗与清理。静默组还要求直到断开的窗口和帧轨迹完整。首窗关闭前发出的请求必须能与成功回包和被拒请求对齐。关闭后新请求或成功回包均失败。关闭时被拒的旧请求单列。与主汇总相同，发现矛盾返回非零，退出码 0 不代表全部项目已测。
 

@@ -81,12 +81,55 @@ function twinIssue(r, base, watch) {
   } else if (t !== undefined || (r.watchOnly ?? false) !== false) return 'handoff.watchTrace';
 }
 
+// Older appearance.json files predate the fixture tag. They can only be
+// observations and must never establish a baseline by themselves.
+function isAppearance(r) {
+  return r?.fixture === 'appearance' || (r && !Object.hasOwn(r,'fixture') &&
+    !Object.hasOwn(r,'mode') && ['initial','draft','narrow','viewer','restart'].some(k => Object.hasOwn(r,k)));
+}
+
+function appearanceIssue(r, base) {
+  if (!samePackage(r.package,base)) return 'package';
+  if (r.fixture === 'appearance' && r.mode !== 'local-scenario') return 'mode';
+  const themeIssue = (value, mode, key) => {
+    if (value?.native !== mode) return key+'.native';
+    if (value.renderer !== (mode === 'light' ? 'daybreak' : 'polar-night')) return key+'.renderer';
+  };
+  const initial = themeIssue(r.initial,'light','initial');
+  if (initial) return initial;
+  for (const [key,width,height] of [['draft',1220,810],['narrow',700,560]]) {
+    const size = r[key];
+    for (const [field,value] of Object.entries({width,height,visible:0,cancel:0,bodyOverflow:0,scrollOverflow:0})) {
+      if (size?.[field] !== value) return key+'.'+field;
+    }
+    for (const field of ['composer','prompt']) {
+      if (!Number.isFinite(size[field]) || size[field] <= 0) return key+'.'+field;
+    }
+  }
+  if (r.narrow.prompt <= r.draft.prompt) return 'narrow.prompt';
+  if (r.keyboard !== true) return 'keyboard';
+  if (r.activeVisible !== true) return 'activeVisible';
+  if (!Array.isArray(r.viewer) || r.viewer.length !== 3) return 'viewer';
+  for (const [i,mode] of ['light','dark','light'].entries()) {
+    const v = r.viewer[i], key = 'viewer['+i+']';
+    if (v?.mode !== mode) return key+'.mode';
+    const field = themeIssue(v,mode,key);
+    if (field) return field;
+    const surface = mode === 'light' ? 'rgb(255, 255, 255)' : 'rgb(21, 29, 49)';
+    if (!same(v.colors,[surface,surface])) return key+'.colors';
+  }
+  const restart = themeIssue(r.restart,'dark','restart');
+  if (restart) return restart;
+  return ['disconnect','dailyChromePreserved','fixtureRemoved','passed'].find(key => r[key] !== true);
+}
+
 function verifyAuxiliaryEvidence(reports) {
   const defaults = [], plugins = [], observations = [], issues = [];
-  const results = Object.fromEntries(['quiet','watch','manual','auto','cancel','twins','twinsWatch']
+  const results = Object.fromEntries(['quiet','watch','manual','auto','cancel','twins','twinsWatch','appearance']
     .map(key => [key,{status:'untested'}]));
   for (const r of reports) {
-    if (r?.fixture === 'cross-session') observations.push([crossGroup(r.attempts?.[0]?.cross),r]);
+    if (isAppearance(r)) observations.push(['appearance',r]);
+    else if (r?.fixture === 'cross-session') observations.push([crossGroup(r.attempts?.[0]?.cross),r]);
     else if (r?.cases?.handoff) observations.push([r.watchOnly ? 'twinsWatch' : 'twins',r]);
     else if (typeof r?.package === 'string') observations.push(['cancel',r]);
     else if (['plugins','project'].includes(r?.fixture)) plugins.push(r);
@@ -103,6 +146,7 @@ function verifyAuxiliaryEvidence(reports) {
     try {
       if (record.status !== 'untested') field = 'duplicate';
       else if (!base) field = 'no-default-package';
+      else if (key === 'appearance') field = appearanceIssue(r,base);
       else if (key === 'cancel') field = cancelIssue(r,base);
       else if (key.startsWith('twins')) field = twinIssue(r,base,key === 'twinsWatch');
       else field = samePackage(r.package,base) ? crossIssue(r,key) : 'package';
