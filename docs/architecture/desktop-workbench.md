@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-22
 
 > **Ownership:** 说明 Electron、Web、AppServer 与 QueryEngine 如何分担工作区选择、会话激活、排队和故障恢复。
 
@@ -11,6 +11,7 @@
 | 操作 | 先检查 | 观察结果 |
 |---|---|---|
 | 在本机选择目录 | [宿主和权限](#信任与隐私边界) | 原生选择器把目录交给服务端，页面用句柄引用工作区 |
+| 新建后又选中其他会话 | [创建与加载顺序](#新建会话何时切换) | 检查迟到的详情是否改变了选中项 |
 | 查看历史或首次发送 | [激活顺序](#activation-ordering) | 区分读取记录、绑定会话与开始新回合 |
 | 忙碌时追加指令 | [待处理输入](#busy-turn-prompt-queue) | 按接收回执和版本判断是否已入队 |
 | 后端突然离线 | [退出与恢复](#unexpected-backend-exit-containment) | 保留可读历史和草稿，先确认之前的动作结果，再决定是否重试 |
@@ -97,6 +98,16 @@ history edits to the session draft. If native insertion is unavailable and has
 not changed the input, `setRangeText` is a compatibility fallback without an
 undo guarantee. A cancelled `beforeinput` is not bypassed, and an already-applied
 native edit is not inserted twice.
+
+### 新建会话何时切换
+
+[`beginSessionCreation`](../../internal/webui/assets/app.mjs) 在打开原生目录选择器前进入 [`createSessionCreationGate`](../../internal/webui/assets/session_creation.mjs)。创建尚未结束时，重复触发会拿到同一个 Promise。取消、成功和失败都会解除忙碌状态。Web 页面不能走这条新建路径。
+
+1. `createSessionForWorkspace` 提交工作区句柄。[`handleCreateSession`](../../server/appserver/server.go) 校验句柄并创建会话。尚未返回会话标识时，创建失败显示在工作台上，当前对话保持原样。
+2. 获得摘要后，`activateCreatedSession` 先调用 `activate`。渲染进程把目标记为 `restoring`，派发 `SESSION_SELECT`，再调用 `hydrate`。这一步选择的是已有服务端标识的新会话。
+3. `hydratePreparedSession` 按目标 ID 读取记录、快照和执行设置，启动事件流。读取历史或快照失败时，`SESSION_NOTICE` 也指向该 ID。加载完成无需再派发选择事件，用户可以在此期间切到别处。
+
+[创建顺序测试](../../desktop/test/session_creation.test.mjs)控制异步返回时间。[错误归属测试](../../desktop/test/workbench_notice_recovery.test.mjs)区分创建前的全局提示与创建后的会话提示。[凭据更新后的目录选择测试](../../desktop/test/provider_workspace_recovery.test.mjs)核对后端重启时重新获取句柄的路径。
 
 ### Activation ordering
 

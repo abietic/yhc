@@ -7,7 +7,7 @@
 
 [设计与实施](../README.md) · [按设计查找](../specs/README.md) · [当前执行队列](../../migration/PLAN.md)
 
-第二列直接指向方案依据。`Executed` 和 `Historical` 表示已执行或归档。`Active` 和 `Ready` 只描述评审时的进度，不能据此启动新任务。今天的检查范围按[验证流程](../../contributing/verification.md)重新确定。
+第二列直接指向方案依据。`Executed` 和 `Historical` 表示已执行或归档。`Active` 和 `Ready` 只描述评审时的进度。要判断今天是否还缺实现，先查对应页的复核方法和后续交付记录。今天的检查范围按[验证流程](../../contributing/verification.md)重新确定。
 
 [会话、模型与任务](#会话模型与任务) · [ACP 与工具协议](#acp-与工具协议) · [权限与进程隔离](#权限与进程隔离) · [文档与迭代验证](#文档与迭代验证) · [桌面工作台](#桌面工作台) · [公开发布与工作区切换](#公开发布与工作区切换)
 
@@ -59,11 +59,13 @@ S4 的模块边界检查和缺陷排查已经交付。产品模块验收仍需�
 | [S2 区分开发验证与合并验证](2026-08-08-iteration-quality-s2-verification-e2e.md) | [从 Git 差异选择本地验证](../specs/2026-08-08-iteration-quality-kernel-design.md) | Executed |
 | [S3 缩短常驻指令，集中迭代流程](2026-08-08-iteration-quality-s3-context-workflow.md) | [从 Git 差异选择本地验证](../specs/2026-08-08-iteration-quality-kernel-design.md) | Executed |
 | [S4 约束模块依赖与缺陷排查](2026-08-08-iteration-quality-s4-defect-boundaries.md) | [从 Git 差异选择本地验证](../specs/2026-08-08-iteration-quality-kernel-design.md) | Executed · 治理已交付，产品模块另验 |
-| [S5A 校准计划状态与工作树清单](2026-08-09-iteration-quality-s5a-context-workspace.md) | [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Active · F0 已执行，后续按 A1–A3 核对 |
-| [S5B 用独立结果检验运行时顺序](2026-08-09-iteration-quality-s5b-regression-oracles.md) | [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready · F0 后从 B1 开始 |
-| [S5C 测量验证与钩子耗时](2026-08-09-iteration-quality-s5c-measurement-readiness.md) | [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready · F0 后从 C1 开始 |
+| [S5A 校准计划状态与工作树清单](2026-08-09-iteration-quality-s5a-context-workspace.md) | [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Active · F0 已执行，原定按 A1 至 A3 验收 |
+| [S5B 用独立结果检验运行时顺序](2026-08-09-iteration-quality-s5b-regression-oracles.md) | [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready · F0 后按 B1 至 B4 分项验收 |
+| [S5C 测量验证与钩子耗时](2026-08-09-iteration-quality-s5c-measurement-readiness.md) | [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) | Ready · F0 后先统计，再比较启动耗时 |
 
 ## 桌面工作台
+
+两项改动后来随 [PR #14](https://github.com/abietic/yhc/pull/14) 合入。下表保留评审时的进度。查询实机验收请对照[当时的包和场景](../../migration/history/2026-08-13-desktop-workbench-forward-port.md#哪些结果有记录)。
 
 | 实施记录 | 所属设计或契约 | 评审时状态 |
 |---|---|---|

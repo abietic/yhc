@@ -9,96 +9,45 @@
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
 
-实施记录已包含实现和定向验证。提交后的检查与实机验收当时仍待确认。
+**创建成功就切换，加载结束不再切换。** 这条约定只适用于新建会话。打开已保存的会话时，查看历史和首次发送仍是两个步骤。
 
-**实施记录**　[创建会话后立即切换到新会话](../plans/2026-08-13-desktop-session-creation-activation.md)
-
-[问题背景](#问题背景) · [状态与交互约定](#状态与交互约定) · [可复现的回归依据](#可复现的回归依据) · [回退与结论范围](#回退与结论范围)
+[实施记录与测试](../plans/2026-08-13-desktop-session-creation-activation.md) · [工作台操作](../../guides/desktop-workbench.md#新建后还在加载) · [评审时的完整设计](https://github.com/abietic/yhc/blob/96ec6b0e306b5c0f56291d4204ca5a22d15a97cf/docs/superpowers/specs/2026-08-13-desktop-session-creation-activation-design.md)
 
 ## 问题背景
 
-The native picker and app-server already bind the selected directory to the
-correct opaque workspace handle and session summary. The renderer currently
-waits for transcript, snapshot, execution-settings, and event-stream hydration
-before selecting that new summary as the active session.
-
-While hydration is pending, the window continues to render the previously
-active workspace. A slow or stalled request therefore makes a successful
-workspace selection look ignored. When hydration eventually finishes, the late
-selection can also take focus back from a session the user deliberately chose
-in the meantime. A second **New session** attempt during the same single-flight
-operation is silently coalesced with the first and does not use the second
-workspace selection.
+当时，服务端已经返回新会话 A 的标识和工作区名称，窗口却要等消息、快照、执行设置和事件流就绪才切换。请求一慢，看起来就像选目录没有生效。如果用户在等待期间又选了 B，A 最后返回时还会抢回焦点。
 
 ## 设计决定
 
-Adopt an immediate-activation, background-hydration sequence:
+```mermaid
+sequenceDiagram
+    accTitle: 先选中新会话，后来返回的详情只更新它自己
+    accDescr: 服务端返回 A 的标识后，工作台立即选中 A。用户在加载期间改选 B。A 的详情返回后，选中项仍为 B。
+    participant U as 用户
+    participant W as 工作台
+    participant S as 本机服务
+    U->>W: 新建会话
+    W->>S: 请求创建 A
+    S-->>W: A 的标识与工作区名称
+    Note over W: 选中 A
+    W->>S: 加载 A 的详情
+    U->>W: 改选 B
+    S-->>W: A 的详情
+    Note over W: 更新 A，仍选中 B
+```
 
-1. After `createSession` returns a valid summary, upsert it and select its ID
-   immediately.
-2. Mark the new session as restoring while transcript, snapshot, execution
-   settings, and the event stream are hydrated for that specific session.
-3. Hydration may update only the target session. It must never select a session
-   or otherwise reclaim focus when it completes.
-4. Disable **New session** from the start of workspace selection through the
-   end of creation/hydration. The UI must expose a visible creation state rather
-   than accepting a second picker result that cannot be honored.
-5. If creation fails before the server returns a summary, keep the previous
-   active session and surface the existing provider/setup error path. If
-   hydration partially fails after the summary exists, keep the new session
-   selected and use the existing bounded incomplete-history notice; do not
-   delete or hide a server-created live session.
-
-This is a renderer orchestration repair. It does not change the app-server
-protocol, provider behavior, durable-history discovery, first-send activation,
-lease ownership, or persisted transcript semantics.
+窗口在收到会话标识后立即切换。用户接下来可以离开 A。后台请求只更新它所属的会话，不替用户再次选择。
 
 ## 状态与交互约定
 
-The creation busy flag is renderer-local and is not persisted. It begins before
-opening the native picker so repeated button or keyboard activation cannot
-create overlapping selections. Cancellation clears the flag without changing
-session state. The flag also clears in every error and success path.
-
-The new session becomes active as soon as the server response establishes its
-identity and workspace label. The composer may remain unavailable while the
-session is restoring; availability continues to derive from the session's
-existing execution and hydration state. Session-navigation rows remain usable,
-so a user can leave the restoring session. Later hydration completion updates
-that row in place and preserves the user's current selection.
-
-Saved-session behavior remains unchanged: selecting a durable row reconstructs
-history without creating a runtime, and the first explicit user request owns
-attach and provider dispatch.
+- 从打开目录选择器起到创建和加载结束，界面显示创建中，禁止并发新建。忙碌状态只保留在当前窗口，成功、取消和失败后都要解除。
+- 未取得标识前取消或创建失败，保留原会话。需要配置模型时沿用已有提示。已取得标识后加载不全，保留新会话和工作区名称，在对应会话里提示。
+- 看见新名称只说明选中项已经切换。此时输入框可能仍不可用，能否发送取决于该会话的加载和执行状态。
 
 ## 可复现的回归依据
 
-A test-owned orchestration helper will expose the ordering without depending on
-timers, Electron, or a live provider. Its tests use controllable Promise
-barriers and an independent state oracle:
-
-- with `old/eino-agent` active, a `new/yhc` creation response must make `new`
-  active before the hydration barrier is released;
-- if the user selects `old` while `new` is hydrating, releasing the barrier
-  must leave `old` active;
-- while creation is busy, a second attempt must be rejected before another
-  workspace selection is opened, then become available after success,
-  cancellation, or failure; and
-- a hydration failure after creation must retain the selected server-created
-  session and its public workspace label.
-
-Focused verification runs the renderer/desktop Node suite and its syntax and
-security checks. Final verification follows the repository's diff-bound
-`make verify-focused`, committed-tree `make verify-merge`, package build, and
-fresh macOS Computer Use acceptance. The physical scenario must visibly prove
-the selected `yhc` label appears, Markdown input/send/rendering works, Activity
-and Changes remain semantic, and saved history still attaches only on first
-send.
+[定向测试](../../../desktop/test/session_creation.test.mjs)控制详情何时返回，无需猜测延迟。测试先确认 A 已选中，再模拟用户改选 B，最后放行 A 的详情请求并核对选中项仍为 B。实机还要核对工作区名称、连续点击、消息展示和历史记录的首次发送。
 
 ## 回退与结论范围
 
-The change is independently reversible by restoring the prior renderer
-ordering and removing its focused tests. It introduces no data migration and
-does not alter server state. The unsigned local `.app` may be described as
-physically accepted after the fresh-package scenario passes; signing,
-notarization, and distribution readiness remain out of scope.
+该方案只改渲染进程的调用顺序。回退时恢复原顺序，不迁移数据，也不改变服务协议、模型调用、会话租约或历史写入方式。原定本地包验收不涵盖签名、公证和分发。

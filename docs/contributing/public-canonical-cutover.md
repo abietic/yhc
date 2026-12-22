@@ -47,14 +47,9 @@ proved there.
 
 ## 2. 准备私有清单的输入
 
-The input is strict JSON: unknown fields and trailing values are rejected. It
-must contain exactly one mapping for every present worktree, no mapping for an
-absent prunable registration, and exactly one default for each retained record
-kind.
+输入必须是单个 JSON 对象。未知字段和多余的尾部值都会被拒绝。每种保留记录都要有且只有一个默认分类。每棵有效工作树都要有且只有一条移动映射。
 
-This example uses one linked worktree. Add one `linked_worktree` mapping for
-each additional present registration reported by `git worktree list
---porcelain`.
+先看 `git worktree list --porcelain` 的登记。即使目录还在，标为 `prunable` 的条目也只保留登记和分类，不加入移动或修复清单。参见[目录残留导致采集失败的案例](../superpowers/plans/2026-08-16-public-canonical-cutover-recovery.md)。下例只有一棵有效的关联工作树。每多一棵，就多加一条 `linked_worktree` 映射。
 
 ```bash
 export CUTOVER_LINKED_ROOT="/absolute/path/to/linked-worktree"
@@ -133,7 +128,7 @@ If anything can have changed after that result, stop and re-run it.
 
 Only the operator performs this step. Move each present linked worktree first
 and the main checkout last, using the exact frozen source/destination mapping.
-Do not move an absent prunable registration.
+Skip every registration marked `prunable`, including any residual directory.
 
 After all renames, repair registrations from the archived main checkout:
 
