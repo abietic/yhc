@@ -1,4 +1,4 @@
-# ACP Provider-Rich Assistant Replay Audit
+# G20 ACP 富媒体回放
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-08-01; Eino-Agent
@@ -7,18 +7,15 @@
 `4b9d30f79532`, Crush `2af939d8e900`, and the pinned ACP v1 Go and
 TypeScript SDKs
 
-> **Ownership:** source-backed evidence for G20's provider-rich assistant
-> `session/load` boundary. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md), the
-> unresolved gap belongs in [`REMAINING.md`](../../REMAINING.md), and the
-> accepted implementation contract belongs in
-> [`p36-acp-assistant-replay.md`](../../plans/p36-acp-assistant-replay.md).
+> **Ownership:** 加载历史时，怎样显示助手的公开内容，同时避免泄露私有推理？
 
 [对照研究](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Reproduced Current Boundary](#reproduced-current-boundary) · [Protocol and Capability Boundary](#protocol-and-capability-boundary) · [Comparative Evidence](#comparative-evidence)
+相关资料　[未解决的缺口](../../REMAINING.md) · [P36 在 ACP 中回放富媒体助手消息](../../plans/p36-acp-assistant-replay.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Reproduced Current Boundary](#reproduced-current-boundary) · [Protocol and Capability Boundary](#protocol-and-capability-boundary) · [对照证据](#对照证据)
+
+## 当时的决定
 
 Use `combine`: preserve the current transcript, immutable Session snapshot,
 logical assistant identity, complete-before-delivery ACP projection, and
@@ -41,7 +38,7 @@ Image, audio, video, unknown output-part types, malformed payloads, and public
 text disagreement continue to fail before the first replay update. This does
 not claim ACP v2, assistant media output, or a general provider event store.
 
-## Observable Question
+## 要核实的行为
 
 Can an ACP v1 client reopen a durable conversation produced by the current
 Agentic provider path, see the exact public assistant text in the original
@@ -116,7 +113,7 @@ P36.1 therefore uses the existing public text contract. Media or other output
 parts remain an explicit unsupported-input failure even though the SDK union
 can encode some of them.
 
-## Comparative Evidence
+## 对照证据
 
 | Source | Verified mechanism | Decision consequence |
 |---|---|---|
@@ -168,7 +165,7 @@ item visible on an otherwise live connection. Transport failure after delivery
 may still leave the disconnected client with a partial local view, but staging
 aborts and durable state is unchanged.
 
-## Compatibility and Exclusions
+## 兼容性与排除项
 
 P36.1 preserves:
 
@@ -186,7 +183,7 @@ signature reuse, `_meta` transport, provider metadata diagnostics, transcript
 backfill, or live stream behavior. A later assistant-media slice needs its own
 capability, lifecycle, resource, client, and privacy audit.
 
-## Evidence Limits
+## 证据能说明什么
 
 - Current production and fixtures prove text and reasoning/signature output
   from the Agentic path. They do not prove a production provider emits
@@ -199,7 +196,7 @@ capability, lifecycle, resource, client, and privacy audit.
 - No cross-provider continuation claim is made. Restored private reasoning
   remains governed by the current model binding and provider adapter.
 
-## Source Anchors
+## 源码定位
 
 | Boundary | Direct evidence |
 |---|---|

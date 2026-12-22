@@ -1,18 +1,17 @@
-# P42 Host Execution Containment
+# P42 在宿主机上隔离执行
 
 **Status:** historical
 **Completed slices:** P42.0, P51.1, P51.2 Core, P51.3
 **Adoption:** `project-native`
 **Gap:** G28
 
-> **Ownership:** accepted execution contract for host-process containment.
-> Current evidence and reference comparison are in
-> [`host-execution-containment-audit.md`](../reference/runtime/host-execution-containment-audit.md).
-> Root [`PLAN.md`](../PLAN.md) alone owns execution order.
+> **Ownership:** 权限判断决定命令能否启动。进程启动后能读写什么、如何限制子进程以及怎样处理隔离失败，需要单独验证。
 
 [设计契约](README.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
 
-[Problem](#problem) · [Accepted owner and compatibility](#accepted-owner-and-compatibility) · [Required deterministic evidence](#required-deterministic-evidence) · [Rollback](#rollback)
+相关资料　[P42 宿主执行隔离](../reference/runtime/host-execution-containment-audit.md) · [执行队列](../PLAN.md)
+
+[问题背景](#问题背景) · [Accepted owner and compatibility](#accepted-owner-and-compatibility) · [Required deterministic evidence](#required-deterministic-evidence) · [回退条件与步骤](#回退条件与步骤)
 
 P42.0 completion evidence is
 [`p42-0-execution-policy-snapshot.md`](../history/runtime/p42-0-execution-policy-snapshot.md).
@@ -66,7 +65,7 @@ adapter. Shell hooks, configured stdio MCP, environment credentials, hard
 memory/file-descriptor/process-count limits, Windows, application helpers, and
 HTTP hooks remain outside this slice, so G28 stays open.
 
-## Problem
+## 问题背景
 
 An allowed Bash process inherits the agent's ambient host authority. CWD,
 timeout, pipes, permission prompts, and process-group cleanup do not prevent
@@ -260,7 +259,7 @@ content, restore, and worktree changes cannot mutate a snapshot already bound
 to a process. A child may inherit exactly or narrow capabilities; it cannot
 broaden any axis.
 
-## Frozen invariants
+## 需要保持的行为
 
 - Permission may prevent spawn; it never constructs or mutates the envelope.
 - A required binding executes only when every axis named by its accepted
@@ -287,7 +286,7 @@ broaden any axis.
 - Diagnostics and identity exclude secret values, command text, raw hook
   payloads, and unredacted host paths.
 
-## Entrypoint contract
+## 各入口的行为约定
 
 | Surface | Required binding |
 |---|---|
@@ -361,7 +360,7 @@ No simulated test may claim an OS platform is enforced. Actual escape,
 filesystem, network, credential, syscall, and resource tests belong to the
 later adapter slice on real claimed platforms.
 
-## Documentation ownership
+## 各类文档的职责
 
 Root `PLAN.md` owns future promotion, this file owns the accepted contract, the
 comparative audit owns reference evidence, and `REMAINING.md` keeps G28 open.
@@ -369,7 +368,7 @@ P42.0 changes no current authority, so `STATUS.md` and current architecture
 must not claim an execution sandbox. The completion record and current owners
 describe only the identity seam actually implemented.
 
-## Rollback
+## 回退条件与步骤
 
 P42.0 writes no durable state and changes no external configuration. Rollback
 removes the identity seam and returns to the current ambient process launchers.

@@ -1,11 +1,11 @@
-# Capabilities Architecture
+# 能力 · 从声明到执行
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** change-oriented index for tools, permissions, hooks, commands, skills, plugins, and MCP
+> **Ownership:** 按工具、命令、权限、Hook、Skill、插件和 MCP 定位行为。
 
-这一组文档说明模型和用户能调用什么，以及调用为什么可能在不同入口表现不同。能力发现、模型可见投影、dispatch 与策略执行是四个阶段。某个类型被注册，不代表每个入口都能调用它。
+同一工具为什么在某个入口可用，换一个入口却找不到？按顺序检查是否发现声明、能否解析、是否对模型可见，以及调用时策略是否允许执行。
 
 ```mermaid
 flowchart TD
@@ -18,7 +18,7 @@ flowchart TD
     G --> X["执行者与结果"]
 ```
 
-## Change routes
+## 按改动查入口
 
 | Change | Start here | Required cross-check |
 |---|---|---|

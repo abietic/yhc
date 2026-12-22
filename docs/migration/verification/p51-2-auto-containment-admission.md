@@ -1,18 +1,16 @@
-# P51.2 Proof-Bound Auto Bash Core Verification
+# P51.2 Auto 放行的证据条件
 
 **Status:** verification
 **Verified:** 2026-08-19
 **Platform:** Darwin arm64
 
-> **Ownership:** reproducible local evidence for proof-bound ordinary Auto
-> Bash, critical live AllowOnce, durable constraints, final dispatch fencing,
-> and supported Core client projections
+> **Ownership:** 只有实际取得 Darwin 隔离绑定的测试才能说明隔离效果。跳过的场景不能计为通过。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md) · [实施记录](../../superpowers/plans/2026-08-07-p51-2-auto-containment-admission.md)
 
-[Accepted result](#accepted-result) · [Contract-to-evidence map](#contract-to-evidence-map) · [Commands and observed results](#commands-and-observed-results) · [Failure and skip interpretation](#failure-and-skip-interpretation)
+[验收结论](#验收结论) · [行为与证据对照](#行为与证据对照) · [Commands and observed results](#commands-and-observed-results) · [如何区分失败与跳过](#如何区分失败与跳过)
 
-## Accepted result
+## 验收结论
 
 P51.2 admits an ordinary canonical built-in Bash invocation without a
 permission request through its new automatic path only when QueryEngine binds
@@ -30,7 +28,7 @@ containment, credential isolation, hard memory/file-descriptor/process limits,
 reviewer accuracy, remote CI, code signing, notarization, or physical UI
 acceptance. Environment and `TMPDIR` remain inherited unchanged.
 
-## Contract-to-evidence map
+## 行为与证据对照
 
 | Contract | Production owner | Deterministic or real oracle |
 |---|---|---|
@@ -67,7 +65,7 @@ Repository-owned focused, merge, evidence, documentation, build, publication,
 and remote-CI results are separate evidence classes and must be appended only
 after they run on the corresponding tree.
 
-## Failure and skip interpretation
+## 如何区分失败与跳过
 
 - `sandbox_binding_expired` is the exact proof-bound dispatch failure for
   action, root, binding, or registry drift. It is returned before tool
@@ -81,7 +79,7 @@ after they run on the corresponding tree.
 - Remote CI and packaged or physical Desktop acceptance are independent and
   are not inferred from local Core checks.
 
-## Reproduction
+## 复现步骤
 
 Run focused proof and race checks first, then the repository-owned evidence
 workflow from a clean committed tree:

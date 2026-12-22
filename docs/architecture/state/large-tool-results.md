@@ -1,12 +1,12 @@
-# Large Tool-Result Storage
+# 大工具结果的保存与取回
 
 **Status:** current
 **Persistence:** the lookup index is process-local
 **Last verified:** 2026-11-16
 
-> **Ownership:** This file owns large tool-result offload and retrieval. JSONL
-> conversation authority belongs in [`transcripts.md`](transcripts.md);
-> file-state snapshots used by resume are a separate transcript feature.
+> **Ownership:** 说明工具结果何时单独落盘、如何索引，以及对话记录和文件历史分别保留什么。
+
+相关资料　[对话记录持久化与上下文重置边界](transcripts.md)
 
 模型看到一段 Bash 输出的开头和结尾时，先查捕获阶段是否保存了完整内容，再查预览中的引用。磁盘文件仍在和进程内索引可用是两件事，重启后尤其要核对。
 
@@ -50,7 +50,7 @@ flowchart TD
     Preview --> Transcript["tool result recorded in transcript"]
 ```
 
-## Persistence Boundary
+## 保存范围
 
 The content files survive process exit, but the `results` map is initialized
 empty by `NewResultStorage`. `Retrieve`, `GetPreview`, `Cleanup`, and `Stats`
@@ -64,7 +64,7 @@ tools, but `ResultStorage.Retrieve(id)` cannot retrieve an old ID after process
 resume unless it was re-indexed in the current process (which production code
 does not do).
 
-## APIs
+## 读取接口
 
 | API | Behavior |
 |---|---|
@@ -79,7 +79,7 @@ does not do).
 If file persistence fails, `maybeOffloadToolResult` returns the original result;
 it does not silently replace it with an incomplete preview.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -91,7 +91,7 @@ it does not silently replace it with an incomplete preview.
 | fresh store on resume | [`engine/engine.go`](../../../engine/engine.go) |
 | alternate handler | [`engine/storage/integration.go`](../../../engine/storage/integration.go) |
 
-## Example
+## 示例
 
 ```text
 <persisted-output>

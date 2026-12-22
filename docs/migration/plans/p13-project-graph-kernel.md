@@ -1,21 +1,14 @@
-# P13 Project Graph Kernel Plan
+# P13 ProjectGraph 查询内核
 
 **Status:** historical
 **Completed:** 2026-07-21
 **Last verified:** 2026-07-23
 
-> **Ownership:** completed P13 contracts, invariants, promotion gates, rollback
-> conditions, dependencies, per-slice closeout, and final old-owner deletion
-> evidence for the project-owned Eino Compose Graph kernel. Current execution
-> order belongs in
-> [`migration/PLAN.md`](../PLAN.md); gap inventory belongs in
-> [`migration/REMAINING.md`](../REMAINING.md); verified current facts belong in
-> [`migration/STATUS.md`](../STATUS.md); source-backed comparison and evidence belong in
-> [`migration/reference/runtime/query-engine-eino-convergence-audit.md`](../reference/runtime/query-engine-eino-convergence-audit.md).
+> **Ownership:** 用 Eino 的公开 `compose.Graph` 原语组织查询，明确哪些会话职责保留在引擎，哪些步骤进入图遍历。
 
 [设计契约](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
 
-[Frozen Program Invariants](#frozen-program-invariants) · [Rejected Controls](#rejected-controls)
+[各阶段必须保持的行为](#各阶段必须保持的行为) · [Rejected Controls](#rejected-controls)
 
 This is a frozen historical contract. Present-tense checklist language below
 records the acceptance boundary used during delivery; it is not ready work.
@@ -81,7 +74,7 @@ closed the final proof matrix, and completed P13.
   - [`architecture/tui/contracts/busy-queue.md`](../../architecture/tui/contracts/busy-queue.md)
   - [`architecture/tui/contracts/sessions.md`](../../architecture/tui/contracts/sessions.md)
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 The following constraints survive every P13 slice:
 
@@ -197,7 +190,7 @@ stream/event/tool-result contracts rather than copying Pi's loop.
 - changes to mixed safe/serial batch order after a successful commit;
 - new flags, durable schema, TUI state, or reference-wide compatibility work.
 
-### Frozen contract
+### 已确认的约定
 
 1. During streaming, calls may be accumulated and validated but cannot cross
    the side-effect boundary.
@@ -1334,7 +1327,7 @@ P13 was completed only after establishing one runtime owner per capability and
 measurably deleting legacy production code, tests, flags, rollout plumbing,
 and current-document dual-owner claims.
 
-## Per-Slice Closeout
+## 分阶段验收
 
 For every promoted slice:
 

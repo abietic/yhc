@@ -1,18 +1,16 @@
-# P29.4 Bounded Overload Failover
+# P29.4 过载时有限次切换模型
 
 **Status:** historical
 **Closed gaps:** G31
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for the P29.4 overload-only logical
-> request, ordered profile attempts, shared budgets, exact entrypoint
-> commitment, attempt-scoped usage, and failed-output disposal boundary.
+> **Ownership:** 让一次逻辑请求统一管理候选路由和切换次数，避免每次重试都重新开始计算上限。
 
 [交付档案](../README.md) · [同项验证](../../verification/p29-4-bounded-overload-failover.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Entrypoints, Usage, And Compatibility](#entrypoints-usage-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Entrypoints, Usage, And Compatibility](#entrypoints-usage-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P29.4 completed the frozen `combine` slice. `runCanonicalModelRound` now owns
 one logical-request coordinator over the detached role failover chain returned

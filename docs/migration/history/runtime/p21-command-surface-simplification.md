@@ -1,21 +1,16 @@
-# P21 Command Surface Simplification Delivery Record
+# P21 精简命令列表
 
 **Status:** historical
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** completed post-P16 command-surface delivery: retired
-> non-capability records, layered discovery, truthful phase availability, and
-> a reduced default workflow pack without deleting useful supported outcomes.
-> Current behavior belongs in
-> [`architecture/capabilities/commands.md`](../../../architecture/capabilities/commands.md);
-> current planning belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 去掉不代表实际能力的条目，按层发现命令，并在展示时区分当前阶段能否执行。
 
 [交付档案](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
 
-[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Acceptance Baseline](#acceptance-baseline) · [Frozen Invariants](#frozen-invariants)
+[当时的决定](#当时的决定) · [范围与排除项](#范围与排除项) · [Acceptance Baseline](#acceptance-baseline) · [需要保持的行为](#需要保持的行为)
 
-## Decision
+## 当时的决定
 
 P21 was delivered under the **`combine`** decision:
 
@@ -34,7 +29,7 @@ target are retained in
 Current behavior remains owned by
 [`architecture/capabilities/commands.md`](../../../architecture/capabilities/commands.md).
 
-## User Problem
+## 用户遇到的问题
 
 P16 made visible commands truthful and single-owner. At P21 acceptance, its
 compatibility containment had become permanent structure:
@@ -54,7 +49,7 @@ kernel is already correct. Maintainers continue to carry handlers, action
 variants, renderer switches, and compatibility tests for names that are not
 capabilities.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 ### In scope
 
@@ -93,7 +88,7 @@ At Eino-Agent `47d07aaf0111`:
 The implementation reproduced these values from source and focused tests before
 changing them. Registration alone was not treated as reachability evidence.
 
-## Frozen Invariants
+## 需要保持的行为
 
 1. Every discoverable command remains executable on the current entrypoint and
    phase or is excluded before selection.
@@ -116,7 +111,7 @@ changing them. Registration alone was not treated as reachability evidence.
 10. Rollback restores the last single owner; it never restores unsafe logout,
     incomplete history mutation, or successful-looking placeholders.
 
-## Delivered Contract
+## 实际交付范围
 
 ### Active commands and removed names
 
@@ -238,7 +233,7 @@ Compatibility guidance for removed defaults:
 Configured plugin commands can restore equivalent local workflows without
 reintroducing them into the default pack.
 
-## Ordered Slices
+## 分步实施顺序
 
 | Slice | Delivered outcome | Dependency | Final state |
 |---|---|---|---|
@@ -354,7 +349,7 @@ contain the final active-core/tombstone/workflow counts and no active P21.3
 language. Future command-family consolidation remains excluded unless new
 usage evidence enters gap intake.
 
-## Verification
+## 验证方法
 
 The delivery slices ran their focused tests. P21.3 also passed the
 repository-wide gates and recorded this closeout matrix:
@@ -390,7 +385,7 @@ It passed, covering the exact catalog/aliases/tombstones, phase/discovery/
 palette/help, single action/replay, plain/headless/ACP projection,
 workflows/generation, and administration inspection boundaries.
 
-## Source Owners
+## 实现位置
 
 | Boundary | Owner |
 |---|---|

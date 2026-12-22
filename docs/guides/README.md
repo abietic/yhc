@@ -6,6 +6,8 @@
 
 > **Ownership:** 选择日常操作、集成和故障恢复的起点。
 
+只想确认本地能否运行，可以先做[不调用模型的检查](getting-started.md#1-在-yhc-仓库检查工具链)。脚本已经报错，直接查[故障排查](troubleshooting.md)。
+
 ## 开始使用
 
 1. [启动与首次提问](getting-started.md)给出源码运行、跨平台构建和验证方法。

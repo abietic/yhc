@@ -1,16 +1,15 @@
-# P50.3 Non-Blocking Reviewer-Audit Dispatcher Verification
+# P50.3 审计写入与权限处理
 
 **Status:** verification
 **Last verified:** 2026-08-08
 
-> **Ownership:** reproducible evidence that reviewer-audit storage is outside
-> permission authority and bounded QueryEngine shutdown
+> **Ownership:** 故意让写入变慢或失败，检查队列满时的诊断、引擎关闭与权限决定能否独立完成。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-3-review-audit-dispatcher.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../superpowers/plans/2026-08-07-p50-3-review-audit-dispatcher.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 Each QueryEngine configured with a reviewer-audit sink owns one capacity-128
 single-writer dispatcher. Permission and reviewer producers perform only a
@@ -29,7 +28,7 @@ admission and gives the dispatcher 250ms to drain. A sink that ignores context
 may retain its single blocked writer goroutine after close; Go cannot forcibly
 stop it, but it cannot hold permission handling or QueryEngine shutdown.
 
-## Deterministic Evidence
+## 可重复的验证
 
 Focused fixtures prove:
 
@@ -57,7 +56,7 @@ all action groups and denominators, and mark any retained diagnostic as
 `partial`. CLI fixtures expose only typed code/count totals and do not infer
 missing lifecycle records.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/permission/ -run 'ReviewAudit.*(Dispatcher|Diagnostic)' -count=1
@@ -79,7 +78,7 @@ All listed local commands pass on the closeout tree. `make test` completed
 7,257 tests with three explicitly opt-in skips; the third-party ACP SDK suite
 also passed. Remote CI remains a separate merge gate.
 
-## Evidence Limits
+## 证据能说明什么
 
 This verifies local audit isolation, bounded waiting, and retained-window
 diagnostic truth. It does not make the reviewer authoritative, prove reviewer

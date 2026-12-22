@@ -1,4 +1,4 @@
-# Darwin Sandbox And Auto Permission Design
+# Darwin 进程隔离与 Auto 权限
 
 **Status:** historical
 **Delivery:** P51.1 and P51.2 Core complete
@@ -8,20 +8,19 @@
 `de74294b29f40d19bfd0e37f09889bd6f8037d90`
 **Adoption:** `project-native`
 
-> **Ownership:** reviewed design for a Darwin Seatbelt guest-process adapter
-> and its later Auto Permission integration; the accepted P42 execution
-> contract remains
-> [`p42-host-execution-containment.md`](../../migration/plans/p42-host-execution-containment.md),
-> comparative evidence remains
-> [`host-execution-containment-audit.md`](../../migration/reference/runtime/host-execution-containment-audit.md),
-> and current permission behavior remains
-> [`permissions.md`](../../architecture/capabilities/permissions.md)
+> **Ownership:** 模型发起的 Bash 能写入哪里？引擎需要哪些隔离证据，才能免去一次常规确认？
 
 [设计说明](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [User-Visible Contract](#user-visible-contract) · [Failures And Diagnostics](#failures-and-diagnostics) · [Verification](#verification)
+P51.1 和 P51.2 Core 已完成。Desktop 展示在该次交付时延期。
 
-## Outcome
+**实施记录**　[P51.1 在 macOS 上隔离模型发起的 Bash](../plans/2026-08-07-p51-1-darwin-guest-seatbelt.md) · [P51.2 依据隔离证据决定 Auto 能否放行](../plans/2026-08-07-p51-2-auto-containment-admission.md)
+
+**相关约束**　[P42 隔离契约](../../migration/plans/p42-host-execution-containment.md) · [隔离方案对照](../../migration/reference/runtime/host-execution-containment-audit.md)
+
+[设计目标](#设计目标) · [用户可见的行为](#用户可见的行为) · [失败与诊断](#失败与诊断) · [验证方法](#验证方法)
+
+## 设计目标
 
 P51.1 defaults model-issued Bash on Darwin amd64 and arm64 to a real Seatbelt
 `workspace-write` envelope. It deliberately leaves all permission outcomes
@@ -66,7 +65,7 @@ The independent intake updated the accepted P42 contract before runtime work.
 P51.1 must keep G28 open and the aggregate state `degraded`; it may not
 reinterpret this design as complete host containment.
 
-## User-Visible Contract
+## 用户可见的行为
 
 - Darwin selects Guest `workspace-write` by default.
 - The application remains usable when Seatbelt is unavailable, but every Bash
@@ -83,7 +82,7 @@ reinterpret this design as complete host containment.
 - Filesystem or network denial never triggers an ambient retry or one-shot
   sandbox escalation in the first version.
 
-## Architecture
+## 架构
 
 ### Process-class bindings
 
@@ -189,7 +188,7 @@ environment, background, cancellation, and recovery behavior. A container or
 external sandbox daemon is deferred because its dependency, synchronization,
 and lifecycle cost is not required for the first Darwin outcome.
 
-## Configuration Authority
+## 配置来源与优先级
 
 The user-owned configuration shape is:
 
@@ -222,7 +221,7 @@ Darwin emits one bounded startup diagnostic that names the enforced axes and
 warns that memory, descriptor, and process-count exhaustion remain ambient.
 Project configuration cannot suppress that diagnostic.
 
-## Darwin Filesystem And Network Policy
+## Darwin 的文件与网络策略
 
 Seatbelt starts from deny and adds only the required rules.
 
@@ -289,7 +288,7 @@ unapproved Unix socket authority. A command such as `curl` may start but its
 network operation fails inside Seatbelt. HTTP hooks and stdio MCP remain
 outside this Guest policy and gain no authority from it.
 
-## Granular Proof, Snapshot, And Root Identity
+## 隔离证明、快照与根目录标识
 
 P42.1 adds immutable adapter and runtime proof components. The policy digest is
 constructed first and excludes every proof; the binding digest then covers the
@@ -386,7 +385,7 @@ process group is retired on timeout, cancellation, invalidation, and close.
 Configuration reload affects only a newly constructed engine. Shell recovery
 uses the original binding and cannot broaden it.
 
-## Auto Permission Admission
+## Auto 模式的放行条件
 
 ### Trusted local facts
 
@@ -475,7 +474,7 @@ decision only after the independent audit-dispatch repair exists. Reviewer
 Allow, Deny, timeout, error, malformed output, or binding drift never changes
 the sandbox decision.
 
-## Failures And Diagnostics
+## 失败与诊断
 
 Stable reason codes include:
 
@@ -497,7 +496,7 @@ Reliable EPERM/EACCES evidence may mark a command result as
 ordinary command error, retain the command failure and attach the active
 sandbox diagnostic; do not fabricate a violation or automatic escalation.
 
-## Verification
+## 验证方法
 
 ### Real Darwin enforcement
 
@@ -542,7 +541,7 @@ binding, command submission, background work, cancellation, shell crash,
 recovery, root invalidation, engine shutdown, and child derivation. Timing
 sleeps are not concurrency or ownership proof.
 
-## Delivery Decomposition
+## 交付顺序
 
 After the independent permission repairs, implementation planning creates two
 containment slices:
@@ -573,7 +572,7 @@ git diff --check
 Darwin escape tests, focused race tests, cross-platform build, remote CI, and
 real product acceptance are reported separately.
 
-## Rollback
+## 回退条件与步骤
 
 The user may explicitly select ambient execution only outside permission:
 
@@ -589,7 +588,7 @@ Ambient selection emits a visible warning. Project configuration, a permission
 prompt, Auto, `--yolo`, tool input, hook output, and ACP fields cannot trigger
 this rollback.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - Linux or Windows enforcement.
 - Sandbox enforcement for shell hooks, stdio MCP, HTTP hooks, LSP, fixed-shape

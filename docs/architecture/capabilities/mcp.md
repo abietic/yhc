@@ -1,13 +1,13 @@
-# Model Context Protocol
+# MCP 客户端与独立服务
 
 **Status:** current
 **Last verified:** 2026-12-03
 
-> **Ownership:** Engine-scoped MCP client manager; independent `server/mcp` composition root
+> **Ownership:** 引擎管理会话内的 MCP 客户端，`server/mcp` 负责独立服务的启动与工具接入。
 
-> YHC 既可作为 MCP client 连接外部 server，也可作为独立 MCP server 对外提供工具。两条路径共用工具概念，进程、会话与权限边界各自独立。
+会话连接外部 MCP 服务时，YHC 是客户端。运行 `yhc serve mcp` 时，YHC 独立对外提供工具。排查连接问题时，先分清进程、会话与权限分别在哪里建立。
 
-## Current MCP Boundaries
+## MCP 的两种角色
 
 例如，项目配置的 MCP server 会由会话中的 `MCPToolManager` 连接并投影为
 `mcp__server__tool`。同名的 `yhc serve mcp` 不复用那条连接，它在 stdio 上只暴露
@@ -51,7 +51,7 @@ sequenceDiagram
 
 例如 A 和 B 都配置了 `fixture`，两者都提供 `mcp__fixture__capture`。恢复 B 后，子代理调用 B 的工具。再对 A 的旧 manager 执行一次关闭，只会按旧注册的所有者清理。[会话连接绑定](../../../engine/mcp_session_setup.go) · [真实 MCP 进程回归](../../../engine/mcp_image_result_test.go)
 
-## Client path
+## 连接外部服务
 
 `engine/mcp.MCPClient` supports the configured SDK transports and owns
 connect/disconnect, tool/resource/prompt operations, change notifications,
@@ -134,7 +134,7 @@ The complete registry remains the dispatch inventory. Model-visible MCP tools
 are a filtered projection assembled at safe query/turn boundaries; see
 [`tool-registry.md`](tool-registry.md).
 
-## Independent server path
+## 独立对外提供服务
 
 `server/mcp.Serve` creates a fresh default registry and excludes hidden,
 non-executable, and `IsPlanModeTransition` entries before registering tools
@@ -155,7 +155,7 @@ It bypasses QueryEngine policy: no project permission rules, scoped approvals,
 repeated-call guard, query hooks, recovery cascade, runtime reducer, transcript,
 or model-visible pool. Treat it as a separate security boundary.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - MCP names are normalized and prefixed before one owned main-registry
   publication.
@@ -200,7 +200,7 @@ resolution before registration.
 - Configuration inspection never calls `ConnectServer`, list operations, or a
   configured command. It must not claim runtime health or discovered tools.
 
-## Code references
+## 源码入口
 
 - [`MCPClient`](../../../engine/mcp/sdk_client.go)
 - [`MCPClient.Connect`](../../../engine/mcp/sdk_client.go)
@@ -221,7 +221,7 @@ resolution before registration.
 - [`server/mcp.standaloneMCPToolExposable`](../../../server/mcp/server.go)
 - [`server/mcp.executeTool`](../../../server/mcp/server.go)
 
-## Related tracking
+## 相关记录
 
 Transport-specific parity evidence belongs in
 [`migration/reference/`](../../migration/reference/README.md). Completed P33.1

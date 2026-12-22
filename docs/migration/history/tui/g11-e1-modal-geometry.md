@@ -1,17 +1,15 @@
-# G11.E1 Modal Geometry
+# G11.E1 统一弹窗的尺寸计算
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.E1 delivery result, six-modal render-environment
-> projection, shared final-row/outer-rectangle geometry, Plan hitbox evidence,
-> verification, compatibility, and rollback
+> **Ownership:** 让弹窗从应用取得渲染环境，使用一致的宽度规则计算可见内容和控件位置。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Placement And Interaction Contract](#placement-and-interaction-contract) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Placement And Interaction Contract](#placement-and-interaction-contract) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice extends the App-selected immutable
 [`RenderEnvironment`](../../../../internal/tui/render_environment.go) into the
@@ -46,7 +44,7 @@ App continues to swallow modal mouse input before chat/sidebar routing.
 The disconnected compatibility `PermissionPrompt` is not routed through the
 production App overlay and is deliberately outside this slice.
 
-## Verification
+## 验证方法
 
 Focused evidence covers:
 
@@ -85,7 +83,7 @@ files / 25,738 lines, and 57 `go list` packages including scripts. The
 complete Makefile test gate passes 4,978 tests; the reference manifest remains
 valid at 1,884 classified files with 816 mapped.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Dialog order, width clamps, compact thresholds, row budgets, textual options,
 keyboard navigation, Plan/permission/question settlement, focus, thread

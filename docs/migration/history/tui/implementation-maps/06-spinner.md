@@ -1,19 +1,19 @@
-# TUI Implementation Map 06: Spinner, Loading, and Progress
+# 终端实现对照 06 · 加载与进度
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 按等待、活动和完成等阶段，核对进度提示与加载动画反映的状态。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Evidence Rule](#evidence-rule) · [Files Modified](#files-modified)
+[证据要求](#证据要求) · [当时修改的文件](#当时修改的文件)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -25,7 +25,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### SpinnerWithVerb Component
 
@@ -70,12 +70,12 @@ Each in-progress tool shows a blinking `●` indicator:
 - Synchronized across all instances (shared clock)
 - Color: undefined → success (green) / error (red) on completion
 
-### Reduced Motion
+### 低动效模式
 
 Reference respects `prefersReducedMotion` setting — shows static `●` instead
 of animation.
 
-## Implementation State at Closeout
+## 结项时的实现
 
 - Shimmer spinner frames: `·✢*✶✻✽` (matches reference Linux variant) ✓
 - Tick rate: 200ms (matches reference shimmer speed) ✓
@@ -92,7 +92,7 @@ of animation.
 - Stall detection: `StallIntensity()` ramps color after 30s inactivity, shows "(waiting)" suffix ✓
 - Teammate spinner tree: `renderTaskTree()` with `├─`/`└─` prefixes, per-task animated spinner, description, and status suffix ✓
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Status |
 |--------|-----------|---------|--------|
@@ -107,14 +107,14 @@ of animation.
 | Effort suffix | "[extended]" etc. | `effortSuffix()` shows [extended]/[high]/[low] ✅ | **Done** |
 | Teammate tree | Multi-agent progress | `renderTaskTree()` with tree lines, per-task spinner | **Done** |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Depends on explicit engine lifecycle/status events for model calls, hooks,
   tools, tasks, sub-agents, retries, compaction, and stalls.
 - Animation must be presentation-only and respect reduced-motion decisions.
 - Protocol entrypoints should receive status events without terminal animation.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -218,11 +218,11 @@ func formatTokenCount(n int) string {
 
 ---
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Spinner renders between chat and editor (not in header)
 - [x] Shows contextual verb ("Thinking…", "Responding…", tool name)
@@ -234,7 +234,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Header no longer shows spinner text (header removed entirely)
 - [x] Performance: spinner tick doesn't cause full chat re-render
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/spinner.go` — SpinnerState, mode tracking, verb generation
 - `internal/tui/app.go` — `View()`, `renderSpinner()`, state transitions

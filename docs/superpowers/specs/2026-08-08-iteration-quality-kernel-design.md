@@ -1,4 +1,4 @@
-# Iteration Quality Kernel Design
+# 从 Git 差异选择本地验证
 
 **Status:** active-plan
 **Accepted:** 2026-08-08
@@ -6,18 +6,24 @@
 **Source snapshot:** `origin/master` at
 `0a45e462145615f40c289d667c53c82c8d40ed8e`
 
-> **Ownership:** approved design for risk-selected local verification,
-> iteration evidence, agent-context lifecycle, defect discovery, and
-> incremental module-boundary enforcement; current testing policy remains
-> owned by [`testing-strategy.md`](../../contributing/testing-strategy.md),
-> product execution order by [`queue.yaml`](../../migration/queue.yaml), and
-> current implementation by [`architecture/`](../../architecture/README.md)
+> **Ownership:** 怎样从改动路径推导验证范围，并确认检查结果属于正在提交的版本？
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
 
-[Outcome](#outcome) · [Versioned Quality Contract](#versioned-quality-contract) · [Iteration Tool And Stable Commands](#iteration-tool-and-stable-commands) · [Failure, Privacy, And Rollback Rules](#failure-privacy-and-rollback-rules)
+S1 至 S4 的治理工作已交付。产品模块仍需独立验收。
 
-## Outcome
+| 实施记录 | 当时需要核对的结果 |
+|---|---|
+| [S1 从 Git 差异确定检查范围](../plans/2026-08-08-iteration-quality-s1-policy-planner.md) | 新路径、重命名及无法归类的改动不能悄悄跳过。检查 `make change-plan` 的输出能否说明每项检查的来源。 |
+| [S2 区分开发验证与合并验证](../plans/2026-08-08-iteration-quality-s2-verification-e2e.md) | 修改提交或差异后重新检查证据。曾经通过的一组测试不能替另一份提交放行，离线用例也不能证明真实服务可用。 |
+| [S3 缩短常驻指令，集中迭代流程](../plans/2026-08-08-iteration-quality-s3-context-workflow.md) | 在不受信任的目录和非交互入口分别检查注入行为。上下文提示不能代替提交后验证，钩子出错也不应改变任务授权。 |
+| [S4 约束模块依赖与缺陷排查](../plans/2026-08-08-iteration-quality-s4-defect-boundaries.md) | 比较基线与新增依赖，确保既有债务不会掩盖新问题。长时间探测需要明确停止条件，并保留可复查的最小复现。 |
+
+**相关约束**　[`testing-strategy.md`](../../contributing/testing-strategy.md) · [`queue.yaml`](../../migration/queue.yaml) · [现行文档](../../architecture/README.md)
+
+[设计目标](#设计目标) · [带版本的质量要求](#带版本的质量要求) · [迭代工具与稳定命令](#迭代工具与稳定命令) · [失败、隐私与回退规则](#失败隐私与回退规则)
+
+## 设计目标
 
 Eino-Agent will gain one project-owned iteration quality kernel that derives a
 change plan from the actual Git diff, selects the applicable focused and risk
@@ -44,7 +50,7 @@ This is a `project-native` governance decision. It does not change runtime
 behavior, promote a product migration slice, or make a reference agent the
 owner of Eino-Agent's development process.
 
-## Current Baseline And Verified Gap
+## 起点与已复现的缺口
 
 The repository already has most execution primitives. The missing capability
 is the closed loop that selects and records them.
@@ -67,7 +73,7 @@ does not include documentation checks or risk packs. This design preserves that
 meaning and adds explicit composition targets rather than silently redefining
 an established command.
 
-## Decision And Alternatives
+## 选择与备选方案
 
 Three approaches were considered:
 
@@ -83,7 +89,7 @@ The kernel is a deep module: a small plan/verify/evidence interface hides path
 classification, risk union, platform applicability, state invalidation, and
 evidence formatting. Hooks and skills must not reimplement those details.
 
-## Architecture
+## 架构
 
 ```mermaid
 flowchart TD
@@ -111,7 +117,7 @@ An optional `slice_id` links the two. A quality change does not create a second
 product queue, and an open Gap does not become executable merely because files
 were changed.
 
-## Versioned Quality Contract
+## 带版本的质量要求
 
 Create `quality/iteration.yaml` as the single machine-readable policy owner.
 Its schema contains four sections:
@@ -176,7 +182,7 @@ It must obey these semantics:
 The contract stores stable commands and categories, not historical durations,
 coverage percentages, or generated results.
 
-## Iteration Tool And Stable Commands
+## 迭代工具与稳定命令
 
 Create a tested Go command under `scripts/iteration`. It owns:
 
@@ -236,7 +242,7 @@ CI continues to use non-mutating formatting checks and `lint-new`. Local
 `verify-merge`, required workflow jobs, risk packs, live-provider checks, PTY,
 and physical desktop acceptance remain separate evidence classes.
 
-## Plan, State, And Evidence
+## 计划、状态与证据
 
 Generated state lives under the ignored `build/iteration/` tree, never in a
 second committed ledger. A plan is keyed by:
@@ -283,7 +289,7 @@ It does not record prompts, source text, transcript content, credentials,
 environment dumps, or full command output. A diagnostic retry never replaces
 the first `fail` with `pass`.
 
-## Testing Model
+## 测试方法
 
 Tests are organized around six agreed observable seams:
 
@@ -346,7 +352,7 @@ have reduced the remaining claim to font fallback, pixel clipping, OS
 clipboard permission, focus, or window integration. It is supplementary and
 environment-specific, never the sole regression oracle.
 
-## Context, Hooks, And Skills
+## 上下文、钩子与技能
 
 ### Root instructions
 
@@ -435,7 +441,7 @@ Then narrow existing skills:
 Do not package this as a cross-repository plugin until project use proves a
 stable reusable contract.
 
-## Documentation Governance
+## 文档维护
 
 The quality policy maps modules to their current owner documents; no second
 ownership table is introduced. Documentation rules change as follows:
@@ -459,7 +465,7 @@ cycles, topological priority, promotion state, and the one-Ready limit. S1
 reuses it and adds only the optional link from a change plan to an accepted
 slice.
 
-## Defect Discovery And Regression
+## 缺陷发现与回归测试
 
 Keep the existing investigation sequence:
 
@@ -486,7 +492,7 @@ Forward-test the revised defect skill on sanitized historical defect artifacts
 without giving subagents the known cause or expected repair. Successful child
 completion is not parent acceptance or repository proof.
 
-## Incremental Module Boundaries
+## 逐步收紧模块边界
 
 The first boundary step prevents further erosion; it does not reorganize the
 repository.
@@ -520,7 +526,7 @@ File length, package count, and interface count are diagnostics, not targets.
 S4 succeeds when new boundary violations are blocked and one real touched slice
 demonstrates deepening; it does not require a full-repository refactor.
 
-## Delivery Topology
+## 交付顺序
 
 ```mermaid
 flowchart TD
@@ -599,7 +605,7 @@ Each stage may use several independently reviewable PRs. A PR owns one
 observable governance behavior and one rollback boundary; the stage labels are
 dependency groups, not permission for a large batch change.
 
-## Failure, Privacy, And Rollback Rules
+## 失败、隐私与回退规则
 
 - Invalid policy, unknown paths, stale evidence, missing mandatory gates, and
   ambiguous ownership fail closed.
@@ -617,7 +623,7 @@ dependency groups, not permission for a large batch change.
 - Each delivery slice can roll back its wrapper, hook, test pack, or boundary
   rule without rolling back unrelated runtime behavior.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - Claiming mathematical zero-defect delivery.
 - Paying for or depending on new remote CI infrastructure.
@@ -633,7 +639,7 @@ dependency groups, not permission for a large batch change.
   refactor.
 - Generalizing the workflow into a plugin before local use stabilizes it.
 
-## Overall Acceptance
+## 整体验收
 
 The program is complete when a new contributor or agent can start from current
 `origin/master`, run one command to see the affected modules, risks, owner

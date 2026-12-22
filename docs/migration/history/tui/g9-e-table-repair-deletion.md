@@ -1,17 +1,16 @@
-# G9.E Table Repair Deletion
+# G9.E 移除表格渲染后的修补逻辑
 
 **Status:** historical
 **Closed gaps:** G9
 **Completed:** 2026-07-25
 
-> **Ownership:** G9.E deletion decision, terminal-variability boundary,
-> verification, compatibility, and rollback evidence
+> **Ownership:** 完整表格的尺寸由渲染路径统一计算，清除后续重复调整结果的代码。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Terminal Variability Boundary](#terminal-variability-boundary) · [PTY And Geometry Evidence](#pty-and-geometry-evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Terminal Variability Boundary](#terminal-variability-boundary) · [PTY And Geometry Evidence](#pty-and-geometry-evidence) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` program now has one complete-table geometry owner.
 [`renderMarkdownFragment`](../../../../internal/tui/markdown.go) sends Glamour
@@ -59,7 +58,7 @@ results while also proving that a lone regional indicator remains one cell in
 the table profile. This makes the deterministic table default and the
 terminal-variability guard observably separate.
 
-## Verification
+## 验证方法
 
 Focused closeout includes:
 
@@ -83,7 +82,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Chat and status overflow decisions retain their previous conservative
 behavior under the new non-table name. Markdown tables may no longer be

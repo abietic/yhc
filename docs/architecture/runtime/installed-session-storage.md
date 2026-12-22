@@ -5,7 +5,7 @@
 
 > **Ownership:** 想更换会话存储的用户可以在这里完成安装、切换、验证和卸载。协议消息、存储目录或选择生效时间变化时更新本页。
 
-切换前记下一个现有会话 ID。切到 SQLite 后新建一段对话，退出进程再验证它能继续。切回 JSONL 后重新检查原 ID。这样的对照可以把后端选择问题和历史迁移问题分开。
+切换前记下 JSONL 会话 A 的 ID。切到 SQLite 后新建会话 B，退出并重启进程，确认能继续 B。最后切回 JSONL，重新打开 A。这组检查可以验证两个后端的选择与恢复，旧记录是否迁移需要单独核对。
 
 使用支持存储协议 v1 的 YHC 和带 `sqlite3` 标准库的 Python 3。同一个 YHC 二进制可以在内置 JSONL 和第三方 SQLite 之间切换。下面的安装命令登记本地包目录，使用期间请保留该目录。[示例清单](../../../examples/plugins/sqlite-session/plugin.json) · [后端程序](../../../examples/plugins/sqlite-session/backend.py)
 

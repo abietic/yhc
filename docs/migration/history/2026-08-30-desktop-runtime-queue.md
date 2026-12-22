@@ -1,17 +1,15 @@
-# Desktop Runtime Queue
+# Desktop 忙碌时的消息队列
 
 **Status:** historical
 **Completed:** 2026-08-30
 
-> **Ownership:** delivery record for Desktop text runtime-queue adaptation;
-> current behavior belongs to the
-> [Desktop workbench architecture](../../architecture/desktop-workbench.md).
+> **Ownership:** 把终端已有的排队行为带到工作台。界面提交后续消息，运行时仍负责决定何时接收与执行。
 
 [交付档案](README.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
 
-[Outcome](#outcome) · [Evidence recorded with the delivery](#evidence-recorded-with-the-delivery) · [Exclusions at closeout](#exclusions-at-closeout)
+[交付结果](#交付结果) · [Evidence recorded with the delivery](#evidence-recorded-with-the-delivery) · [Exclusions at closeout](#exclusions-at-closeout)
 
-## Outcome
+## 交付结果
 
 This delivery adapted the TUI's useful busy-turn queue outcome without moving
 runtime ownership into Electron. Desktop now queues later text prompts under a
@@ -67,7 +65,7 @@ MCP configuration, live-provider evidence, or physical Electron UI acceptance.
 Those exclusions do not become accepted work merely because the TUI exposes a
 related capability.
 
-## Current replacement
+## 当时采用的替代方案
 
 Use the [Desktop workbench guide](../../guides/desktop-workbench.md) for the
 operator workflow and the

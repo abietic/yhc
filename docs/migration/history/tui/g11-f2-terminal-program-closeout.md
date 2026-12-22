@@ -1,18 +1,17 @@
-# G11.F2 Terminal Program Closeout
+# G11.F2 终端布局验收
 
 **Status:** historical
 **Closed gaps:** G11
 
 **Completed:** 2026-07-26
 
-> **Ownership:** accepted G11.F2 PTY/program closeout, physical-grid claim
-> boundary, steady-frame evidence, compatibility, and rollback
+> **Ownership:** 最后一轮只补充测试和文档。验证范围以列出的终端场景为准，生产 Go 代码保持不变。
 
 [终端档案](README.md) · [同项验证](../../verification/g11-f2-terminal-program-closeout.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Terminal And Font Boundary](#terminal-and-font-boundary) · [Steady-Frame Boundary](#steady-frame-boundary) · [Verification](#verification)
+[交付结果](#交付结果) · [Terminal And Font Boundary](#terminal-and-font-boundary) · [Steady-Frame Boundary](#steady-frame-boundary) · [验证方法](#验证方法)
 
-## Outcome
+## 交付结果
 
 The accepted G11 `combine` program closes with a test/docs-only slice. No
 production Go source, public API, persisted data, or runtime behavior changes.
@@ -59,7 +58,7 @@ Darwin arm64 Apple M5 Pro baseline, three benchmark runs produced medians of
 about 793 KB / 4,448-4,449 allocations for the live sidebar. Machine values
 are diagnostic; portable budgets and the structural counter are authoritative.
 
-## Compatibility
+## 兼容性
 
 The deterministic `DisplayCellProfile`, semantic Markdown/table content,
 follow state, pill geometry, selection, canonical history, theme policy,
@@ -70,7 +69,7 @@ final-frame projection without adding a production runtime transition.
 G11 leaves the live queue. The remaining P21 runtime/TUI contract work owns no
 implicit geometry or terminal/font change.
 
-## Verification
+## 验证方法
 
 Focused evidence:
 
@@ -89,7 +88,7 @@ counts remain current in [`STATUS.md`](../../STATUS.md).
 Reproduction details and the opt-in physical-grid command live in
 [`g11-f2-terminal-program-closeout.md`](../../verification/g11-f2-terminal-program-closeout.md).
 
-## Rollback
+## 回退条件与步骤
 
 Rollback removes only the G11.F2 fixtures and closeout records, then restores
 G11.F2 to the live plan. It must not revive a deleted geometry owner, add a

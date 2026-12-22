@@ -1,20 +1,18 @@
-# P31 Task and Todo Explorer
+# P31 任务与待办浏览器
 
 **Status:** historical
 **Execution state:** P31.1a-P31.5 complete; G33 closed
 **Snapshot:** 2026-08-01
 
-> **Ownership:** completed target contract, historical rollback slices, and
-> verification gates for G33. Root [`migration/PLAN.md`](../PLAN.md) alone
-> decides whether a future slice is executable; current behavior remains owned by
-> [`tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md) and
-> [`architecture/tui/README.md`](../../architecture/tui/README.md).
+> **Ownership:** `WorkBoard` 保存逻辑工作项，`AgentRunner` 管理实际执行。任务列表需要关联二者，同时避免另建一套可写状态。
 
 [设计契约](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-[Decision](#decision) · [User Outcome and Acceptance](#user-outcome-and-acceptance) · [WorkBoard Contract](#workboard-contract) · [Failure and Recovery Semantics](#failure-and-recovery-semantics)
+相关资料　[执行队列](../PLAN.md) · [终端架构](../../architecture/tui/README.md)
 
-## Decision
+[当时的决定](#当时的决定) · [User Outcome and Acceptance](#user-outcome-and-acceptance) · [WorkBoard Contract](#workboard-contract) · [Failure and Recovery Semantics](#failure-and-recovery-semantics)
+
+## 当时的决定
 
 P31 accepts a `combine` design. P31.1a-P31.5 are complete after separate
 promotion audits, root decisions, implementation, and closeout. The program
@@ -40,7 +38,7 @@ without redoing product research. This document must be refreshed when Task
 tool schemas, Agent generation semantics, session durability, TUI layout modes,
 or the G33 evidence changes.
 
-## Problem
+## 问题背景
 
 Current Eino-Agent already has valuable primitives, but their composition makes
 the TUI look and behave simpler than the runtime:
@@ -80,7 +78,7 @@ P31 is complete only when all of the following are true:
 - reducer replay, session restore, and view switching execute no historical
   model, tool, Agent, permission, or Git work.
 
-## Scope
+## 适用范围
 
 ### In scope
 
@@ -97,7 +95,7 @@ P31 is complete only when all of the following are true:
 - TUI, plain/headless, and ACP sessions that have a QueryEngine owner, with an
   explicit standalone-MCP degradation.
 
-### Non-goals
+### 不在本次范围内的事项
 
 - automatic takeover of a running child process after process restart;
 - replacing `AgentRunner`, QueryEngine, ProjectGraph, transcript storage, or
@@ -422,7 +420,7 @@ model-context contract; it is not smuggled into list key handling.
 Normal exit, error, timeout, cancel, and confirmation dismissal retain the
 existing terminal-restoration and dialog-stack guarantees.
 
-## Entrypoint Contract
+## 各入口的行为约定
 
 | Entrypoint | P31 behavior |
 |---|---|
@@ -601,7 +599,9 @@ strict codec, comparison diagnostics, and same-directory atomic shadow writer.
 The trusted `QueryEngineConfig.WorkBoardShadow` switch is off by default. One
 root lineage shares the observer with its children; Task/Todo mutations invoke
 it only after a real accepted legacy mutation, and observer panic or write
-failure cannot change the frozen result. Existing records are validated but
+failure cannot change the frozen result.
+
+Existing records are validated but
 never restored. Resume, fork, and new-session activation clear the old observer
 before rebinding identity. A non-private existing transcript directory is
 diagnosed and receives no shadow file rather than being chmod-mutated.
@@ -2223,7 +2223,7 @@ and the reviewed
 compatibility consequences. Its one frozen implementation PR deleted the
 compatibility owners and completed the program.
 
-## Verification Matrix
+## 验证场景与结果
 
 | Boundary | Required evidence |
 |---|---|
@@ -2263,7 +2263,7 @@ git diff --check
 | completed slice | one `migration/history/` record plus `STATUS.md` |
 | comparative evidence | [`task-todo-explorer-audit.md`](../reference/tui/task-todo-explorer-audit.md) |
 
-## Source Owners
+## 实现位置
 
 | Current boundary | Source |
 |---|---|

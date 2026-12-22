@@ -1,21 +1,18 @@
-# P30.4 TUI Media Projection
+# P30.4 终端图文输入
 
 **Status:** historical
 **Completed:** 2026-07-30
 **Last verified:** 2026-07-30
 
-> **Ownership:** completed P30.4 `project-native` decision within P30's
-> accepted `combine` program, including active-draft media ownership, ordered
-> leader admission, ref-backed busy input, sanitized presentation, clipboard
-> capture, verification, and rollback. Current behavior belongs in
-> [`composer.md`](../../../architecture/tui/contracts/composer.md) and
-> [`busy-queue.md`](../../../architecture/tui/contracts/busy-queue.md).
+> **Ownership:** 把主输入框里的图文顺序传递到引擎、队列和会话记录，检查重启后能否还原。这一项采用 `project-native`，P30 整体采用 `combine`。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Clipboard Boundary](#clipboard-boundary) · [Verification](#verification)
+相关资料　[从输入草稿到提交快照](../../../architecture/tui/contracts/composer.md) · [运行中提交第二条消息](../../../architecture/tui/contracts/busy-queue.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [Clipboard Boundary](#clipboard-boundary) · [验证方法](#验证方法)
+
+## 交付结果
 
 The Bubble Tea leader composer now emits the same literal text/image order at
 the engine, durable queue, transcript, restart, and provider boundaries. Raw
@@ -29,7 +26,7 @@ draft does not clear, history does not append, and running state does not begin
 until the matching engine result proves exact admission or durable enqueue.
 Rejection and cancellation retain the draft.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.4 used `project-native` within P30's accepted `combine` program and retained
 the existing owners:
@@ -98,7 +95,7 @@ Format and filename are treated as hints. Oversized, malformed, SVG, or
 unsupported results fail before draft mutation; QueryEngine still performs the
 canonical decoded image inspection at admission.
 
-## Verification
+## 验证方法
 
 Closeout ran and passed the frozen focused suites, combined TUI/engine race
 gate, Windows cross-compilation, repository gates, documentation/ledger gates,
@@ -132,7 +129,7 @@ failure, queue capacity/restart/persistence/edit/cancel/claim behavior,
 sanitized history/rewrite/search/selection, and unchanged unsupported
 entrypoints.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback disables TUI image capture and rich submission first while preserving
 ordinary text, paste, context, command, shell, Agent-thread, and queue controls.

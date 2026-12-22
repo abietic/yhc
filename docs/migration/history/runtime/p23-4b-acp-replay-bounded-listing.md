@@ -1,23 +1,19 @@
-# P23.4b ACP Replay and Bounded Listing
+# P23.4b ACP 会话回放与分页列表
 
 **Status:** historical
 **Closed gaps:** G16
 **Completed:** 2026-07-28
 **Last verified:** 2026-07-28
 
-> **Ownership:** delivery evidence for truthful ACP v1 durable load replay and
-> bounded durable-plus-active session listing. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
-> [`sessions.md`](../../../architecture/state/sessions.md); remaining ACP work
-> and execution order belong in
-> [`p23-acp-adapter-hardening.md`](../../plans/p23-acp-adapter-hardening.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 回放准备就绪后才声明 `loadSession` 能力，同时限制一次返回的会话列表范围。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [P23 ACP 适配器的会话状态](../../plans/p23-acp-adapter-hardening.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P23.4b completed the P23 **`combine`** boundary:
 
@@ -31,7 +27,7 @@ P23.4b completed the P23 **`combine`** boundary:
 
 No durable schema or migration was added.
 
-## Outcome
+## 交付结果
 
 ACP now advertises `loadSession`. `Agent.LoadSession` serializes with every ACP
 session lifecycle transition, rejects an active target, reads one strict
@@ -72,7 +68,7 @@ cursor. Strict ACP cursors bind the canonical query plus durable and active
 candidate generations; malformed, cross-query, or stale continuation fails
 closed.
 
-## Evidence
+## 核验依据
 
 Focused replay, failure, ordering, cursor, and concurrency tests passed:
 
@@ -109,7 +105,7 @@ the first draft inserted the private restored-status extension between replay
 and config. The final implementation removed that Load-path notification,
 added an exact full-wire trace, and passed re-review with no remaining finding.
 
-## Compatibility and Rollback
+## 兼容性与回退
 
 Clients gain truthful durable load and bounded pagination. Already-active Load
 now returns a typed conflict instead of reusing the active handle. Missing
@@ -122,7 +118,7 @@ first page with explicit cursor rejection. The snapshot, staging, and selector
 owners may remain because they are project-owned and require no durable data
 rollback.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -133,7 +129,7 @@ rollback.
 | replay and load fixtures | [`replay_test.go`](../../../../server/acp/replay_test.go) | Proves wire goldens, failure cleanup, no-replay Resume, and lifecycle ordering |
 | selector fixtures | [`query_test.go`](../../../../engine/session/query_test.go) | Proves page bounds, de-duplication, and stale-generation rejection |
 
-## Next State
+## 后续状态
 
 P23.4b left the live queue and closed G16. G17 now tracks only isolated
 per-session stdio MCP setup; G20 still tracks official TypeScript and real

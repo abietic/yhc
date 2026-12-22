@@ -1,18 +1,16 @@
-# P37.1 ProjectGraph Permission Settlement Chain
+# P37.1 同批权限决定的结算顺序
 
 **Status:** historical
 **Closed gaps:** G35
 **Completed:** 2026-08-01
 
-> **Ownership:** delivery evidence for chaining ordinary ProjectGraph
-> permission settlements across exact grant-owned policy revisions while
-> expiring unexplained drift.
+> **Ownership:** 把同一次 ProjectGraph 中断恢复出的多条权限决定串联起来，按同一批次核对策略变化。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P37.1 completed the `preserve` repair and closed G35. Two or more ordinary
 permission decisions restored from one ProjectGraph interrupt batch now share
@@ -49,7 +47,7 @@ exact revision. Final resolved-path, policy, registry generation, and execution
 lease validation remains outside and after this settlement chain, so a later
 mutation can still deny the current invocation.
 
-## Proof And Review
+## 验证与评审
 
 Focused validation passed:
 
@@ -77,7 +75,7 @@ Repository closeout additionally passed the Makefile formatting, lint,
 new-finding lint, test, build, and documentation gates plus migration-manifest
 and diff checks.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 No persisted schema or exact-rule encoding changed. Existing checkpoints and
 settings remain readable. The only compatibility change is that a later

@@ -1,17 +1,16 @@
-# G11 Scroll Follow And Jump Pill
+# G11 滚动跟随与跳到底部
 
 **Status:** historical
 **Slice state:** complete
 **Snapshot:** 2026-07-26
 
-> **Ownership:** G11.B `ChatView` follow-state transitions, unseen-baseline
-> semantics, pill presentation model, hitbox contract, tests, and rollback
+> **Ownership:** 区分用户是否正在读历史和离开底部后新增了几条消息。没有新消息也可能需要提供跳回底部的入口。
 
 [设计契约](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Problem](#problem) · [Transition Contract](#transition-contract) · [Acceptance Tests](#acceptance-tests) · [Rollback](#rollback)
+[问题背景](#问题背景) · [Transition Contract](#transition-contract) · [Acceptance Tests](#acceptance-tests) · [回退条件与步骤](#回退条件与步骤)
 
-## Problem
+## 问题背景
 
 Before G11.B, the pill used `scrollAwayCount > 0` both as an unseen-message
 baseline and as proof that the user was away from the bottom. `ScrollToTop`
@@ -132,7 +131,7 @@ row
 routes the click but does not reconstruct count, label, style width, or
 centered columns. Centering expands tabs from the published start cell.
 
-## Invariants
+## 必须保持的行为
 
 1. `ChatView` is the sole follow/unseen owner.
 2. Pill visibility depends only on nonempty-away state and overlay ownership.
@@ -205,7 +204,7 @@ precedence are verified. G11.E1-G11.F2 have also completed, and G11 has left
 the live queue. G11.C depended independently on G11.A's geometry evidence;
 G11.B did not select or block the display-cell kernel.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the state helper, transition routing, and shared pill model together.
 The rollback target is the pre-G11 `ChatView` fields and tests. Do not retain

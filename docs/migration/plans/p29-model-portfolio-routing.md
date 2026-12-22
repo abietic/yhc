@@ -1,18 +1,15 @@
-# P29 Model Portfolio, Role Routing, And Failover
+# P29 模型配置、角色路由与切换
 
 **Status:** historical
 **Created:** 2026-07-27
 **Last updated:** 2026-08-01
 **Execution state:** P29.0-P29.4 are complete; P29.5 is deferred; G31 is closed
 
-> **Ownership:** accepted G31 model-portfolio configuration, provider-account
-> isolation, model metadata, role routing, failover, recovery, observability,
-> ordered atomic slices, promotion gates, and rollback boundaries. Root
-> [`migration/PLAN.md`](../PLAN.md) alone owns executable order and slice state.
+> **Ownership:** 先确定账号、模型和能力，再选择角色路由。遇到过载时只能在明确的条件和次数上限内切换。
 
 [设计契约](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals) · [Configuration Contract](#configuration-contract)
+[用户能看到的变化](#用户能看到的变化) · [已复现的问题](#已复现的问题) · [范围与排除项](#范围与排除项) · [Configuration Contract](#configuration-contract)
 
 The source and reference evidence is frozen in
 [`model-portfolio-routing-audit.md`](../reference/runtime/model-portfolio-routing-audit.md).
@@ -52,7 +49,7 @@ Completed P26.1 supplies the single complete-stream-before-tool and
 committed-tool owner that P29.4 preserves; it is no longer an outstanding
 dependency.
 
-## User Outcome
+## 用户能看到的变化
 
 A user can define several model/account combinations once and refer to them by
 stable profile IDs. The same inventory is available to startup configuration,
@@ -70,7 +67,7 @@ This outcome maximizes useful access to user-supplied token pools through
 explicit role and failover policy first. It does not claim that a hidden
 dynamic scheduler can infer the cheapest or best model without measurements.
 
-## Reproduced Problem
+## 已复现的问题
 
 Current configuration exposes one `provider`, one `model`, one
 `api_base_url`, one `fallback_model`, and aliases. User/project configuration is
@@ -103,7 +100,7 @@ No current test can configure two same-provider accounts, bind models by agent
 role, restore a durable profile, or execute a bounded chain because those
 contracts do not exist.
 
-## Decision
+## 当时的决定
 
 P29 uses `combine`:
 
@@ -129,7 +126,7 @@ P29 uses `combine`:
 The target is one canonical portfolio snapshot, not parallel legacy and new
 routers. Legacy fields are compatibility inputs compiled into that snapshot.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P29 owns:
 
@@ -789,7 +786,7 @@ Eino's last-success-model preference remains disabled. Exact price-based or
 remaining-quota routing remains outside P29 unless a later user-owned policy
 and reliable data source are accepted.
 
-## Entrypoint Contract
+## 各入口的行为约定
 
 | Entrypoint | Required P29 behavior |
 |---|---|
@@ -802,7 +799,7 @@ and reliable data source are accepted.
 All applicable composition roots consume one compiler/runtime API. TUI and ACP
 cannot rebuild profiles from `model.DefaultRegistry` independently.
 
-## Frozen Invariants
+## 需要保持的行为
 
 - Provider-specific adapters remain distinct.
 - One immutable portfolio snapshot owns every admitted logical request.
@@ -1814,7 +1811,7 @@ or quality scoring, P29.5 measurements/decisions, new provider adapters,
 session attempt persistence, automatic compaction/truncation, standalone MCP,
 and new entrypoint or tool/transcript owners.
 
-## Ordered Slices
+## 分步实施顺序
 
 ### P29.0 — Route-isolation characterization and compatibility fixtures
 
@@ -2007,7 +2004,7 @@ representative coverage, set explicit budgets, and retain a no-probe,
 process-local rollback boundary. It does not reopen P29.5 or create P29.6
 automatically.
 
-## Verification Matrix
+## 验证场景与结果
 
 | Slice | Required focused evidence |
 |---|---|

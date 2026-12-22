@@ -1,17 +1,16 @@
-# P51.3 Linux Guest Bubblewrap Verification
+# P51.3 Linux Bubblewrap 隔离
 
 **Status:** verification
 **Last verified:** 2026-08-26
 **Platform:** Darwin arm64 local checks; Linux amd64 GitHub-hosted Ubuntu
 
-> **Ownership:** reproducible evidence for the prompt-approved Linux Guest
-> bubblewrap subset and its explicit exclusion from automatic Bash admission
+> **Ownership:** Linux amd64 的 CI 集成测试在提交 `3501ae2` 上通过且未跳过。arm64 记录的是交叉编译结果，不能据此推断内核隔离生效。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p51-3-linux-guest-bubblewrap.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
 
-[Accepted result](#accepted-result) · [Contract-to-evidence map](#contract-to-evidence-map) · [Failure and skip interpretation](#failure-and-skip-interpretation) · [Reproduction](#reproduction)
+[验收结论](#验收结论) · [行为与证据对照](#行为与证据对照) · [如何区分失败与跳过](#如何区分失败与跳过) · [复现步骤](#复现步骤)
 
-## Accepted result
+## 验收结论
 
 P51.3 adds a Linux amd64/arm64 `workspace-write` Guest adapter around the fixed
 `/usr/bin/bwrap` executable. It builds an empty mount root, projects declared
@@ -32,7 +31,7 @@ an absent control-plane path is not reserved against later creation. Linux
 proof therefore remains ineligible for Default/Auto's automatic ordinary Bash
 admission and is used only after another permission path approves execution.
 
-## Contract-to-evidence map
+## 行为与证据对照
 
 | Contract | Production owner | Oracle |
 |---|---|---|
@@ -43,7 +42,7 @@ admission and is used only after another permission path approves execution.
 | Existing-only protected paths and symlink failure | `workspaceGuestRoots`, `pathCrossesSymlink` | `TestP513LinuxWorkspaceGuest*`, `TestP513PathCrossesSymlink` |
 | No Linux automatic Bash admission | `completeContainedAutoBashProof` | Linux-adapter mutation in P51.2 permission-action tests |
 
-## Observed checks
+## 实测结果
 
 The implementation passed the platform-neutral containment,
 tools, and engine suites, the focused ACP/engine checks, and Linux amd64/arm64
@@ -65,7 +64,7 @@ in 31 seconds. The committed-tree focused and merge workflows were
 `evidence_ready` before push. Final PR-wide CI after closeout documentation
 remains a separate merge gate.
 
-## Failure and skip interpretation
+## 如何区分失败与跳过
 
 - `YHC_REQUIRE_LINUX_BWRAP=1` converts a missing binary or failed real probe
   into a test failure. A local optional skip proves no Linux containment.
@@ -78,7 +77,7 @@ remains a separate merge gate.
   ordinary permission path must still approve the invocation.
 - Darwin local tests and cross-compilation cannot replace the real Linux job.
 
-## Reproduction
+## 复现步骤
 
 ```bash
 make change-plan

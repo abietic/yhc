@@ -1,18 +1,16 @@
-# P33.1 MCP Live Tool Generation
+# P33.1 区分 MCP 重连前后的工具
 
 **Status:** historical
 **Closed gaps:** G5
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for normal QueryEngine MCP atomic
-> publication, exact-generation execution, lifecycle convergence, G5 closure,
-> and the retained configuration-mutation boundary.
+> **Ownership:** 让连接与客户端各自标记当前代次，避免重连后继续把旧工具当成新连接的能力。
 
 [交付档案](../README.md) · [同项验证](../../verification/p33-1-mcp-live-tool-generation.md) · [当前文档 · MCP](../../../architecture/capabilities/mcp.md)
 
-[Outcome](#outcome) · [Compatibility, Exclusions, and Rollback](#compatibility-exclusions-and-rollback)
+[交付结果](#交付结果) · [兼容性、排除项与回退](#兼容性排除项与回退)
 
-## Outcome
+## 交付结果
 
 P33.1 completed the accepted `adapt` contract. Every normal
 project-configured MCP connection now has one manager generation, one
@@ -60,7 +58,7 @@ late-callback, collision, and multi-server regressions cover the repaired
 boundary. Reproducible commands are in
 [`p33-1-mcp-live-tool-generation.md`](../../verification/p33-1-mcp-live-tool-generation.md).
 
-## Compatibility, Exclusions, and Rollback
+## 兼容性、排除项与回退
 
 Valid MCP names, schemas, capability metadata, permission prompts, and
 next-model-round visibility remain compatible. The legacy

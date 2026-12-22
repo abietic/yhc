@@ -6,7 +6,7 @@
 
 > **Ownership:** 定义参考文件的分类、实现状态和各入口必须提供的证据。
 
-先写一条能在 YHC 上复现的用户场景。例如“恢复会话后，上一轮工具返回的字符串是否逐字保留”。沿[会话实现](../architecture/state/sessions.md)确认生产入口和存储路径，再看测试如何区分原始结果与摘要。
+从可以在 YHC 复现的场景开始，写清用户操作、预期结果和判定失败的条件。例如“恢复会话后，上一轮工具返回的字符串是否逐字保留”。沿[会话实现](../architecture/state/sessions.md)确认生产入口和存储路径，再看测试如何区分原始结果与摘要。
 
 ```sh
 go test ./scripts/e2e -count=1 -run '^TestSessionResumePreservesExactToolResult$' -v
@@ -14,7 +14,7 @@ go test ./scripts/e2e -count=1 -run '^TestSessionResumePreservesExactToolResult$
 
 这个用例覆盖特定的 CLI 恢复路径。若提议也覆盖 ACP，需要额外观察协议回放。比较外部实现前先读[项目方向](../../PROJECT_DIRECTION.md)，区分采纳决定、文件范围和行为验证。
 
-## Scope classifications
+## 如何划分范围
 
 Every Claude Code Ripe file tracked by `manifest.yaml` must eventually receive
 exactly one ledger classification. This is reference-accounting scope, not the
@@ -39,7 +39,7 @@ classify a difficult feature as excluded merely to improve the percentage. A
 project-native feature normally lives in architecture and planning documents;
 it does not need a synthetic Claude manifest entry.
 
-## Implementation statuses
+## 如何判断实现状态
 
 Scope and implementation status are separate axes.
 
@@ -60,7 +60,7 @@ The following are not sufficient for `done`:
 - compilation and ordinary unit tests alone;
 - a historical implementation-plan checkbox.
 
-## Evidence requirements
+## 需要哪些证据
 
 Each status claim should identify current implementation evidence first. A
 reference-derived proposal or report should additionally identify its reference
@@ -79,7 +79,7 @@ Prefer stable symbols to line numbers. For the example above, link the
 [session restore path](../../engine/session_restore.go), the caller and the
 test by name. Record the provider and process boundary used in the run.
 
-## Required workflow for an evolution slice
+## 一次演进的实施顺序
 
 1. Select the `Ready` slice from `PLAN.md`; use `queue.yaml` to distinguish
    hard dependencies, promotion gates, and risk priority.
@@ -112,7 +112,7 @@ go run ./scripts/migration_manifest.go check
 The sync command preserves reviewed fields. New files are deliberately added as
 `pending_review`/`not_started`; this is not a claim that they belong in scope.
 
-## Provider adaptation rules
+## 模型提供方适配规则
 
 - Core runtime code must consume provider-neutral capabilities.
 - Context-window resolution is provider-neutral. Known models use verified
@@ -127,7 +127,7 @@ The sync command preserves reviewed fields. New files are deliberately added as
   tools, thinking, caching, usage, limits, and errors; Anthropic product APIs do
   not automatically belong in scope.
 
-## TUI and protocol rules
+## 终端与协议的验收规则
 
 - Preserve or improve accepted user workflows; do not copy React component
   structure.
@@ -145,7 +145,7 @@ The sync command preserves reviewed fields. New files are deliberately added as
   current TUI ownership and data flow, and the TUI contracts for stable
   behavioral boundaries.
 
-## Progress calculation
+## 怎样计算进度
 
 Report these independently:
 
@@ -161,7 +161,7 @@ Reference inventory size, line count, and command count are descriptive only.
 When confidence is low, state the evidence boundary rather than increasing
 precision.
 
-## Documentation ownership
+## 各类文档的职责
 
 - `manifest.yaml` owns exhaustive classifications, mappings, and evidence.
 - `STATUS.md` owns current verified human-readable state.

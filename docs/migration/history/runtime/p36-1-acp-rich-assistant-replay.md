@@ -1,21 +1,19 @@
-# P36.1 ACP Provider-Rich Assistant Replay
+# P36.1 在 ACP 中回放助手的富媒体输出
 
 **Status:** historical
 **Closed gaps:** G20
 **Completed:** 2026-08-01
 **Adoption:** `combine`
 
-> **Ownership:** completion record for the P36.1 ACP v1 provider-rich
-> assistant replay slice. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); the
-> compatibility-retained contract is
-> [`p36-acp-assistant-replay.md`](../../plans/p36-acp-assistant-replay.md).
+> **Ownership:** 重新打开会话时，ACP v1 可以重放此前由 Agentic 路径保存的助手富媒体消息。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Outcome](#outcome) · [Verification Evidence](#verification-evidence) · [Adjacent Gap And Rollback](#adjacent-gap-and-rollback)
+相关资料　[P36 在 ACP 中回放富媒体助手消息](../../plans/p36-acp-assistant-replay.md)
 
-## Outcome
+[交付结果](#交付结果) · [Verification Evidence](#verification-evidence) · [Adjacent Gap And Rollback](#adjacent-gap-and-rollback)
+
+## 交付结果
 
 ACP v1 can reopen the provider-rich assistant shape produced by the current
 Agentic output path without exposing its private continuation material. The

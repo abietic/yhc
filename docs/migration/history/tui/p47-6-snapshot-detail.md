@@ -1,21 +1,17 @@
-# P47.6 Snapshot Detail Structure
+# P47.6 从已有快照查看概览和动态
 
 **Status:** historical
 **Advanced gap:** G41 remains open for P47.7
 **Completed:** 2026-08-07
 **Adoption:** `combine`
 
-> **Ownership:** completion evidence for defensive cached Task Explorer detail,
-> row-kind `overview`/`activity` capability, independent detail navigation, and
-> partial G41 closure. Current behavior belongs in the [Task and Agent runtime
-> architecture](../../../architecture/runtime/tasks-and-agents.md) and the
-> [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 概览与活动页签只读取已有快照，并限制展示范围。查看任务状态时无需读入对话、输出文件或调用关系。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-6-snapshot-detail.md)
 
-[Outcome](#outcome) · [Compatibility](#compatibility) · [Rollback](#rollback)
+[交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 P47.6 keeps `QueryEngine.TaskExplorerSnapshot` as the bounded runtime truth and
 `TaskExplorerPanel.Refresh` as the only panel provider boundary. Refresh now
@@ -45,7 +41,7 @@ on color. Rendering, tab switching, scrolling, mouse input, resize, and replay
 call no snapshot/action provider, engine reader, transcript, filesystem, or
 Git I/O and return no Bubble Tea I/O command.
 
-## Compatibility
+## 兼容性
 
 P47.1 action-intent correlation, P47.3 exact navigation, P47.4 mixed ordering,
 P47.5 filter/focus/mouse containment, WorkBoard, AgentRunner, durable state,
@@ -55,7 +51,7 @@ added. Ctrl+B, `/team`, `/tasks`, activity, sidebar, and the provider-less
 legacy TaskPanel retain their existing owners. P47.7 alone owns lazy exact
 transcript, output, and lineage tabs, so G41 remains open.
 
-## Proof And Review
+## 验证与评审
 
 Test-first evidence covers WorkItem and execution capabilities, exact and
 unavailable activity, same-label and shared-thread generation collisions,
@@ -79,7 +75,7 @@ close, and cleanup; it does not claim physical-font or pixel-layout inspection,
 live-provider behavior, or remote CI. Protected-master PR integration remains
 a separate gate.
 
-## Rollback
+## 回退条件与步骤
 
 A squash revert removes the panel-local clone, tab, pure projection, and
 detail viewport state and returns Ctrl+T to the P47.5 mixed filter/focus view.

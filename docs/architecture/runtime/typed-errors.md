@@ -1,9 +1,9 @@
-# Typed Error Package
+# 错误分类与 CLI 中断识别
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** `engine/errors` package API and its narrow CLI abort-classification wiring
+> **Ownership:** `engine/errors` 的类型和命令行实际用到的中断判断。
 
 同样是非零退出，用户中断与提供方失败需要不同的处理。CLI 用 `IsAbort` 识别包装后的中断错误。判断能否重试时，还要回到[请求恢复策略](recovery.md)。
 
@@ -21,7 +21,7 @@ typed errors or uses its other category helpers. Broadening that wiring would
 be a public contract decision because it could change retry, user-facing text,
 protocol mapping, and `errors.Is` / `errors.As` behavior.
 
-## Package contract
+## 错误包提供的接口
 
 - `AgentError` carries code, message, optional cause, retryability, and
   user-facing flags.
@@ -30,7 +30,7 @@ protocol mapping, and `errors.Is` / `errors.As` behavior.
   network, model, configuration, session, and max-turn categories.
 - Helpers classify an error only when an `AgentError` exists in its chain.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - `IsRetryable` and `IsUserFacing` return false for ordinary errors.
 - Model retryability depends on the status code supplied to `NewModelError`.
@@ -39,7 +39,7 @@ protocol mapping, and `errors.Is` / `errors.As` behavior.
 - Do not infer recovery or runtime-wide taxonomy integration from the single
   CLI `IsAbort` call.
 
-## Code references
+## 源码入口
 
 - [`AgentError`](../../../engine/errors/errors.go)
 - [`NewAbortError`](../../../engine/errors/errors.go)
@@ -49,7 +49,7 @@ protocol mapping, and `errors.Is` / `errors.As` behavior.
 - [`GetCode`](../../../engine/errors/errors.go)
 - [CLI abort-to-exit mapping](../../../cmd/yhc/cmd/cli_errors.go)
 
-## Related tracking
+## 相关记录
 
 Any decision to make this the runtime-wide taxonomy belongs in
 [`migration/PLAN.md`](../../migration/PLAN.md). Current recovery behavior is documented in

@@ -1,4 +1,4 @@
-# 让 YHC 使用已经登录的 Chrome 标签页
+# 连接已登录的 Chrome 标签页
 
 **Status:** current
 **Last verified:** 2026-12-02
@@ -15,7 +15,7 @@
 
 ## 在当前 Desktop 对话连接
 
-三个对话入口各自需要哪些权限、人工接管后何时可以继续操作，见[Desktop 后台网页与原生窗口操作](../architecture/desktop-computer-use.md)。
+要核对不同入口的权限，或判断人工接管后何时能继续操作，请查[Desktop 后台网页与原生窗口操作](../architecture/desktop-computer-use.md)。
 
 在目标 Chrome Profile 安装微软 Playwright Extension，登录并打开任务页。在 YHC Desktop 当前对话点 **Tools → Browser → Use Chrome**，选择这个 Profile 的目录，例如 `Default` 或 `Profile 2`。勾选任务标签后，扩展的 **Allow** 会授予客户端浏览器级访问能力，覆盖该 Profile 的其他标签、登录会话和 Cookie，也可能允许下次免提示重连。只想暴露测试数据时，选用独立测试 Profile。
 

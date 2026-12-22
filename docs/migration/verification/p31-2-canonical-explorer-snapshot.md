@@ -1,17 +1,14 @@
-# P31.2 Canonical Explorer Snapshot Verification
+# P31.2 任务快照
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P31.2 only
 
-> **Ownership:** reproducible acceptance evidence for the process-local
-> WorkBoard projection, immutable execution generations, deterministic bounded
-> selector, cold bootstrap, compatibility adapter, failure isolation, and
-> source-owner boundaries.
+> **Ownership:** 检查任务排列、执行代次与返回条数，验证界面拿到的快照能否独立于之后的刷新。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p31-2-canonical-explorer-snapshot.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -25,7 +22,7 @@
 | Compatibility and scope | The old composition and new `TaskAgentSnapshot` adapter are deeply equal. Source gates show no TUI, ACP, Session-schema, Agent-admission, dispatch, production-link, or durable-event owner was added. |
 | Review | Independent second-line review found one live-attach restore path that produced a row with neither an ordinal nor replay-only state. Both restore branches now assign a positive ordinal to live attachment and reserve ordinal-free rows for cold replay. Focused normal/race proof passed, and final re-review reported no findings. |
 
-## Commands
+## 执行命令
 
 ```text
 go test ./engine/internal/workboard -run 'TestProjection|TestLogicalWorkAdapter.*Projection' -count=1

@@ -1,18 +1,16 @@
-# P51.2 Proof-Bound Auto Bash Core
+# P51.2 依据隔离证据决定 Auto 能否放行
 
 **Status:** historical
 **Completed:** 2026-08-19
 **Adoption:** `project-native`
 
-> **Ownership:** completed Core delivery narrative for proof-bound Auto Bash
-> and critical AllowOnce; current behavior belongs to architecture and operator
-> documentation
+> **Ownership:** P51.2 只允许 Auto 在 `QueryEngine` 把本次 Bash 调用绑定到完整的 Darwin Guest 隔离证明后，省去常规确认。命中高风险字面目标规则的 `rm` 或 `rmdir` 仍须实时询问，只有当次 `AllowOnce` 可以放行。
 
-[交付档案](../README.md) · [同项验证](../../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+[交付档案](../README.md) · [同项验证](../../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md) · [实施记录](../../../superpowers/plans/2026-08-07-p51-2-auto-containment-admission.md)
 
-[Outcome](#outcome) · [Delivery boundary](#delivery-boundary) · [Evidence](#evidence)
+[交付结果](#交付结果) · [Delivery boundary](#delivery-boundary) · [核验依据](#核验依据)
 
-## Outcome
+## 交付结果
 
 P51.2 connected Darwin Guest containment proof to the QueryEngine-owned Auto
 permission path. Ordinary canonical built-in Bash now skips the ordinary
@@ -52,7 +50,7 @@ G28 remains open because environment credentials, shell hooks, configured
 stdio MCP, and hard memory/file-descriptor/process-count limits are still
 outside the accepted enforced envelope.
 
-## Evidence
+## 核验依据
 
 The reproducible proof matrix and explicit claim limits are recorded in
 [`p51-2-auto-containment-admission.md`](../../verification/p51-2-auto-containment-admission.md).

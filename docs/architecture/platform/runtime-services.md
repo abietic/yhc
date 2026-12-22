@@ -1,17 +1,17 @@
-# Runtime Services
+# 后台服务何时启动和停止
 
 **Status:** current
 **Last verified:** 2026-12-02
 
-> **Ownership:** entrypoint-specific background-service construction, rebinding, shutdown, and disconnected helpers
+> **Ownership:** 按入口核对长会话服务的创建、重新绑定与关闭，以及尚未接入的辅助接口。
 
 后台记忆提取和 auto-dream 是否启动，取决于当前入口是否构造长会话服务。
 
 `engine/services` mixes a default session-scoped background worker with helper APIs that currently have no production caller. Service availability is entrypoint-specific; package reachability is not lifecycle wiring.
 
-[入口与生命周期](#entrypoint-lifecycle-matrix) · [后台任务](#default-background-worker) · [恢复与关闭](#resume-and-shutdown) · [交互建议](#interactive-prompt-suggestions) · [未接入的辅助代码](#reachable-but-disconnected-helpers)
+[入口与生命周期](#各入口的服务生命周期) · [后台任务](#默认后台任务) · [恢复与关闭](#恢复与关闭) · [交互建议](#交互式输入建议) · [未接入的辅助代码](#尚未接入服务的辅助接口)
 
-## Entrypoint lifecycle matrix
+## 各入口的服务生命周期
 
 表格是服务是否启动的唯一速查入口。例如 Headless 默认不启动长期服务，即使同一进程
 使用了 `QueryEngine`。交互式根会话有 model 且启用长会话服务时才创建默认后台 worker。
@@ -31,7 +31,7 @@
 
 The `yhc.background` module obtains the selected `core.background` factory. The host supplies inputs for a root session with a model and long-session services enabled. A staged restore defers construction until commit. [Admission](../../../engine/session_activities.go) · [Scope ownership](../../../engine/plugins/session_activities.go)
 
-## Default background worker
+## 默认后台任务
 
 [`BackgroundServices`](../../../engine/services/background_services.go) owns three cooperating services:
 
@@ -43,7 +43,7 @@ The `yhc.background` module obtains the selected `core.background` factory. The 
 
 The service model function is adapted from the engine chat model in [`backgroundModelCall`](../../../engine/session_activities.go). The shared memory store uses `<transcript-dir>/memory` with a larger limit when long-session services are enabled; ordinary engines use a per-session memory directory.
 
-## Resume and shutdown
+## 恢复与关闭
 
 An ordinary resume rebinds the selected factories to the target session. The old worker stops before its replacement starts. A staged restore validates the live module graph at commit and starts the activities once for the restored identity. A failed activation rolls back the acquired owners. [Session activities](../../../engine/plugins/session_activities.go) · [Restore](../../../engine/restore_staging.go)
 
@@ -128,7 +128,7 @@ configuration, hooks, tool input, and ACP clients cannot broaden the matrix.
 
 Entrypoints that construct an engine must close it. Adding a goroutine without a corresponding owner, cancellation path, and join boundary is a lifecycle bug.
 
-## Interactive prompt suggestions
+## 交互式输入建议
 
 The root TUI and AppServer read the merged `prompt_suggestions` setting. For an eligible session the `yhc.prompt-suggestions` module constructs the selected `core.promptSuggestions` implementation. Both clients request a result through the same engine method. The default implementation uses the guarded model call below. [Selection example](../runtime/core-module-composition.md#替换一个会话活动) · [Request boundary](../../../engine/prompt_suggestion.go)
 
@@ -261,7 +261,7 @@ durable event or stored until accepted into an ordinary draft. Evidence owners:
 [`prompt_suggestion_test.go`](../../../server/appserver/prompt_suggestion_test.go)
 and [`prompt_suggestion.test.mjs`](../../../desktop/test/prompt_suggestion.test.mjs).
 
-## Other active service-like behavior
+## 其他已接入的后台行为
 
 The TUI owns welcome-tip persistence and scheduling through [`NewPersistentTipHistory`](../../../internal/tui/welcome.go) and `NewTipScheduler`. This behavior is TUI-specific and is not part of `QueryEngine` background services.
 
@@ -276,7 +276,7 @@ attestation, rejects a live or unprovable PID, and verifies a stable pinned
 snapshot before no-replace promotion. This wiring is state continuity, not a
 claim that durable scheduled execution is an active product service.
 
-## Reachable but disconnected helpers
+## 尚未接入服务的辅助接口
 
 Current production callers do not construct or invoke these `engine/services` APIs:
 
@@ -287,7 +287,7 @@ Current production callers do not construct or invoke these `engine/services` AP
 
 Their package is reachable because active background services and TUI tips share `engine/services`. They must not be described as running services until an entrypoint owns their construction and shutdown.
 
-## Change checklist
+## 修改前的检查项
 
 For any service addition or lifecycle change, document and test:
 
@@ -299,7 +299,7 @@ For any service addition or lifecycle change, document and test:
 - behavior when the model is nil or construction fails;
 - no goroutine or transport leak after `Close`.
 
-## Additional code references
+## 其他源码入口
 
 - [`QueryEngine.toolExecutor`](../../../engine/engine.go) binds the
   engine-owned CWD and shell manager.

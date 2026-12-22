@@ -1,17 +1,14 @@
-# P20 Plan Mode Interaction And Permission Coherence
+# P20 Plan 模式的审批与权限
 
 **Status:** historical
 **Created:** 2026-07-24
 **Last updated:** 2026-07-28
 
-> **Ownership:** accepted repair contract, historical delivery baseline,
-> adoption decisions, acceptance evidence, and rollback boundaries for
-> Plan-file authorization, Plan approval interaction, further-planning
-> editing, external-editor restoration, and supported-entrypoint convergence
+> **Ownership:** 分别核对方案文件的写入范围、审批时实际看到的内容和恢复后的权限，不能用进入 Plan 模式代替授权。
 
 [设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[User Outcome](#user-outcome) · [Current Reproduction And Evidence](#current-reproduction-and-evidence) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Ownership And State Contract](#frozen-ownership-and-state-contract)
+[用户能看到的变化](#用户能看到的变化) · [Current Reproduction And Evidence](#current-reproduction-and-evidence) · [范围与排除项](#范围与排除项) · [Frozen Ownership And State Contract](#frozen-ownership-and-state-contract)
 
 Root [`migration/PLAN.md`](../PLAN.md) owns execution order and slice state.
 Comparative evidence is frozen in
@@ -33,7 +30,7 @@ runtime state. P20.R3 made the TUI confirmation state visible, reran the full
 corrected cross-entrypoint/recovery/race/PTY matrix, and closed G10. Root
 `migration/PLAN.md` now promotes G11.A.
 
-## User Outcome
+## 用户能看到的变化
 
 Plan Mode is predictable:
 
@@ -63,7 +60,7 @@ the final visible caret, and P20.R3 found that the TUI confirmation state was
 still not rendered. The final repair now exposes risk text plus explicit
 No/Yes choices, and the corrected closeout record owns the consolidated proof.
 
-## Decision
+## 当时的决定
 
 P20 is `combine`:
 
@@ -100,7 +97,7 @@ distinct choice after external-editor terminal reacquisition. The original
 reproduction and cross-reference decision are recorded in the
 [`Plan Mode interaction audit`](../reference/runtime/plan-mode-interaction-permission-audit.md).
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P20 owns:
 
@@ -875,7 +872,7 @@ tests. P20.R3 passed the complete supported-entrypoint, recovery,
 permission-race, and external-editor PTY matrix. No gate was waived because
 generic Plan or terminal tests were green.
 
-## Source Owners
+## 实现位置
 
 | Boundary | Current source owner | Repair role |
 |---|---|---|

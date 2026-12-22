@@ -1,19 +1,16 @@
-# 2026-07-23 Runtime Hardening Closeout
+# 2026-07-23 运行时加固
 
 **Status:** historical
 **Completed:** 2026-07-23
 **Last verified:** 2026-07-23
 
-> **Ownership:** delivery boundaries, adoption decisions, compatibility impact,
-> and verification evidence for the post-P13-P18 TUI startup, ProjectGraph
-> interrupt admission, TodoWrite permission/state hardening, and iteration
-> closeout-gate reliability
+> **Ownership:** P13 至 P18 之后，分别核对 TUI 启动、ProjectGraph 中断准入、`TodoWrite` 的权限与状态，以及迭代结束时的检查。
 
 [交付档案](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
 
-[Outcome](#outcome) · [Preserved Invariants](#preserved-invariants) · [Non-Goals](#non-goals) · [Evidence](#evidence)
+[交付结果](#交付结果) · [Preserved Invariants](#preserved-invariants) · [不在本次范围内的事项](#不在本次范围内的事项) · [核验依据](#核验依据)
 
-## Outcome
+## 交付结果
 
 Three independently reviewable fixes closed the iteration without changing the
 single ProjectGraph execution owner or adding an Eino/Eino-ext fork.
@@ -47,7 +44,7 @@ and the minimum Go, lint, test, and build coverage remain unchanged.
 - Leader and child Todo lists remain process-local and isolated by the exact
   runtime Session/Agent pair; model input cannot choose another scope.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - No new Graph topology, Eino dependency, Eino/Eino-ext source change, durable
   schema, Agent lifecycle, or transport-specific queue owner was added.
@@ -58,7 +55,7 @@ and the minimum Go, lint, test, and build coverage remain unchanged.
 - CI reliability work did not relax a required gate, increase the PTY timeout,
   or skip the minimum-supported-Go test/build path.
 
-## Evidence
+## 核验依据
 
 Focused coverage included:
 

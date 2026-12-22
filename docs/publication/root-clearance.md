@@ -6,11 +6,11 @@
 
 > **Ownership:** 保留初次发布的脱敏数量、依赖清单摘要、校验条件和复现方法。
 
-下面的数字对应 2026-08-10 审核的候选树。检查今天的版本时，请回到[当前发布流程](README.md)重新生成证据。不要把旧清单的摘要或数量用作新版本的预期值。
+这些数字对应 2026-08-10 审核的候选树。次日的仓库设置与 CI 结果见[公开发布记录](../superpowers/plans/2026-08-09-yhc-public-release-program.md#2026-08-11-发布记录)。检查今天的版本时，请回到[当前发布流程](README.md)重新生成证据。不要把旧清单的摘要或数量用作新版本的预期值。
 
-[来源分类](#cleared-source-set) · [核验结果](#redacted-verification-summary) · [证据标识](#bootstrap-evidence-anchors) · [复现命令](#reproduction)
+[来源分类](#通过审查的源码范围) · [核验结果](#脱敏后的验证结果) · [证据标识](#首次发布的证据) · [复现命令](#复现步骤)
 
-## Cleared source set
+## 通过审查的源码范围
 
 The final tracked inventory contained 1,834 included regular files and no
 `exclude`, `rewrite`, `unresolved`, submodule, symlink, or special-file row.
@@ -25,7 +25,7 @@ Source mappings retain provenance and learning value. They do not grant rights,
 replace third-party terms, or make a reference implementation the product
 specification. No source path remained in `rewrite` state.
 
-## Redacted verification summary
+## 脱敏后的验证结果
 
 | Gate | Bootstrap cleared result |
 |---|---|
@@ -43,7 +43,7 @@ SHA-256, and a low-cardinality purpose. They are exact current observations,
 not path, pattern, value, or detector waivers. Missing, changed, duplicated, or
 stale tuples fail closed.
 
-## Bootstrap evidence anchors
+## 首次发布的证据
 
 | Evidence | SHA-256 or version |
 |---|---|
@@ -63,7 +63,7 @@ digest, materialized-tree digest, file count, and policy, expression, and tree
 pass statuses. Current CycloneDX output, timestamps, and raw tool reports belong
 only to ignored `build/publication/` evidence.
 
-## Reproduction
+## 复现步骤
 
 From a clean committed private source candidate:
 

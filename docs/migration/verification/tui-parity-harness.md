@@ -1,4 +1,4 @@
-# Four-Project TUI Parity Harness
+# 四个终端客户端的交互对照
 
 **Status:** verification
 **Last verified:** 2026-07-16
@@ -6,12 +6,11 @@
 **Build tag:** `parity`
 **Implementation:** `internal/tui/parity/`
 
-> **Ownership:** reproducible multi-project PTY comparison procedure; current
-> TUI contracts live in [`architecture/tui/README.md`](../../architecture/tui/README.md)
+> **Ownership:** 在真实伪终端中运行程序，用 VT 模拟器读取画面并等待语义内容稳定。结果仅覆盖脚本实际走过的交互。
 
 [验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Invocation Matrix](#invocation-matrix) · [Commands](#commands)
+[Invocation Matrix](#invocation-matrix) · [执行命令](#执行命令)
 
 ## Purpose
 
@@ -69,7 +68,7 @@ This implementation follows the local Codex source evidence:
 - project branding, including Codex, is replaced only for structural diffs;
 - raw and plain captures remain available for debugging.
 
-## Commands
+## 执行命令
 
 Verify the deterministic Codex boundary:
 

@@ -1,17 +1,16 @@
-# P51.1 Darwin Guest Seatbelt
+# P51.1 在 macOS 上隔离模型发起的 Bash
 
 **Status:** historical
 **Completed:** 2026-08-08
 **Adoption:** `project-native`
 
-> **Ownership:** completion record for the P51.1 Darwin Guest subset; current
-> execution and permission behavior belongs in architecture and operator guides
+> **Ownership:** 在 Darwin 的 amd64 和 arm64 上，为模型 Bash 绑定 Seatbelt 限制，把工作区内写入、后台子进程、持久 Shell 与取消纳入同一生命周期。
 
-[交付档案](../README.md) · [同项验证](../../verification/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
+[交付档案](../README.md) · [同项验证](../../verification/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md) · [实施记录](../../../superpowers/plans/2026-08-07-p51-1-darwin-guest-seatbelt.md)
 
-[Outcome](#outcome) · [Compatibility And Remaining Risk](#compatibility-and-remaining-risk) · [Evidence](#evidence)
+[交付结果](#交付结果) · [Compatibility And Remaining Risk](#compatibility-and-remaining-risk) · [核验依据](#核验依据)
 
-## Outcome
+## 交付结果
 
 Model-issued Bash on Darwin amd64/arm64 now defaults to a real Seatbelt
 `workspace-write` Guest binding. The adapter uses only
@@ -53,7 +52,7 @@ while removing the adapter would make Guest Bash unavailable; silently falling
 back to ambient is not a valid partial rollback. Existing process-group cleanup
 must remain even if the containment slice is reverted.
 
-## Evidence
+## 核验依据
 
 Real Darwin capability, escape, Go/Make/Git product, control-plane write,
 configuration-authority, cross-entrypoint, restore, child, async hook, stdio

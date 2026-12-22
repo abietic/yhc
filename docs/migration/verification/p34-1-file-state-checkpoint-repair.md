@@ -1,18 +1,16 @@
-# P34.1 File-State Checkpoint Repair Verification
+# P34.1 文件状态检查点修复
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P34.1 only
 
-> **Ownership:** reproducible acceptance evidence for incremental file-state
-> error propagation, one complete turn-local repair, replay, concurrency,
-> terminal settlement, and unchanged successful tool semantics.
+> **Ownership:** 模拟增量写入失败，依次观察错误传递、回合内修复、并发回放和最终结算。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p34-1-file-state-checkpoint-repair.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
 
-[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+[验收依据](#验收依据) · [仓库验收](#仓库验收)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -27,7 +25,7 @@
 | Ownership | QueryEngine alone selects append versus full checkpoint and holds no QueryEngine mutex across recorder I/O. Compatibility rewrite APIs are not repair owners. |
 | Review | Independent persistence/concurrency review found no production defect and requested the added uncertainty, explicit-resume, and mixed-concurrency proofs. |
 
-## Focused Commands
+## 定向验证命令
 
 ```text
 go test ./engine -run '^TestP341' -count=1
@@ -36,7 +34,7 @@ go test ./engine -run '^(TestP341|TestQueryEngineNormalCheckpointsAppendMessages
 go test -race ./engine -run '^TestP341' -count=10
 ```
 
-## Source Gates
+## 源码检查
 
 ```text
 test -z "$(rg -n '_ = deps\\.Transcript\\.RecordFileHistorySnapshot' engine/tool_execution.go || true)"
@@ -47,7 +45,7 @@ The first gate prevents restoration of the ignored incremental error. The
 second keeps compatibility rewrite APIs out of the repair implementation and
 its proof.
 
-## Repository Closeout
+## 仓库验收
 
 ```text
 make fmt

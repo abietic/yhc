@@ -1,19 +1,18 @@
-# Entrypoints and Transports
+# 命令入口与传输方式
 
 **Status:** current
 **Wiring:** supported composition roots are active; legacy structured and remote transport surfaces remain inactive
 **Last verified:** 2026-10-26
 
-> **Ownership:** This file owns executable entrypoints, process-level protocol
-> surfaces, and whether transport packages are production-wired. MCP client and
-> MCP server architecture are separate concerns owned by
-> [`mcp.md`](../capabilities/mcp.md) and the migration architecture docs.
+> **Ownership:** 定位命令行程序、协议服务及实际接入生产路径的传输组件。
 
-> 每个命令或服务都在这里映射到实际的 runtime、transport 和刻意不启动的服务。独立 MCP server 只构造工具 registry。
+相关资料　[MCP 客户端与独立服务](../capabilities/mcp.md)
 
-[已接入的入口](#production-entrypoints) · [未激活的协议](#inactive-transport-surfaces) · [生产调用](#code-references) · [示例](#example)
+从命令名查入口实际创建的运行时、传输方式和后台服务。例如，独立 MCP 服务会构建工具注册表，无需启动完整的对话循环。
 
-## Production Entrypoints
+[已接入的入口](#生产入口) · [未激活的协议](#尚未接入的传输方式) · [生产调用](#源码入口) · [示例](#示例)
+
+## 生产入口
 
 这张图用于先判断进程边界，再追查询行为。`yhc serve mcp` 是直接 registry dispatch，
 所以它没有会话恢复或模型循环。`serve app` 先由 AppServer 接住 HTTP/SSE，再为激活的
@@ -197,9 +196,9 @@ attempt; Plain and Headless write it only to stderr; ACP sends the private
 `_session/status` extension; library callers receive typed events without a
 forced writer. The notice never enters assistant history, transcripts, or
 structured headless output. Detailed admission and disposal semantics belong
-to [`model-providers.md`](model-providers.md#bounded-overload-failover).
+to [`model-providers.md`](model-providers.md#过载时的切换上限).
 
-## Inactive transport surfaces
+## 尚未接入的传输方式
 
 P52.1 production-wires only `engine/transport`'s versioned lifecycle projector
 and writer to headless `exec`. Its older bidirectional `StructuredIO` and
@@ -214,7 +213,7 @@ These inactive surfaces must not be described as the transport used by IDEs or
 the current SDK path. ACP stdio remains the production IDE-facing protocol
 entrypoint.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -237,7 +236,7 @@ entrypoint.
 | disconnected legacy structured I/O | [`engine/transport/structured_io.go`](../../../engine/transport/structured_io.go) |
 | disconnected remote transport | [`engine/remote/transport.go`](../../../engine/remote/transport.go), [`engine/remote/transport.go`](../../../engine/remote/transport.go) |
 
-## Example
+## 示例
 
 ```bash
 # Canonical non-interactive execution with one JSON result:

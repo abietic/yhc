@@ -1,19 +1,17 @@
-# P49 Default-On Budget-Optional Goal
+# P49 默认启用 Goal，允许省略预算
 
 **Status:** historical
 **Created:** 2026-08-07
 **Approved:** 2026-08-07
 **Completed:** 2026-08-07
 
-> **Ownership:** retained target contract, compatibility boundary, and
-> promotion evidence for the completed default-enabled, budget-optional Goal
-> and restart-safe provider-attempt admission repair
+> **Ownership:** 在受支持的 TUI 和 Plain 入口中，已保存的根会话在未指定开关时默认启用 Goal。创建目标可以省略 token 预算，恢复后仍保留这一选择。显式预算必须为正数。
 
 [设计契约](README.md) · [同项验证](../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
 
-[Decision](#decision) · [Observable Contract](#observable-contract) · [Atomic Implementation Boundary](#atomic-implementation-boundary) · [Deterministic Acceptance Evidence](#deterministic-acceptance-evidence)
+[当时的决定](#当时的决定) · [可观察的行为](#可观察的行为) · [Atomic Implementation Boundary](#atomic-implementation-boundary) · [Deterministic Acceptance Evidence](#deterministic-acceptance-evidence)
 
-## Decision
+## 当时的决定
 
 Make Goal discoverable by default and let an explicitly created Goal execute
 immediately without inventing a token budget. A token budget is an optional
@@ -58,7 +56,7 @@ matched its pending admission.
 | Default-enable Goal with a project-selected numeric budget | Reject | No measured value is safe across providers, models, context sizes, and user workloads. A guessed number either wastes money or stops useful work unpredictably. |
 | Default-enable discovery but keep nil-budget Goals paused | Reject | Makes the command visible without delivering its primary action and preserves the current multi-step configuration trap. |
 
-## Observable Contract
+## 可观察的行为
 
 ### Capability and creation
 
@@ -155,7 +153,7 @@ of these fields. Removing, changing, or mixing any logical request, attempt,
 profile, retry, Goal, turn, generation, ledger, or provider-call identity fails
 closed and starts no replacement call.
 
-## Entrypoint Contract
+## 各入口的行为约定
 
 | Entrypoint | Default-on behavior | Boundary retained |
 |---|---|---|
@@ -243,7 +241,7 @@ packs, `go run ./scripts/migration_manifest.go check`, `make docs-check`, and
 `git diff --check`. Local deterministic evidence does not claim live-provider,
 physical-terminal, monetary-cost, or representative-adoption validation.
 
-## Rollback
+## 回退条件与步骤
 
 Use the P49-capable binary to pause active Goals and settle or fail closed every
 pending admission and continuation first. Confirm that no Goal work remains in
@@ -265,7 +263,7 @@ adds no downgrade writer. Returning to an older binary can make a new-format
 Goal unavailable until the P49-capable binary is restored or the user clears
 the Goal.
 
-## Source Owners
+## 实现位置
 
 | Boundary | Current owner |
 |---|---|
@@ -279,7 +277,7 @@ the Goal.
 | TUI and Plain create-and-dispatch | [`QueryEngine.applyGoalCommand`](../../../engine/goal_command.go#L13) and the entrypoint consumers |
 | ACP negotiated control | [`Agent.acpGoalCapabilityConfig`](../../../server/acp/agent.go#L1550) and the Goal extension adapter |
 
-## Promotion Gate
+## 进入下一阶段的条件
 
 The user approved this written contract on 2026-08-07 and confirmed all of
 these statements together:

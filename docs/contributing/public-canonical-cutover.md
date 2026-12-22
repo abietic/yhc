@@ -6,11 +6,11 @@
 
 > **Ownership:** 保留私有历史工作区和公开工作区切换时的检查方法及恢复条件。
 
-这份记录针对一次特定的工作区迁移。日常开发请从[贡献指南](README.md)开始。不要根据旧文档中的分支状态、目录示例或 PR 编号推断当前机器已经完成哪一步。
+这次切换涉及公开开发目录和私有历史归档。查设计前提或工具边界，请读[切换方案](../superpowers/specs/2026-08-15-public-canonical-cutover-design.md)。日常开发请从[贡献指南](README.md)开始。不要根据旧文档中的分支状态、目录示例或 PR 编号推断当前机器已经完成哪一步。
 
-核对时先读[停止条件](#stop-conditions)，再查看[切换前的清单](#3-capture-and-verify-before-moving)和[恢复步骤](#rollback)。采集和验证命令只读 Git 与项目树，会在外部写入清单。移动目录、修复工作树、改远程和删除归档都不由它执行。
+核对时先读[停止条件](#必须停止的情况)，再查看[切换前的清单](#3-移动前采集并核验)和[恢复步骤](#回退条件与步骤)。采集和验证命令只读 Git 与项目树，会在外部写入清单。移动目录、修复工作树、改远程和删除归档都不由它执行。
 
-## Stop conditions
+## 必须停止的情况
 
 Stop instead of moving anything when capture or verification reports any of
 these conditions:
@@ -28,7 +28,7 @@ these conditions:
 Do not translate a stop into cleanup. Preserve the current trees and diagnose
 the mismatch first.
 
-## 1. Choose paths outside the repositories
+## 1. 在仓库外选择路径
 
 Use canonical absolute paths. The manifest must be outside the public checkout,
 every private move root, and every archive destination.
@@ -45,7 +45,7 @@ Run live capture and preflight on Darwin. Other platforms compile the command
 but intentionally fail closed because recursive process occupancy cannot be
 proved there.
 
-## 2. Create the private input
+## 2. 准备私有清单的输入
 
 The input is strict JSON: unknown fields and trailing values are rejected. It
 must contain exactly one mapping for every present worktree, no mapping for an
@@ -109,7 +109,7 @@ Use `sha256` only for an explicitly allowlisted regular dirty file. Keep
 digests, never file bodies, prompts, transcripts, credentials, command lines,
 environments, stash contents, or Git object bodies.
 
-## 3. Capture and verify before moving
+## 3. 移动前采集并核验
 
 Do not run the live cutover from an unmerged topic branch. After the recovery
 tooling PR is reviewed, merged, and present in the public checkout, run the
@@ -129,7 +129,7 @@ every task, terminal, editor, indexer, and background process that touches a
 move root, then run `pre-move` again immediately before the authorized rename.
 If anything can have changed after that result, stop and re-run it.
 
-## 4. Perform the external move and repair
+## 4. 独立执行移动与工作树修复
 
 Only the operator performs this step. Move each present linked worktree first
 and the main checkout last, using the exact frozen source/destination mapping.
@@ -151,7 +151,7 @@ or deleting the archive.
 Start every subsequent development task from the public checkout. Keep the
 archived private-history origin unchanged as the recovery identity.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback is also operator-owned and uses the same point-in-time rule:
 

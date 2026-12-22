@@ -1,10 +1,9 @@
-# TUI Workstream History
+# 终端结构与交互改造的历史分工
 
 **Closed:** 2026-07-11
 **Status:** historical
 
-> **Ownership:** historical T0-T8 and M0-M7 workstream decomposition; not an
-> active plan
+> **Ownership:** 按 T0–T8 和 M0–M7 两组工作追溯 2026-07-11 结项时的结构与交互决策，后续设计另查各阶段记录。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 

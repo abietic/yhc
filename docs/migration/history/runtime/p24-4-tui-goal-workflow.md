@@ -1,24 +1,19 @@
-# P24.4 TUI Goal Workflow
+# P24.4 在 TUI 中管理目标
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for P24.4. Current Goal execution,
-> runtime-input, command, configuration, and TUI behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`input-queue.md`](../../../architecture/runtime/input-queue.md),
-> [`commands.md`](../../../architecture/capabilities/commands.md),
-> [`configuration.md`](../../../architecture/platform/configuration.md), and
-> [`sessions.md`](../../../architecture/state/sessions.md). Executable order
-> belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 用户开始能在终端创建、查看、修改和暂停目标。目标状态仍由引擎保存。
 
 [交付档案](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Capability And Rollback Boundary](#capability-and-rollback-boundary) · [Evidence](#evidence)
+相关资料　[QueryEngine 会话边界与内核校验](../../../architecture/runtime/query-engine.md) · [运行时输入协调与生效时机](../../../architecture/runtime/input-queue.md) · [斜杠命令的发现与派发](../../../architecture/capabilities/commands.md) · [分层配置快照与生效边界](../../../architecture/platform/configuration.md) · [会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [执行队列](../../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [实际交付范围](#实际交付范围) · [Capability And Rollback Boundary](#capability-and-rollback-boundary) · [核验依据](#核验依据)
+
+## 用户遇到的问题
 
 P24.3 could persist and recover one exact Goal continuation, but every
 production transport deliberately ignored it. A TUI user could not create,
@@ -29,7 +24,7 @@ eligible saved Goal.
 P24.4 closes the first user-visible transport boundary without making Goal a
 generic queue item or enabling it for another entrypoint.
 
-## Delivered Contract
+## 实际交付范围
 
 Goal is an off-by-default saved-root TUI capability. Configuration merges
 `goal.enabled` and `goal.default_token_budget` field by field, rejects a zero
@@ -93,7 +88,7 @@ revert of P24.4 removes only the configuration, command/tool projection,
 dedicated notification, TUI consumer, and progress surface. It does not remove
 the P24.1-P24.3 durable schema or ledger.
 
-## Evidence
+## 核验依据
 
 - [Goal capability, dynamic tools, and safe-terminal completion](../../../../engine/goal_capability.go)
 - [typed Goal command application](../../../../engine/goal_command.go)
@@ -114,7 +109,7 @@ closeout uses `make fmt`, `make lint`, `make lint-new`, `make test`,
 `make build`, `make docs-check`, and `make docs-check-ci`; the closeout is not
 complete unless every local gate passes.
 
-## Remaining Program
+## 当时的后续计划
 
 P24.5a, P24.5b, P24.5c, and P24.6 remain separate queued slices. P24.4 does
 not make Plain automatic, add a headless process-lifetime contract, negotiate

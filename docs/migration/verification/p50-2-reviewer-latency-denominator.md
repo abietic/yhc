@@ -1,16 +1,15 @@
-# P50.2 Reviewer Attempt-Latency Denominator Verification
+# P50.2 评审耗时的样本范围
 
 **Status:** verification
 **Last verified:** 2026-08-08
 
-> **Ownership:** reproducible evidence that reviewer latency describes only
-> retained audit events with both an attempt and a terminal result
+> **Ownership:** 区分符合评审条件、实际尝试和收到终态的事件，检查延迟样本数与分位数是否采用同一口径。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md) · [实施记录](../../superpowers/plans/2026-08-07-p50-2-reviewer-latency-denominator.md)
 
-[Contract](#contract) · [Test-First Evidence](#test-first-evidence)
+[行为约定](#行为约定) · [Test-First Evidence](#test-first-evidence)
 
-## Contract
+## 行为约定
 
 `BuildReviewAuditReport` keeps eligible, attempt, terminal, comparison, and
 corpus denominators independent. One reviewer latency sample exists only when
@@ -51,7 +50,7 @@ separate terminal-only store produces unavailable latency and omits both JSON
 percentile fields. Existing path-redaction, retention, and delete assertions
 remain unchanged.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/permission/ -run '^TestBuildReviewAuditReport' -count=1
@@ -72,7 +71,7 @@ All listed local commands pass on the final closeout tree. `make test`
 completed 7,239 tests with three explicitly opt-in skips; the third-party ACP
 SDK suite also passed. Remote CI remains a separate merge gate.
 
-## Evidence Limits
+## 证据能说明什么
 
 This verifies retained-window measurement semantics, not reviewer quality,
 representative latency, corpus coverage, or enforcement readiness. It does not

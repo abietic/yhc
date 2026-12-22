@@ -1,17 +1,15 @@
-# P49 Default-Enabled Budget-Optional Goal Verification
+# P49 默认启用与可选预算
 
 **Status:** verification
 **Last verified:** 2026-08-07
 
-> **Ownership:** reproducible evidence that supported composition roots
-> default-enable Goal, explicit unbudgeted work runs durably, and provider
-> admission remains exactly attributable across restart
+> **Ownership:** 分别检查未填写配置、未设预算和显式设定正预算的情况，再验证重启后继续目标时能否区分这些状态。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md) · [实施记录](../../superpowers/plans/2026-08-07-p49-goal-default-unbudgeted.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 Missing production Goal configuration projects `Enabled=true` and no numeric
 budget. Explicit create or resume is still required. Nil budget disables only
@@ -25,7 +23,7 @@ budget identity. Provider-admission version 2 persists and strictly settles the
 logical request plus model attempt ID, index, profile, and retry index. Legacy
 in-flight admission without that proof is retained and fails closed.
 
-## Deterministic Evidence
+## 可重复的验证
 
 Focused engine fixtures prove unbudgeted create/resume, cumulative usage,
 adding a cap after usage, exact-once continuation, schema migration, mutated
@@ -49,7 +47,7 @@ fixture writes a real Session message, pauses and checkpoints an unbudgeted
 Goal, restarts with `enabled:false`, and proves paused state, zero runtime
 items, no Goal wake channel, and no valid Goal claim.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/ -run 'TestP49|TestP294GoalUsageKeepsExactAttemptAttribution|TestP243|TestP244RecoveredGoalItemSignalsDedicatedOnly' -count=1
@@ -75,7 +73,7 @@ All listed commands pass on the final closeout tree. Remote CI was not used as
 acceptance evidence under the explicit usage-availability waiver; it is not
 described as green.
 
-## Evidence Limits
+## 证据能说明什么
 
 Provider behavior is exercised through deterministic in-process seams. PTY
 tests prove subprocess and terminal-protocol behavior, not a physical font or

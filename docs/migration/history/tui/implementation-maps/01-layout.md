@@ -1,19 +1,19 @@
-# TUI Implementation Map 01: Layout and Visual Structure
+# 终端实现对照 01 · 布局
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 按欢迎页、内容区与底部控件查找布局差异，区分规划时的缺口与后来保留的回归证据。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Post-Parity Layout Boundary](#post-parity-layout-boundary) · [Evidence Rule](#evidence-rule)
+[Post-Parity Layout Boundary](#post-parity-layout-boundary) · [证据要求](#证据要求)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -24,7 +24,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 The reference uses `FullscreenLayout.tsx` with this vertical structure:
 
@@ -55,7 +55,7 @@ Key visual elements:
 - **Spinner** lives inside the scroll area, directly above the input
 - **Bottom slot** has max 50% height and does not scroll
 
-## Implementation State at Closeout
+## 结项时的实现
 
 ```
 ┌─────────────────────────────────────────────────┐  ← tea.WithAltScreen (fullscreen)
@@ -90,7 +90,7 @@ Implemented features:
 - **Command hint arrow-key navigation** — up/down/enter/tab selection with reverse-video highlight
 - **Color system** — claude orange `#D77757`, permission blue-purple `#B1B9F9`, success green, error red
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Status |
 |--------|-----------|---------|--------|
@@ -109,14 +109,14 @@ Implemented features:
 | Modal composition | Absolute overlay with one focus owner | Formal dialog stack over the owned overlay rectangle | **Done** |
 | Wide sidebar | Context-dependent side content | Reserved zero-width sidebar rectangle; responsive sidebar deferred | **Partial** |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Primary entrypoint: interactive TUI from `cmd/eino-agent/cmd/root.go`.
 - Shared dependency: application lifecycle must preserve session shutdown,
   interruption, and terminal restoration behavior.
 - No business logic should be introduced into layout helpers.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -257,11 +257,11 @@ is why this section stays `Partial`.
 - [x] Activity/task rows and hint borders are included in the budget.
 - [x] Modal input cannot leak into chat mouse/keyboard handling.
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Header shows product name + version + model + cwd (no separator line)
 - [x] Input area uses `❯` prompt character (bordered variant)
@@ -274,7 +274,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Narrow terminals (< 40 cols) don't break layout
 - [x] Alternate screen mode (`tea.WithAltScreen`) has one lifecycle owner
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/app.go` — `renderHeader()`, `renderEditor()`, `View()`, `renderSpinner()`, lifecycle messages
 - `cmd/eino-agent/cmd/root.go` — alternate-screen and capability-derived mouse startup

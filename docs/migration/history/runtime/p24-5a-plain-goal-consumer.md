@@ -1,22 +1,19 @@
-# P24.5a Plain Goal Consumer
+# P24.5a 在 Plain 模式中管理目标
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for P24.5a. Current Goal admission and
-> Plain behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`commands.md`](../../../architecture/capabilities/commands.md), and
-> [`interaction-modes-and-commands.md`](../../../guides/interaction-modes-and-commands.md).
-> Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 逐行入口对已保存的根会话开放 `/goal`。当时默认关闭，默认值的后续变化见 P49。
 
 [交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[Outcome](#outcome) · [Input And Admission Contract](#input-and-admission-contract) · [Capability Boundary](#capability-boundary) · [Evidence](#evidence)
+相关资料　[斜杠命令的发现与派发](../../../architecture/capabilities/commands.md) · [按任务选择交互模式与命令](../../../guides/interaction-modes-and-commands.md) · [执行队列](../../PLAN.md)
 
-## Outcome
+[交付结果](#交付结果) · [Input And Admission Contract](#input-and-admission-contract) · [Capability Boundary](#capability-boundary) · [核验依据](#核验依据)
+
+## 交付结果
 
 Saved-root Plain now exposes the same off-by-default engine-owned `/goal`,
 `get_goal`, and `update_goal` authority as TUI and automatically consumes the
@@ -62,7 +59,7 @@ TUI or Plain engines. Plan, disabled, ephemeral, child/review, headless, ACP,
 administration, and standalone MCP contexts remain excluded. The shipped
 feature default stays off and no numeric token budget is introduced.
 
-## Evidence
+## 核验依据
 
 - [process-lifetime input broker](../../../../cmd/yhc/cmd/plain_input.go)
 - [Plain idle/input/Goal driver and renderer](../../../../cmd/yhc/cmd/plain_repl.go)
@@ -80,7 +77,7 @@ Focused Plain/Goal tests and race variants pass. Repository closeout uses
 `make docs-check`, `make docs-check-ci`, manifest validation, and
 `git diff --check`.
 
-## Rollback
+## 回退条件与步骤
 
 Disable Plain Goal capability first, use the engine stop owner to pause active
 Plain work, retire any unadmitted cursor, and verify no Goal item is
@@ -89,7 +86,7 @@ and tool-capability extension together. TUI Goal behavior, versioned Goal
 state, provider usage, and the dedicated dormant item remain readable; no
 rollback path reinterprets a Goal item as generic steering.
 
-## Remaining Program
+## 当时的后续计划
 
 P24.5b explicit bounded headless execution, P24.5c negotiated ACP control, and
 P24.6 measured default promotion remain separate queued slices.

@@ -1,17 +1,16 @@
-# P20.2 Shared Plan Feedback Editor
+# P20.2 在审批时编辑多行反馈
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption, compatibility, rollback, and
-> verification evidence for the completed Plan feedback-editor slice
+> **Ownership:** 审批框复用了常规输入框的文本编辑能力，同时限制编辑区尺寸，让用户能查看正在提交的多行意见。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Exclusions](#exclusions) · [Verification](#verification)
+[交付结果](#交付结果) · [Exclusions](#exclusions) · [验证方法](#验证方法)
 
-## Outcome
+## 交付结果
 
 Plan approval now opens a visible multiline feedback editor that behaves like
 the normal composer where their contracts overlap. Both use one bounded
@@ -80,7 +79,7 @@ P20.3 remains the sole owner of:
 Plan reload preservation in unit tests established the state substrate for
 P20.3; it was not treated as terminal or PTY evidence.
 
-## Verification
+## 验证方法
 
 Focused tests covered multiline and Unicode input, word/Home/End movement,
 delete/backspace, paste, undo, empty feedback, Esc, effective custom bindings,
@@ -92,7 +91,7 @@ and scoped race tests passed.
 Repository-wide format, lint, test, build, new-lint, documentation, manifest,
 and diff gates passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the shared textarea helper, Plan feedback textarea/undo state, key
 resolver reset, semantic input styles, focused tests/golden, and documentation

@@ -1,19 +1,27 @@
-# ACP v1 Cross-Boundary Remediation Design
+# ACP v1 的五处边界修复
 
 **Status:** historical
 **Last verified:** 2026-08-07
 **Completed:** 2026-08-07
 **Source snapshot:** `origin/master` at `b2c4c67b1bc7a6cdb454bccf58c2a3b2d063a1df`
 
-> **Ownership:** retained source-snapshot design and decomposition for the five
-> completed ACP v1 boundary repairs; current behavior remains owned by
-> [`acp-adapter.md`](../../architecture/platform/acp-adapter.md), reproduced
-> gaps by [`REMAINING.md`](../../migration/REMAINING.md), and accepted execution
-> order by [`PLAN.md`](../../migration/PLAN.md)
+> **Ownership:** 如何让会话删除、Plan 权限请求、工具结果回放和 MCP 环境变量保持一致，并撤下私有会话迁移接口？
 
 [设计说明](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Repair 4: Give MCP Environment Keys One OS Identity](#repair-4-give-mcp-environment-keys-one-os-identity) · [Verification and Completion Boundary](#verification-and-completion-boundary) · [Non-Goals](#non-goals)
+P48.1 至 P48.5 分别交付。范围止于 ACP v1。
+
+| 实施记录 | 当时需要核对的结果 |
+|---|---|
+| [P48.1 从正确的项目根目录删除 ACP 会话](../plans/2026-08-07-p48-1-acp-session-root-delete.md) | 相同会话标识对应多个根目录时停止删除。完全未知的标识仍须满足默认根目录下重复删除的约定。 |
+| [P48.2 贯通计划工具与权限请求的标识](../plans/2026-08-07-p48-2-acp-plan-tool-identity.md) | 让一次调用触发多轮权限确认。客户端应能将它们归到同一次调用，且最终只收到一次结束事件。 |
+| [P48.3 让 ACP 回放保留字符串类型](../plans/2026-08-07-p48-3-acp-string-raw-output.md) | 分别比较实时事件与恢复后的事件。对象、数组和数字外形的文本都应保留字符串类型及相同内容。 |
+| [P48.4 统一 MCP 环境变量名的比较规则](../plans/2026-08-07-p48-4-mcp-environment-identity.md) | 对只差大小写的两个键，分别检查重复键判断、指纹与最终环境。Windows 与区分大小写的平台应各自保持一致。 |
+| [P48.5 移除私有 ACP 会话迁移接口](../plans/2026-08-07-p48-5-remove-private-session-migration.md) | 两种调用都应按未知扩展返回，且没有导入、导出等副作用。常规会话操作需要单独回归。 |
+
+**相关约束**　[未解决的缺口](../../migration/REMAINING.md) · [`PLAN.md`](../../migration/PLAN.md)
+
+[设计决定](#设计决定) · [修复四 按操作系统比较 MCP 环境变量名](#修复四-按操作系统比较-mcp-环境变量名) · [验证与结项范围](#验证与结项范围) · [不在本次范围内的事项](#不在本次范围内的事项)
 
 This document lets an ACP maintainer decide what must change, what must remain
 stable, and how each repair can be verified independently. It must be refreshed
@@ -21,7 +29,7 @@ if the ACP SDK binding, session lifecycle, permission identity, canonical tool
 projection, stdio environment overlay, or extension dispatcher changes before
 the corresponding slice starts.
 
-## Decision
+## 设计决定
 
 Repair five observable ACP v1 boundary defects without introducing a second
 runtime owner or starting an ACP v2 migration:
@@ -43,7 +51,7 @@ The five changes share an ACP compatibility goal but have independent owners,
 tests, and rollback boundaries. They therefore ship as five short-lived
 branches and pull requests, not as one broad adapter rewrite.
 
-## Why the Recorded Implementation Was Unsafe
+## 旧实现的风险
 
 The recorded source snapshot already contained the earlier stream-byte, late
 `rawInput`, command-snapshot, load/replay, and stdio-MCP hardening. Its five
@@ -60,7 +68,7 @@ defects crossed different boundaries:
 These were source-snapshot gaps, not evidence that ACP v1 as a whole was naive.
 The repairs preserved already verified behavior outside these seams.
 
-## Reference and Adoption Decisions
+## 参考证据与取舍
 
 ACP v1 wire semantics remain the protocol authority. The official TypeScript
 SDK and first-party adapters remain schema and lifecycle evidence; the current
@@ -78,7 +86,7 @@ is treated as a negotiated wire version.
 ACP v2, a Rust or TypeScript SDK rewrite, reference-specific runtime stores,
 and client-specific presentation work are outside this repair program.
 
-## Repair 1: Resolve Session Delete Against an Observed Root
+## 修复一 从已确认的根目录删除会话
 
 ### How deletion chooses a root
 
@@ -133,7 +141,7 @@ owned sidecars are gone. A second scenario rebuilds the mapping through
 `session/list` on a fresh agent. A duplicate-ID fixture across two roots must
 return a conflict and prove neither tree changed.
 
-## Repair 2: Keep Plan Permission on the Original Tool Identity
+## 修复二 沿用 Plan 工具调用标识
 
 ### How one tool ID survives every Plan decision
 
@@ -168,7 +176,7 @@ ID and ordering across the whole trace. Reject, timeout, cancellation, and
 blank-ID paths must produce no unrelated tool identity and must not broaden
 permission.
 
-## Repair 3: Preserve Tool Raw Output as Text Across Replay
+## 修复三 回放时保留输出文本
 
 ### What `rawOutput` means
 
@@ -195,7 +203,7 @@ terminal update must expose `RawOutput` with Go dynamic type `string` and exact
 bytes. Existing object-expecting replay assertions are replaced, not retained
 as a compatibility mode.
 
-## Repair 4: Give MCP Environment Keys One OS Identity
+## 修复四 按操作系统比较 MCP 环境变量名
 
 ### How environment keys are canonicalized
 
@@ -229,7 +237,7 @@ runtime acceptance for actual `exec.Cmd` behavior; without a Windows runner,
 closeout must label that evidence unavailable rather than calling a cross-build
 a runtime pass.
 
-## Repair 5: Remove the Unsafe Private Migration Extensions
+## 修复五 撤下私有迁移扩展
 
 ### What is removed
 
@@ -258,7 +266,7 @@ MethodNotFound with no engine construction, Session registration, filesystem
 mutation, or alternate compatibility handler. Existing import/export success
 tests are deleted because retaining them would assert the rejected contract.
 
-## Cross-Slice Invariants
+## 各阶段共用的约束
 
 Every slice preserves these boundaries:
 
@@ -277,7 +285,7 @@ Every slice preserves these boundaries:
 - errors and diagnostics must not include prompts, transcript content,
   environment values, or credentials.
 
-## Delivery Decomposition
+## 交付顺序
 
 The implementation-planning stage creates five independent test-first plans in
 this order:
@@ -296,7 +304,7 @@ by that slice. Migration intake and the one-Ready-slice limit remain controlled
 by `docs/migration/queue.yaml` and `docs/migration/PLAN.md`; this design artifact
 does not promote itself.
 
-## Verification and Completion Boundary
+## 验证与结项范围
 
 Each implementation slice begins with a failing regression at the public seam,
 then runs the smallest applicable focused and risk-specific pack. ACP wire,
@@ -320,7 +328,7 @@ Local gates, remote CI, cross-compilation, and real Windows runtime evidence
 are reported separately. A green Unix build cannot be described as a Windows
 runtime test, and ignored CI cannot be described as green.
 
-## Recorded Source Owners
+## 当时的源码入口
 
 The exact historical contents are bound by the source-snapshot commit in this
 document's metadata. Links intentionally target files rather than mutable line
@@ -337,7 +345,7 @@ numbers.
 | Stdio process environment | [`inheritedEnvironmentWithOverlay`](../../../engine/mcp/stdio_transport.go) | Owned the exact environment given to the child process |
 | Private extension dispatch | [`Agent.HandleExtensionMethod`](../../../server/acp/streaming.go) | Owned which unadvertised extension names were callable |
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - Diagnosing or rewriting provider-generated assistant whitespace.
 - Changing tool `rawInput`, command discovery, public Session replay, Goal,

@@ -1,18 +1,16 @@
-# P35.1 TUI Notification Lifecycle
+# P35.1 终端通知的生命周期
 
 **Status:** historical
 **Closed gaps:** G8
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for bounded engine-to-TUI notification
-> delivery, Bubble Tea-owned redraw and TTL expiry, G8 closure, and unchanged
-> non-TUI notification behavior.
+> **Ownership:** 把通知的投递、重绘与到期清理串起来，核对空闲时通知能否在五秒展示期结束后消失。
 
 [终端档案](README.md) · [同项验证](../../verification/p35-1-tui-notification-lifecycle.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility and Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P35.1 completed the accepted `combine` contract and closed G8. Interactive
 notifications retain status-line placement, Info/Success/Warning/Error
@@ -52,7 +50,7 @@ earliest value. An earlier replacement advances the generation, stale ticks
 are inert, and eviction that moves the real deadline later leaves the earlier
 wake in place until it reconciles.
 
-## Proof and Review
+## 验证与评审
 
 Focused deterministic tests cover typed delivery, no direct App mutation,
 pre-run offer, blocked `Program.Send` and reentrant Update backpressure,
@@ -68,7 +66,7 @@ no findings after inspecting the implementation, tests, teardown order, timer
 generation, and bounded-loss contract. Reproducible commands are in
 [`p35-1-tui-notification-lifecycle.md`](../../verification/p35-1-tui-notification-lifecycle.md).
 
-## Compatibility and Rollback
+## 兼容性与回退
 
 No durable schema, replay format, terminal geometry, notification priority, or
 configuration changed. A squash revert removes the mailbox/pump, typed

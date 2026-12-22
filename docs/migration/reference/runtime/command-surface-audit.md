@@ -1,19 +1,15 @@
-# Command Surface Audit
+# 命令与交互入口
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-18; Eino-Agent and six local reference repositories
 
-> **Ownership:** this report owns the source-backed command inventory,
-> cross-reference comparison, command-by-command recommendation, and decision
-> rationale. Current implementation belongs in
-> [`architecture/capabilities/commands.md`](../../../architecture/capabilities/commands.md),
-> current execution order belongs in [`migration/PLAN.md`](../../PLAN.md), and
-> the completed P16 contract is retained in
-> [`migration/plans/p16-command-surface.md`](../../plans/p16-command-surface.md).
+> **Ownership:** 哪些命令需要直接展示，哪些能力放在已有流程里更容易发现？
 
 [对照研究](../README.md) · [当前文档 · 命令](../../../architecture/capabilities/commands.md)
 
-[Audit Boundary](#audit-boundary) · [Evidence](#evidence)
+相关资料　[执行队列](../../PLAN.md) · [P16 命令入口与可用性](../../plans/p16-command-surface.md)
+
+[Audit Boundary](#audit-boundary) · [核验依据](#核验依据)
 
 ## Answer
 
@@ -349,18 +345,15 @@ instead of preserving a hidden command vocabulary.
   `logout`), `plugin` (`validate`, `list`, `marketplace`, `install`, `uninstall`,
   `enable`, `disable`, `update`), `setup-token`, `agents`, `doctor`,
   `update`/`upgrade`, `install`, and `completion`.
-- **Claude slash:** `add-dir`, `advisor`, `agents`, `branch`, `btw`, `chrome`,
-  `clear`, `color`, `compact`, `config`, `copy`, `desktop`, `context`, `cost`,
-  `diff`, `doctor`, `effort`, `exit`, `fast`, `files`, `heapdump`, `help`, `ide`,
-  `init`, `keybindings`, `install-github-app`, `install-slack-app`, `mcp`,
-  `memory`, `mobile`, `model`, `output-style`, `remote-env`, `plugin`,
-  `pr-comments`, `release-notes`, `reload-plugins`, `rename`, `resume`, `session`,
-  `skills`, `stats`, `status`, `statusline`, `stickers`, `tag`, `theme`,
-  `feedback`, `review`, `ultrareview`, `rewind`, `security-review`,
-  `terminal-setup`, `upgrade`, `extra-usage`, `rate-limit-options`, `usage`,
-  `insights`, `vim`, `thinkback`, `thinkback-play`, `permissions`, `plan`,
-  `privacy-settings`, `hooks`, `export`, `sandbox-toggle`, `login`, `logout`,
-  `passes`, and `tasks`, plus dynamically loaded entries.
+- **Claude slash**（含动态加载项）
+  - `add-dir`, `advisor`, `agents`, `branch`, `btw`, `chrome`, `clear`, `color`, `compact`, `config`
+  - `copy`, `desktop`, `context`, `cost`, `diff`, `doctor`, `effort`, `exit`, `fast`, `files`
+  - `heapdump`, `help`, `ide`, `init`, `keybindings`, `install-github-app`, `install-slack-app`, `mcp`, `memory`, `mobile`
+  - `model`, `output-style`, `remote-env`, `plugin`, `pr-comments`, `release-notes`, `reload-plugins`, `rename`, `resume`, `session`
+  - `skills`, `stats`, `status`, `statusline`, `stickers`, `tag`, `theme`, `feedback`, `review`, `ultrareview`
+  - `rewind`, `security-review`, `terminal-setup`, `upgrade`, `extra-usage`, `rate-limit-options`, `usage`, `insights`, `vim`, `thinkback`
+  - `thinkback-play`, `permissions`, `plan`, `privacy-settings`, `hooks`, `export`, `sandbox-toggle`, `login`, `logout`, `passes`
+  - `tasks`
 - **Codex CLI:** `exec`/`e`, `review`, `login`, `logout`, `mcp`, `plugin`,
   `mcp-server`, `app-server`, `remote-control`, `app`, `completion`, `update`,
   `doctor`, `sandbox`, `debug`, `apply`/`a`, `resume`, `archive`, `delete`,
@@ -393,16 +386,14 @@ instead of preserving a hidden command vocabulary.
 - **Grok CLI:** `agent`, `inspect`, `logout`, `login`, `mcp`, `plugin`, `memory`,
   `models`, `sessions`, `setup`, `share`, `wrap`, `export`, `trace`, `update`,
   `version`/`v`, `completions`, `worktree`, `workspace`, and `dashboard`.
-- **Grok slash:** `exit`, `help`, `docs`, `home`, `new`, `fork`, `compact`,
-  `copy`, `find`, `history`, `export`, `transcript`, `expand`, `context`,
-  `minimal`, `fullscreen`, `model`, `effort`, `always-approve`, `auto`,
-  `multiline`, `compact-mode`, `vim`, `hooks`, `plugins`, `marketplace`,
-  `skills`, `share`, `session-info`, `rename`, `dashboard`, `cd`, `theme`,
-  `feedback`, `announcements`, `remember`, `plan`, `view-plan`, `resume`, `mcps`,
-  `btw`, `recap`, `terminal-setup`, `voice`, `loop`, `imagine`, `imagine-video`,
-  `timestamps`, `toggle-mouse-reporting`, `settings`, `privacy`, `rewind`,
-  `login`, `logout`, `import-claude`, `usage`, `queue`, `tasks`, `release-notes`,
-  `config-agents`, `personas`, `gboom`, `scroll-debug`, and `debug`.
+- **Grok slash**
+  - `exit`, `help`, `docs`, `home`, `new`, `fork`, `compact`, `copy`, `find`, `history`
+  - `export`, `transcript`, `expand`, `context`, `minimal`, `fullscreen`, `model`, `effort`, `always-approve`, `auto`
+  - `multiline`, `compact-mode`, `vim`, `hooks`, `plugins`, `marketplace`, `skills`, `share`, `session-info`, `rename`
+  - `dashboard`, `cd`, `theme`, `feedback`, `announcements`, `remember`, `plan`, `view-plan`, `resume`, `mcps`
+  - `btw`, `recap`, `terminal-setup`, `voice`, `loop`, `imagine`, `imagine-video`, `timestamps`, `toggle-mouse-reporting`, `settings`
+  - `privacy`, `rewind`, `login`, `logout`, `import-claude`, `usage`, `queue`, `tasks`, `release-notes`, `config-agents`
+  - `personas`, `gboom`, `scroll-debug`, `debug`
 
 ## Selection And Ordering
 
@@ -462,7 +453,7 @@ Do not use a target command count. The acceptance metric is that every visible
 command is truthful, useful, safe, reachable on its declared entrypoints, and
 covered by a deterministic contract test.
 
-## Evidence
+## 核验依据
 
 | Boundary | Source evidence |
 |---|---|
@@ -475,28 +466,18 @@ covered by a deterministic contract test.
 | Historical unowned credential deletion | [`executeLogout` before P16.H0](https://github.com/abietic/eino-agent/blob/b6e1a3df2597ec0e1acd4db75c336f5593f8f780/engine/commands/cmd_logout.go#L12) |
 | Current architecture replacement | [`architecture/capabilities/commands.md`](../../../architecture/capabilities/commands.md) |
 
-Reference evidence was inspected in `.reference/claude-code-ripe/src/commands.ts`,
-`.reference/claude-code-ripe/src/main.tsx`,
-`.reference/codex/codex-rs/tui/src/slash_command.rs`,
-`.reference/codex/codex-rs/tui/src/chatwidget/slash_dispatch.rs`,
-`.reference/codex/codex-rs/tui/src/app_event_sender.rs`,
-`.reference/codex/codex-rs/cli/src/main.rs`,
-`.reference/crush/internal/commands/commands.go`,
-`.reference/crush/internal/ui/dialog/commands.go`,
-`.reference/crush/internal/session/session.go`,
-`.reference/opencode/packages/tui/src/app.tsx`,
-`.reference/opencode/packages/tui/src/routes/session/index.tsx`,
-`.reference/opencode/packages/core/src/command.ts`,
-`.reference/opencode/packages/core/src/plugin/command.ts`,
-`.reference/pi/packages/coding-agent/src/core/slash-commands.ts`,
-`.reference/pi/packages/coding-agent/src/core/agent-session.ts`,
-`.reference/pi/packages/coding-agent/src/core/agent-session-runtime.ts`,
-`.reference/pi/packages/coding-agent/src/modes/interactive/interactive-mode.ts`,
-`.reference/grok-build/crates/codegen/xai-grok-pager/src/slash/registry.rs`, and
-`.reference/grok-build/crates/codegen/xai-grok-pager/src/slash/commands/` at
-the revisions above.
+下列源码按上文列出的版本核对。每行路径均相对于 `.reference/` 下的对应仓库。
 
-## Compatibility Consequences
+| 参考仓库 | 当时检查的入口 |
+|---|---|
+| `claude-code-ripe` | `src/commands.ts`、`src/main.tsx` |
+| `codex` | `codex-rs/tui/src/slash_command.rs`、`codex-rs/tui/src/chatwidget/slash_dispatch.rs`、`codex-rs/tui/src/app_event_sender.rs`、`codex-rs/cli/src/main.rs` |
+| `crush` | `internal/commands/commands.go`、`internal/ui/dialog/commands.go`、`internal/session/session.go` |
+| `opencode` | `packages/tui/src/app.tsx`、`packages/tui/src/routes/session/index.tsx`、`packages/core/src/command.ts`、`packages/core/src/plugin/command.ts` |
+| `pi` | `packages/coding-agent/src/core/slash-commands.ts`、`packages/coding-agent/src/core/agent-session.ts`、`packages/coding-agent/src/core/agent-session-runtime.ts`、`packages/coding-agent/src/modes/interactive/interactive-mode.ts` |
+| `grok-build` | `crates/codegen/xai-grok-pager/src/slash/registry.rs`、`crates/codegen/xai-grok-pager/src/slash/commands/` |
+
+## 兼容性影响
 
 - `/new` stops clearing the current conversation and becomes a true new-session
   operation; `/reset` remains a temporary clear alias.

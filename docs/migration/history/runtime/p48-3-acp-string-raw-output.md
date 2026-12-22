@@ -1,16 +1,15 @@
-# P48.3 ACP String Raw Output
+# P48.3 让 ACP 回放保留字符串类型
 
 **Status:** historical
 **Closed gaps:** G44
 **Completed:** 2026-08-07
 **Adoption:** `preserve`
 
-> **Ownership:** completion record for P48.3/G44; current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md)
+> **Ownership:** 工具输出即使看起来像 JSON，也应把脱敏后的原文作为字符串交给 `rawOutput`。取消回放路径单独猜测类型的处理。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-3-acp-string-raw-output.md)
 
-## Outcome
+## 交付结果
 
 ACP replay now passes validated durable tool-result text directly to the SDK
 as `rawOutput`. The unchanged live lifecycle still decodes the canonical engine
@@ -23,7 +22,7 @@ result schema. Rendered tool content, completed/failed status, update order,
 malformed replay rejection, transcript bytes, canonical live redaction, and
 tool `rawInput` remain unchanged.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Clients that previously observed replay-only object, array, numeric, boolean,
 or null `rawOutput` now receive the same string type used by live delivery.
@@ -34,7 +33,7 @@ A squash revert restores only replay JSON-shape inference. It requires no data
 rollback, but reopens G44 and again makes one durable tool result change wire
 type after load.
 
-## Evidence
+## 核验依据
 
 The closeout tree contains table-driven independent live/replay SDK-wire
 checks for every accepted value, the corrected replay-order expectation,

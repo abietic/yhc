@@ -1,4 +1,4 @@
-# Eino-Agent Modern TUI Execution Plan
+# M0–M7 终端改造实施顺序
 
 **Created:** 2026-07-10
 **Completed:** 2026-07-11
@@ -7,9 +7,11 @@
 **Owner surfaces:** `engine/`, `tools/`, `internal/tui/`, session/transcript
 storage, and TUI tests
 
-> **Ownership:** historical executable checklist; not an active plan
+> **Ownership:** 按阶段保留当时任务的依赖关系与检查顺序。核对最终实现时应同时阅读结项报告。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+
+[查看 M0–M7 结项结果](m0-m7-completion-report.md)
 
 [M0: Research, Contracts, and Baselines](#m0-research-contracts-and-baselines) · [Follow-Up Boundary](#follow-up-boundary)
 

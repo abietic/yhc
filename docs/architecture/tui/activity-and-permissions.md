@@ -6,15 +6,15 @@
 
 > **Ownership:** 说明终端怎样展示模型尝试、任务状态和待决定的权限请求。
 
-排查“任务还在转，按键却没有反应”时，先找[运行时事件](contracts/runtime-events.md)和当前选择的任务，再检查是否有等待输入的交互。动画只反映界面正在刷新。
+排查“任务还在转，按键却没有反应”时，先找[运行时事件](contracts/runtime-events.md)和当前选择的任务，再检查是否有等待输入的交互。动画仍在播放只能说明界面正在刷新。判断执行是否有进展，要看对应任务有没有新事件。
 
 - 请求重试后显示了旧状态，查[模型尝试](#model-attempt-projection)的身份和生命周期。
 - 任务列表有结果但详情为空，查[任务视图](#current-task-facing-surfaces)所选的逻辑任务、执行代次与分页位置。
-- 有权限请求但找不到操作入口，沿[交互和注意力路径](#permission-and-attention-path)检查。是否批准由[引擎的权限策略](../capabilities/permissions.md)裁决。
+- 有权限请求但找不到操作入口，沿[交互和注意力路径](#权限请求与用户提醒)检查。是否批准由[引擎的权限策略](../capabilities/permissions.md)裁决。
 
 回到[终端总览](README.md)。
 
-## Runtime Projections
+## 运行状态如何显示
 
 The TUI does not consume one giant snapshot on every frame. The engine exposes
 bounded projections for distinct consumers:
@@ -189,7 +189,7 @@ bounded read-only transcript peek and `Enter` calls the same
 monitor has no send, permission/question settlement, steering, detach, or
 abort providers, and remains available while the leader request is running.
 
-## Permission and Attention Path
+## 权限请求与用户提醒
 
 The active TUI path is:
 

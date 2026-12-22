@@ -1,18 +1,16 @@
-# P35.1 TUI Notification Lifecycle Verification
+# P35.1 通知投递与过期
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P35.1 only
 
-> **Ownership:** reproducible acceptance evidence for bounded notification
-> transport, Bubble Tea update ownership, deterministic idle TTL settlement,
-> teardown, pure rendering, and unchanged entrypoint scope.
+> **Ownership:** 用可控时钟验证空闲时的到期处理。测试超时只用于防止挂起，不能充当通知寿命的测量结果。
 
 [验证索引](README.md) · [同项交付结果](../history/tui/p35-1-tui-notification-lifecycle.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+[验收依据](#验收依据) · [仓库验收](#仓库验收)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -26,7 +24,7 @@
 | Compatibility | Severity, status-line projection, five-second TTL, newest-three visible stack, reduced motion, and focused/unknown in-process behavior remain active; non-TUI handlers are unchanged. |
 | Review | Independent concurrency/lifecycle review returned `ADMISSION: ACCEPT` with no findings. |
 
-## Focused Commands
+## 定向验证命令
 
 ```text
 go test ./internal/tui/ -run 'TestP351|TestNotificationStack' -count=1
@@ -38,7 +36,7 @@ go test -race ./internal/tui/ ./cmd/eino-agent/cmd/ -run 'TestP351' -count=20
 Timing assertions inject time and deadline commands. `time.After` appears only
 as a bounded test-harness failure guard, not as acceptance evidence.
 
-## Source Gates
+## 源码检查
 
 ```text
 go test ./internal/tui/ -run '^TestP351ProductionNotificationOwnerBoundary$' -count=1
@@ -51,7 +49,7 @@ App mutation site. The composition-root gate requires Program construction
 before adapter registration/start and adapter close/join after `Program.Run`
 but before terminal-output close.
 
-## Repository Closeout
+## 仓库验收
 
 ```text
 make fmt

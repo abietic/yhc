@@ -1,4 +1,4 @@
-# Iteration Quality S5 Completion Design
+# 迭代质量 S5 的收尾条件
 
 **Status:** active-plan
 **Accepted:** 2026-08-10
@@ -7,22 +7,28 @@
 **Source snapshot:** `origin/master` at
 `6500a09be6ec641c31348a4322a085eeaa029241`
 
-> **Ownership:** accepted contract for closing the remaining local iteration-
-> quality gaps after S1-S4 without claiming remote CI, product-module
-> deepening, or complete defect prevention
+> **Ownership:** 怎样核对技能与工作树、独立验证运行时顺序，并测量检查与钩子的开销？
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
 
-[Reader outcome](#reader-outcome) · [S5C: measure before optimizing hooks and tests](#s5c-measure-before-optimizing-hooks-and-tests) · [Failure and rollback boundaries](#failure-and-rollback-boundaries)
+F0 已执行。A、B、C 分别保留各自的前提和验收要求。
 
-## Reader outcome
+| 实施记录 | 当时需要核对的结果 |
+|---|---|
+| [S5A 校准计划状态与工作树清单](../plans/2026-08-09-iteration-quality-s5a-context-workspace.md) | F0 已执行。按 A1 至 A3 检查文档状态、技能引用与工作树占用。即使报告显示干净，也不能据此删除工作树。 |
+| [S5B 用独立结果检验运行时顺序](../plans/2026-08-09-iteration-quality-s5b-regression-oracles.md) | F0 完成后从 B1 开始。依次观察持久化顺序、新引擎恢复、子任务终态与真实进程树。某一项通过只能支持对应结论。 |
+| [S5C 测量验证与钩子耗时](../plans/2026-08-09-iteration-quality-s5c-measurement-readiness.md) | F0 完成后从 C1 开始。区分缺样本、测量失败和高延迟，任何预算调整都需要独立的基线与决定。 |
+
+[读完能判断什么](#读完能判断什么) · [S5C 在优化钩子和测试前测量耗时](#s5c-在优化钩子和测试前测量耗时) · [失败与回退条件](#失败与回退条件)
+
+## 读完能判断什么
 
 A maintainer reading this design can decide which S5 slice is safe to execute,
 which observable result proves it, and which requested improvement remains
 conditional. Update this design when the plan lifecycle schema, worktree audit
 contract, E2E entrypoints, or iteration evidence schema changes.
 
-## Decision
+## 设计决定
 
 S5 will first add one fail-closed evidence assertion, then close four concrete
 local gaps through three independently reviewable programs:
@@ -38,7 +44,7 @@ This is a `project-native` governance and test decision. It does not change the
 product roadmap, promote a migration slice, add a hosted quality service, or
 promise that all defects are preventable.
 
-## What remains after S1-S4
+## S1 至 S4 之后的遗留问题
 
 S1-S4 already provide the diff-bound quality policy, focused and merge
 evidence, optional Codex hooks, a shared iteration skill, boundary checks, deep
@@ -63,7 +69,7 @@ the lifecycle owner, the [testing strategy](../../contributing/testing-strategy.
 remains the test-layer owner, and the migration queue remains the only product-
 order SSOT.
 
-## Program topology
+## 各阶段的依赖关系
 
 The three programs may progress independently after this design is approved
 and the evidence assertion is merged. Within each program, arrows are hard
@@ -89,7 +95,7 @@ flowchart TD
 [`S5C`](../plans/2026-08-09-iteration-quality-s5c-measurement-readiness.md)
 own the exact TDD steps and PR boundaries.
 
-## S5A: plan truth and workspace hygiene
+## S5A 计划状态与工作区检查
 
 ### Fail-closed completion assertion
 
@@ -174,7 +180,7 @@ Even `review_clean_base_reachable` still requires the user to confirm that the
 worktree is no longer occupied and to name the exact removal target. S5 adds no
 `--apply` or cleanup mode.
 
-## S5B: missing independent regression oracles
+## S5B 补充独立的回归依据
 
 Each new test observes durable or user-visible state, not only a helper call,
 runtime log, internal flag, or mock result.
@@ -209,7 +215,7 @@ addition and no repair is invented. If it fails, the implementation follows
 preserve the first failure, localize one owner, make the smallest repair, and
 keep the failing test as the regression.
 
-## S5C: measure before optimizing hooks and tests
+## S5C 在优化钩子和测试前测量耗时
 
 ### Gate metrics
 
@@ -264,7 +270,7 @@ database, network, billing, and policy owners are admitted. Missing tooling is
 `blocked` or not run, never `pass`. Remote branch protection and CI availability
 must be reported separately from local evidence.
 
-## Failure and rollback boundaries
+## 失败与回退条件
 
 - A docs lifecycle parse error fails `docs-check-ci`; it does not rewrite a
   plan or infer execution state.
@@ -277,7 +283,7 @@ must be reported separately from local evidence.
 - Each implementation PR can be reverted independently. Reverting a test pack
   addition does not require reverting unrelated governance or metrics work.
 
-## Non-goals
+## 不在本次范围内的事项
 
 - Automatically deleting worktrees or branches.
 - Replacing the migration queue or generating a complete product-module DAG.
@@ -288,7 +294,7 @@ must be reported separately from local evidence.
 - Paying for, weakening, or falsifying remote CI and security evidence.
 - Optimizing hooks before an explicit local comparison exists.
 
-## Acceptance
+## 验收
 
 S5 is complete only when every admitted plan is historical, its exact tests and
 Make targets pass on the committed diff, `make change-evidence-ready` succeeds

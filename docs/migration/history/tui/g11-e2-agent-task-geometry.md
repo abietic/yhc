@@ -1,17 +1,15 @@
-# G11.E2 Agent And Task Geometry
+# G11.E2 Agent 与任务面板布局
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.E2 delivery result, Agent/task render-environment
-> projection, transient centered geometry, full-screen Task Panel projection,
-> focused evidence, compatibility, and rollback
+> **Ownership:** 将统一的渲染环境传入 Agent 和任务面板，按终端显示列计算两类面板的尺寸。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Content Boundary](#content-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Content Boundary](#content-boundary) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice extends the App-selected immutable
 [`RenderEnvironment`](../../../../internal/tui/render_environment.go) into four
@@ -48,7 +46,7 @@ Bubbles continues to own internal text-input/textarea editing and cursor
 geometry. G11.E2 projects the final wizard frame but does not replace the
 library editor model.
 
-## Verification
+## 验证方法
 
 Focused evidence covers:
 
@@ -87,7 +85,7 @@ files / 141,949 lines, 90 TUI production files / 40,603 lines, 111 TUI test
 files / 26,154 lines, and 57 live `go list` packages including scripts. The
 complete Makefile test gate passes 4,994 tests.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Dialog allocations, Team compact threshold, row budgets, task ordering,
 scroll windows, textual labels, Bubbles editing, detail tabs, transcript

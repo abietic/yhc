@@ -1,4 +1,4 @@
-# Codex TUI Design Report
+# Codex 的终端界面
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-10
@@ -6,14 +6,13 @@
 **Scope:** `codex-rs/tui`, app-server interaction, transcript rendering,
 composer, resume/fork, approvals, and multi-agent thread navigation
 
-> **Ownership:** time-scoped Codex TUI evidence; current eino-agent behavior
-> lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
+> **Ownership:** 怎样划分消息历史、输入区和交互层的职责？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Research Boundary](#research-boundary) · [App-Server Boundary and Typed Events](#app-server-boundary-and-typed-events) · [Verification Strategy](#verification-strategy) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+[研究范围](#研究范围) · [App-Server Boundary and Typed Events](#app-server-boundary-and-typed-events) · [验证策略](#验证策略) · [适用于当时项目的决定](#适用于当时项目的决定)
 
-## Executive Summary
+## 主要结论
 
 The Codex TUI is the strongest reference for **protocol-backed thread state**.
 Its defining choice is that the visible conversation is an app-server thread,
@@ -41,7 +40,7 @@ per-thread event store and replay contract before it requires a new panel. The
 full app-server split is too large to copy, but its thread/event vocabulary can
 be implemented in-process.
 
-## Research Boundary
+## 研究范围
 
 This report describes the local checkout, not an upstream latest-version
 claim. Codex is evolving rapidly and the checked-out source contains both
@@ -49,7 +48,7 @@ legacy collaboration paths and newer path-backed subagent behavior. Where the
 source has transitional behavior, this report calls it out rather than
 presenting one branch as a universal product contract.
 
-## Architecture
+## 架构
 
 ```mermaid
 flowchart TD
@@ -81,7 +80,7 @@ The major layers are:
 - **Conversation UI:** `ChatWidget`, `HistoryCell`, streaming controllers, and
   bottom-pane views render one selected thread.
 
-## Primary Source Anchors
+## 主要源码入口
 
 | Concern | Primary source |
 |---|---|
@@ -340,7 +339,7 @@ The source contains tests for stale-cell clearing, focus notification policy,
 resize, transcript reflow, and terminal state transitions. This treats terminal
 compatibility as core behavior.
 
-## Verification Strategy
+## 验证策略
 
 The TUI has a broad mixture of:
 
@@ -359,7 +358,7 @@ transition/property tests, a full interactive PTY workflow, and performance
 budgets. Codex itself is now invoked in that harness only through a fresh,
 logged-out, two-run-deterministic startup boundary.
 
-## Strengths
+## 适用场景与优势
 
 - Best separation between runtime truth and TUI projection.
 - Best first-class agent thread switching and event replay.
@@ -369,7 +368,7 @@ logged-out, two-run-deterministic startup boundary.
 - Excellent resume/fork scalability and transcript preview.
 - Broad snapshot and lifecycle verification.
 
-## Costs and Risks
+## 成本与风险
 
 - The app-server boundary adds large protocol and lifecycle complexity.
 - `AppEvent` and application coordination surfaces are very large.
@@ -379,7 +378,7 @@ logged-out, two-run-deterministic startup boundary.
 - Copying the full architecture would delay user-facing improvements in a
   smaller in-process Go runtime.
 
-## Applicable Decisions for Eino-Agent
+## 适用于当时项目的决定
 
 Adopt:
 
@@ -411,7 +410,7 @@ Do not copy first:
 - the entire `AppEvent` surface;
 - dual legacy/v2 agent UX.
 
-## Related Reports
+## 相关报告
 
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`crush.md`](crush.md)

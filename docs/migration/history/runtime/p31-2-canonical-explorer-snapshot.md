@@ -1,18 +1,15 @@
-# P31.2 Canonical Explorer Snapshot
+# P31.2 从引擎取得任务列表快照
 
 **Status:** historical
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for the process-local WorkBoard projection,
-> immutable execution generations, bounded engine selector, cold bootstrap,
-> current-view compatibility, and rollback boundary. P31.3 owns any Task
-> Explorer presentation.
+> **Ownership:** 界面从 `TaskExplorerSnapshot` 读取工作项与执行信息，无需再维护一套可写的任务存储。
 
 [交付档案](../README.md) · [同项验证](../../verification/p31-2-canonical-explorer-snapshot.md) · [当前文档 · 任务与执行](../../../architecture/runtime/tasks-and-agents.md)
 
-[Outcome](#outcome) · [Publish And Recovery Boundary](#publish-and-recovery-boundary) · [Execution And Selector Boundary](#execution-and-selector-boundary) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Publish And Recovery Boundary](#publish-and-recovery-boundary) · [Execution And Selector Boundary](#execution-and-selector-boundary) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P31.2 completed the accepted `combine` slice without creating another durable
 authority. WorkBoard v2 remains the only durable logical-work record.

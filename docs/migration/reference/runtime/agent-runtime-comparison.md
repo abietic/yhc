@@ -1,20 +1,18 @@
-# Coding-Agent Runtime Architecture Comparison
+# 编程 Agent 的运行时架构
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-14
 **Scope:** Claude Code Ripe, Codex, Crush, OpenCode, Pi, and Eino-Agent
 
-> **Ownership:** whole-agent architecture comparison and
-> adaptation decisions. Current Eino-Agent status belongs in
-> [`migration/STATUS.md`](../../STATUS.md), executable work in [`migration/PLAN.md`](../../PLAN.md),
-> and source-slimming decisions in
-> [`module-criticality-and-slimming.md`](module-criticality-and-slimming.md).
+> **Ownership:** 哪些行为需要兼容，哪些实现细节适合用 Go 和 Eino 的现有能力重建？
 
 [对照研究](../README.md) · [当前文档 · 架构索引](../../../architecture/README.md)
 
-[Decision](#decision) · [What Not To Do](#what-not-to-do)
+相关资料　[实现状态](../../STATUS.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [What Not To Do](#what-not-to-do)
+
+## 当时的决定
 
 > **Superseded decision:** this 2026-07-14 snapshot recommended retaining the
 > imperative loop. P13 later completed a staged transfer to a project-owned

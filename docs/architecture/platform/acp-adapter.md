@@ -1,32 +1,17 @@
-# ACP (Agent Client Protocol) Adapter
+# ACP 会话与协议适配
 
 **Status:** current
 **Last verified:** 2026-11-21
 
-> **Ownership:** current production wiring and observable behavior of the ACP
-> stdio adapter. Target behavior and execution order belong in
-> [`migration/plans/p23-acp-adapter-hardening.md`](../../migration/plans/p23-acp-adapter-hardening.md);
-> comparative evidence belongs in the
-> [ACP adapter audit](../../migration/reference/runtime/acp-adapter-conformance-audit.md).
-> Live image and embedded-resource ingress is complete under
-> [`P30.5a`](../../migration/history/runtime/p30-5a-acp-rich-ingress.md).
-> Exact prompt-record-backed rich user load/replay is complete under
-> [`P30.5b`](../../migration/history/runtime/p30-5b-acp-rich-load-replay.md).
-> [`P30.6`](../../migration/history/runtime/p30-6-multimodal-program-closeout.md)
-> closes the program-wide writer/reader inventory without changing the ACP
-> wire or load lifecycle.
-> Byte-validated provider-rich public assistant text replay is complete under
-> [`P36.1`](../../migration/history/runtime/p36-1-acp-rich-assistant-replay.md).
-> [`P48`](../../migration/plans/p48-acp-boundary-remediation.md) is complete:
-> observed-root deletion, exact Plan tool identity, string-valued live/replay
-> `rawOutput`, OS-aware MCP environment identity, and rejection of the unsafe
-> private Session-migration surface closed G42-G46.
+> **Ownership:** stdio 入口如何建立会话、转换工具事件及回放记录。
 
-> ACP 把 stdio 协议投影到每个 session 的 `QueryEngine`。它没有平行的工具、权限或查询循环，问题通常落在协议投影、engine 或可恢复 transcript 之一。
+设计与交付　[P23 适配器契约](../../migration/plans/p23-acp-adapter-hardening.md) · [早期对照](../../migration/reference/runtime/acp-adapter-conformance-audit.md) · [图文接入](../../migration/history/runtime/p30-5a-acp-rich-ingress.md) · [图文回放](../../migration/history/runtime/p30-5b-acp-rich-load-replay.md) · [多模态验收](../../migration/history/runtime/p30-6-multimodal-program-closeout.md) · [助手消息回放](../../migration/history/runtime/p36-1-acp-rich-assistant-replay.md) · [P48 后续修复](../../migration/plans/p48-acp-boundary-remediation.md)
 
-[删除会话](#session-deletion-boundary) · [工具调用标识](#tool-call-identity-and-raw-data) · [回放与列表](#durable-load-and-bounded-listing) · [加载 MCP](#transactional-stdio-mcp-setup) · [验收范围](#verification-boundary)
+通过 `yhc serve acp` 连接后，每个会话对应自己的 `QueryEngine`。排查事件缺失时，先比较协议消息与引擎事件，涉及历史加载时再检查持久化记录。
 
-## Production Boundary
+[删除会话](#如何确定要删除的会话) · [工具调用标识](#工具调用标识与原始数据) · [回放与列表](#载入已保存的会话与分页列表) · [加载 MCP](#按会话配置-stdio-mcp) · [验收范围](#验证范围)
+
+## 生产入口
 
 客户端的 `newSession` 会创建一台普通 `QueryEngine`，后续 prompt、工具审批和 replay
 都通过该 session 处理。未知 session、错误参数和不支持的方法是协议错误，不能创建
@@ -70,7 +55,7 @@ comes from `QueryEngine`; `server/acp` is responsible only for protocol
 negotiation, session-to-engine binding, prompt-content ingestion, client
 requests, and event projection.
 
-## Protocol and SDK Boundary
+## 协议与 SDK 版本
 
 Protocol version, SDK package version, and adapter release version are separate
 dimensions. A newer SDK package does not negotiate a newer wire protocol.
@@ -118,7 +103,7 @@ with the enabled-by-default Goal configuration. Negotiation remains an
 independent requirement: configuration default-on does not grant Goal authority
 to an unnegotiated ACP client.
 
-## Current Observable Behavior
+## 客户端能观察到的行为
 
 | Surface | Current behavior | Boundary or defect |
 |---|---|---|
@@ -149,7 +134,7 @@ synthesizes an assistant chunk. The former `_session/export` and
 negotiation. Neither private surface is a portable ACP core feature or a
 replacement for standard session updates.
 
-## Session Deletion Boundary
+## 如何确定要删除的会话
 
 `engine/session.DeleteSession` is the only filesystem deletion owner. It keeps
 the existing opaque single-filename-component Session ID contract rather than
@@ -195,7 +180,7 @@ multi-file rollback. The containment contract addresses untrusted Session IDs
 and resolved targets; it does not claim to isolate the store from a separate
 same-authority local process racing filesystem replacement.
 
-## Assistant Identity and Byte Ownership
+## 助手消息标识与原始字节
 
 `queryWithKernel` owns one concurrency-safe assistant projection emitter before
 the QueryEngine transcript callback and every entrypoint adapter. The first
@@ -219,7 +204,7 @@ under one UUID and proves that omitting the optional `messageId` field
 does not alter content. This establishes the engine-to-Go-SDK boundary; it does
 not establish provider-to-engine provenance or real-client rendering.
 
-## Tool-Call Identity and Raw Data
+## 工具调用标识与原始数据
 
 ACP tool presentation has two distinct data classes:
 
@@ -273,7 +258,7 @@ already validated durable `message.Content` without content-shape inference.
 This preserves dynamic type and bytes without changing rendered content,
 status, ordering, transcript storage, or canonical `rawInput` decoding.
 
-## Command Ownership
+## 命令来源
 
 `engine/commands.Registry` is the command-definition, visibility, ordering,
 snapshot, and dispatch owner. ACP projects a complete snapshot from:
@@ -311,7 +296,7 @@ rewriting the durable transcript. A failure after config, mode, or prompt
 commit reports the delivery error, retains committed state, leaves the digest
 uncommitted, and retries a complete snapshot at the next boundary.
 
-## Durable Load and Bounded Listing
+## 载入已保存的会话与分页列表
 
 Load has one ACP-specific projector but no second transcript or runtime owner.
 `LoadSessionReplaySnapshot` supplies the lifecycle-selected active context and
@@ -381,7 +366,7 @@ and scan bounds, and opaque cursor encoding. The cursor binds the query and
 both candidate generations, so a changed durable store or active overlay
 invalidates continuation instead of duplicating or skipping rows.
 
-## Transactional Stdio MCP Setup
+## 按会话配置 stdio MCP
 
 ACP validates the complete client-supplied MCP set before launch. A request
 admits at most 16 stdio servers, 128 arguments and 128 environment entries per
@@ -430,7 +415,7 @@ Job Object, and only then resumes it. Session close, setup abort, cancellation,
 and connection failure close stdin and apply bounded terminate/kill cleanup to
 the whole tree. Unsupported platforms reject setup before launch.
 
-## Capability Truth
+## 能力声明与实际支持
 
 Initialization capabilities describe behavior the client can rely on; they
 are not an aspirational roadmap.
@@ -454,7 +439,7 @@ Failing explicitly is safer than silently dropping client input. A capability
 should be advertised only after its production path and conformance fixture
 pass.
 
-## Verification Boundary
+## 验证范围
 
 Run `go test ./server/acp` to check the protocol layer. Review failures by observable boundary.
 
@@ -535,7 +520,7 @@ It does not currently prove:
 production owners. Tests of those helpers do not establish behavior of
 `Agent.streamEvent` or the active permission path.
 
-## Code References
+## 源码入口
 
 | Responsibility | Current source |
 |---|---|

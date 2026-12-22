@@ -10,14 +10,14 @@
 
 | 操作 | 先检查 | 观察结果 |
 |---|---|---|
-| 在本机选择目录 | [宿主和权限](#trust-and-privacy-boundary) | 原生选择器把目录交给服务端，页面用句柄引用工作区 |
+| 在本机选择目录 | [宿主和权限](#信任与隐私边界) | 原生选择器把目录交给服务端，页面用句柄引用工作区 |
 | 查看历史或首次发送 | [激活顺序](#activation-ordering) | 区分读取记录、绑定会话与开始新回合 |
 | 忙碌时追加指令 | [待处理输入](#busy-turn-prompt-queue) | 按接收回执和版本判断是否已入队 |
 | 后端突然离线 | [退出与恢复](#unexpected-backend-exit-containment) | 保留可读历史和草稿，先确认之前的动作结果，再决定是否重试 |
 
 日常操作见[工作台指南](../guides/desktop-workbench.md)。需要比较 Web 和原生宿主时，参照[共享设置](workbench-experience.md)。
 
-## Decision and boundaries
+## 设计取舍与适用范围
 
 The Desktop app is an Electron shell over the existing YHC runtime, not a
 second agent implementation. [`runServeApp`](../../cmd/yhc/cmd/serve_app.go)
@@ -71,7 +71,7 @@ sequenceDiagram
     Server-->>Renderer: semantic activity, messages, interaction card
 ```
 
-## Session ordering
+## 会话操作的先后顺序
 
 ### Read-only command candidates
 
@@ -158,7 +158,7 @@ Token budget, active-time accounting, and usage coverage belong to the existing
 Goal owner. The newer upstream-cost reservation is a headless flag concern and
 is not injected into Desktop; this panel does not claim a cost UI.
 
-## Trust and privacy boundary
+## 信任与隐私边界
 
 The host's native picker registers a workspace path once. The server stores a
 short-lived capability and returns a handle plus display label; renderer
@@ -203,7 +203,7 @@ binary authentication, signature verification, or tamper resistance: an
 arbitrary replacement binary can still claim the expected version and build
 fields.
 
-## Renderer projections
+## 渲染进程展示哪些状态
 
 Workspace creation errors are owned by the creation attempt, not the selected
 conversation. `showSessionCreationError` publishes a global banner before a
@@ -425,7 +425,7 @@ attach saved work. In-process restart remains a separate Host-lifecycle design
 problem because safe replacement requires start ownership, generation fencing,
 and quit/provider-transition arbitration.
 
-## Provider compatibility seam
+## 模型提供方的兼容处理
 
 The provider runtime, not Desktop, owns wire dialects. The Claude adapter keeps
 the upstream Anthropic request format for Anthropic and arbitrary proxies. Only
@@ -434,7 +434,7 @@ projection that omits the unsupported `tools[*].type = "custom"` discriminator
 while retaining the tool name, description, and input schema. It does not move
 credentials to another endpoint or silently switch provider protocols.
 
-## Entry points and verification boundary
+## 各入口与验证范围
 
 `desktop/package.json` owns the Desktop version used by both Electron and the
 backend staged by the supported Desktop Make targets. Electron accepts the
@@ -593,7 +593,7 @@ claim signature, notarization, distribution readiness, remote CI success, or
 compatibility with an arbitrary endpoint that implements a different
 provider/tool dialect.
 
-## Code references
+## 源码入口
 
 - [`startDesktopHost`](../../desktop/lifecycle.cjs#L50) owns the prepare-window,
   start-backend, verify-bootstrap, then load-renderer startup order.

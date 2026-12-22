@@ -1,17 +1,16 @@
-# P41.2 Renderer Pool Promotion Evidence
+# P41.2 渲染器池的容量
 
 **Status:** verification
 **Snapshot:** `5d13285719ea2f73d7b8c6e1d5fe2e1f264e7165`
 **Measured:** 2026-08-02
 
-> **Ownership:** promotion-snapshot cache characterization, the selected
-> renderer-pool capacity, and the proof contract later established by P41.2
+> **Ownership:** 固定宽度和渲染模式，连续改变布局代次，观察旧渲染器是否累积以及容量限制如何生效。
 
 [验证索引](README.md) · [同项交付结果](../history/tui/p41-2-bounded-markdown-renderer-pool.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Result](#result) · [Reference and evidence limits](#reference-and-evidence-limits)
+[结果](#结果) · [Reference and evidence limits](#reference-and-evidence-limits)
 
-## Result
+## 结果
 
 At the measured promotion snapshot, 64 geometry generations at one width and
 two render modes retained 128 renderers and 128 independent serialization

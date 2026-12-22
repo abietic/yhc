@@ -1,20 +1,18 @@
-# Agent Memory Snapshot Parity Audit
+# P8 同步 Agent 记忆快照
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-12
 **Result:** P8 adaptation complete at this snapshot
 
-> **Ownership:** This report owns reference comparison and accepted adaptation
-> for P8 Agent memory snapshots. Current implementation belongs in
-> [`architecture/state/memory-directory.md`](../../../architecture/state/memory-directory.md);
-> closeout evidence belongs in
-> [`migration/history/runtime/p1-p8.md`](../../history/runtime/p1-p8.md).
+> **Ownership:** 复制项目记忆时只成功了一部分，还能写入同步完成标记吗？
 
 [对照研究](../README.md) · [当前文档 · 记忆目录](../../../architecture/state/memory-directory.md)
 
-[Observable Question](#observable-question) · [Reference Contract](#reference-contract) · [Acceptance Criteria](#acceptance-criteria) · [Non-Goals](#non-goals)
+相关资料　[P1–P8 早期迁移记录](../../history/runtime/p1-p8.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Reference Contract](#reference-contract) · [验收条件](#验收条件) · [不在本次范围内的事项](#不在本次范围内的事项)
+
+## 要核实的行为
 
 How does a custom agent discover project-provided memory snapshots, initialize
 or update its scoped local memory, and remember which snapshot timestamp has
@@ -77,7 +75,7 @@ state; they do not satisfy this file-seeding contract.
    has no reference-equivalent top-level `--agent` startup dialog, so no silent
    default choice is introduced.
 
-## Acceptance Criteria
+## 验收条件
 
 - Snapshot paths cannot escape through agent names, traversal, or symlinks.
 - Missing, malformed, equal, older, and newer timestamps produce deterministic
@@ -93,7 +91,7 @@ state; they do not satisfy this file-seeding contract.
 - Parent/child project roots, resume behavior, focused race tests, and all
   repository gates pass.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 - reconstructing the missing React `SnapshotUpdateDialog` implementation;
 - adding a new top-level custom-agent CLI mode solely for dialog parity;

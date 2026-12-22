@@ -1,19 +1,19 @@
-# P35 TUI Notification Lifecycle
+# P35 终端通知的生命周期
 
 **Status:** historical
 **Accepted:** 2026-07-31
 **Completed:** 2026-07-31
 **Adoption:** `combine`
 
-> **Ownership:** completed atomic contract for Bubble Tea-owned notification
-> delivery, redraw, and TTL expiry. Current behavior belongs to the
-> [TUI architecture](../../architecture/tui/README.md#通知生命周期).
+> **Ownership:** 通知必须经过 Bubble Tea 的更新流程，空闲时也应按时重绘和清理。渲染函数不负责修改通知状态。
 
 [设计契约](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Problem](#problem) · [Non-Goals](#non-goals) · [Frozen Invariants](#frozen-invariants)
+相关资料　[终端架构](../../architecture/tui/README.md#通知生命周期)
 
-## Problem
+[问题背景](#问题背景) · [不在本次范围内的事项](#不在本次范围内的事项) · [需要保持的行为](#需要保持的行为)
+
+## 问题背景
 
 Before P35.1, the production engine notification adapter called
 `App.ShowNotification` directly. That callback could run outside Bubble Tea
@@ -42,7 +42,7 @@ next deadline.
 The stack becomes clock-free and render-pure. Existing severity, placement,
 TTL, eviction, and suffix behavior remain unchanged.
 
-## Scope
+## 适用范围
 
 P35.1 may change:
 
@@ -64,7 +64,7 @@ that reaches its notification adapter. Plain, ordinary headless, ACP,
 standalone MCP, and external desktop-notification delivery retain their
 current owners and behavior.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 P35.1 does not:
 
@@ -81,7 +81,7 @@ P35.1 does not:
 - change Bubble Tea, terminal modes, display-cell geometry, or reduced-motion
   animation behavior.
 
-## Frozen Invariants
+## 需要保持的行为
 
 ### Ownership and ordering
 
@@ -154,7 +154,7 @@ P35.1 does not:
    timer owner, blocked producer, or unbounded shutdown wait outside Bubble
    Tea.
 
-## Deterministic Proof
+## 可重复的验证
 
 Focused tests cover:
 

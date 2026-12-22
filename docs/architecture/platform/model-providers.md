@@ -1,22 +1,20 @@
-# Model Provider Runtime
+# 模型路由、账号与凭据
 
 **Status:** current
 **Last verified:** 2026-11-21
 
-> **Ownership:** `engine/provider.Runtime`, provider-specific adapters,
-> credential loading in `engine/auth`, and model capability policy in
-> `engine/model`
+> **Ownership:** `engine/provider.Runtime` 管理路由与适配器，`engine/auth` 读取凭据，`engine/model` 判断模型能力。
 
 ## 从一次失败定位模型路由
 
 | 现象 | 首先核对 | 下一步 |
 |---|---|---|
-| 配置的模型没有生效 | [来源与优先级](#resolution-contract) | [命名配置](#trusted-portfolio-compilation) |
-| 主模型过载后没有切换 | [重试与切换条件](#bounded-overload-failover) | [推理档位](#reasoning-effort) |
-| 模型可用却不能处理附件 | [请求能力检查](#model-request-capability-layers) | [不同适配器](#provider-specific-adapters) |
-| 重启后选择发生变化 | [持久绑定](#durable-main-route-binding-and-recovery) | [诊断输出](#diagnostic-read-boundary) |
+| 配置的模型没有生效 | [来源与优先级](#路由解析的优先级) | [命名配置](#编译受信任的模型配置) |
+| 主模型过载后没有切换 | [重试与切换条件](#过载时的切换上限) | [推理档位](#推理强度) |
+| 模型可用却不能处理附件 | [请求能力检查](#模型请求的能力约束) | [不同适配器](#各提供方的适配器) |
+| 重启后选择发生变化 | [持久绑定](#保存与恢复主路由) | [诊断输出](#诊断可读取的信息) |
 
-## Current provider runtime
+## 模型运行时
 
 The provider runtime separates source authority, deterministic route
 resolution, and client creation. `NewConfiguredRuntime` first compiles user
@@ -34,7 +32,7 @@ binding v1 and re-admit it before provider dispatch after resume. Role
 execution and overload-only failover now use the same inventory and binding
 identities.
 
-## Resolution contract
+## 路由解析的优先级
 
 Legacy resolution records safe source metadata while keeping credential
 values private. Precedence is field-specific:
@@ -56,7 +54,7 @@ step.
 Supported canonical adapters are Agentic Claude, OpenAI, Gemini, DeepSeek,
 GLM, Kimi, Qwen, and Ark. Public aliases normalize to those IDs.
 
-## Trusted portfolio compilation
+## 编译受信任的模型配置
 
 User settings are the only authority for `provider_accounts`,
 `model_profiles`, metadata overrides, role bindings, failover definitions, and
@@ -88,7 +86,7 @@ timestamps, and map iteration order. Role execution consumes only explicit
 optional-role presence. Each logical request resolves one detached failover
 chain from the validated role policy without constructing alternate routes.
 
-## Routing and fallback
+## 路由选择与回退
 
 - `NewConfiguredRuntime` is the shared CLI/ACP compiler/runtime boundary.
 - `NewRuntime` remains the direct legacy compatibility constructor.
@@ -142,7 +140,7 @@ The former fixture-only ADK provider wrapper was retired in P13.6b.
 `CallModelWithRetry`, and `routingChatModel` are the only query-kernel attempt,
 retry, fallback, and route owners beneath the single live ProjectGraph kernel.
 
-## Bounded overload failover
+## 过载时的切换上限
 
 Every admitted model round freezes the current portfolio revision, fixed role,
 primary, ordered alternates, dynamic requirements, projection policy,
@@ -246,7 +244,7 @@ last-success route, adaptive health, Retry-After cooldown, or background probe.
 Eino v0.9.13 provider models remain dispatch leaves; its failover wrapper is
 not an owner.
 
-## Agent-role routing
+## 按 Agent 角色选择模型
 
 The root call uses its admitted P29.2 `main` binding. Explore, Plan, and other
 Agents map to `explore`, `plan`, and `general`. An explicitly configured
@@ -275,7 +273,7 @@ skip the model call. Role
 routing changes no ProjectGraph, retry, stream/tool commitment, permission,
 worktree, cancellation, transcript, or child lifecycle owner.
 
-## Separate permission reviewer route
+## 权限评审的独立路由
 
 P22.2a adds an independent provider factory for the opt-in permission-review
 shadow. [`NewApprovalReviewer`](../../../engine/provider/reviewer.go) requires
@@ -297,7 +295,7 @@ the provider factory cannot grant, prompt, persist, or dispatch. CLI and ACP
 construct this route only when their shadow flag is set. The independent
 standalone MCP server constructs no reviewer.
 
-## Provider-specific adapters
+## 各提供方的适配器
 
 Provider adapters remain intentionally distinct. Even when endpoints are
 OpenAI-compatible, credential variables, defaults, request metadata, thinking
@@ -586,7 +584,7 @@ finish reasons into the legacy `schema.ResponseMeta.FinishReason`. The query
 execution layer classifies those raw values centrally; the bridge does not
 choose tool disposition or alter provider routes.
 
-## Model request capability layers
+## 模型请求的能力约束
 
 Model interaction has three separate owners. This follows the useful common
 shape in the local Pi and DeepSeek Harness references without copying either
@@ -620,7 +618,7 @@ not a configuration surface: new model features should extend the typed
 semantic request and adapter lowering layers while keeping credentials,
 headers, retry, and failover authority outside model profiles.
 
-## Classic-to-Agentic input bridge
+## 从 Classic 转换为 Agentic 输入
 
 The wider runtime currently owns classic `schema.Message` values.
 `agenticChatModel` converts them to Eino `schema.AgenticMessage` values only at
@@ -775,7 +773,7 @@ classic message/transcript ownership, provider routing, retry policy, or a
 durable schema. Closeout evidence is retained in
 [`P25 Agentic Provider Input Fidelity`](../../migration/history/runtime/p25-agentic-provider-input-fidelity.md).
 
-## Reasoning effort
+## 推理强度
 
 Reasoning effort is a provider request capability, not the local continuation
 `TokenBudget`. Admission requires the selected profile metadata to list the
@@ -808,7 +806,7 @@ One in-flight failover request instead preserves its frozen reasoning intent:
 an alternate that cannot lower that exact effort is skipped before dispatch
 rather than receiving a cleared or guessed value.
 
-## Durable main-route binding and recovery
+## 保存与恢复主路由
 
 `SessionMetadataFull.model_binding` is an optional, independently versioned
 record. Version 1 stores logical kind/value, resolved provider/API model,
@@ -836,7 +834,7 @@ Every provider attempt rechecks the active dispatch guard. Active forks sample
 the latest live binding under the engine lock; durable branch/fork copies
 opaque records exactly.
 
-## Diagnostic read boundary
+## 诊断可读取的信息
 
 `QueryEngine.DiagnosticsSnapshot` calls the injected `ModelResolver` without
 constructing a client or making a network request. It consumes the same
@@ -851,7 +849,7 @@ unknown-model default used by execution heuristics is never presented as a
 diagnostic fact. Provider connectivity remains a stable skipped doctor check;
 the explicit startup preflight owns network/auth probing.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - A fallback must not resolve to the same provider and model as the main route.
 - Route creation is synchronized and cached per complete non-secret
@@ -905,7 +903,7 @@ the explicit startup preflight owns network/auth probing.
 - Listing and export reveal only binding state, kind, and logical value; they
   never reveal binding digests or opaque nested JSON.
 
-## Code references
+## 源码入口
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -928,7 +926,7 @@ the explicit startup preflight owns network/auth probing.
 | CLI composition | [`NewConfiguredRuntime` call](../../../cmd/yhc/cmd/root.go) | Proves the command runtime consumes the same compiled portfolio owner. |
 | ACP composition | [`NewConfiguredRuntime` call](../../../server/acp/agent.go) | Proves ACP Session construction uses the shared provider/runtime policy. |
 
-## Related tracking
+## 相关记录
 
 Future provider/API choices belong in [`PLAN.md`](../../migration/PLAN.md);
 current gaps and reference evidence belong in

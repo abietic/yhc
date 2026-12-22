@@ -1,18 +1,15 @@
-# P29.0 Route-Isolation Characterization
+# P29.0 路由隔离的行为基线
 
 **Status:** verification
 **Last verified:** 2026-07-30
 
-> **Ownership:** reproducible P29.0 evidence for current legacy resolution,
-> provider-only route caching, provider construction, diagnostics redaction,
-> and composition roots. Test-only target helpers do not claim that a
-> production model portfolio or `RouteIdentity` exists.
+> **Ownership:** 用测试配置核对用户级和项目级配置的合并顺序，并检查不同路由间的隔离。该阶段保留原有生产行为。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p29-0-route-characterization.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Current Limitation Versus Target Fixture](#current-limitation-versus-target-fixture) · [Reproduction](#reproduction)
+[结果](#结果) · [Current Limitation Versus Target Fixture](#current-limitation-versus-target-fixture) · [复现步骤](#复现步骤)
 
-## Result
+## 结果
 
 P29.0 changes no production behavior. Its fixtures prove:
 
@@ -56,7 +53,7 @@ P29.0 changes no production behavior. Its fixtures prove:
 | CLI composition and diagnostic redaction | [`TestP290CLIRuntimeCompositionRootsStayUnified`](../../../cmd/yhc/cmd/p29_0_composition_test.go), [`TestP290DiagnosticProjectionDoesNotExposeSecret`](../../../cmd/yhc/cmd/p29_0_composition_test.go) |
 | ACP composition | [`TestP290ACPCompositionRootsStayUnified`](../../../server/acp/p29_0_composition_test.go) |
 
-## Reproduction
+## 复现步骤
 
 ```bash
 go test ./engine/config ./engine/provider ./cmd/eino-agent/cmd ./server/acp \

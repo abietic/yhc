@@ -1,19 +1,18 @@
-# P20.R2 Plan Feedback Cursor
+# P20.R2 修复反馈框的光标显示
 
 **Status:** historical
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** completed delivery evidence for the visible Plan feedback
-> cursor across color and no-color terminal modes. Current behavior belongs in
-> [`editing.md`](../../../architecture/tui/contracts/editing.md) and
-> [`accessibility.md`](../../../architecture/tui/contracts/accessibility.md).
+> **Ownership:** 分别核对空输入、句首、句中和句末的光标位置，避免反馈框已有焦点却看不到插入点。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Acceptance Evidence](#acceptance-evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[编辑、撤销与草稿归属](../../../architecture/tui/contracts/editing.md) · [无色、低动效与可读性](../../../architecture/tui/contracts/accessibility.md)
 
-## Outcome
+[交付结果](#交付结果) · [验收依据](#验收依据) · [兼容性与回退](#兼容性与回退)
+
+## 交付结果
 
 P20.R2 completed the presentation half of the reopened G10 repair under the
 existing `combine` decision. A focused Plan feedback editor now exposes one
@@ -32,7 +31,7 @@ No startup-theme alias, G12 resolution behavior, Plan approval decision,
 QueryEngine lifecycle, permission rule, persistence schema, or external-editor
 contract changed.
 
-## Acceptance Evidence
+## 验收依据
 
 Final-cell terminal emulation decodes the actual rendered cell grid rather
 than asserting ANSI presence. It covers all supported color profiles plus
@@ -66,7 +65,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The repair is presentation-only. Submitted feedback bytes, typed Plan
 outcomes, engine settlement, entrypoint behavior, and persistent state remain
@@ -78,7 +77,7 @@ Plan approval semantics. Because that rollback reintroduces an invisible
 empty/end-of-line caret, it is acceptable only as an explicit G10 regression,
 not as a silent fallback.
 
-## Current Replacement
+## 当时采用的替代方案
 
 This record owns only P20.R2 delivery evidence. The consolidated corrected
 matrix and G10 closure are recorded in

@@ -1,18 +1,16 @@
-# P32.1 Plugin File Authority Verification
+# P32.1 插件根目录与文件权限
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P32.1 only
 
-> **Ownership:** reproducible acceptance evidence for root-bound plugin
-> discovery, manifest and command reads, plugin-skill identity, portable paths,
-> atomic generation retention, entrypoint exclusions, and G4 closure.
+> **Ownership:** 从发现插件到读取清单、命令和技能，检查这些操作是否始终受同一个已打开目录的约束。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p32-1-plugin-file-authority.md) · [当前文档 · 插件](../../architecture/capabilities/plugins.md)
 
-[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+[验收依据](#验收依据) · [仓库验收](#仓库验收)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -38,7 +36,7 @@ The gate prevents the plugin authority path from silently regaining an ambient
 read or direct registry traversal. Direct user/project skill loading remains
 owned by `engine/skills` and is intentionally outside this source gate.
 
-## Focused Commands
+## 定向验证命令
 
 ```text
 go test ./engine/plugins ./engine/skills -count=1
@@ -49,7 +47,7 @@ GOOS=windows GOARCH=amd64 go test -c -o /tmp/eino-agent-p32-skills.test.exe ./en
 go test ./...
 ```
 
-## Repository Closeout
+## 仓库验收
 
 ```text
 make fmt

@@ -1,21 +1,19 @@
-# P43.0 Real-Repository Evaluation Baseline
+# P43.0 真实仓库评测基线
 
 **Status:** historical
 **Closed gaps:** G29
 **Completed:** 2026-08-02
 **Adoption:** `combine`
 
-> **Ownership:** completion record for the first opt-in real-repository
-> evaluation baseline. The frozen contract remains
-> [`p43-real-repository-evaluation.md`](../../plans/p43-real-repository-evaluation.md).
-> This record does not make a score authoritative or turn evaluation into a
-> release gate.
+> **Ownership:** 新增可选的 `make eval-baseline`，用实际构建的命令行程序在仓库场景中评测。结果受任务集与运行环境限制。
 
 [交付档案](../README.md) · [同项验证](../../verification/p43-0-real-repository-evaluation-promotion.md) · [当前文档 · 测试策略](../../../contributing/testing-strategy.md)
 
-[Outcome](#outcome) · [Verification And Review](#verification-and-review) · [Owners And Rollback](#owners-and-rollback)
+相关资料　[P43.0 真实仓库评测的起点](../../plans/p43-real-repository-evaluation.md)
 
-## Outcome
+[交付结果](#交付结果) · [Verification And Review](#verification-and-review) · [Owners And Rollback](#owners-and-rollback)
+
+## 交付结果
 
 `make eval-baseline` now builds the current public `eino-agent` executable and
 runs one standalone harness around `exec --output-format json`. The target is

@@ -6,7 +6,7 @@
 
 > **Ownership:** 从读者手头的任务找到操作步骤、实现依据与验证记录。
 
-第一次使用，先做[本地检查并完成一次提问](guides/getting-started.md)。已经遇到报错，直接从[症状排查](guides/troubleshooting.md)开始。
+第一次使用，从[本地检查与首次提问](guides/getting-started.md)开始。遇到报错，按[症状排查](guides/troubleshooting.md)。追溯一次改动，可以从[设计与实施](superpowers/README.md)找到对应的决定和验收记录。
 
 ## 使用与集成
 
@@ -35,7 +35,7 @@
 | 要核对的证据 | 入口 |
 |---|---|
 | 为什么采纳、改造或暂缓某个设计 | [项目方向](../PROJECT_DIRECTION.md) · [对照研究](migration/reference/README.md) |
-| 当时约定的边界与验收办法 | [演进契约](migration/plans/README.md) · [设计与实施记录](superpowers/README.md) |
+| 当时约定了什么，分几步交付 | [演进契约](migration/plans/README.md) · [设计说明](superpowers/specs/README.md) · [实施记录](superpowers/plans/README.md) |
 | 如何复现、当时结果怎样 | [验证方法](migration/verification/README.md) · [交付档案](migration/history/README.md) |
 | 如何维护这些记录 | [演进记录索引](migration/README.md) |
 

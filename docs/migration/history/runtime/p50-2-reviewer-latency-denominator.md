@@ -1,17 +1,15 @@
-# P50.2 Reviewer Attempt-Latency Denominator
+# P50.2 只统计真正发生的评审耗时
 
 **Status:** historical
 **Closed gaps:** G49
 **Completed:** 2026-08-08
 **Adoption:** `project-native`
 
-> **Ownership:** completion record for P50.2/G49; current reviewer-audit
-> measurement behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md)
+> **Ownership:** 延迟样本只计入实际尝试评审并留下终态结果的事件。跳过评审的请求会稀释延迟分布。
 
-[交付档案](../README.md) · [同项验证](../../verification/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+[交付档案](../README.md) · [同项验证](../../verification/p50-2-reviewer-latency-denominator.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md) · [实施记录](../../../superpowers/plans/2026-08-07-p50-2-reviewer-latency-denominator.md)
 
-## Outcome
+## 交付结果
 
 Reviewer p50, p95, and sample count now describe retained events for which a
 reviewer attempt and terminal result both exist. Terminal-only setup or
@@ -25,7 +23,7 @@ because both represent an actual reviewer attempt. Nearest-rank percentile
 math, field names, storage, retention, and provider-free reporting remain
 unchanged.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 This is a measurement-semantics correction only. It does not change permission
 classification, reviewer authority, prompt behavior, exact grants, policy
@@ -36,7 +34,7 @@ percentiles; their outcome counts remain intact.
 A squash revert of the sample-admission guard and focused tests restores the
 old denominator. No durable audit schema or record migration is required.
 
-## Evidence
+## 核验依据
 
 Test-first fixtures reproduce the old four-terminal/three-attempt mismatch and
 the terminal-only false sample. A retained matrix covers completed, timeout,

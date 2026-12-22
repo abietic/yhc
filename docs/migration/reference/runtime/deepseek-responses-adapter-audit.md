@@ -1,20 +1,17 @@
-# DeepSeek Responses Eino Adapter Audit
+# DeepSeek Responses 与 Eino
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-08-25
 
-> **Ownership:** comparative evidence and the adoption
-> decision for the DeepSeek Eino adapter. Current behavior belongs to
-> [`engine/provider/agenticdeepseek`](../../../../engine/provider/agenticdeepseek/model.go),
-> provider wiring belongs to [`engine/provider`](../../../../engine/provider/provider.go), and
-> exact model capability policy belongs to
-> [`engine/model`](../../../../engine/model/capabilities.go). This report does not schedule work.
+> **Ownership:** 接入 Responses 接口时，哪些请求和流式事件可以复用，哪些需要转换？
 
 [对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Observable question](#observable-question) · [Evidence](#evidence) · [Accepted implementation contract](#accepted-implementation-contract) · [Verification boundary](#verification-boundary)
+相关资料　[`engine/provider/agenticdeepseek`](../../../../engine/provider/agenticdeepseek/model.go) · [`engine/provider`](../../../../engine/provider/provider.go) · [`engine/model`](../../../../engine/model/capabilities.go)
 
-## Observable question
+[要核实的行为](#要核实的行为) · [核验依据](#核验依据) · [Accepted implementation contract](#accepted-implementation-contract) · [验证范围](#验证范围)
+
+## 要核实的行为
 
 How should YHC expose current DeepSeek agent, reasoning, tool, streaming, and
 vision behavior through Eino without inheriting the old adapter's OpenAI Chat
@@ -26,7 +23,7 @@ history and tool correlation, parse DeepSeek semantic SSE, publish only proven
 exact-model capabilities, and reject unsupported image or protocol shapes
 before they can silently degrade.
 
-## Evidence
+## 核验依据
 
 ### Existing Eino surface
 
@@ -65,7 +62,7 @@ DeepSeek contracts.
   `deepseek-chat` and `deepseek-reasoner` compatibility names passed their
   announced 2026-07-24 deprecation date.
 
-## Adoption decision
+## 采纳决定
 
 | Concern | Decision | Reason |
 |---|---|---|
@@ -115,7 +112,7 @@ The project-owned adapter:
   extension and the classic YHC response metadata instead of advertising a
   request-only `top_logprobs` control.
 
-## Verification boundary
+## 验证范围
 
 Local HTTP fixtures cover the actual `/responses` request body, URL and base64
 vision input, Files API multipart upload/list/retrieve/delete and IDs,

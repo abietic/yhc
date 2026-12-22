@@ -1,21 +1,19 @@
-# MCP Live Tool Generation Audit
+# MCP 工具与连接代次
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-31; Eino-Agent
 `636dde0a5ef5038d6d1f0540a39fee5dd3fa563f`, Claude Code Ripe
 `4b9d30f79532`, OpenCode `411eff73f026`, and Crush `2af939d8e900`
 
-> **Ownership:** source-backed evidence for deciding how MCP connection loss,
-> reconnect, and `tools/list_changed` change model-visible and executable tool
-> generations. The accepted contract and execution order belong in
-> [`p33-mcp-live-tool-generation.md`](../../plans/p33-mcp-live-tool-generation.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 断线、重连或刷新工具列表后，旧请求还能安全地交给同名工具吗？
 
 [对照研究](../README.md) · [当前文档 · MCP](../../../architecture/capabilities/mcp.md)
 
-[Decision](#decision) · [Reproduced G5 failure](#reproduced-g5-failure) · [Compatibility and exclusions](#compatibility-and-exclusions)
+相关资料　[执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Reproduced G5 failure](#reproduced-g5-failure) · [兼容性与排除项](#兼容性与排除项)
+
+## 当时的决定
 
 Use `adapt`: extend Eino-Agent's existing ACP session-owned MCP publication
 protocol to every QueryEngine-owned MCP manager. One complete contribution from
@@ -86,7 +84,7 @@ network call fail. It must never reroute to a replacement client.
 | ACP session MCP | `PrepareSessionMCPManager` uses owned atomic publication | Preserve and generalize this mechanism |
 | Standalone MCP | `server/mcp` serves tools but owns no model-runtime consumer | Keep outside P33 |
 
-## Comparative evidence
+## 对照证据
 
 | Source | Useful behavior | Adoption consequence |
 |---|---|---|
@@ -121,7 +119,7 @@ second capability owner.
    projection. The registry remains authoritative for model visibility,
    permission, and execution.
 
-## Compatibility and exclusions
+## 兼容性与排除项
 
 Valid configured servers keep the `mcp__server__tool` names, schemas,
 capability metadata, permission flow, tolerant per-server startup failure, and
@@ -152,7 +150,7 @@ change ACP descriptor admission.
   registry contract while standalone MCP remains excluded;
 - focused race tests and all repository gates pass.
 
-## Source anchors
+## 源码定位
 
 | Boundary | Evidence |
 |---|---|
@@ -164,7 +162,7 @@ change ACP descriptor admission.
 | Model-visible projection | [`QueryEngine.modelVisibleTools`](../../../../engine/engine.go), [`runRoundLifecycle`](../../../../engine/round_lifecycle.go) |
 | Current MCP behavior | [`mcp.md`](../../../architecture/capabilities/mcp.md) |
 
-## Current replacement
+## 当时采用的替代方案
 
 P33.1 closed the reproduced split owner under the
 [`P33 contract`](../../plans/p33-mcp-live-tool-generation.md). Current

@@ -1,15 +1,15 @@
-# Budgets and Limits
+# 回合、用量与费用上限
 
 **Status:** current
 **Last verified:** 2026-11-18
 
-> **Ownership:** current enforcement and wiring state of turn, invocation usage, token, task, USD, context, and model-output limits
+> **Ownership:** 分别核对回合数、调用用量、token、任务、美元费用和上下文限制在哪里生效。
 
 遇到 `TerminalMaxTurns` 时，先查 `TurnTracker` 的回合数。调用次数、上下文容量和费用各有独立计数，调高其中一项不会解除其他限制。实际配置见[单次调用示例](../../guides/invocation-limits.md)。
 
-[限制对照](#control-matrix) · [回合数](#maximum-turns) · [单次调用明细](#invocation-usage-and-per-call-history) · [原币种费用](#native-currency-estimates-and-stopping-threshold) · [上下文压力](#context-window-pressure)
+[限制对照](#不同上限的作用范围) · [回合数](#最大回合数) · [单次调用明细](#调用用量与逐次记录) · [原币种费用](#按原币种估算与停止) · [上下文压力](#上下文窗口不足)
 
-## Control matrix
+## 不同上限的作用范围
 
 | Control | Source of truth | Current enforcement | Scope | Wiring status |
 |---|---|---|---|---|
@@ -22,7 +22,7 @@
 | Context window | [`GetEffectiveContextWindowSize`](../../../engine/compact/auto.go) | Drives warning, auto-compaction, error, and blocking thresholds | Selected model / conversation | active |
 | Model maximum output | [`ModelCapabilities.MaxOutputTokens`](../../../engine/model/capabilities.go) | Capability metadata is available; execution forwards an explicit override only when one is supplied | Model call | partially wired as metadata, not an automatic cap |
 
-## Maximum turns
+## 最大回合数
 
 `MaxTurns == 0` means unlimited; negative values are rejected when configuration is built and again by engine/query guards. CLI resolution is flag, then environment, then config in [`resolveMaxTurns`](../../../cmd/yhc/cmd/root.go). The actual boundary is enforced by [`TurnTracker.Advance`](../../../engine/turn_tracker.go) in canonical ProjectGraph reconciliation, which emits `EventMaxTurnsReached` and returns `TerminalMaxTurns`.
 
@@ -40,7 +40,7 @@ with already committed usage, and zero remains invalid. Reaching the process
 count returns `continuation_limited` and exit
 `1` while preserving the active durable Goal for a later explicit invocation.
 
-## Per-turn token budget and effort levels
+## 单轮 token 预算与推理强度
 
 [`TokenBudget.SetBudgetLevel`](../../../engine/budget/token.go) maps `low`, `medium`, `high`, and `max` to 1k, 4k, 16k, and 64k tokens. The canonical Graph runtime checks a configured tracker, or creates a query-local 200k tracker, before continuing.
 
@@ -55,7 +55,7 @@ one provider dispatch and caps output at 64 tokens. Provider-reported tokens
 are persisted through a content-free auxiliary usage record while the
 active-context reading continues to describe the latest main-loop response.
 
-## Invocation usage and per-call history
+## 调用用量与逐次记录
 
 `RunUsage` is the root concurrency-safe observer for one invocation. `exec`
 constructs it even with both limits disabled and seals admissions before writing
@@ -186,7 +186,7 @@ owns incremental history aggregation.
 [Headless usage tests](../../../cmd/yhc/cmd/headless_usage_test.go)
 exercise the supported CLI and fresh resume boundaries with local HTTP fixtures.
 
-## Native currency estimates and stopping threshold
+## 按原币种估算与停止
 
 Standalone paid APIs can use a request-price route in the same native-currency
 card. An explicit `per_request` decimal selects request billing; all three token
@@ -408,28 +408,25 @@ retrospective rate scenarios. Display conversion uses an explicitly supplied
 FX snapshot; it never changes the native amount or admission threshold. Older
 trials have no invented invocation-fixed prices.
 
-Source owners: [`RunPriceCard` and `RunCostSnapshot`](../../../engine/execution/run_cost.go)
-own the fixed estimate; [`run cost tests`](../../../engine/execution/run_cost_test.go)
-cover precision, release, ambiguity, concurrency and detached snapshots;
-[CLI usage tests](../../../cmd/yhc/cmd/headless_usage_test.go) cover real local
-HTTP pause/resume with completed tool history;
-[native cost validation](../../../scripts/terminal_bench/native_cost.py) and
-[Harbor cost tests](../../../scripts/terminal_bench/test_native_cost.py) cover
-public schema, incremental grants, duplicate rejection and report coverage.
+成本估算涉及三组实现与测试。
 
-## API task budget
+- [`RunPriceCard` 与 `RunCostSnapshot`](../../../engine/execution/run_cost.go) 固定估算依据。[`run cost tests`](../../../engine/execution/run_cost_test.go) 覆盖精度、额度释放、不确定结果、并发和快照隔离。
+- [CLI usage tests](../../../cmd/yhc/cmd/headless_usage_test.go) 使用真实的本机 HTTP 请求检查工具完成后的暂停与恢复。
+- [native cost validation](../../../scripts/terminal_bench/native_cost.py) 和 [Harbor cost tests](../../../scripts/terminal_bench/test_native_cost.py) 检查公开格式、增量授权、重复拒绝与报告覆盖范围。
+
+## API 任务预算
 
 The engine carries `{Total, Remaining}` through [`QueryParams`](../../../engine/params.go) into [`execution.CallModel`](../../../engine/execution/call.go). For Claude requests, it adds the task-budget beta header and serializes `output_config.task_budget` in [`buildClaudeTaskBudgetExtraFields`](../../../engine/execution/call.go). After compaction, canonical round preparation reduces `Remaining` by the pre-compaction token count.
 
 No standard CLI composition currently initializes `QueryEngineConfig.TaskBudget`. This control is therefore available to injected/API construction paths and is provider-specific at the wire layer; it is not a universal model budget.
 
-## USD budget
+## 美元预算
 
 [`USDBudget`](../../../engine/budget/usd.go) can accumulate default-rate or per-model usage and report whether a cap is exceeded. No production path constructs it, records model usage into it, or terminates ProjectGraph through it. `QueryEngineConfig.MaxBudgetUSD` is copied into tool-use options, but there is no current enforcing consumer.
 
 Cost reporting and hard cost enforcement are therefore not equivalent. Until a production owner wires accounting and a terminal policy, USD budget is a dormant capability.
 
-## Context-window pressure
+## 上下文窗口不足
 
 [`GetEffectiveContextWindowSize`](../../../engine/compact/auto.go) uses the centralized model capability table, a legacy fallback map, and finally a 200k default. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` may lower, but not raise, the effective window. Explicit `[1m]` and `[2m]` model suffixes are parsed by [`splitContextSuffix`](../../../engine/model/capabilities.go).
 
@@ -441,13 +438,13 @@ Current threshold buffers are defined in [`engine/compact/auto.go`](../../../eng
 
 These thresholds govern conversation context pressure. They do not consume or update `TokenBudget` or `USDBudget`.
 
-## Model capability limits
+## 模型能力限制
 
 [`GetCapabilities`](../../../engine/model/capabilities.go) resolves exact names, aliases, provider-qualified substrings, and a default for unknown models. `ContextWindow` actively feeds compaction. `MaxOutputTokens` is descriptive unless execution receives `CallModelOptions.MaxOutputTokens`; [`CallModel`](../../../engine/execution/call.go) forwards only that explicit override to Eino.
 
 Provider defaults, recovery overrides, and capability-table maxima must therefore be kept distinct in reviews.
 
-## Change checklist
+## 修改前的检查项
 
 When changing a budget or limit, verify:
 

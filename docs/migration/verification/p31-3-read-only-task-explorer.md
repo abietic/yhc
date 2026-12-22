@@ -1,16 +1,14 @@
-# P31.3 Read-only Task Explorer Verification
+# P31.3 只读任务浏览器
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P31.3 only
 
-> **Ownership:** reproducible acceptance evidence for the presentation-only
-> explorer, responsive projections, exact-generation compatibility fence,
-> bounded rendering, PTY lifecycle, and source-owner boundaries.
+> **Ownership:** 检查不同窗口宽度、渲染上限与选择变化。只读列表的验收范围不含对任务的写操作。
 
 [验证索引](README.md) · [同项交付结果](../history/tui/p31-3-read-only-task-explorer.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -24,7 +22,7 @@
 | Scope | Source checks reject engine, WorkBoard, Session, ACP, tool, Agent dispatch, production-link, non-`inspect` action, and old-owner deletion changes. |
 | Review | Independent review found selector reordering, AgentID-only chat navigation, an unlabelled local compatibility row, and a retained-generation upgrade. Focused fixes and regressions closed each defect; final re-review reported no findings. |
 
-## Commands
+## 执行命令
 
 ```text
 go test ./internal/tui -run '^TestP313' -count=1

@@ -1,22 +1,18 @@
-# P22.2a Permission Review Shadow
+# P22.2a 旁路评审权限请求
 
 **Status:** historical
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for the off-by-default, separately routed,
-> non-authoritative permission-review shadow. Current behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md) and
-> [`model-providers.md`](../../../architecture/platform/model-providers.md);
-> remaining audit and enforcement work belongs in
-> [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 评审默认关闭，使用独立模型路由。开启后可以对照评审意见，主流程的授权结果仍由原策略决定。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Decision](#decision) · [Request And Provider Boundary](#request-and-provider-boundary) · [Entrypoint And Compatibility Evidence](#entrypoint-and-compatibility-evidence) · [Compatibility, Exclusions, And Rollback](#compatibility-exclusions-and-rollback)
+相关资料　[模型提供方、路由解析与凭据隔离](../../../architecture/platform/model-providers.md) · [P22 自动权限评审](../../plans/p22-auto-permission-review.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Request And Provider Boundary](#request-and-provider-boundary) · [Entrypoint And Compatibility Evidence](#entrypoint-and-compatibility-evidence) · [兼容性、排除项与回退](#兼容性排除项与回退)
+
+## 当时的决定
 
 P22.2a was delivered under the **`combine`** decision:
 
@@ -93,7 +89,7 @@ With the shadow disabled, no reviewer client is constructed and behavior is
 unchanged. With it enabled, the legacy classifier, prompt/fail-closed outcome,
 grants/rules, denial counters, and dispatched bytes remain unchanged.
 
-## Verification
+## 验证方法
 
 Focused and adversarial evidence covers:
 
@@ -135,7 +131,7 @@ all reviewer-visible user text with fixed presence markers. Final read-only
 review found no blocking issue after that change and after making P22.2b the
 only `Ready` row.
 
-## Compatibility, Exclusions, And Rollback
+## 兼容性、排除项与回退
 
 P22.2a is additive and default-off. Enabling it creates an additional provider
 call and bounded status events for eligible actions, but does not alter any
@@ -151,7 +147,7 @@ G14 remains open: P22.2b still owns bounded redacted measurement, P22.3 owns
 opt-in enforcement, and later slices own entrypoint/capability expansion,
 promotion, and legacy-owner deletion.
 
-## Next State
+## 后续状态
 
 P22.2b is the sole `Ready` slice. It must freeze one bounded local redacted
 audit owner, storage/permission/rotation/retention/deletion behavior, explicit

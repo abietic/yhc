@@ -1,16 +1,15 @@
-# G11.C Display-Cell Profile Kernel
+# G11.C 统一字符显示宽度的计算
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.C delivery result, immutable profile and diagnostic
-> boundary, compatibility consequences, verification, and rollback
+> **Ownership:** 把 G9 表格使用的宽度规则推广成不可变的 `DisplayCellProfile`，让不同组件采用同一套终端列宽约定。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [App And Compatibility Boundary](#app-and-compatibility-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [App And Compatibility Boundary](#app-and-compatibility-boundary) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice generalizes the G9 table `widthProfile` into one
 immutable [`DisplayCellProfile`](../../../../internal/tui/display_cell.go#L55).
@@ -44,7 +43,7 @@ their prior deterministic default and goldens. No ChatView, layout, sidebar,
 status, pill, hitbox, or final-frame call site consumes the App-selected value
 yet; G11.D1 owns Markdown/App projection and exact cache invalidation.
 
-## Verification
+## 验证方法
 
 Focused evidence covers every identity field, App copy/fallback semantics,
 terminal diagnostics, multiple tab origins, cross-run combining/ZWJ/variation
@@ -69,7 +68,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The only user-visible addition is the display-cell block in `/terminal`.
 Canonical Markdown, table output, final frame geometry, interaction, runtime

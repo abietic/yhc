@@ -1,4 +1,4 @@
-# Cross-Entrypoint Multimodal Input Contract Audit
+# G32 多模态输入
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-27
@@ -13,15 +13,13 @@ Eino-Agent `5a5cef21ac961284ac59198a74fcf2f811eec01d`
 **Local reference snapshots:** OpenCode `411eff73f026`, Claude Code Ripe
 `4b9d30f79532`, Crush `2af939d8e900`, Codex `66bd101fff6f`
 
-> **Ownership:** comparative evidence and the adoption recommendation for G32.
-> Current implementation facts belong in the architecture documents, the
-> unresolved mismatch belongs in [`REMAINING.md`](../../REMAINING.md), and the
-> accepted target and slice order belong in
-> [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
+> **Ownership:** 只传图片路径会在哪些入口丢失内容、顺序或访问权限？
 
 [对照研究](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Observable Question](#observable-question) · [Current Source Evidence](#current-source-evidence) · [Comparison Matrix](#comparison-matrix)
+相关资料　[未解决的缺口](../../REMAINING.md) · [P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md)
+
+[要核实的行为](#要核实的行为) · [Current Source Evidence](#current-source-evidence) · [Comparison Matrix](#comparison-matrix)
 
 ## P30.0 Promotion Refresh (2026-07-29)
 
@@ -349,7 +347,7 @@ Ripe's private durable image store, Crush's typed durable binary parts, and
 Codex's typed user-input and normalization behavior behind non-interchangeable
 project-owned untrusted and admitted ordered prompt contracts.
 
-## Observable Question
+## 要核实的行为
 
 For a user turn containing text and client-provided rich content:
 
@@ -639,7 +637,7 @@ contract.
 | Unsupported input | Mixed/silent | Some explicit, some drop | Explicit image errors | Provider conversion | Explicit preparation errors | Stable pre-mutation error |
 | Media-size recovery | May strip current turn | Provider-dependent | Dedicated error path | Provider-dependent | Prepare or fail | Never answer after losing current-turn media |
 
-## Decision
+## 当时的决定
 
 ### Adopt under `combine`
 
@@ -688,7 +686,7 @@ contract.
 - Defer a new portable media export archive. Existing private export/import
   must fail explicitly for media-bearing sessions until such a format exists.
 
-## Compatibility Consequences
+## 兼容性影响
 
 - Existing `SubmitMessage` and `SubmitMessageWithImages` remain source
   compatible and become wrappers over the new input path.
@@ -707,7 +705,7 @@ contract.
 - A provider media-size failure on the current turn becomes terminal instead of
   producing an answer without that media.
 
-## Evidence Limits
+## 证据能说明什么
 
 - Official provider limits are time-sensitive and must not be copied into a
   stable static registry without provenance and refresh ownership.

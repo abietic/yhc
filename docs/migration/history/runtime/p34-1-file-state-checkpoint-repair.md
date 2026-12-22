@@ -1,18 +1,16 @@
-# P34.1 File-State Checkpoint Repair
+# P34.1 修复文件状态检查点
 
 **Status:** historical
 **Closed gaps:** G1
 **Completed:** 2026-07-31
 
-> **Ownership:** completion evidence for preserving successful file-tool
-> semantics while repairing an incomplete incremental file-state transcript
-> generation before the turn claims durable settlement.
+> **Ownership:** 在声明回合已经持久化之前，修复不完整的增量文件状态记录。文件工具的读写行为保持不变。
 
 [交付档案](../README.md) · [同项验证](../../verification/p34-1-file-state-checkpoint-repair.md) · [当前文档 · 工作区恢复](../../../architecture/tui/contracts/sessions.md)
 
-[Outcome](#outcome) · [Compatibility and Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P34.1 completed the accepted `preserve` contract and closed G1. Read, Edit, and
 Write keep their existing side effects, model-visible results, hooks, and
@@ -56,7 +54,7 @@ An independent persistence/concurrency review found no production defect after
 the repair. Its requested durability-uncertain, explicit-resume, and mixed
 concurrent-outcome proofs were added before closeout.
 
-## Compatibility and Rollback
+## 兼容性与回退
 
 Existing transcript schema, readers, append-only ordinary checkpoints,
 lifecycle boundaries, entry identities, and compatibility rewrite APIs remain

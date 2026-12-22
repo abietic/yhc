@@ -1,20 +1,16 @@
-# P20.R1 Plan Authorization Repair
+# P20.R1 修正方案授权
 
 **Status:** historical
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** completed delivery evidence for explicit TUI Plan intent,
-> unique cross-entrypoint targets, and two-step bypass confirmation. Current
-> behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md) and
-> [`editing.md`](../../../architecture/tui/contracts/editing.md).
+> **Ownership:** 重新打开 G10 后，先修复授权路径。方案生命周期和审批仍由 `QueryEngine` 统一管理。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Preserved Invariants](#preserved-invariants) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Preserved Invariants](#preserved-invariants) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P20.R1 completed the authorization half of the reopened G10 repair under the
 existing `combine` decision. QueryEngine remains the sole Plan lifecycle and
@@ -44,7 +40,7 @@ request-bound Exit capability.
 - stale bytes, unknown choices, input loss, cancellation, timeout, and adapter
   loss all preserve Plan and execute no tool.
 
-## Verification
+## 验证方法
 
 The closeout passed:
 
@@ -70,7 +66,7 @@ cancellation between rounds, transport failure, and zero Exit execution before
 the confirmed runtime item resumes. An independent permission review found no
 blocking defect.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The change adds no durable schema, Graph topology, public protocol field, or
 generic permission behavior. The existing one-release read-only `Approved`
@@ -79,7 +75,7 @@ interaction changes as one unit; if an entrypoint cannot preserve two-step
 confirmation, its safe rollback is to omit bypass rather than restore a
 single-action approval path.
 
-## Current Replacement
+## 当时采用的替代方案
 
 Current implementation ownership is
 [`permissions.md`](../../../architecture/capabilities/permissions.md) and

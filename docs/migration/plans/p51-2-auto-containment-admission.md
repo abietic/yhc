@@ -1,4 +1,4 @@
-# P51.2 Proof-Bound Auto Bash Core
+# P51.2 以隔离证据约束 Auto 放行
 
 **Status:** historical
 **Accepted:** 2026-08-19
@@ -6,15 +6,13 @@
 **Adoption:** `project-native`
 **Gap:** G28 remains open
 
-> **Ownership:** executable Core contract for proof-bound ordinary Auto Bash,
-> critical live AllowOnce, durable constraint propagation, and final dispatch
-> revalidation
+> **Ownership:** P51.2 只允许 Auto 在 `QueryEngine` 把本次 Bash 调用绑定到完整的 Darwin Guest 隔离证明后，省去常规确认。命中高风险字面目标规则的 `rm` 或 `rmdir` 仍须实时询问，只有当次 `AllowOnce` 可以放行。
 
 [设计契约](README.md) · [同项验证](../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md)
 
-[Outcome](#outcome) · [Intake evidence](#intake-evidence) · [Observable contract](#observable-contract) · [Core entrypoint boundary](#core-entrypoint-boundary)
+[交付结果](#交付结果) · [Intake evidence](#intake-evidence) · [可观察的行为](#可观察的行为) · [Core entrypoint boundary](#core-entrypoint-boundary)
 
-## Outcome
+## 交付结果
 
 P51.1 constrains model-issued Guest Bash but deliberately leaves every
 permission outcome unchanged. P51.2 may remove the ordinary Auto-mode Bash
@@ -45,7 +43,7 @@ The prior two-stage design remains useful background in
 This contract supersedes its earlier critical-command wording: persistent
 authority never satisfies the critical subset.
 
-## Observable contract
+## 可观察的行为
 
 The slice is complete only when all of these outcomes hold:
 

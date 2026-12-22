@@ -1,17 +1,16 @@
-# P20.0 Typed Reviewed-Plan Approval
+# P20.0 让审批绑定到已审阅的内容
 
 **Status:** historical
 **Completed:** 2026-07-25
 **Last verified:** 2026-07-25
 
-> **Ownership:** delivery boundary, adoption decision, compatibility effect,
-> rollback, and verification evidence for reviewed Plan approval
+> **Ownership:** `ExitPlanMode` 按用户审阅过的文件字节确认。审批期间文件被改写时，旧决定不能直接批准新内容。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Typed Outcome And Mode Contract](#typed-outcome-and-mode-contract) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Typed Outcome And Mode Contract](#typed-outcome-and-mode-contract) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 `ExitPlanMode` approval now binds a typed user outcome to exact reviewed Plan
 bytes. QueryEngine snapshots `InitialPlanDigest` when Active enters
@@ -56,7 +55,7 @@ still requires explicit confirmation.
   Old checkpoints remain readable; an old AwaitingApproval record without a
   valid live digest cold-normalizes to Active.
 
-## Adoption And Compatibility
+## 采纳与兼容
 
 P20.0 is a `combine` decision:
 
@@ -72,7 +71,7 @@ The change adds fields without changing the Plan phase/checkpoint version.
 There is no Eino/Eino-ext source or dependency change, Graph topology change,
 worktree action, generic permission grant, or automatic implementation handoff.
 
-## Verification
+## 验证方法
 
 Focused tests cover exact-byte/newline identity, unchanged and stale review,
 external edit plus reload, typed outcomes, legacy normalization, generic allow,
@@ -84,7 +83,7 @@ tests pass.
 Repository-wide formatting, lint, test, build, new-lint, documentation,
 manifest, and diff gates passed before merge.
 
-## Rollback
+## 回退条件与步骤
 
 Revert the typed outcome/digest fields, adapter projections, settlement
 comparison, full return-mode acceptance, and tests as one unit. Version-1

@@ -1,35 +1,31 @@
-# Iteration Quality S5B Regression Oracles Implementation Plan
+# S5B 用独立结果检验运行时顺序
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `$defect-investigation` for
-> first-failure ownership and test-first repair, then `$iteration-workflow` for
-> committed evidence.
+> **For agentic workers:** REQUIRED SUB-SKILL: `$defect-investigation`、`$iteration-workflow`。仅在对应任务获准后使用。
 
 **Status:** active-plan
 **Created:** 2026-08-09
-**Plan state at review:** Ready after executed F0; B1 is the first regression slice
+**评审时状态**　Ready · F0 后从 B1 开始。
 
-> **Ownership:** test-first sequence for the four missing regression oracles in
-> the
-> [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md)
+> **Ownership:** 保留 S5B 评审时的前提、验证顺序与尚未确认的结果。
 
-[实施步骤](README.md) · [设计依据](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+[实施记录](README.md) · [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md) · [当前执行队列](../../migration/PLAN.md)
 
-[Frozen invariants](#frozen-invariants) · [Completion](#completion)
+队列、压缩恢复、子 Agent 完成和进程退出都需要独立的观察点。只看同一份内存状态可能把实现错误带进断言。
 
-**Goal:** Detect queue ordering, compaction restart, child completion, and
-terminal process-tree regressions through independent durable or real-process
-results before future iterations can merge them.
+## 评审时的验收条件
 
-**Architecture:** engine tests own durable ordering and restart contracts;
+F0 完成后从 B1 开始。依次观察持久化顺序、新引擎恢复、子任务终态与真实进程树。某一项通过只能支持对应结论。
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+engine tests own durable ordering and restart contracts;
 `scripts/e2e` owns real-binary provider/tool composition; Unix PTY tests own
 terminal modes and process liveness. Tests cross existing production seams and
 do not export implementation helpers.
 
-**Tech stack:** Go standard `testing`, Eino test models, the existing scripted
-provider, JSONL transcripts, Unix PTY and termios APIs, process PIDs, and current
-Make risk packs. No new test framework.
-
-## Frozen invariants
+### 需要保持的行为
 
 - Every test observes durable transcript/model input, a real child PID, or raw
   PTY state. Logs and internal flags are diagnostics only.
@@ -45,9 +41,9 @@ Make risk packs. No new test framework.
 - Start only after `make change-evidence-ready` exists and is the shared
   closeout assertion.
 
-## PR B1: queued follow-up ordering
+### PR B1: queued follow-up ordering
 
-### Task 1: write the durable oracle
+#### Task 1: write the durable oracle
 
 Create `engine/queued_followup_ordering_test.go` with
 `TestQueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce`.
@@ -66,7 +62,7 @@ Create `engine/queued_followup_ordering_test.go` with
 go test ./engine -run '^TestQueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce$' -count=1 -timeout=30s
 ```
 
-### Task 2: classify the first result
+#### Task 2: classify the first result
 
 - [ ] If the test passes unchanged production, add its exact name to
   `make test-contract` and change no runtime code.
@@ -82,9 +78,9 @@ make test-race
 - [ ] Run all repository gates, commit this behavior alone, and produce current
   merge evidence. Finish with `make change-evidence-ready`.
 
-## PR B2: compaction across a fresh engine
+### PR B2: compaction across a fresh engine
 
-### Task 1: write the restart oracle
+#### Task 1: write the restart oracle
 
 Create `engine/query_autocompact_recovery_test.go` with
 `TestAutoCompactRestartUsesDurableBoundaryNotOriginalHistory`.
@@ -103,7 +99,7 @@ Create `engine/query_autocompact_recovery_test.go` with
 go test ./engine -run '^TestAutoCompactRestartUsesDurableBoundaryNotOriginalHistory$' -count=1 -timeout=30s
 ```
 
-### Task 2: route and close B2
+#### Task 2: route and close B2
 
 - [ ] Add the test to `make test-contract` when stable.
 - [ ] Change production only if the independent restart boundary fails; keep
@@ -121,9 +117,9 @@ make build
 - [ ] Commit and verify this behavior independently from B1.
 - [ ] Finish with `make change-evidence-ready` on the committed head.
 
-## PR B3: Agent completion once through the real binary
+### PR B3: Agent completion once through the real binary
 
-### Task 1: extend only the hermetic script protocol
+#### Task 1: extend only the hermetic script protocol
 
 - [ ] Preserve v1 fixtures and their global `scenario.tools` equality check.
   Add a strict v2 provider script with separate `parent` and `child` request
@@ -146,7 +142,7 @@ make build
   expected prior call IDs; never prompt, input body, transcript, or child
   output.
 
-### Task 2: write the real-binary scenario
+#### Task 2: write the real-binary scenario
 
 Add `TestAgentCompletionRealBinaryDeliversOnceAcrossRestart` under
 `scripts/e2e`.
@@ -176,9 +172,9 @@ make test-e2e
 - [ ] Finish with `make change-evidence-ready`; a successful E2E command alone
   is not merge evidence.
 
-## PR B4: PTY termios restoration and owned-child death
+### PR B4: PTY termios restoration and owned-child death
 
-### Task 1: create the Unix real-binary oracle
+#### Task 1: create the Unix real-binary oracle
 
 Create
 `cmd/eino-agent/cmd/terminal_child_liveness_pty_unix_test.go` with
@@ -200,7 +196,7 @@ Create
 go test ./cmd/eino-agent/cmd -run '^TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY$' -count=1 -timeout=30s
 ```
 
-### Task 2: select the risk pack and repair only a proven owner
+#### Task 2: select the risk pack and repair only a proven owner
 
 - [ ] Add the exact test to `make test-pty` and therefore the existing
   `make test-e2e` composition.
@@ -222,7 +218,7 @@ make build
   job-object tests and physical-terminal acceptance.
 - [ ] Finish with `make change-evidence-ready` on the committed head.
 
-## Completion
+### Completion
 
 S5B is complete when each scenario is selected by its named risk pack, every
 admitted first failure has one causal owner or is explicitly blocked, and the

@@ -1,17 +1,15 @@
-# P48.2 ACP Plan Tool-Call Identity Verification
+# P48.2 Plan 工具调用标识
 
 **Status:** verification
 **Last verified:** 2026-08-07
 
-> **Ownership:** reproducible evidence that one engine tool-use identity spans
-> ACP Plan start, every permission round, and terminal delivery without
-> replacing Plan authorization identity
+> **Ownership:** 把一次 `ExitPlanMode` 的开始事件、权限请求与唯一终态逐项配对，检查标识是否一致。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p48-2-acp-plan-tool-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-2-acp-plan-tool-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../superpowers/plans/2026-08-07-p48-2-acp-plan-tool-identity.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 For one `ExitPlanMode` invocation, the non-empty
 `PermissionPromptRequest.ToolUseID` is the ACP `toolCallId` used by the
@@ -24,7 +22,7 @@ A blank or whitespace-only Plan tool identity fails closed before the Plan
 snapshot is read or any client permission request is made. Non-Plan permission
 fallback and engine Plan policy are outside this compatibility repair.
 
-## Deterministic Evidence
+## 可重复的验证
 
 The production ProjectGraph fixture emits a model `ExitPlanMode` call, routes
 its initial and resumed engine events through `Agent.streamEvent`, and records
@@ -45,7 +43,7 @@ The full ACP package, runtime contract/race packs, and official TypeScript ACP
 SDK v1.3.0 subprocess harness cover the surrounding lifecycle and protocol
 boundary.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./server/acp/ -run '^(TestACPProjectGraphPlanDecisionUsesProductionResolver|TestACPPlanApproval|TestACPPlanBypass)' -count=1
@@ -67,7 +65,7 @@ git diff --check
 
 All commands pass on the closeout tree.
 
-## Evidence Limits
+## 证据能说明什么
 
 The local checks prove adapter behavior, deterministic event ordering, race
 detector coverage, and real ACP v1 SDK wire compatibility. They do not claim a

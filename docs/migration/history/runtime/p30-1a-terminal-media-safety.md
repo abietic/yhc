@@ -1,21 +1,18 @@
-# P30.1a Terminal Media-Size Safety
+# P30.1a 识别媒体过大导致的失败
 
 **Status:** historical
 **Completed:** 2026-07-29
 **Last verified:** 2026-07-29
 
-> **Ownership:** completed P30.1a `project-native` decision, fail-closed media
-> recovery outcome, compatibility consequence, verification, and rollback.
-> Current behavior belongs in
-> [`recovery.md`](../../../architecture/runtime/recovery.md); later multimodal
-> work belongs in
-> [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
+> **Ownership:** 提供方首次返回 `media_size` 时以 `TerminalImageError` 结束请求。后续恢复策略见 P30.3。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[请求失败分类、重试与过载切换](../../../architecture/runtime/recovery.md) · [P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 The first `media_size` provider failure now ends the canonical query round with
 `TerminalImageError`. `runCanonicalAfterModelRound` publishes the existing
@@ -28,7 +25,7 @@ inherits the same rule through QueryEngine. No adapter gained recovery policy,
 and no persisted schema, public event type, error payload, capability, or media
 API changed.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.1a used `project-native` within P30's accepted `combine` program. The
 previous reference-derived strip-and-retry path could not distinguish
@@ -41,7 +38,7 @@ turn identity and P30.3 proves bounded historical-only omission. The
 P30.0-characterized transform remains test evidence but has no production
 `media_size` caller.
 
-## Verification
+## 验证方法
 
 Closeout passed the frozen focused, race, repository, documentation, manifest,
 and diff gates:
@@ -67,7 +64,7 @@ answer, source-message immutability, and the temporary historical-only
 fail-closed rule. Existing prompt-too-long recovery remains covered by the
 engine race suite and repository gates.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback must retain an equivalent fail-closed `media_size` terminal at the
 canonical round owner. It may not restore strip-current-and-complete behavior.

@@ -6,7 +6,7 @@
 
 > **Ownership:** 从 Bubble Tea 的输入、渲染与退出路径，追溯运行时状态和各组件的职责。
 
-用户在终端发起一次工具调用时，引擎负责授权和实际执行。`RuntimeStateStore` 按顺序更新快照，`App` 根据快照和本地交互状态显示结果。光标、选区、弹窗和草稿可以由界面持有。重绘或切换任务不能改变一次工具调用的结果。
+终端显示一条工具调用时，先从引擎事件核对权限结果与执行状态。`RuntimeStateStore` 按顺序更新快照，`App` 根据快照和本地交互状态显示结果。光标、选区、弹窗和草稿可以由界面持有。重绘或切换任务不能改变一次工具调用的结果。
 
 | 用户看到的现象 | 排查路径 |
 |---|---|
@@ -148,8 +148,8 @@ sequenceDiagram
 
 | 边界 | 实现与职责 |
 |---|---|
-| 事件顺序 | [`turnEventEmitter.Emit`](../../../engine/runtime_events.go#L47) 在投递前调用 [`RuntimeStateStore.Apply`](../../../engine/runtime_state.go#L448) 更新状态 |
-| 界面状态 | [`App`](../../../internal/tui/app.go#L95) 保存交互状态，协调输入处理、渲染和终端清理 |
-| 排队 | [`RuntimeInputCoordinator`](../../../engine/input_coordinator.go#L287) 管理待处理输入的接收、领取和结算 |
-| 恢复 | [`QueryEngine.ResumeSession`](../../../engine/engine.go#L4381) 恢复已有会话，[`resolveResumedExecutionContext`](../../../engine/session_restore.go#L28) 确定继续执行时使用的上下文 |
-| 通知 | [`tuiNotifyAdapter`](../../../cmd/yhc/cmd/root.go#L856) 隔离引擎回调与界面投递，[`NotificationStack`](../../../internal/tui/notifications.go#L38) 管理可见数量和到期时间 |
+| 事件顺序 | [`turnEventEmitter.Emit`](../../../engine/runtime_events.go) 在投递前调用 [`RuntimeStateStore.Apply`](../../../engine/runtime_state.go) 更新状态 |
+| 界面状态 | [`App`](../../../internal/tui/app.go) 保存交互状态，协调输入处理、渲染和终端清理 |
+| 排队 | [`RuntimeInputCoordinator`](../../../engine/input_coordinator.go) 管理待处理输入的接收、领取和结算 |
+| 恢复 | [`QueryEngine.ResumeSession`](../../../engine/engine.go) 恢复已有会话，[`resolveResumedExecutionContext`](../../../engine/session_restore.go) 确定继续执行时使用的上下文 |
+| 通知 | [`tuiNotifyAdapter`](../../../cmd/yhc/cmd/root.go) 隔离引擎回调与界面投递，[`NotificationStack`](../../../internal/tui/notifications.go) 管理可见数量和到期时间 |

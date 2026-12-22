@@ -1,21 +1,19 @@
-# P23.5 Transactional Stdio MCP
+# P23.5 按会话接入 stdio MCP
 
 **Status:** historical
 **Closed gaps:** G17
 **Completed:** 2026-07-28
 **Last verified:** 2026-07-28
 
-> **Ownership:** delivery evidence for isolated per-session ACP v1 stdio MCP
-> setup. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md); remaining
-> ACP provider/replay interoperability belongs in
-> [`REMAINING.md`](../../REMAINING.md).
+> **Ownership:** 启动子进程前先检查整组描述配置，避免部分成功时把不完整的工具集留给会话。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility and Rollback](#compatibility-and-rollback)
+相关资料　[未解决的缺口](../../REMAINING.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P23.5 completed the P23 **`combine`** boundary:
 
@@ -27,7 +25,7 @@ P23.5 completed the P23 **`combine`** boundary:
 - keep HTTP, SSE, ACP transport, ACP v2, durable descriptor storage, optional
   rich content, and provider replay expansion outside this slice.
 
-## Outcome
+## 交付结果
 
 ACP validates the complete stdio descriptor set before launch. Bounds cover
 server count, argument and environment count, aggregate bytes, names,
@@ -66,7 +64,7 @@ assignment, then primary-thread resume. Close applies bounded stdin,
 terminate, and kill settlement even if a descendant outlives the direct child.
 Unsupported hosts reject before launch.
 
-## Evidence
+## 核验依据
 
 Focused and race fixtures cover:
 
@@ -111,7 +109,7 @@ persisted `assistant_output_multi_content`. No replay was silently stripped.
 That is retained as a G20 provider-to-durable-replay gap, not claimed as a
 P23.5 failure or widened into this transport slice.
 
-## Repository Closeout
+## 仓库验收
 
 The final source state passed:
 
@@ -142,7 +140,7 @@ local links; the manifest and ledger classified all 1,884 reference files.
 An independent second-line review returned `ADMISSION: ACCEPT` after its two
 initial lifecycle findings were repaired and retested.
 
-## Compatibility and Rollback
+## 兼容性与回退
 
 Zed and other ACP v1 clients can now supply bounded stdio MCP servers on
 new/load/resume. Existing project MCP configuration remains combined under the
@@ -153,7 +151,7 @@ Rollback restores explicit non-empty-MCP rejection and removes the
 session-setup manager path. The atomic registry owner API and process-tree
 transport may remain only if no unadvertised client setup path can reach them.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -165,7 +163,7 @@ transport may remain only if no unadvertised client setup path can reach them.
 | process tree | [`stdio_transport.go`](../../../../engine/mcp/stdio_transport.go) | Owns exact launch input and bounded whole-tree cleanup |
 | official SDK proof | [`verify-p23-5-acp-sdk.sh`](../../../../scripts/verify-p23-5-acp-sdk.sh) | Runs the pinned TypeScript v1 client against the real binary and stdio server |
 
-## Next State
+## 后续状态
 
 P23 has left the live execution queue. G17 is closed. G20 remains open only for
 provider-to-engine byte provenance, portable provider-rich durable replay, and

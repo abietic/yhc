@@ -1,19 +1,19 @@
-# P24.6 Default-Promotion Readiness
+# P24.6 能否默认开启 Goal
 
 **Status:** verification
 **Last verified:** 2026-08-01
 
-> **Ownership:** reproducible evidence for the P24.6 default-promotion
-> decision. Current Goal behavior belongs in the architecture and guide
-> owners; accepted execution order belongs in [`PLAN.md`](../PLAN.md); the
-> detailed decision and re-entry gate belong in
-> [`p24-durable-goal-lifecycle.md`](../plans/p24-durable-goal-lifecycle.md#p246-default-promotion-decision).
+> **Ownership:** 当时的决定是暂缓，运行时和配置均未改变。后续默认开启的判断见 P49，不能用后来的结果覆盖这次评估。
 
 [验证索引](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Reproduction](#reproduction)
+相关资料　[执行队列](../PLAN.md) · [`p24-durable-goal-lifecycle.md`](../plans/p24-durable-goal-lifecycle.md#p246-default-promotion-decision)
 
-## Outcome
+后续记录见[P49 验证](p49-goal-default-unbudgeted.md)。
+
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [复现步骤](#复现步骤)
+
+## 交付结果
 
 P24.6 records `defer`. P24.1-P24.5c already deliver a complete explicit opt-in
 Goal lifecycle, but current project-owned evidence cannot justify enabling it
@@ -45,7 +45,7 @@ The relevant current owners are:
 - [`transcript.GoalUsageRecord`](../../../engine/transcript/goal_usage.go),
   which is exact budget/recovery evidence rather than promotion telemetry.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 The adoption decision is `defer` for default-on promotion. The project keeps
 the existing P24 `adapt` runtime and accepts no measurement-only implementation
@@ -61,7 +61,7 @@ budget. Disabled, ordinary headless, unnegotiated ACP, child/review,
 ephemeral/administration, Plan, and standalone MCP paths gain no Goal
 authority.
 
-## Reproduction
+## 复现步骤
 
 Run the deterministic current-contract checks:
 

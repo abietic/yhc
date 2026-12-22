@@ -6,7 +6,7 @@
 
 > **Ownership:** 判断服务能否参与冷恢复，验证状态与时钟，并标明仍需独立核对的材料。
 
-只有实现检查点协议、能暂停并导出状态的服务才适用。先将整个服务组静止，再捕获，最后在新容器里验证。普通的 YHC 工具调用不会替你完成这些步骤。
+只有实现检查点协议、能暂停并导出状态的服务才适用。先暂停整个服务组的写入，再采集状态，最后在新容器里验证。普通的 YHC 工具调用不会替你完成这些步骤。
 
 | 场景 | 判断 |
 |---|---|
@@ -14,7 +14,7 @@
 | 只剩旧容器日志，没有时钟与导出状态 | 无法从这些材料复现服务 |
 | 服务验证通过，回执显示 `can_resume_agent: false` | 预期结果。继续核对[工作区、会话与计量](workspace-session-cold-recovery.md) |
 
-## Qualify the services first
+## 先检查服务能否参与恢复
 
 This version supports a closed, quiescent service group with no uncheckpointed
 background execution, external effects, shared volumes or in-flight channels.

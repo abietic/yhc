@@ -1,4 +1,4 @@
-# G27 Result-Bound Command Recency
+# G27 按执行结果记录最近命令
 
 **Created:** 2026-07-28
 **Completed:** 2026-07-28
@@ -6,15 +6,15 @@
 **Closed gaps:** G27
 **Adoption:** `preserve`
 
-> **Ownership:** completion evidence for G27.1. Current command behavior belongs
-> in [`commands.md`](../../../architecture/capabilities/commands.md); executable
-> order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 按下回车只能表明确认了选择。最近使用记录改为根据派发结果更新。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[斜杠命令的发现与派发](../../../architecture/capabilities/commands.md) · [执行队列](../../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [实际交付范围](#实际交付范围) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
+
+## 用户遇到的问题
 
 Command-palette Enter previously recorded a selection in process-local Recent
 after contextual revalidation but before strict dispatch, typed result
@@ -26,7 +26,7 @@ G27.1 repaired presentation truth only. It did not change command names,
 availability, dispatch behavior, actions, QueryEngine ownership, durable
 events, permissions, cancellation policy, or non-TUI entrypoints.
 
-## Delivered Contract
+## 实际交付范围
 
 The live TUI `App` owns one pending palette-submission record. Palette Enter
 revalidates the selected canonical command and creates that provenance without
@@ -56,7 +56,7 @@ coverage is in
 while the existing P21 stale-admission and normalized local-command coverage
 remains authoritative.
 
-## Verification
+## 验证方法
 
 Focused and race-sensitive tests cover matching single and batch success,
 duplicate delivery, failure and unsupported results, cancellation, terminal
@@ -88,7 +88,7 @@ clipboard request/result boundary; exact request binding and confirmed-success
 settlement plus failure/stale/manual-supersession regressions passed re-review
 with no remaining ownership, ordering, replay, or compatibility defect.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 This is a `preserve` repair: P21 registry, discovery, strict dispatch, typed
 results, action application, entrypoint projection, and durable schemas are

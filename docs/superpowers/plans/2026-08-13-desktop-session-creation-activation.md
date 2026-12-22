@@ -1,22 +1,29 @@
-# Desktop Session Creation Activation Implementation Plan
+# 创建会话后立即切换到新会话
 
 **Status:** active-plan
-**Plan state at review:** Implementation and focused verification complete; committed-tree and physical acceptance pending
-**Accepted contract:**
-[`2026-08-13-desktop-session-creation-activation-design.md`](../specs/2026-08-13-desktop-session-creation-activation-design.md)
+**评审时状态**　Active · 定向检查完成，实机另验。
 
-> **Ownership:** executable test-first renderer repair for the accepted Desktop
-> session creation activation contract
+> **Ownership:** 创建请求、窗口激活和后台加载的先后顺序。
 
-[实施步骤](README.md) · [设计依据](../specs/2026-08-13-desktop-session-creation-activation-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
+[实施记录](README.md) · [新建会话的激活顺序](../specs/2026-08-13-desktop-session-creation-activation-design.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md) · [当前执行队列](../../migration/PLAN.md)
 
-[Task 4: Run focused and publication verification](#task-4-run-focused-and-publication-verification) · [Task 6: Package and physically accept the fresh app](#task-6-package-and-physically-accept-the-fresh-app)
+服务器返回会话标识后，界面先切换到新目标，再补齐详情。创建期间禁止重复触发，旧请求晚到也不能改写当前窗口。
 
-> **Goal:** make a newly created Desktop session visible immediately after the
-> server returns its identity, while keeping hydration target-scoped and
-> preventing overlapping workspace selections.
+实现和定向验证已记录。提交后的合并检查与实机操作在该次评审时仍未确认。
 
-## Task 1: Add deterministic renderer orchestration tests
+## 评审时的验收条件
+
+用延迟返回的请求检查激活顺序与忙碌状态，再用新打包的应用核对工作区名称、连续点击与历史只读行为。两类结果分开记录。
+
+例如，让新会话 A 的详情一直等待，再选中会话 B。A 的详情到达后，界面应保持在 B。创建取消或失败时，按钮应重新可用。详情加载失败时，已经激活的会话标识仍应保留。
+
+[工作台交付档案](../../migration/history/2026-08-13-desktop-workbench-forward-port.md)
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+### 1. 添加可控制返回顺序的渲染测试
 
 **Files:**
 
@@ -40,7 +47,7 @@ the regression oracle:
 node --test desktop/test/session_creation.test.mjs
 ```
 
-## Task 2: Implement the ordering helper
+### 2. 实现顺序控制
 
 **Files:**
 
@@ -62,7 +69,7 @@ Run:
 node --test desktop/test/session_creation.test.mjs
 ```
 
-## Task 3: Wire immediate activation into the renderer
+### 3. 让渲染进程及时激活新会话
 
 **Files:**
 
@@ -90,7 +97,7 @@ node --test desktop/test/session_creation.test.mjs \
 node --check internal/webui/assets/app.mjs
 ```
 
-## Task 4: Run focused and publication verification
+### 4. 核对定向验证和发布检查
 
 **Files:**
 
@@ -112,7 +119,7 @@ make verify-focused
 
 Do not claim provider or packaging acceptance from these source-level gates.
 
-## Task 5: Commit and verify the reviewed tree
+### Task 5: Commit and verify the reviewed tree
 
 Commit only the plan, renderer helper/wiring, focused tests, and required
 publication evidence. Then run:
@@ -126,7 +133,7 @@ make change-evidence-ready
 If any committed-tree gate changes generated evidence, review and commit that
 evidence before rerunning the gate.
 
-## Task 6: Package and physically accept the fresh app
+### 6. 打包并在新应用中实测
 
 Build a fresh unsigned macOS package from the final committed tree and launch
 that artifact after fully quitting stale YHC processes. Verify with Computer

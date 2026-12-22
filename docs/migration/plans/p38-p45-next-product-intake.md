@@ -1,22 +1,18 @@
-# P38-P45 Next Product Intake
+# P38–P45 后续任务的取舍
 
 **Status:** active-plan
 **Accepted:** 2026-08-01
 **Adoption:** mixed; each program records its own decision
 
-> **Ownership:** accepted contracts, queue order, promotion gates, and rollback
-> boundaries for G2, G12, G14, G21, G25-G26, G28-G29, and G34. Root
-> [`PLAN.md`](../PLAN.md) alone owns the executable row. Current behavior stays
-> in [`REMAINING.md`](../REMAINING.md) and the linked architecture documents.
-> This intake changes no runtime behavior.
+> **Ownership:** 按缺口列出接受、推迟和排除的理由。是否满足下一轮的实施条件仍需查执行队列。
 
 [设计契约](README.md) · [执行队列](../PLAN.md) · [待复查的问题](../REMAINING.md)
 
-[Outcome](#outcome) · [Documentation And Closeout](#documentation-and-closeout)
+[交付结果](#交付结果) · [Documentation And Closeout](#documentation-and-closeout)
 
 这里保留当时的九项取舍与重启条件。只有执行队列中的 `Ready` 条目可以启动。P44 仍需补充独立审核器的实测证据。
 
-## Outcome
+## 交付结果
 
 All nine reproduced gaps received an explicit intake decision. Seven gaps
 entered accepted P38-P43 programs. P38.0 is complete and closed G34, P40.1 is

@@ -1,17 +1,17 @@
-# P48.4 MCP Environment Identity
+# P48.4 统一 MCP 环境变量名的比较规则
 
 **Status:** historical
 **Closed gaps:** G45
 **Completed:** 2026-08-07
 **Adoption:** `adapt`
 
-> **Ownership:** completion record for P48.4/G45; current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
-> [`mcp.md`](../../../architecture/capabilities/mcp.md)
+> **Ownership:** ACP 校验、配置指纹和 stdio 子进程环境合并共用一套按操作系统区分的键名规则。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-4-mcp-environment-identity.md)
 
-## Outcome
+相关资料　[MCP 客户端与独立服务边界](../../../architecture/capabilities/mcp.md)
+
+## 交付结果
 
 One `engine/mcp` helper now defines environment-key identity for ACP stdio-MCP
 duplicate admission, process-local setup fingerprints, and child-process
@@ -26,7 +26,7 @@ removes inherited duplicates, without changing deterministic overlay order,
 server-name normalization, commands, arguments, descriptor limits, lifecycle,
 or persisted state.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Unix behavior is unchanged: `Path` and `PATH` remain distinct. On Windows, a
 descriptor containing both spellings now fails with the existing bounded
@@ -38,7 +38,7 @@ A squash revert must restore ACP exact-key admission/fingerprinting and the
 launcher-local Windows fold together. No durable schema or data migration is
 involved, but reverting only one side would reopen G45.
 
-## Evidence
+## 核验依据
 
 The closeout tree contains a pure OS-parameterized identity contract,
 non-Windows admission/fingerprint compatibility, Windows-tagged duplicate and

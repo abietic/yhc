@@ -1,17 +1,15 @@
-# P46.2 Observable Model Failover Verification
+# P46.2 切换模型时的事件顺序
 
 **Status:** verification
 **Last verified:** 2026-08-06
 
-> **Ownership:** reproducible evidence that a successful overload switch
-> disposes the failed attempt explicitly and projects one safe fallback notice
-> without changing canonical output or durable state
+> **Ownership:** 分别观察失败尝试被丢弃、可撤回输出被清除和备用路由开始。伪终端记录只能证明经过测试的事件和输出。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p46-2-observable-failover.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md) · [实施记录](../../superpowers/plans/2026-08-06-p46-2-observable-failover.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 After the coordinator has confirmed a constructable alternate, the production
 round emits the failed attempt as `discarded`, an exact tombstone only when the
@@ -24,7 +22,7 @@ ACP sends one `_session/status` extension, and library callers retain the typed
 event. No adapter adds the notice to assistant text, canonical projection,
 transcript state, or structured headless output.
 
-## Deterministic Evidence
+## 可重复的验证
 
 `TestP462DiscardedAttemptPrecedesTombstoneAndFallbackDispatch` drives the
 production `Query` seam and records yielded events beside actual provider-call
@@ -61,7 +59,7 @@ The Unix PTY fixture runs the Plain projection in a subprocess at 80 columns.
 It pins one notice, one assistant payload, normal helper completion, and the
 absence of API model, provider, route digest, and raw overload error.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./engine/ -run '^(TestP462.*|TestP294.*)$' -count=1
@@ -81,7 +79,7 @@ git diff --check
 
 All commands pass on the closeout tree.
 
-## Evidence Limits
+## 证据能说明什么
 
 The provider calls are in-process deterministic seams with literal configured
 profile identity. The PTY proves terminal protocol/process behavior, not a

@@ -6,16 +6,16 @@
 
 > **Ownership:** 为评测调度器分配新额度，恢复文件读取保护，并执行一次受限的续接。
 
-先按[工作区冷恢复](workspace-session-cold-recovery.md)核对捕获身份、工作区、会话和结算。任一证明缺失就停止，不要把旧额度重新投入运行。这里的命令会发出新请求，可能产生费用。
+先按[工作区冷恢复](workspace-session-cold-recovery.md)核对捕获身份、工作区、会话和结算。如果缺少任一项证明，请停止。下方命令会发出新的请求，可能产生费用，每次调度都需要独立的额度。
 
 | 在哪里发起 | 检查项 |
 |---|---|
-| 单个可信的恢复环境 | [文件读取保护与新请求](#restore-file-guards-and-explicitly-dispatch-a-new-turn) |
-| 评测启动器 | [调度参数](#dispatch-through-the-benchmark-recovery-launcher) |
+| 单个可信的恢复环境 | [文件读取保护与新请求](#恢复文件读取限制并发出新请求) |
+| 评测启动器 | [调度参数](#通过评测启动器调度) |
 | 多个会话共享预算 | [跨会话准入](#admit-spending-across-sessions) |
 | 需要宿主中转 | [选择网关](#opt-in-to-the-host-gateway-transport) |
 
-## Restore file guards and explicitly dispatch a new turn
+## 恢复文件读取限制并发出新请求
 
 Add `--capture-read-guards` to the source `yhc exec --output-format json`
 invocation. It creates an isolated guard owner and emits `read_guards` in the
@@ -82,7 +82,7 @@ Graph frame or tool replay. New usage is counted in the new invocation. The
 source checkpoint and earlier history remain unchanged, and original component
 receipts continue to report `can_resume_agent: false`.
 
-## Dispatch through the benchmark recovery launcher
+## 通过评测启动器调度
 
 [`ColdBenchmarkLauncher.dispatch`](../../scripts/terminal_bench/cold_dispatch.py)
 connects a restored v2 bundle to the same production JSON CLI handoff. Capture

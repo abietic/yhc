@@ -1,18 +1,21 @@
-# Desktop Session Creation Activation Design
+# 新建会话的激活顺序
 
 **Status:** active-plan
 **Accepted:** 2026-08-13
 **Parent product contract:**
 [`2026-08-13-yhc-desktop-workbench-forward-port-design.md`](2026-08-13-yhc-desktop-workbench-forward-port-design.md)
 
-> **Ownership:** renderer-side ordering between native workspace selection,
-> live-session creation, active-session selection, and background hydration
+> **Ownership:** 服务器已返回会话标识，为什么窗口仍停留在旧对话？怎样防止较慢的请求抢回焦点？
 
 [设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
 
-[Problem](#problem) · [State and interaction contract](#state-and-interaction-contract) · [Deterministic regression evidence](#deterministic-regression-evidence) · [Rollback and claim boundary](#rollback-and-claim-boundary)
+实施记录已包含实现和定向验证。提交后的检查与实机验收当时仍待确认。
 
-## Problem
+**实施记录**　[创建会话后立即切换到新会话](../plans/2026-08-13-desktop-session-creation-activation.md)
+
+[问题背景](#问题背景) · [状态与交互约定](#状态与交互约定) · [可复现的回归依据](#可复现的回归依据) · [回退与结论范围](#回退与结论范围)
+
+## 问题背景
 
 The native picker and app-server already bind the selected directory to the
 correct opaque workspace handle and session summary. The renderer currently
@@ -27,7 +30,7 @@ in the meantime. A second **New session** attempt during the same single-flight
 operation is silently coalesced with the first and does not use the second
 workspace selection.
 
-## Decision
+## 设计决定
 
 Adopt an immediate-activation, background-hydration sequence:
 
@@ -50,7 +53,7 @@ This is a renderer orchestration repair. It does not change the app-server
 protocol, provider behavior, durable-history discovery, first-send activation,
 lease ownership, or persisted transcript semantics.
 
-## State and interaction contract
+## 状态与交互约定
 
 The creation busy flag is renderer-local and is not persisted. It begins before
 opening the native picker so repeated button or keyboard activation cannot
@@ -68,7 +71,7 @@ Saved-session behavior remains unchanged: selecting a durable row reconstructs
 history without creating a runtime, and the first explicit user request owns
 attach and provider dispatch.
 
-## Deterministic regression evidence
+## 可复现的回归依据
 
 A test-owned orchestration helper will expose the ordering without depending on
 timers, Electron, or a live provider. Its tests use controllable Promise
@@ -92,7 +95,7 @@ the selected `yhc` label appears, Markdown input/send/rendering works, Activity
 and Changes remain semantic, and saved history still attaches only on first
 send.
 
-## Rollback and claim boundary
+## 回退与结论范围
 
 The change is independently reversible by restoring the prior renderer
 ordering and removing its focused tests. It introduces no data migration and

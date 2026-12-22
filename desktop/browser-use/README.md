@@ -1,6 +1,6 @@
 # 用隔离浏览器验收本机页面
 
-这个开发用 MCP 服务为指定的本机 HTTP 来源启动独立 Chromium，使用新的浏览器上下文和 Unix socket。需要已有登录态时，请看[共享 Chrome 标签页](../../docs/guides/chrome-extension-sessions.md)。测试打包版见[实包验收](acceptance/README.md)。
+验收本机页面时，开发用 MCP 服务会为指定的 HTTP 来源启动独立 Chromium，创建新的浏览器上下文和 Unix socket。需要已有登录态时，请看[共享 Chrome 标签页](../../docs/guides/chrome-extension-sessions.md)。测试打包版见[实包验收](acceptance/README.md)。
 
 ## 先确定一个可验证的结果
 

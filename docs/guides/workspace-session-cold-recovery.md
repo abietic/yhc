@@ -6,7 +6,7 @@
 
 > **Ownership:** 检查一组捕获材料能否一起恢复，核对恢复结果能否用于下一次显式调度。
 
-如果只要回到本机上次对话，使用[会话管理](sessions-and-transcripts.md)。下面的操作适用于持有容器、服务与独立计量证据的评测维护者。
+如果只要回到本机上次对话，使用[会话管理](sessions-and-transcripts.md)。评测维护者需要同时恢复工作区和用量时，先备齐容器、服务快照与独立的计量记录。即使各组件分别通过验证，能否发起新请求仍需[另行判断](cold-dispatch.md)。
 
 ```mermaid
 flowchart TD
@@ -25,13 +25,13 @@ flowchart TD
 
 | 手头的材料 | 从这里开始 |
 |---|---|
-| 有原始服务和容器 | [检查捕获前提](#qualify-the-capture) → [验证原生加载](#observe-a-real-native-load) |
-| 有已关闭的历史目录 | [导入历史](#import-closed-workspace-history) |
-| 已具备完整输入 | [绑定捕获](#capture-one-bound-bundle) → [核验回执](#restore-and-check-the-combined-receipt) |
-| 准备重新调度 | [核对停止点与用量](#join-a-clean-tool-pause-to-closed-accounting) → [新请求与授权](cold-dispatch.md) |
-| 只想验证协议 | [离线复现](#reproduce-without-a-paid-provider) |
+| 有原始服务和容器 | [检查捕获前提](#检查捕获前提) → [验证原生加载](#验证实际加载路径) |
+| 有已关闭的历史目录 | [导入历史](#导入已结束会话的工作区历史) |
+| 已具备完整输入 | [绑定捕获](#将关联状态打包) → [核验回执](#恢复组件并核对汇总回执) |
+| 准备重新调度 | [核对停止点与用量](#将工具暂停点与已结算用量对应起来) → [新请求与授权](cold-dispatch.md) |
+| 只想验证协议 | [离线复现](#不调用付费模型的复现方法) |
 
-## Qualify the capture
+## 检查捕获前提
 
 Start with a fresh [cooperative service snapshot](service-cold-recovery.md).
 Its original services must remain quiescent while the workspace is captured.
@@ -64,7 +64,7 @@ bits and mixed owners are rejected. New inodes and creation/change times are
 not preserved. The host stores numbered opaque blobs; it never extracts task
 paths or executes workspace programs.
 
-## Observe a real native load
+## 验证实际加载路径
 
 For a local, explicitly selected Session, the opt-in command is:
 
@@ -124,7 +124,7 @@ Native transcript usage and invocation usage have different coverage. Both
 must retain their original facts; their totals are not forced equal. The
 provider-free loader is not appended as another paid invocation.
 
-## Import closed workspace history
+## 导入已结束会话的工作区历史
 
 The native proof's optional `workspace_history` binds the original journal,
 restore operation and origin file hashes, lengths, frame count and a logical
@@ -240,7 +240,7 @@ This permits a real operator restore to change a previously read file without
 granting permission to edit it from stale observations. Unrelated read scopes
 stay blocked.
 
-## Capture one bound bundle
+## 将关联状态打包
 
 Use private host directories and the same trusted control registry as the
 service snapshot. Supply the complete original invocation history as private
@@ -283,7 +283,7 @@ retained reservations can still be preserved in a capture, but restoration is
 blocked before any target mutation. Invalid receipts remain at their original
 source; capture never overwrites historical logs or frees reservations.
 
-## Restore and check the combined receipt
+## 恢复组件并核对汇总回执
 
 After preserving the sealed capture, remove the source containers. Provision
 fresh service and workspace targets with one shared attempt ID and independent
@@ -319,7 +319,7 @@ This is quarantine, not rollback. Retain the capture and history, inspect the
 failure, and explicitly reconcile the attempt; do not clear claims or
 automatically retry a budget- or infrastructure-stopped task.
 
-## Join a clean tool pause to closed accounting
+## 将工具暂停点与已结算用量对应起来
 
 The opt-in v2 bundle can preserve and verify a budget pause after a committed
 workspace file-tool round. The native proof itself still reports
@@ -388,7 +388,7 @@ arbitrary interrupted side effects, unknown charges and a new spending grant
 remain outside this proof. Ordinary resume is unchanged. No capture, restore
 or proof inspection starts a model request or reopens the old checkpoint writer.
 
-## Reproduce without a paid provider
+## 不调用付费模型的复现方法
 
 ```bash
 python3 -m unittest scripts.terminal_bench.test_recovery_bundle.HistoryTests

@@ -1,14 +1,16 @@
-# Onboarding
+# 首次启动时的引导
 
 **Status:** current
 **Wiring:** partially wired
 **Last verified:** 2026-12-20
 
-> **Ownership:** first-run detection and onboarding helper APIs. Provider credential readiness belongs to [model providers](model-providers.md); TUI presentation belongs to [TUI architecture](../tui/README.md).
+> **Ownership:** 区分发布版终端的首次运行检测和供宿主调用的引导接口。
 
-The released TUI displays first-run guidance. It does not run a setup wizard or write configuration on the user's behalf. The helper API remains useful to an embedding host, tests, or a future explicitly wired flow.
+相关资料　[模型路由、账号与凭据](model-providers.md) · [终端架构](../tui/README.md)
 
-## The active path only detects
+发布版 TUI 在首次启动时显示引导，不会自动运行设置向导或代写配置。嵌入式宿主可以单独使用引导接口。
+
+## 启动时只检测首次运行
 
 ```mermaid
 flowchart LR
@@ -22,7 +24,7 @@ flowchart LR
 
 `CheckOnboardingNeeded` independently reports whether the user configuration directory is absent, `settings.json` exists, and an Anthropic key is visible in the environment or onboarding credentials file. It is intentionally Anthropic-specific. A usable OpenAI, Gemini, DeepSeek, Qwen or Ark configuration can still look incomplete here, because provider-neutral readiness is a separate provider-runtime decision.
 
-## Helpers require an explicit host decision
+## 宿主显式调用的辅助接口
 
 | Helper | Effect | Important failure or limit |
 |---|---|---|
@@ -34,7 +36,7 @@ flowchart LR
 
 No released entrypoint calls these helpers as a wizard.
 
-## Code references
+## 源码入口
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|

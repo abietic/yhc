@@ -1,16 +1,15 @@
-# Model Portfolio, Role Routing, And Failover Audit
+# G31 模型路由与切换
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-27
 
-> **Ownership:** source-backed evidence for named model portfolios, provider
-> account isolation, capability metadata, agent-role routing, request failover,
-> and the G31 adoption recommendation. Accepted execution order belongs in
-> [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 多账号配置、角色选择、模型能力和故障切换之间有哪些依赖？
 
 [对照研究](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Snapshot Boundary](#snapshot-boundary) · [Current Source Evidence](#current-source-evidence)
+相关资料　[执行队列](../../PLAN.md)
+
+[结果](#结果) · [快照范围](#快照范围) · [Current Source Evidence](#current-source-evidence)
 
 The original portfolio comparison below remains the P29 program baseline. The
 [`P29.3 production role-call addendum`](#p293-production-role-call-addendum)
@@ -22,7 +21,7 @@ rechecks the merged P29.3 owner at
 `acb3cc99e5ec0c292eb2640174645b581e9a7742` and the already pinned Eino
 v0.9.12 failover source. It makes no floating-upstream claim.
 
-## Result
+## 结果
 
 Eino-Agent already has a useful provider-neutral base: six provider-specific
 Agentic adapters, deterministic field precedence, one eagerly initialized main
@@ -68,7 +67,7 @@ The accepted, queued design is
 [`P29 Model Portfolio, Role Routing, And Failover`](../../plans/p29-model-portfolio-routing.md).
 It does not describe current implementation and adds no `Ready` slice.
 
-## Snapshot Boundary
+## 快照范围
 
 | Source | Snapshot | Question answered |
 |---|---|---|
@@ -435,7 +434,7 @@ budgets, entrypoint watermark, Eino rejection, implementation scope, proof
 matrix, and rollback are sufficient to promote exactly P29.4. This addendum
 does not implement failover and does not promote P29.5.
 
-## Observable Question
+## 要核实的行为
 
 How can a user configure several model/account combinations once, assign the
 right model to each agent function, switch them predictably, and use ordered
@@ -572,7 +571,7 @@ entrypoint.
 This is a strong reuse seam: P29 can replace one inventory/resolution owner
 without inventing a second query loop or entrypoint-specific router.
 
-## Reference Evidence
+## 对照依据
 
 ### Codex protects credential destinations and separates profiles
 
@@ -700,7 +699,7 @@ it silently changes cost, cache affinity, and starting-route behavior.
 | Inferred | Users with multiple prepaid or rate-limited accounts benefit from explicit role and failover policies, but the repository has no usage baseline proving an optimal automatic selector. |
 | Unresolved | Exact provider quota APIs, live prices, cache-hit economics, and acceptable per-role quality/latency thresholds. These require measurements, not static claims. |
 
-## Compatibility Consequences
+## 兼容性影响
 
 - Existing `provider`, `model`, `api_base_url`, `fallback_model`,
   `model_aliases`, CLI flags, and `PROV_*` variables remain compatibility
@@ -721,7 +720,7 @@ it silently changes cost, cache affinity, and starting-route behavior.
   silently truncate to fit a smaller context.
 - Standalone MCP remains outside the model runtime.
 
-## Rejected Shortcuts
+## 为什么未采用简化方案
 
 - expanding `fallback_model` into a comma-separated list;
 - caching clients by provider or provider/model only;
@@ -737,7 +736,7 @@ it silently changes cost, cache affinity, and starting-route behavior.
 - retrying every profile with a fresh full retry budget; or
 - adding active health probes that spend tokens merely to test availability.
 
-## Evidence Limits
+## 证据能说明什么
 
 This audit proves current ownership and reference mechanisms, not future model
 quality or cost savings. No provider was called, no live quota was inspected,
@@ -751,7 +750,7 @@ Current implemented provider behavior remains owned by
 G31 remains in [`REMAINING.md`](../../REMAINING.md) until the accepted P29
 outcome is fully delivered.
 
-## Recommendation
+## 建议
 
 Accept P29 under `combine`, but keep it queued and non-executable while P22.1a
 is the sole `Ready` slice. Build one immutable portfolio snapshot from trusted

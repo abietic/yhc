@@ -1,16 +1,15 @@
-# G9.C Goldmark Semantic Tables
+# G9.C 按 Markdown 语义识别表格
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** G9.C delivery decision, compatibility boundary, verification,
-> and rollback evidence
+> **Ownership:** 改用 Goldmark 的 GFM 语法树识别单元格，移除按竖线直接切分原文的解析方式。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Safety And Compatibility](#safety-and-compatibility) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Safety And Compatibility](#safety-and-compatibility) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The `combine` decision replaced the custom renderer's raw pipe-splitting
 grammar with Goldmark GFM AST semantics for top-level complete tables.
@@ -41,7 +40,7 @@ their source lines here would discard container semantics. G9.D owns renderer
 convergence for nested, stable-prefix, and finalized tables, and G9.E owns
 repair deletion.
 
-## Verification
+## 验证方法
 
 Focused tests cover escaped and code-span pipes, multibyte and multi-backtick
 offsets, escaped openings and code-span closing rules, empty/short/extra rows,
@@ -63,7 +62,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Rollback
+## 回退条件与步骤
 
 Roll back semantic extraction, structured runs, and the parse-view adapter
 together. Do not restore a separate raw pipe-splitting grammar alongside

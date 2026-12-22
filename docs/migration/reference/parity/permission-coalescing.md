@@ -1,20 +1,18 @@
-# Permission Coalescing Audit
+# P9.2 合并权限请求
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-14
 **Result:** P9.2A-P9.2B complete at this snapshot
 
-> **Ownership:** this report owns the source-backed P9.2 comparison and the
-> resulting implemented contract. Current behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md), and
-> closeout evidence belongs in
-> [`migration/history/runtime/post-parity.md`](../../history/runtime/post-parity.md).
+> **Ownership:** 一次持久授权可以覆盖哪些待处理请求，哪些仍须单独确认？
 
 [对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Observable Question](#observable-question) · [Pre-Implementation Eino-Agent Evidence](#pre-implementation-eino-agent-evidence) · [Reference Matrix](#reference-matrix)
+相关资料　[对齐后的迭代记录](../../history/runtime/post-parity.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Pre-Implementation Eino-Agent Evidence](#pre-implementation-eino-agent-evidence) · [Reference Matrix](#reference-matrix)
+
+## 要核实的行为
 
 After one permission request receives a positive durable decision, which
 already-pending requests may be allowed without prompting again, and how does
@@ -27,7 +25,7 @@ The audit separates two identities that must not be conflated:
 - **approval scope:** the command, path, resources, or canonical input that a
   session or persistent decision actually grants.
 
-## Decision
+## 当时的决定
 
 P9.2 was completed as two ordered implementation slices:
 
@@ -102,7 +100,7 @@ owns both waiter delivery and the per-request resolution event.
 | Codex | Active `TurnState` owns pending request-permission entries by call ID. Permission profiles encode requested environment and CWD scope. | Turn and session grants are recorded, but no pending scan was found. Granted profiles are intersected with the original request before recording. | Response and cancellation first remove the pending entry. A late response sees no entry and cannot resurrect it. | App-server guards project permission waiters into thread `WaitingOnApproval` state. | Adapt atomic remove and grant/request intersection. Do not import storage or app-server structure. |
 | Crush | A permission service owns pending channels by request ID; persistent session keys include session, tool, action, and normalized path. | The winning `GrantPersistent` callback writes the grant and wakes one waiter. A global request mutex serializes prompts, so it does not implement multi-owner coalescing. | `Take` is the exactly-once winner; focused tests cover grant/deny races and losing persistent grants. Cancellation has weaker explicit resolution evidence. | Session grants are in memory; notifications are keyed by tool-call ID. | Reuse atomic take tests. Reject request serialization and its path-only scope for command tools. |
 
-## Frozen Contract
+## 已确认的约定
 
 ### Ownership
 
@@ -214,7 +212,7 @@ P9.2A must not auto-resolve another pending request.
 - prove ordinary allow, rejection, cancellation, timeout, and repeated-tool
   decisions do not cascade.
 
-## Primary Source Anchors
+## 主要源码入口
 
 ### Eino-Agent
 

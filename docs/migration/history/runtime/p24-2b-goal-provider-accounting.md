@@ -1,23 +1,19 @@
-# P24.2b Goal Provider Accounting
+# P24.2b 统计 Goal 的模型用量
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for P24.2b. Current Goal provider
-> accounting behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`sessions.md`](../../../architecture/state/sessions.md),
-> [`transcripts.md`](../../../architecture/state/transcripts.md), and
-> [`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md).
-> Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 把正常调用、重试、切换路由、压缩和辅助调用纳入同一目标的预算核算。
 
 [交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Evidence](#evidence) · [Rollback And Remaining Scope](#rollback-and-remaining-scope)
+相关资料　[QueryEngine 会话边界与内核校验](../../../architecture/runtime/query-engine.md) · [会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [对话记录持久化与上下文重置边界](../../../architecture/state/transcripts.md) · [从运行时事件到界面快照](../../../architecture/tui/contracts/runtime-events.md) · [执行队列](../../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [实际交付范围](#实际交付范围) · [核验依据](#核验依据) · [Rollback And Remaining Scope](#rollback-and-remaining-scope)
+
+## 用户遇到的问题
 
 P24.2a could preserve completion intent but could not prove the Goal token
 budget. Provider calls made by the root engine, retry and fallback paths,
@@ -30,7 +26,7 @@ P24.2b closes that accounting boundary. It does not add automatic
 continuation, Goal tools or commands, new transports, runtime items, or UI
 consumption.
 
-## Delivered Contract
+## 实际交付范围
 
 One QueryEngine-owned Goal accounting service now provides:
 
@@ -76,7 +72,7 @@ The provider-side header remains an opaque per-call identifier. It is not used
 as provider-neutral evidence unless the response or error path establishes
 the exact call outcome and usage.
 
-## Evidence
+## 核验依据
 
 The implementation and focused fixtures are owned by:
 

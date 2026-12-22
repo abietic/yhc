@@ -1,21 +1,18 @@
-# P22.1a Permission Decision And Policy Snapshot
+# P22.1a 权限决定与策略快照
 
 **Status:** historical
 **Completed:** 2026-07-27
 **Last verified:** 2026-07-27
 
-> **Ownership:** delivery evidence for the behavior-preserving QueryEngine
-> decision seam and shared effective-policy identity. Current behavior belongs
-> in [`permissions.md`](../../../architecture/capabilities/permissions.md);
-> remaining Auto-review work and executable order belong in
-> [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** 把四类权限结果和对应的策略版本明确记录下来，为后续变更提供行为对照。
 
 [交付档案](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Decision](#decision) · [Entrypoint Evidence](#entrypoint-evidence) · [Compatibility, Exclusions, And Rollback](#compatibility-exclusions-and-rollback)
+相关资料　[P22 自动权限评审](../../plans/p22-auto-permission-review.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Entrypoint Evidence](#entrypoint-evidence) · [兼容性、排除项与回退](#兼容性排除项与回退)
+
+## 当时的决定
 
 P22.1a was delivered under the **`combine`** decision:
 
@@ -31,7 +28,7 @@ P22.1a was delivered under the **`combine`** decision:
 No public API, durable schema, configuration key, model route, or entrypoint
 interaction changed.
 
-## Outcome
+## 交付结果
 
 [`QueryEngine.evaluateInvocationPolicy`](../../../../engine/engine.go) now
 returns one internal outcome before `wrapCanUseTool` adapts it to the
@@ -100,7 +97,7 @@ change:
 These roots all reach the same QueryEngine seam. They do not gain a separate
 adapter policy or a reviewer-specific identity.
 
-## Evidence
+## 核验依据
 
 Focused tests prove:
 
@@ -134,7 +131,7 @@ go run ./scripts/migration_manifest.go check-ledger
 git diff --check
 ```
 
-## Compatibility, Exclusions, And Rollback
+## 兼容性、排除项与回退
 
 The compatibility contract is intentionally observational: callers still see
 the same bool/reason values, and the same callbacks, events, denial records,
@@ -153,7 +150,7 @@ previous inline bool/reason branches and duplicate ProjectGraph hash without
 data migration. Later P22 slices must not depend on the seam or identity until
 this delivery remains merged.
 
-## Next State
+## 后续状态
 
 P22.1b-P22.6 remain queued. P22.1b owns the canonical descriptor and complete
 updated-input decision cycle; P22.2a owns the separate reviewer and exact

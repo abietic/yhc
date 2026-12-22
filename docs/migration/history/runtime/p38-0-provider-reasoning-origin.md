@@ -1,19 +1,17 @@
-# P38.0 Provider Reasoning Origin
+# P38.0 绑定提供方的推理来源
 
 **Status:** historical
 **Closed gaps:** G34
 **Completed:** 2026-08-02
 **Adoption:** `adapt`
 
-> **Ownership:** delivery evidence for exact-origin Agentic OpenAI private
-> continuation and G34 closure. Current behavior belongs in
-> [`model-providers.md`](../../../architecture/platform/model-providers.md).
+> **Ownership:** 给已完成的推理记录保留必要的来源关联，同时保护提供方的私有状态。
 
 [交付档案](../README.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P38.0 closes G34 without making provider-private state public. A completed
 Agentic OpenAI assistant response now receives one transcript-private origin
@@ -62,7 +60,7 @@ and resolution-fence maps before mutation. A focused regression deliberately
 nils those maps and proves the next route preparation repairs them without a
 panic.
 
-## Proof And Review
+## 验证与评审
 
 Focused tests cover exact Generate/Stream continuation, real Agentic OpenAI
 request conversion, every rejection reason, credential rotation, same-identity
@@ -81,7 +79,7 @@ on the older public-replay fixtures.
 Repository closeout passes formatting, full lint, new-finding lint, tests,
 build, documentation, migration-manifest/ledger, and diff gates.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Legacy transcripts and credentials without a durable opaque origin remain
 readable and usable for ordinary calls; they conservatively omit private

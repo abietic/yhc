@@ -1,19 +1,17 @@
-# P41.2 Bounded Markdown Renderer Pool
+# P41.2 限制 Markdown 渲染器池的容量
 
 **Status:** historical
 **Closed gaps:** G26
 **Completed:** 2026-08-02
 **Adoption:** `project-native`
 
-> **Ownership:** completion evidence for the App-owned renderer lifetime,
-> strict LRU bound, in-flight eviction safety, and G26 closure. Current behavior
-> belongs in the [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 按渲染环境管理可复用的渲染器，限制保留数量并核对不同环境间的隔离。
 
 [终端档案](README.md) · [同项验证](../../verification/p41-2-renderer-pool-promotion.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P41.2 replaced two process-global, unbounded maps with one private renderer
 pool carried by `RenderEnvironment`. `App` creates a capacity-32 pool and keeps
@@ -68,7 +66,7 @@ Existing streaming, finalized, table, theme, ANSI, selection, display-cell,
 and TUI package tests remain byte-compatible. Repository formatting, lint,
 test, build, documentation, manifest, race, and diff gates close the candidate.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 No durable schema or public API changed. A squash revert can restore the old
 dual-map implementation without data migration, but that rollback reopens G26

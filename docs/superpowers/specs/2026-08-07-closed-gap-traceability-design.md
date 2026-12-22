@@ -1,19 +1,22 @@
-# Closed Gap Traceability Design
+# 让已关闭的缺口可追溯
 
-**Status:** active-plan
+**Status:** historical
 **Accepted:** 2026-08-07
 **Last verified:** 2026-08-07
 
-> **Ownership:** approved design for durable closed-gap-to-history mapping;
-> unresolved gaps remain owned by
-> [`REMAINING.md`](../../migration/REMAINING.md), while completed delivery
-> remains owned by [`history/`](../../migration/history/README.md)
+> **Ownership:** 如何从一个缺口编号找到唯一的历史交付记录，同时发现重复归属和未关闭项冲突？
 
-[设计说明](README.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 架构索引](../../architecture/README.md)
+[设计说明](README.md) · [当前文档 · 架构索引](../../architecture/README.md)
 
-[Outcome](#outcome) · [Metadata Contract](#metadata-contract) · [Implementation Boundary](#implementation-boundary) · [Verification And Failure Behavior](#verification-and-failure-behavior)
+原仓库 PR #312 已交付。设计以 G1 至 G37 为起点，合并时补入 G38。
 
-## Outcome
+**实施记录**　[从已关闭的缺口找到唯一交付记录](../plans/2026-08-07-closed-gap-traceability.md)
+
+**相关约束**　[未解决的缺口](../../migration/REMAINING.md) · [现行文档](../../migration/history/README.md)
+
+[设计目标](#设计目标) · [元数据约定](#元数据约定) · [实现范围](#实现范围) · [验证方法与失败处理](#验证方法与失败处理)
+
+## 设计目标
 
 Every historical closeout that closes a root product Gap records that identity
 in one canonical metadata field. `docs-check` validates the field, rejects
@@ -24,7 +27,7 @@ The repair restores direct discoverability for mappings such as G18 to P23.2,
 G22 to P25.1, and G23 to P26.1 without putting completed work back into
 `REMAINING.md` or creating another migration-state ledger.
 
-## Problem
+## 问题背景
 
 The documentation-governance cleanup correctly reduced `REMAINING.md` to
 unresolved behavior. Some explicit closed-Gap mappings existed only in the
@@ -36,7 +39,7 @@ closeout from the current tree.
 Git history is useful evidence but is not an acceptable primary navigation
 mechanism for a current audit contract.
 
-## Decision And Alternatives
+## 选择与备选方案
 
 Add optional closeout metadata to the existing historical fact owner:
 
@@ -57,7 +60,7 @@ Use a comma and one space for multiple identities:
 - A README-only table is rejected because it would separate the identity from
   the evidence document that actually closed the Gap.
 
-## Metadata Contract
+## 元数据约定
 
 The field is optional for historical documents that close no root Gap. When
 present, it must:
@@ -72,7 +75,7 @@ identity cannot be both unresolved and closed. Sub-program identities such as
 `G11.F2` remain ordinary narrative identifiers and do not enter this root-Gap
 metadata field.
 
-## Bootstrap Mapping
+## 初始映射
 
 The first implementation backfills the current historical owners below. This
 table freezes the migration input; the metadata in each closeout becomes the
@@ -116,7 +119,7 @@ durable owner after the repair.
 G2, G14, G21, and G28 remain unresolved and must not appear in closeout
 metadata.
 
-## Implementation Boundary
+## 实现范围
 
 One independently reviewable history-governance change may modify:
 
@@ -130,7 +133,7 @@ One independently reviewable history-governance change may modify:
 No runtime source, migration queue state, current architecture claim, or
 unresolved-Gap decision changes.
 
-## Verification And Failure Behavior
+## 验证方法与失败处理
 
 Focused checker tests must prove:
 
@@ -152,7 +155,7 @@ Final closeout runs all repository Makefile gates because the validator is Go
 code. The backfill is accepted only when every mapping in the frozen table is
 discoverable from the current tree and no unresolved Gap is marked closed.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback removes the validator and metadata as one documentation-governance
 change. It requires no runtime or data migration, but it restores the current

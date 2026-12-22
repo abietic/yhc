@@ -1,18 +1,15 @@
-# TUI Selection Viewport Geometry Audit
+# G30 终端选区与视口
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-26
 
-> **Ownership:** source-backed evidence for the sticky-header selection,
-> highlight, and clipboard mismatch; relevant local-reference comparison; and
-> the G30 adoption recommendation. Accepted execution order belongs in
-> [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 滚动历史后复制错行，问题发生在屏幕坐标、视口偏移还是文本提取？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Result](#result) · [Snapshot Boundary](#snapshot-boundary) · [Snapshot Source Evidence](#snapshot-source-evidence)
+[结果](#结果) · [快照范围](#快照范围) · [Snapshot Source Evidence](#snapshot-source-evidence)
 
-## Result
+## 结果
 
 The reported copy error was a deterministic one-row coordinate drift at
 snapshot `52e7627`, not a clipboard encoding defect. When history was scrolled
@@ -42,7 +39,7 @@ At this snapshot boundary it was queued; current execution state belongs only
 in root [`PLAN.md`](../../PLAN.md). The target contract does not describe
 current behavior.
 
-## Snapshot Boundary
+## 快照范围
 
 | Source | Snapshot | Question answered |
 |---|---|---|
@@ -57,7 +54,7 @@ current behavior.
 These are local evidence snapshots. This report makes no claim about floating
 upstream behavior.
 
-## Observable Question
+## 要核实的行为
 
 When sticky header, bottom-gravity padding, item gaps, or the jump pill changes
 the final chat frame, how can Eino-Agent guarantee that:
@@ -129,13 +126,11 @@ coordinate mismatch.
 
 ### Clipboard feedback has four synchronous callers
 
-[`CopyToClipboard`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L426) is called by
-expand selection and chat selection in
-[`App.Update`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L769), keyboard selection copy in
-[`key_actions.go`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/key_actions.go#L177), and command
-[`ActionCopy` projection](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L3922).
-All four paths project success immediately after a helper that returns no
-result.
+[`CopyToClipboard`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L426) 没有返回复制结果。当时有四条路径会在调用后立即显示成功。
+
+- [`App.Update`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L769) 处理展开视图和聊天区的两种选区。
+- [`key_actions.go`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/key_actions.go#L177) 处理键盘复制。
+- [`ActionCopy` projection](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L3922) 处理命令入口。
 
 The production composition root creates one serialized
 [`TerminalOutput`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/terminal_output.go#L110) and gives it
@@ -309,7 +304,7 @@ are selected, the construction-root handoff is frozen, and the transport
 outcome table is accepted. It does not claim that physical terminals, tmux,
 screen, or remote sessions will accept OSC 52.
 
-## Reference Evidence
+## 对照依据
 
 | Reference | Verified mechanism | Selected consequence |
 |---|---|---|
@@ -336,7 +331,7 @@ and footer rows cannot start transcript selection.
 | Inferred | Other one-row or overlay chrome can cause equivalent drift when it is added after a helper reconstructs transcript rows independently. P27 tests must prove each named row kind. |
 | Unresolved | Which clipboard transport succeeds in the user's terminal, tmux, SSH, Wayland, X11, or macOS environment. |
 
-## Compatibility Consequences
+## 兼容性影响
 
 - Transcript selection can no longer begin on sticky, padding, gap, pill,
   status, or footer cells. A drag that began in transcript content clamps at
@@ -350,7 +345,7 @@ and footer rows cannot start transcript selection.
 - No engine event, reducer, session schema, transcript, replay, provider,
   permission, or Eino/Eino-ext ownership changes.
 
-## Rejected Shortcuts
+## 为什么未采用简化方案
 
 - subtracting one from `chatY` only when `stickyLine != ""`;
 - adding a second sticky offset to highlight without changing hit testing;
@@ -363,7 +358,7 @@ and footer rows cannot start transcript selection.
 - moving presentation-only selection state into QueryEngine or durable session
   state.
 
-## Evidence Limits
+## 证据能说明什么
 
 The screenshot establishes the user-visible symptom; source and focused tests
 establish the causal path. No physical-terminal clipboard success is claimed.
@@ -371,7 +366,7 @@ Reference paths and commits are evidence snapshots, not product authority.
 Current implemented TUI behavior remains owned by
 [`architecture/tui/README.md`](../../../architecture/tui/README.md).
 
-## Recommendation
+## 建议
 
 `combine`: preserve Eino-Agent's item-local selection, immutable
 `DisplayCellProfile`, Shift escape, and viewport-bounded rendering; adapt the

@@ -4,21 +4,19 @@
 
 **Last verified:** 2026-10-26
 
-**Ownership:** `engine/session` owns durable discovery and transcript loading;
-`QueryEngine` owns execution-context restore; `ResumeDialog` owns picker state;
-the TUI owns a safe presentation sidecar.
+> **Ownership:** `engine/session` 发现并读取记录，`QueryEngine` 恢复执行上下文。`ResumeDialog` 保留选择状态，终端另存展示信息。
 
 在终端选择器里预览或检查全文只读取历史。确认恢复时，`applySessionPickerSelection` 先保存旧界面的状态，再让引擎切换会话和执行上下文。恢复完成仍需单独提交新请求才会开始新的模型回合。旧目录中的记录需先确认导入。
 
 | 要恢复的内容 | 依据 |
 |---|---|
-| 对话、模型和执行上下文 | [恢复流程](#resume)中的校验和持久记录 |
+| 对话、模型和执行上下文 | [恢复流程](#恢复会话)中的校验和持久记录 |
 | 当前线程、光标和滚动位置等显示信息 | 经过筛选的 `.view.json`。不能用它批准或重放工具调用 |
 | 工作区文件 | [文件变更预览和确认](../../../guides/terminal-context.md#预览并恢复文件)，与恢复会话分开处理 |
 
-[列表限制](#bounded-discovery) · [选择器](#picker) · [回放与恢复](#replay-versus-resume) · [界面状态](#view-sidecar) · [文件恢复](#guarded-file-restore)
+[列表限制](#限制查找范围) · [选择器](#会话选择器) · [回放与恢复](#浏览历史与恢复执行的区别) · [界面状态](#单独保存的视图状态) · [文件恢复](#文件恢复前的检查)
 
-## Durable Sources
+## 已保存的会话来源
 
 - Transcript JSONL is conversation and execution-checkpoint truth.
 - `<session-id>.view.json` is presentation-only state.
@@ -35,7 +33,7 @@ composer payloads, and preview rows are not durable session state. Resume
 recovers processing entries as pending, removes transcript-delivered entries,
 and drops stale stop controls without dispatching work.
 
-## Bounded Discovery
+## 限制查找范围
 
 [`SessionQuery`](../../../../engine/session/query.go) selects `cwd`,
 `repository`, or `all` registered roots, plus sort/filter, page limit, scan
@@ -64,7 +62,7 @@ from the legacy catalog remains marked `ReadOnly` and `NeedsImport`; relabeling
 that legacy directory through a writable catalog cannot turn it into a
 canonical resume source.
 
-## Picker
+## 会话选择器
 
 [`ResumeDialog`](../../../../internal/tui/resume_dialog.go) owns loaded-row
 deduplication, stable-key selection, query generation, stale async-result
@@ -90,7 +88,7 @@ picker with the error and leaves the legacy bundle unchanged.
 [`applySessionPickerSelection`](../../../../internal/tui/app.go) persists
 the old view state before invoking the engine action.
 
-## Resume
+## 恢复会话
 
 Startup TUI, plain, headless, Goal, provider-free `sessions resume`, ACP Resume,
 and ACP Load first run the read-only session admission boundary. For inactive
@@ -172,7 +170,7 @@ checks at removal. Fork metadata clears `AgentIDs`, `WorktreePath`, and
 `WorktreeBranch`, so a fork may see project recovery metadata but cannot
 continue or delete the source Agent worktree.
 
-## Replay Versus Resume
+## 浏览历史与恢复执行的区别
 
 These operations have different contracts:
 
@@ -192,7 +190,7 @@ engine restore path. ACP reports the restored Plan phase through its status
 extension; external ACP mode changes still use `SetPermissionMode` and lose an
 active-turn race without mutation.
 
-## Captured changes and execution facts
+## 已捕获的改动和执行结果
 
 [`WorkspaceChanges`](../../../../engine/workspace_revisions.go) owns a separate,
 private `<session-id>.workspace-history/revisions.jsonl` journal under the active
@@ -239,7 +237,7 @@ Source and regression boundaries: [`revisions.go`](../../../../engine/filehistor
 [`workspace_revisions_test.go`](../../../../engine/workspace_revisions_test.go),
 and [`workspace_history_pty_unix_test.go`](../../../../scripts/e2e/workspace_history_pty_unix_test.go).
 
-## View Sidecar
+## 单独保存的视图状态
 
 [`PersistedSessionViewState`](../../../../engine/session/view_state.go) is a
 versioned, mode-0600, atomic sidecar. It retains at most 128 thread views and
@@ -281,7 +279,7 @@ therefore creates an away view with an invalid baseline and an immediately
 visible count-free `Jump to bottom` action; hydration cannot manufacture an
 unseen count.
 
-## Invariants
+## 必须保持的行为
 
 1. Discovery work is bounded and cursor-based.
 2. Preview, full inspection, reducer replay, and Agent replay are read-only.
@@ -297,7 +295,7 @@ unseen count.
 9. Durable view restoration cannot hide the only follow-recovery action or
    derive unseen count from hydrated projection length.
 
-## Evidence
+## 核验依据
 
 - bounded discovery: [`TestQuerySessionsScanCapBoundsSelectiveFilter`](../../../../engine/session/query_test.go)
 - execution-context restore: [`TestResumeSessionInfoRestoresCrossCWDExecutionContext`](../../../../engine/session_actions_test.go)
@@ -309,7 +307,7 @@ unseen count.
   [`TestP139dProjectGraphRestartProjectsReplayAndEvictedViewsWithoutDispatch`](../../../../internal/tui/project_graph_child_projection_test.go)
 
 
-## Guarded file restore
+## 文件恢复前的检查
 
 The leader TUI can restore a captured file or the captured file set before an
 eligible turn. In `/changes`, **r** opens a current-disk-to-target preview;

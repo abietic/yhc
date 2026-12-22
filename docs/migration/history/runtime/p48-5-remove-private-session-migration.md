@@ -1,19 +1,19 @@
-# P48.5 Remove Private Session Migration
+# P48.5 移除私有 ACP 会话迁移接口
 
 **Status:** historical
 **Closed gaps:** G46
 **Completed:** 2026-08-07
 **Adoption:** `reject`
 
-> **Ownership:** completion record for P48.5/G46; current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
-> [`sessions.md`](../../../architecture/state/sessions.md)
+> **Ownership:** 撤下 `_session/export` 和 `_session/import`。这两条私有扩展绕开了受支持的会话处理边界。
 
-[交付档案](../README.md) · [同项验证](../../verification/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
+[交付档案](../README.md) · [同项验证](../../verification/p48-5-remove-private-session-migration.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md) · [实施记录](../../../superpowers/plans/2026-08-07-p48-5-remove-private-session-migration.md)
 
-[Outcome](#outcome) · [Compatibility And Rollback](#compatibility-and-rollback) · [Evidence](#evidence)
+相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md)
 
-## Outcome
+[交付结果](#交付结果) · [兼容性与回退](#兼容性与回退) · [核验依据](#核验依据)
+
+## 交付结果
 
 The ACP extension dispatcher no longer recognizes `_session/export` or
 `_session/import`. Both names return the SDK's ordinary MethodNotFound response
@@ -29,7 +29,7 @@ their existing boundaries. P48.5 therefore closes the misleading migration
 promise without creating an alias, feature flag, archive schema, or second
 restore lifecycle.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Clients that called either unadvertised private name now receive the same
 MethodNotFound response as any unknown extension. This is the accepted
@@ -42,7 +42,7 @@ unit only if new compatibility evidence reverses that decision. Restoring only
 dispatcher recognition or only token helpers would recreate a partial and
 unsafe lifecycle. No durable schema or data migration is involved.
 
-## Evidence
+## 核验依据
 
 A test-first dispatcher regression exercised valid-looking requests for both
 names. Before deletion it observed the former migration error path and an

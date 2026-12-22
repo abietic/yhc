@@ -1,15 +1,15 @@
-# Skills
+# Skill 加载、隔离与调用
 
 **Status:** current
 **Last verified:** 2026-12-03
 
-> **Ownership:** This file owns skill parsing, registry precedence, engine
-> binding, invocation, and query-time prefetch. Plugin discovery and whether
-> plugin skills reach bootstrap belong in [`plugins.md`](plugins.md).
+> **Ownership:** Skill 的解析、注册顺序、引擎绑定、调用和预取。
 
-> Skill 按根目录优先级加载，worktree 和恢复会重新选择项目来源。它的内容只进入提示上下文，加载不执行脚本，也不授予工具权限。
+相关资料　[插件发现与加载](plugins.md)
 
-## Current Boundary
+Skill 按来源优先级加载，切换工作树或恢复会话时会重新选择项目来源。加载只把内容加入提示上下文，不运行附带脚本，也不改变工具权限。
+
+## 当前范围
 
 例如，父项目中的未提交 skill 不会随 worktree child 进入模型上下文，child 只重载其
 自己的项目目录。找不到 bundle 时调用按普通缺失 skill 失败，加载器不会猜测相邻文件。
@@ -61,7 +61,7 @@ flowchart LR
 
 [会话绑定](../../../engine/session_skills.go) · [跨项目回归测试](../../../engine/skill_wiring_test.go)
 
-## Symbol Flow
+## 关键符号与调用顺序
 
 ```mermaid
 flowchart TD
@@ -136,7 +136,7 @@ engines do not need to share that global owner.
 skills and the count of rejected source files; it does not re-walk directories
 or treat skipped malformed files as a healthy empty registry.
 
-## Explicit skill commands
+## 显式调用 Skill
 
 [`Registry.SetSkillRegistry`](../../../engine/commands/skill_commands.go) projects
 one in-memory skill snapshot into the shared TUI/Plain command registry. Each
@@ -195,7 +195,7 @@ submits it. ACP skill commands, file watching, and plugin skill bootstrap are
 outside this change. Files are reloaded at engine construction or session
 resume, while programmatic registry updates appear on the next discovery read.
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -208,7 +208,7 @@ resume, while programmatic registry updates appear on the next discovery read.
 | matching and attachment construction | [`engine/prefetch/skill.go`](../../../engine/prefetch/skill.go), [`engine/prefetch/skill.go`](../../../engine/prefetch/skill.go) |
 | resume reload | [`engine/session_restore.go`](../../../engine/session_restore.go) |
 
-## Example
+## 示例
 
 ```go
 registry, err := skills.LoadDefaultSkills(projectDir)

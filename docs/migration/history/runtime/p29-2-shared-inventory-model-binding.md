@@ -1,17 +1,15 @@
-# P29.2 Shared Inventory, Manual Switching, And Durable Binding
+# P29.2 保存并恢复模型选择
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for P29.2's shared configured inventory,
-> active main-route control, additive Session binding, recovery admission, and
-> safe entrypoint/session projections.
+> **Ownership:** 共享清单不含密钥。恢复时先匹配配置标识，再处理旧版选择器，避免把同名模型绑定到错误的账号。
 
 [交付档案](../README.md) · [同项验证](../../verification/p29-2-shared-inventory-model-binding.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Security And Compatibility](#security-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Security And Compatibility](#security-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P29.2 completed the frozen `combine` slice. `engine/provider.Runtime` now owns
 one detached, non-secret inventory for configured profiles and labelled

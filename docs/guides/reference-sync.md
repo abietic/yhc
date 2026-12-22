@@ -14,7 +14,7 @@
 
 ## 执行一轮同步
 
-在项目根目录运行以下命令。它会访问上游并可能调用配置的模型。
+在项目根目录执行同步。命令会访问上游，也可能调用配置的模型。若只需补做汇总，先核对已有同步结果。
 
 ```bash
 go run ./scripts/reference_sync --config docs/migration/reference/reference-repositories.yaml sync

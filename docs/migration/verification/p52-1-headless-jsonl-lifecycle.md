@@ -1,17 +1,16 @@
-# P52.1 Headless JSONL Lifecycle Verification
+# P52.1 无头 JSONL 事件流
 
 **Status:** verification
 **Verified:** 2026-08-27
 **Platform:** Darwin arm64
 
-> **Ownership:** reproducible local evidence for the versioned bounded
-> headless lifecycle stream and its compatibility boundary
+> **Ownership:** 检查事件版本、UTF-8 内容、错误路径与唯一最终结果，避免把提供方中断解释成正常完成。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p52-1-headless-jsonl-lifecycle.md) · [当前文档 · 脚本接口](../../guides/automation.md)
 
-[Accepted result](#accepted-result) · [Contract-to-evidence map](#contract-to-evidence-map) · [Focused commands and observed result](#focused-commands-and-observed-result) · [Failure interpretation](#failure-interpretation)
+[验收结论](#验收结论) · [行为与证据对照](#行为与证据对照) · [Focused commands and observed result](#focused-commands-and-observed-result) · [Failure interpretation](#failure-interpretation)
 
-## Accepted result
+## 验收结论
 
 The public headless composition root emits version-1 JSONL lifecycle records
 from committed engine projections and finishes with one classified result.
@@ -27,7 +26,7 @@ and does not add a provider-file payload or second wire contract.
 This evidence does not claim a live provider, remote CI, PTY or physical UI,
 long-lived reconnect, replay cursor, SDK, daemon, or Host Session API.
 
-## Contract-to-evidence map
+## 行为与证据对照
 
 | Contract | Production owner | Oracle |
 |---|---|---|

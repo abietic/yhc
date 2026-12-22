@@ -1,21 +1,19 @@
-# P47 Task Explorer Correctness and Depth Remediation
+# P47 修复任务浏览器中的目标与详情
 
 **Status:** historical
 **Created:** 2026-08-07
 **Approval:** approved by the user on 2026-08-07
 **Execution state:** P47.1-P47.7 complete; G38-G41 closed
 
-> **Ownership:** accepted target behavior, slice boundaries, invariants, and
-> rollback gates for G38-G41. Root [`queue.yaml`](../queue.yaml) alone decides
-> whether a slice is executable. Current behavior remains owned by
-> [`tasks-and-agents.md`](../../architecture/runtime/tasks-and-agents.md) and
-> [`architecture/tui/README.md`](../../architecture/tui/README.md).
+> **Ownership:** 先保证确认操作、工作项结算和线程切换指向正确的实例，再加入混合列表、筛选与按需读取。
 
 [设计契约](README.md) · [当前文档 · 任务与执行](../../architecture/runtime/tasks-and-agents.md)
 
-[Decision](#decision) · [Current Evidence](#current-evidence) · [Frozen Invariants](#frozen-invariants)
+相关资料　[`queue.yaml`](../queue.yaml) · [终端架构](../../architecture/tui/README.md)
 
-## Decision
+[当时的决定](#当时的决定) · [当时的证据](#当时的证据) · [需要保持的行为](#需要保持的行为)
+
+## 当时的决定
 
 P47 adopts a staged `combine` design:
 
@@ -31,7 +29,7 @@ identity and settlement faults. P47.4-P47.7 then make the existing runtime
 capability discoverable through four smaller presentation seams. Each slice has
 one observable rollback boundary and one focused negative oracle.
 
-## User Problem
+## 用户遇到的问题
 
 At intake, the Task Explorer could display useful WorkBoard and Agent facts,
 but three seams made a visually plausible action unsafe or ineffective.
@@ -54,7 +52,7 @@ split cached detail into truthful WorkItem/execution `overview` and `activity`
 tabs, and P47.7 added lazy exact transcript/output/lineage inspection. The
 seven completed slices close G38-G41 without moving runtime truth into the TUI.
 
-## Current Evidence
+## 当时的证据
 
 Current production paths establish these facts:
 
@@ -113,7 +111,7 @@ background-task and team-monitor semantics before the correctness seams are
 closed. P47 rejects that rewrite. Existing surfaces may share deeper helpers
 only when their observable contracts remain unchanged.
 
-## Scope
+## 适用范围
 
 ### In scope
 
@@ -127,7 +125,7 @@ only when their observable contracts remain unchanged.
 - deterministic reducer, engine, replay, geometry, and PTY evidence required
   by the affected boundary.
 
-### Non-goals
+### 不在本次范围内的事项
 
 - arbitrary human mutation of WorkItems from the TUI;
 - automatic WorkItem completion when an Agent terminates;
@@ -138,7 +136,7 @@ only when their observable contracts remain unchanged.
 - changing Ctrl+B or `/team` product scope; and
 - a redesign of Bubble Tea, `AgentRunner`, QueryEngine, or WorkBoard.
 
-## Frozen Invariants
+## 需要保持的行为
 
 Every slice must preserve these properties:
 
@@ -446,7 +444,7 @@ each caller's error and availability contract.
 **Rollback:** remove lazy execution tabs and retain snapshot-only detail. No
 durable migration is required.
 
-## Promotion Gate
+## 进入下一阶段的条件
 
 The written contract was approved. P47.1-P47.3 closed G38-G40; P47.4-P47.6
 delivered mixed rows, local filter/focus, and defensive cached detail; P47.7

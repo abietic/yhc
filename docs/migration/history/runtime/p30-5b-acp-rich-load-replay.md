@@ -1,19 +1,17 @@
-# P30.5b ACP Rich Load Replay
+# P30.5b 在 ACP 中回放图文消息
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for exact prompt-record-backed ACP rich
-> `session/load`. Current behavior belongs in
-> [`acp-adapter.md`](../../../architecture/platform/acp-adapter.md) and
-> [`transcripts.md`](../../../architecture/state/transcripts.md). Provider-rich
-> assistant replay remains G20 and is not claimed here.
+> **Ownership:** `session/load` 返回前按原始顺序回放图文消息，核对文本、图像引用和上下文能否对应。
 
 [交付档案](../README.md) · [当前文档 · ACP](../../../architecture/platform/acp-adapter.md)
 
-[Outcome](#outcome) · [Fidelity And Privacy Boundary](#fidelity-and-privacy-boundary) · [Ordering And Failure Settlement](#ordering-and-failure-settlement) · [Verification](#verification)
+相关资料　[对话记录持久化与上下文重置边界](../../../architecture/state/transcripts.md)
 
-## Outcome
+[交付结果](#交付结果) · [Fidelity And Privacy Boundary](#fidelity-and-privacy-boundary) · [Ordering And Failure Settlement](#ordering-and-failure-settlement) · [验证方法](#验证方法)
+
+## 交付结果
 
 P30.5b completed a `project-native` slice inside P30's accepted `combine`
 program. ACP v1 load now replays version-1 text/image and version-2
@@ -81,7 +79,7 @@ Provider-rich assistant content remains an explicit
 boundary is intentionally separate from exact prompt-record-backed user
 replay.
 
-## Verification
+## 验证方法
 
 Focused prompt-record, Session snapshot, P23.4b/P30.5a/P30.5b ACP, invalid
 durability, delivery-failure, ordering, mutation-isolation, and resume fixtures
@@ -107,7 +105,7 @@ by assistant text under `message-2`, and only afterward the load response. No
 `session/resume` occurred. Zed rendered the restored image attachment, exact
 text, and assistant error in the reopened thread.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The slice preserves the ACP v1 wire, live rich admission, P23.4b text/tool and
 assistant ordering, stable replay IDs, configuration/mode/command ordering,

@@ -4,15 +4,13 @@
 
 **Last verified:** 2026-10-26
 
-**Ownership:** the Session `RuntimeInputCoordinator` owns pending leader input;
-`tools.AgentRunner` owns child source outboxes until durable transfer; the TUI
-owns sanitized presentation only.
+> **Ownership:** `RuntimeInputCoordinator` 管理主会话的待处理输入。`tools.AgentRunner` 在持久化交接前保管子任务消息，界面只展示经过处理的内容。
 
 例如，第一条请求还在跑测试，用户又提交“只看失败的包”。先确认这条消息发给主会话还是子 Agent，再查有没有收到接收回执。草稿中的文字、已经入队的请求和正在处理的输入分别有不同的取消路径。
 
 主会话的待处理输入由 `RuntimeInputCoordinator` 管理。子 Agent 的源端发件箱由 `AgentRunner` 持有，直到持久化交接完成。仅凭输入框清空无法判断是否已送达。
 
-## Decision
+## 设计决定
 
 Enter while the leader is running opens an explicit delivery choice. The
 composer stays unchanged until `QueryEngine.EnqueuePromptInputWithDelivery`
@@ -32,7 +30,7 @@ Pending input survives process restart through the engine ledger. TUI
 presentation sidecars exclude queue payloads; construction and resume rebuild
 safe previews from engine-owned descriptors.
 
-## Runtime Ownership
+## 输入由谁接收
 
 [`QueuedPromptDraft`](../../../../engine/queued_input.go) is the transient edit
 handoff only. [`QueuedPromptSnapshot`](../../../../engine/queued_input.go)
@@ -64,7 +62,7 @@ The TUI's [`threadQueuedInput`](../../../../internal/tui/thread_view_state.go)
 contains only the safe engine descriptor required for rendering and command
 selection. It is never queue truth and cannot restore media independently.
 
-## Leader Flow
+## 主会话输入
 
 ```mermaid
 stateDiagram-v2
@@ -96,7 +94,7 @@ stateDiagram-v2
 7. Restart or resume calls `QueuedPromptInputs` and rebuilds previews without
    materializing media.
 
-## Queue Commands
+## 队列命令
 
 The active leader view renders up to three recent pending rows plus an earlier
 count, including delivery mode and pending state. `/queue` opens a leader
@@ -134,7 +132,7 @@ TUI sidecar. Restart reconstructs pending items from the ledger. A late
 acceptance is fenced by its original engine; failed cancellation after claim
 reports the previous session's acceptance rather than claiming withdrawal.
 
-## Child And Background Flow
+## 子任务与后台输入
 
 Agent-thread text input first enters the addressed Agent's pending-message
 outbox with a stable command UUID. At a child safe point, QueryEngine peeks the
@@ -146,7 +144,7 @@ Terminal Agent generations use
 polling is non-destructive until the coordinator accepts and acknowledges the
 notification.
 
-## Cancellation And Replay
+## 取消与回放
 
 Cancelling the active turn does not cancel pending user input. The TUI drains
 the current event stream through terminal/closure before claiming another
@@ -159,7 +157,7 @@ is evidence against replay, not an outstanding queue.
 ACP and plain transports do not synthesize a hidden request when background
 input arrives. They merge pending runtime items into the next inbound query.
 
-## Evidence
+## 核验依据
 
 - delivery eligibility, Sleep isolation, downgrade fencing, admission identity,
   real tool-round steering, transcript status, restart and claim/edit races:

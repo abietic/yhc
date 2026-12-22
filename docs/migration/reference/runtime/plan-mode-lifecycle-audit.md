@@ -1,17 +1,15 @@
-# Plan Mode Lifecycle Audit
+# Plan 模式生命周期
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-18
 
-> **Ownership:** source-backed comparison of Plan Mode state ownership,
-> admission, approval, persistence, replay, and entrypoint behavior; accepted
-> execution belongs in `PLAN.md`
+> **Ownership:** 模型可见工具、实际执行限制和用户审批怎样随阶段变化？
 
 [对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Observable Question](#observable-question) · [Snapshot Baseline Evidence](#snapshot-baseline-evidence) · [Cross-Reference Matrix](#cross-reference-matrix)
+[要核实的行为](#要核实的行为) · [Snapshot Baseline Evidence](#snapshot-baseline-evidence) · [各项目对照](#各项目对照)
 
-## Observable Question
+## 要核实的行为
 
 What project-owned contract should govern Plan Mode entry, model-visible
 capabilities, execution enforcement, plan-file mutation, approval, exit,
@@ -73,7 +71,7 @@ and `server/acp` on this snapshot. Those baseline tests proved transitions and
 runtime rejection, not the then-missing model-visible, exact-path,
 cold-approval, or cross-entrypoint negative contracts.
 
-## Cross-Reference Matrix
+## 各项目对照
 
 | Reference | State owner | Admission/enforcement | Approval and recovery | Verdict for this question |
 |---|---|---|---|---|
@@ -156,7 +154,7 @@ Unresolved and deliberately excluded:
 - Codex-style new-thread implementation handoff; and
 - automatic coupling between Plan Mode and worktree creation.
 
-## Adoption Decision
+## 采纳决定
 
 `combine`: combine complementary Plan Mode behaviors behind one Eino-Agent
 contract. This decision is local to Plan Mode and does not combine it with the

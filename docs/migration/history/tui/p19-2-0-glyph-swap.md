@@ -1,14 +1,13 @@
-# P19.2.0 Revontuli Glyph Swap
+# P19.2.0 Revontuli 身份标记
 
 **Status:** historical
 **Completed:** 2026-07-24
 
-> **Ownership:** delivery and closeout evidence for the P19.2.0 system,
-> assistant, and model-status identity glyph replacement
+> **Ownership:** 用项目自有的字形区分聊天、系统、助手和模型状态，替换沿用的旧标记。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-## Outcome
+## 交付结果
 
 P19.2.0 replaced the remaining borrowed chat and model-status identity marks
 with the project-owned Revontuli mapping:
@@ -32,7 +31,7 @@ reduces its ANSI-aware bound until the rendered segment also fits that
 measurement. This prefers a possible one-column under-fill on narrow-rendering
 terminals over overflow on terminals that render the star as two columns.
 
-## Evidence
+## 核验依据
 
 - Focused renderer tests cover the exact outline/filled mapping, finalized and
   streaming assistant prefixes, semantic ANSI brand styling, continuation
@@ -43,7 +42,7 @@ terminals over overflow on terminals that render the star as two columns.
   test, build, migration-manifest, documentation, and whitespace gates passed
   after the final source and documentation changes.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 This `project-native` change deliberately replaces borrowed visual identity;
 it does not change messages, runtime state, event ordering, timers, or terminal

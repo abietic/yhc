@@ -1,20 +1,19 @@
-# P47.2 WorkItem-Scoped Settlement
+# P47.2 按工作项判断能否结束
 
 **Status:** historical
 **Closed gaps:** G39
 **Completed:** 2026-08-07
 **Adoption:** `combine`
 
-> **Ownership:** completion evidence for exact WorkItem terminal-settlement
-> scope, preserved durable commit semantics, compatibility boundaries, and G39
-> closure. Current behavior belongs in the
-> [Task and Agent runtime architecture](../../../architecture/runtime/tasks-and-agents.md).
+> **Ownership:** 同一工作板上可以有多个独立的 `WorkItem`。决定某一项能否进入终态时，只核对与它关联的执行实例。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-2-workitem-scoped-settlement.md)
 
-[Outcome](#outcome) · [Compatibility And Durability](#compatibility-and-durability) · [Proof And Rollback](#proof-and-rollback)
+相关资料　[任务记录、子代理与执行代次边界](../../../architecture/runtime/tasks-and-agents.md)
 
-## Outcome
+[交付结果](#交付结果) · [Compatibility And Durability](#compatibility-and-durability) · [Proof And Rollback](#proof-and-rollback)
+
+## 交付结果
 
 P47.2 keeps `LogicalWorkAdapter` as the sole durable logical-work mutation
 owner and keeps `AgentRunner` as the execution-settlement owner. Under the

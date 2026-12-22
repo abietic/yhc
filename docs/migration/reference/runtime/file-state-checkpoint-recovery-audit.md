@@ -1,22 +1,19 @@
-# File-State Checkpoint Recovery Audit
+# 文件状态检查点恢复
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-31; Eino-Agent
 `902cbd444e5a10ed93854be6d99e6c8a06fe0f07`, Claude Code Ripe
 `4b9d30f79532`, and Codex `66bd101fff6f`
 
-> **Ownership:** source-backed evidence for deciding whether normal transcript
-> checkpoints lose the file-interaction state needed by restart recovery.
-> Current transcript behavior belongs in
-> [`transcripts.md`](../../../architecture/state/transcripts.md), unresolved
-> workspace rollback belongs in [`REMAINING.md`](../../REMAINING.md), and
-> executable work belongs in [`PLAN.md`](../../PLAN.md).
+> **Ownership:** G1 最初假设的失败路径在源码里是否可达？实际需要保护哪一次写入？
 
 [对照研究](../README.md) · [当前文档 · 工作区恢复](../../../architecture/tui/contracts/sessions.md)
 
-[Decision](#decision) · [Evidence Matrix](#evidence-matrix) · [Compatibility Rewrite Boundary](#compatibility-rewrite-boundary) · [Evidence Limits](#evidence-limits)
+相关资料　[未解决的缺口](../../REMAINING.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [证据对照表](#证据对照表) · [Compatibility Rewrite Boundary](#compatibility-rewrite-boundary) · [证据能说明什么](#证据能说明什么)
+
+## 当时的决定
 
 Use `preserve`: keep the current append-only transcript, complete lifecycle
 boundary, replay reader, and QueryEngine checkpoint owner. Repair only the
@@ -31,7 +28,7 @@ without the cumulative file state. P34.1 must force a complete checkpoint
 after that failure without turning an already successful file tool into a
 failed or repeated action.
 
-## Observable Question
+## 要核实的行为
 
 After a successful Read, Edit, or Write followed by a normal turn checkpoint,
 manual compaction, reset, or terminal repair, can a restarted QueryEngine
@@ -89,7 +86,7 @@ message, replacement, and file-state projection; every later incremental file
 snapshot then extends it. Initial construction and explicit Session resume
 both call `reconstructFileStateCache` with the recovered snapshots.
 
-## Evidence Matrix
+## 证据对照表
 
 | Source | Verified mechanism | Consequence |
 |---|---|---|
@@ -132,7 +129,7 @@ content authority, confirmation, permissions, external-change detection,
 idempotence, partial failure, and recovery. Correct persistence of interaction
 flags is necessary provenance but not rollback capability.
 
-## Evidence Limits
+## 证据能说明什么
 
 - This audit proves current repository reachability and deterministic replay;
   it does not claim that external module consumers never call the exported
@@ -143,7 +140,7 @@ flags is necessary provenance but not rollback capability.
 - Claude's snapshot append is fire-and-forget at its caller. Its source proves
   identity and replay shape, not fsync-level durability.
 
-## Source Anchors
+## 源码定位
 
 | Boundary | Evidence |
 |---|---|

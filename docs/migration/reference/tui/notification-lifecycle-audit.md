@@ -1,4 +1,4 @@
-# TUI Notification Lifecycle Audit
+# G8 终端通知
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-31; Eino-Agent
@@ -6,18 +6,15 @@
 `4b9d30f79532`, OpenCode `411eff73f026`, Codex `66bd101fff6f`, Crush
 `2af939d8e900`, and Bubble Tea v2.0.8
 
-> **Ownership:** source-backed evidence for choosing the delivery, redraw, and
-> TTL-expiry owner for G8 TUI notifications. Current TUI behavior belongs in
-> [`architecture/tui/README.md`](../../../architecture/tui/README.md), the
-> unresolved mismatch belongs in [`REMAINING.md`](../../REMAINING.md), and the
-> accepted implementation contract belongs in
-> [`p35-tui-notification-lifecycle.md`](../../plans/p35-tui-notification-lifecycle.md).
+> **Ownership:** 一条通知从引擎送到屏幕后，谁负责触发重绘、计时和清理？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Decision](#decision) · [Evidence Matrix](#evidence-matrix) · [Compatibility and Exclusions](#compatibility-and-exclusions) · [Evidence Limits](#evidence-limits)
+相关资料　[未解决的缺口](../../REMAINING.md) · [P35 终端通知的生命周期](../../plans/p35-tui-notification-lifecycle.md)
 
-## Decision
+[当时的决定](#当时的决定) · [证据对照表](#证据对照表) · [兼容性与排除项](#兼容性与排除项) · [证据能说明什么](#证据能说明什么)
+
+## 当时的决定
 
 Use `combine`: preserve Eino-Agent's status-line placement, severity styling,
 five-second default TTL, and newest-three stack semantics, while combining the
@@ -31,7 +28,7 @@ injectable clock and generation-fenced tick. Rendering becomes a pure read.
 This is not an overlay redesign and does not adopt Claude's priority queue or
 OpenCode's single-toast replacement policy.
 
-## Observable Question
+## 要核实的行为
 
 Which component must own external notification delivery and TTL expiry so a
 notification appears promptly, expires on time while the TUI is otherwise
@@ -105,7 +102,7 @@ be cancelled, so one App-owned generation rejects superseded messages.
 Notification expiry needs the same stale-message rule, but it remains active
 under reduced motion because TTL is state settlement rather than animation.
 
-## Evidence Matrix
+## 证据对照表
 
 | Source | Verified mechanism | Useful consequence | Boundary |
 |---|---|---|---|
@@ -163,7 +160,7 @@ notification was evicted, observe that nothing is due, and schedule the new
 earliest deadline; avoiding eager rescheduling to later deadlines prevents a
 burst of default-TTL notifications from accumulating replacement timers.
 
-## Compatibility and Exclusions
+## 兼容性与排除项
 
 P35.1 preserves:
 
@@ -182,7 +179,7 @@ never waits for presentation. The unused `TUINotificationHandler`
 direct-stack bridge and legacy toast fallback are not production contracts and
 should not survive as alternate mutation owners.
 
-## Evidence Limits
+## 证据能说明什么
 
 - No terminal/font pixel observation is claimed. Placement does not change, so
   PTY geometry evidence is not required for promotion.

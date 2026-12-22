@@ -1,4 +1,4 @@
-# Query Engine Eino Convergence Audit
+# P13 QueryEngine 与 Eino
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-17
@@ -8,19 +8,15 @@
 schedule and decision ownership is documented in
 [`architecture/runtime/query-engine.md`](../../../architecture/runtime/query-engine.md).
 
-> **Ownership:** this report owns the source-backed P13 capability comparison,
-> target ownership, risks, and the decision basis. The completed slice
-> contracts and rollback gates are retained in [`migration/plans/p13-project-graph-kernel.md`](../../plans/p13-project-graph-kernel.md).
-> Current accepted order belongs in [`migration/PLAN.md`](../../PLAN.md), unresolved
-> gaps belong in [`migration/REMAINING.md`](../../REMAINING.md), current verified runtime
-> facts belong in [`migration/STATUS.md`](../../STATUS.md), and completed evidence belongs
-> in history or a closeout report.
+> **Ownership:** 查询循环中的哪些步骤可以交给 Eino，哪些状态必须留在会话引擎里？
 
 [对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[Observable Question](#observable-question) · [Evidence Labels](#evidence-labels) · [Eino Capability Matrix](#eino-capability-matrix) · [Indicative Boundary Types](#indicative-boundary-types)
+相关资料　[未解决的缺口](../../REMAINING.md) · [实现状态](../../STATUS.md)
 
-## Observable Question
+[要核实的行为](#要核实的行为) · [Evidence Labels](#evidence-labels) · [Eino Capability Matrix](#eino-capability-matrix) · [Indicative Boundary Types](#indicative-boundary-types)
+
+## 要核实的行为
 
 Which Eino mechanisms can reduce custom Agent-loop machinery without moving
 project policy into framework internals, and can a project-owned
@@ -33,7 +29,7 @@ in isolation. The objective is one authoritative owner for generic Agent
 mechanics, one project owner for product policy, and measurable deletion of the
 old owner after cutover.
 
-## Decision
+## 当时的决定
 
 **Adoption decision: `combine` with a `project-native` control kernel.** P13
 uses public Eino model, schema, retry, tool, checkpoint, and `compose.Graph`
@@ -289,7 +285,7 @@ project-owned typed `compose.Graph`. The upstream candidate remains evidence;
 P13 neither contributes nor waits for it. This does not reverse the completed
 P13.1-P13.5a evidence and does not authorize a second production loop.
 
-## Target Ownership
+## 预期职责分工
 
 ```mermaid
 flowchart TB
@@ -575,7 +571,7 @@ documentation lifecycle rules live in
 This snapshot remains evidence for those decisions and does not maintain a
 second executable checklist.
 
-## Source Anchors
+## 源码定位
 
 ### Eino-agent and Claude reference
 

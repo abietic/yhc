@@ -1,24 +1,18 @@
-# P30.2b Runtime Media Refs
+# P30.2b 保存排队中的图文消息
 
 **Status:** historical
 **Completed:** 2026-07-29
 **Last verified:** 2026-07-29
 
-> **Ownership:** completed P30.2b `project-native` decision within P30's
-> accepted `combine` program, saved busy-queue media durability, exact
-> queue/turn identity, claim-time admission, transcript reachability transfer,
-> crash settlement, verification, and rollback. Current format behavior belongs
-> in [`transcripts.md`](../../../architecture/state/transcripts.md), recovery
-> behavior belongs in
-> [`recovery.md`](../../../architecture/runtime/recovery.md), and later
-> lifecycle, TUI, ACP, and historical-media work remains in
-> [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
+> **Ownership:** 忙碌时先将图像保存到对应会话，再把引用写入输入队列，让等待中的消息也能恢复。这一项采用 `project-native`，P30 整体采用 `combine`。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[请求失败分类、重试与过载切换](../../../architecture/runtime/recovery.md) · [P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 A rich user turn queued while a saved Session is busy now stores image bytes in
 that Session's existing private MediaStore before it commits a bounded
@@ -34,7 +28,7 @@ pending to processing. Submission authenticates the processing item, resolves
 and admits it again, and uses the same refs for the transcript record. A
 process-local lease prevents concurrent duplicate submission.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.2b used `project-native` within P30's accepted `combine` program. It reuses
 the P30.2a MediaStore and prompt-record schema, the existing runtime-input
@@ -80,7 +74,7 @@ Cancellation, edit, hook rejection, and pre-ledger failures may leave
 unreachable immutable media. P30.2c owns bounded reachability and garbage
 collection rather than weakening this slice's store-before-ledger ordering.
 
-## Verification
+## 验证方法
 
 Closeout uses the frozen focused, race, cross-platform, repository,
 documentation, manifest, and diff gates:
@@ -115,7 +109,7 @@ cover missing refs, unsafe roots, ledger replacement failure, route drift,
 transcript-before-settlement transfer, covered and uncovered restart,
 concurrent claim and submission, strict union decoding, and writer sealing.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback may stop new ref-backed runtime-input writes and reject new rich queue
 requests. It must retain the versioned reader, MediaStore, transcript delivery

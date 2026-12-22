@@ -1,17 +1,16 @@
-# P19.3.5 Revontuli Welcome Wordmark And P19 Closeout
+# P19.3.5 欢迎页字标与主题验收
 
 **Status:** historical
 **Closed gaps:** G6, G7
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, rollback, and
-> program closeout for the completed P19.3.5 welcome-wordmark slice
+> **Ownership:** 替换当时欢迎页的产品字标，并汇总 P19 的视觉改动与验收范围。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The welcome `Eino Agent` title now renders the project-owned Revontuli
 wordmark. Polar Night and Daybreak interpolate horizontally from the current
@@ -30,7 +29,7 @@ P19.0.0-P19.3.5 are now complete. The final composed visual matrix closes G6
 G8 remains separate intake because Bubble Tea notification delivery/expiry is
 a lifecycle contract, not a visual treatment.
 
-## Preserved Boundary
+## 保留的边界
 
 - Compact-text, condensed-mascot, full-bordered, and wide full-bordered
   layouts keep the established title padding, display width, line count,
@@ -45,7 +44,7 @@ a lifecycle contract, not a visual treatment.
 - QueryEngine, permission, interaction, transcript, replay, provider, and
   terminal lifecycle ownership are unchanged.
 
-## Evidence
+## 核验依据
 
 [`welcome_wordmark_test.go`](../../../../internal/tui/welcome_wordmark_test.go)
 pins the exact Polar Night and Daybreak SGR sequence, flat reduced-color/ANSI
@@ -83,7 +82,7 @@ The migration manifest classification remains unchanged. Reference
 `WelcomeV2.tsx` stays excluded as a file-level port: the Go welcome renderer
 owns this project-native behavior and does not claim reference parity.
 
-## Rollback
+## 回退条件与步骤
 
 Reverting P19.3.5 restores the flat semantic Header title without changing any
 other P19 slice. P19.0.0-P19.3.4 remain the safe owners for theme propagation,

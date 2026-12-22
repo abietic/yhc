@@ -1,20 +1,17 @@
-# P47.1 Task Explorer Exact Pending Action Intent
+# P47.1 确认操作时锁定原执行目标
 
 **Status:** historical
 **Closed gaps:** G38
 **Completed:** 2026-08-07
 **Adoption:** `combine`
 
-> **Ownership:** completion evidence for immutable pending Task Explorer
-> action identity, exact result correlation, compatibility boundaries, and G38
-> closure. Current behavior belongs in the
-> [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 在 `Ctrl+T` 中发起发送、继续或取消时，记住当时的执行实例与快照。等待用户确认期间，列表刷新可能已经换了顺序。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-1-task-explorer-action-intent.md)
 
-[Outcome](#outcome) · [Correlation And Compatibility](#correlation-and-compatibility) · [Proof And Rollback](#proof-and-rollback)
+[交付结果](#交付结果) · [Correlation And Compatibility](#correlation-and-compatibility) · [Proof And Rollback](#proof-and-rollback)
 
-## Outcome
+## 交付结果
 
 P47.1 keeps `TaskExplorerPanel` as the sole owner of transient Ctrl+T action
 state and keeps the engine provider as the only mutation authority. Starting

@@ -1,21 +1,17 @@
-# P47.5 Filter and Focus Navigation
+# P47.5 筛选任务与切换焦点
 
 **Status:** historical
 **Advanced gap:** G41 remains open for P47.6-P47.7
 **Completed:** 2026-08-07
 **Adoption:** `project-native`
 
-> **Ownership:** completion evidence for Task Explorer filter/search
-> composition, explicit focus, truthful hints, mouse containment, and partial
-> G41 closure. Current behavior belongs in the [Task and Agent runtime
-> architecture](../../../architecture/runtime/tasks-and-agents.md) and the
-> [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 把筛选限制在本地列表。明确区分输入框和列表焦点，让键盘操作、鼠标点击与屏幕提示对应同一行为。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-5-filter-focus.md)
 
-[Outcome](#outcome) · [Compatibility](#compatibility) · [Rollback](#rollback)
+[交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 P47.5 keeps the engine-owned `TaskExplorerSnapshot`, row ordering, hidden
 facts, exact action declarations, and runtime revisions unchanged. The
@@ -39,7 +35,7 @@ clicks change only local focus, filter, search, or exact selection, and wheel
 movement reuses the clamped keyboard path. No pointer event submits a runtime
 action.
 
-## Compatibility
+## 兼容性
 
 P47.1 action-intent correlation, P47.3 exact navigation, P47.4 mixed ordering
 and composite selection, WorkBoard, AgentRunner, transcript, replay, durable
@@ -49,7 +45,7 @@ owners and bindings. P47.6 still owns cached overview/activity structure;
 P47.7 still owns lazy transcript/output/lineage I/O. G41 therefore remains
 open.
 
-## Proof And Review
+## 验证与评审
 
 Deterministic tests cover the complete filter truth table, filter/search
 composition, unchanged source snapshot and hidden facts, exact selection
@@ -73,7 +69,7 @@ physical-font or pixel-layout inspection, live-provider behavior, or remote CI.
 Those remain separate acceptance classes and the protected-master PR is a
 separate integration gate.
 
-## Rollback
+## 回退条件与步骤
 
 A squash revert removes the panel-local filter/focus/geometry seam and returns
 Ctrl+T to the P47.4 mixed list without data migration. P47.1-P47.4 remain

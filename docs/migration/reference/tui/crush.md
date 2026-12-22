@@ -1,4 +1,4 @@
-# Crush TUI Design Report
+# Crush 的终端交互
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-10
@@ -6,14 +6,13 @@
 **Scope:** Bubble Tea application model, Ultraviolet rendering, lazy chat list,
 composer, sessions, permissions, tool renderers, and Agent tool presentation
 
-> **Ownership:** time-scoped Crush TUI evidence; current eino-agent behavior
-> lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
+> **Ownership:** Bubble Tea 客户端如何在对话、弹窗和输入状态之间切换？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Research Boundary](#research-boundary) · [Verification Strategy](#verification-strategy) · [Costs and Risks](#costs-and-risks) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+[研究范围](#研究范围) · [验证策略](#验证策略) · [成本与风险](#成本与风险) · [适用于当时项目的决定](#适用于当时项目的决定)
 
-## Executive Summary
+## 主要结论
 
 Crush is the most directly applicable implementation reference for
 `eino-agent` because both are Go coding agents built around Bubble Tea. It shows
@@ -40,13 +39,13 @@ The local `internal/ui` tree contains 97 production Go files and about 28.2K
 production lines, plus 31 test files and about 7K test lines. The repository has
 363 UI golden fixtures.
 
-## Research Boundary
+## 研究范围
 
 This report describes the local checkout, not an upstream latest-version
 claim. `internal/ui/AGENTS.md` is useful architecture documentation, but every
 important claim below was checked against the referenced production source.
 
-## Architecture
+## 架构
 
 ```mermaid
 flowchart TD
@@ -72,7 +71,7 @@ The UI uses a hybrid renderer:
 - `tea.View` carries the final content, cursor, alternate-screen flag, mouse
   mode, focus reporting, title, and optional progress bar.
 
-## Primary Source Anchors
+## 主要源码入口
 
 | Concern | Primary source |
 |---|---|
@@ -321,7 +320,7 @@ window title, terminal images where supported, and terminal progress bars on
 known terminals. It uses ANSI-aware string operations and configurable width
 methods for Unicode correctness.
 
-## Verification Strategy
+## 验证策略
 
 Crush combines:
 
@@ -337,7 +336,7 @@ The tests explicitly cover cache version bumps and rendering at stable widths,
 which is important because cache correctness bugs can produce stale UI without
 panics.
 
-## Strengths
+## 适用场景与优势
 
 - Best directly reusable Bubble Tea architecture.
 - Strong responsive rectangle layout and screen-buffer composition.
@@ -347,7 +346,7 @@ panics.
 - Good attachment, shell, permission, and notification workflows.
 - Broad golden test coverage.
 
-## Costs and Risks
+## 成本与风险
 
 - `UI.Update` and `model/ui.go` remain large coordination surfaces.
 - State is split between services, the main UI, and mutable child structs.
@@ -358,7 +357,7 @@ panics.
 - A screen-buffer migration would be a larger change than `eino-agent` needs
   for its first Agent UX milestones.
 
-## Applicable Decisions for Eino-Agent
+## 适用于当时项目的决定
 
 Adopt directly or nearly directly:
 
@@ -389,7 +388,7 @@ Do not copy as the target Agent model:
 - tool-only child trace without assistant messages;
 - global modal permissions with no inactive-Agent attention state.
 
-## Related Reports
+## 相关报告
 
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`codex.md`](codex.md)

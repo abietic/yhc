@@ -1,15 +1,14 @@
-# P16 Command Surface Productization Plan
+# P16 命令入口与可用性
 
 **Status:** historical
 **Completed:** 2026-07-22
 **Last verified:** 2026-07-23
 
-> **Ownership:** completed P16 contracts for making every visible CLI or slash
-> command truthful, safe, useful, entrypoint-aware, and single-owner
+> **Ownership:** 逐项核对 CLI 和斜杠命令的发现、提示与执行，使用户看到的命令与当前入口实际支持的操作一致。
 
 [设计契约](README.md) · [当前文档 · 命令](../../architecture/capabilities/commands.md)
 
-[Decision](#decision) · [Scope And Non-Goals](#scope-and-non-goals) · [Frozen Program Invariants](#frozen-program-invariants) · [P16.6 Bundled Workflow Commands](#p166-bundled-workflow-commands)
+[当时的决定](#当时的决定) · [范围与排除项](#范围与排除项) · [各阶段必须保持的行为](#各阶段必须保持的行为) · [P16.6 Bundled Workflow Commands](#p166-bundled-workflow-commands)
 
 Root [`migration/PLAN.md`](../PLAN.md) owns global execution order and slice
 state. Current behavior belongs in
@@ -20,7 +19,7 @@ The complete inventory and reference decision are in
 This is a frozen historical contract. Present-tense checklist language below
 records the acceptance boundary used during delivery; it is not ready work.
 
-## Decision
+## 当时的决定
 
 P16 is a **`combine`** decision:
 
@@ -52,7 +51,7 @@ registry:
 - dependency-gated recovery: undo/redo/rewrite/branch/rewind, hidden until
   durable replay and rollback exist.
 
-## User Problem
+## 用户遇到的问题
 
 The current registry exposes commands based on registration rather than usable
 capability. Some work only in the TUI, some silently fail in plain mode, some
@@ -69,7 +68,7 @@ This creates three costs:
 3. adding reference commands increases surface area without increasing product
    value.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 ### In scope
 
@@ -90,7 +89,7 @@ This creates three costs:
   semantics beyond the named command contract;
 - using P16 to bypass P13 kernel gates or create a second runtime loop.
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 1. A visible command is executable on the current entrypoint or is excluded
    from discovery with a machine-readable reason.
@@ -149,7 +148,7 @@ one canonical registry record:
 call to an unavailable command returns the same explicit reason instead of
 falling through to a partial action switch.
 
-## Ordered Slices
+## 分步实施顺序
 
 | ID | Atomic outcome | Depends on | State |
 |---|---|---|---|
@@ -299,12 +298,12 @@ and where they work.
 - add a table-driven capability matrix test for every canonical command and
   alias on TUI, plain, headless, ACP, and CLI-administration scopes.
 
-### Non-goals
+### 不在本次范围内的事项
 
 No command gains a new runtime effect in this slice. Metadata cannot claim
 support merely to preserve current help output.
 
-### Rollback
+### 回退条件与步骤
 
 Keep no live dual registries. Rollback restores the previous registry as one
 code change; plugin snapshots and transcripts require no migration.
@@ -558,7 +557,7 @@ Help, completion and direct dispatch use the same capability result. Unsupported
 models/effort levels fail before mutation; permission changes apply once; TUI,
 plain, headless and ACP never disagree about the effective mode.
 
-### Delivered contract
+### 实际交付范围
 
 - one contextual registry capability result drives discovery, help,
   completion, palette, and dispatch;
@@ -971,7 +970,7 @@ No command becomes visible merely because a reference supports its name.
 
 Failure to meet a gate means `defer` or `reject`, not a placeholder command.
 
-## Verification Matrix
+## 验证场景与结果
 
 Every production slice runs focused command tests plus all repository gates for
 code changes: `make fmt`, `make lint`, `make test`, and `make build`. Each slice

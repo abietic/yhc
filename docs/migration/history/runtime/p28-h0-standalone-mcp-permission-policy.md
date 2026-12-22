@@ -1,21 +1,19 @@
-# P28.H0 Standalone MCP Permission Policy
+# P28.H0 独立 MCP 服务的权限策略
 
 **Status:** historical
 **Closed gaps:** G3
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** delivery evidence for the standalone MCP permission boundary.
-> Current behavior belongs in
-> [`mcp.md`](../../../architecture/capabilities/mcp.md); executable order and
-> remaining gaps belong in [`PLAN.md`](../../PLAN.md) and
-> [`REMAINING.md`](../../REMAINING.md).
+> **Ownership:** 独立 MCP 服务有自己的启动和权限边界。排查这类调用时要从服务入口查起。
 
 [交付档案](../README.md) · [当前文档 · MCP](../../../architecture/capabilities/mcp.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+相关资料　[执行队列](../../PLAN.md) · [未解决的缺口](../../REMAINING.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [Compatibility And Failure Boundary](#compatibility-and-failure-boundary)
+
+## 当时的决定
 
 P28.H0 was delivered under the **`adapt`** decision:
 
@@ -31,7 +29,7 @@ P28.H0 was delivered under the **`adapt`** decision:
 G4 plugin file authority and G5 live MCP registry synchronization remain
 independent owners and were not included.
 
-## Outcome
+## 交付结果
 
 `server/mcp.Serve` reads `MCP_PERMISSION_MODE` once at entry. Empty or `open`
 selects the typed open policy, `strict` selects the typed read-only policy, and
@@ -50,7 +48,7 @@ the server is already started before configuration validation. QueryEngine,
 client MCP, public configuration, CLI flags, tool metadata, schemas, and
 persistence are unchanged.
 
-## Evidence
+## 核验依据
 
 Focused server tests prove:
 
@@ -108,7 +106,7 @@ Reverting it restores the fail-open G3 behavior, so the safe operational
 fallback is to run only with an exact accepted mode or disable the standalone
 server until the unit is restored.
 
-## Current Source
+## 当时的源码
 
 | Boundary | Code reference | Why it matters |
 |---|---|---|
@@ -118,7 +116,7 @@ server until the unit is restored.
 | policy matrix | [`server_test.go`](../../../../server/mcp/server_test.go) | Covers exact parsing, startup ordering, open/strict/invalid execution, hooks, and cancellation |
 | command regression | [`serve_mcp_test.go`](../../../../cmd/yhc/cmd/serve_mcp_test.go) | Proves invalid configuration cannot emit a false started message |
 
-## Next State
+## 后续状态
 
 G3 is closed and P28 has no implicit later slice. The root execution queue
 returns to intake with no `Ready` or `In progress` row. G4, G5, and the accepted

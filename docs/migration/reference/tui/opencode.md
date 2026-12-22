@@ -1,4 +1,4 @@
-# OpenCode TUI Design Report
+# OpenCode 的终端界面
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-11
@@ -8,14 +8,13 @@
 rendering, part-centric messages, extmark composer, permission/question
 interaction, and subagent architecture
 
-> **Ownership:** time-scoped OpenCode TUI evidence; current eino-agent behavior
-> lives in [`architecture/tui/README.md`](../../../architecture/tui/README.md)
+> **Ownership:** 以工作区为中心的布局怎样安排主对话、导航与辅助信息？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Research Boundary](#research-boundary) · [Verification Strategy](#verification-strategy) · [Costs and Risks](#costs-and-risks) · [Applicable Decisions for Eino-Agent](#applicable-decisions-for-eino-agent)
+[研究范围](#研究范围) · [验证策略](#验证策略) · [成本与风险](#成本与风险) · [适用于当时项目的决定](#适用于当时项目的决定)
 
-## Executive Summary
+## 主要结论
 
 OpenCode is a strong reference for a **terminal-native IDE experience**.
 Where the other three projects optimize chat-centric interaction, OpenCode
@@ -64,7 +63,7 @@ The local `packages/tui/src` tree contains 152 TS/TSX files and roughly 27K
 lines. The `packages/opencode/src` core contains 361 TS/TSX files and roughly
 80K lines.
 
-## Research Boundary
+## 研究范围
 
 This report describes the local checkout, not an upstream latest-version
 claim. The codebase is a large Effect-TS monorepo with multiple packages
@@ -73,7 +72,7 @@ migration in progress. The report distinguishes the current V1/TUI
 message-part path from the V2 event-sourced direction; combining them into one
 already-converged runtime would overstate the snapshot.
 
-## Architecture
+## 架构
 
 ```mermaid
 flowchart TD
@@ -119,7 +118,7 @@ The major layers are:
   the V2 `sync` replication envelope; it also has no chat reducer cases for
   direct `session.next.*` V2 events.
 
-## Primary Source Anchors
+## 主要源码入口
 
 | Concern | Primary source |
 |---|---|
@@ -418,7 +417,7 @@ The app entry (`tui/src/app.tsx`) sets up the Effect-scoped runtime, mounts
 the SolidJS tree inside a deeply nested provider stack, and wires global
 commands for session switching, model cycling, and theme toggling.
 
-## Verification Strategy
+## 验证策略
 
 The codebase contains:
 
@@ -434,7 +433,7 @@ The TUI package has broad unit/integration coverage and a small snapshot file
 for narrow inline-tool wrapping, but not a broad visual regression suite
 comparable to Codex's `insta` snapshots or Crush's `catwalk` goldens.
 
-## Strengths
+## 适用场景与优势
 
 - Explicit event-sourced session model with durable replay and
   optimistic concurrency.
@@ -450,7 +449,7 @@ comparable to Codex's `insta` snapshots or Crush's `catwalk` goldens.
 - Command palette unifies keyboard shortcuts and slash commands.
 - Effect-TS provides structured concurrency, cancellation, and error handling.
 
-## Costs and Risks
+## 成本与风险
 
 - Effect-TS adds significant structural and cognitive overhead compared to Go
   channels or simple async/await.
@@ -466,7 +465,7 @@ comparable to Codex's `insta` snapshots or Crush's `catwalk` goldens.
   runtime needs.
 - No broad dedicated TUI visual regression suite comparable to Codex or Crush.
 
-## Applicable Decisions for Eino-Agent
+## 适用于当时项目的决定
 
 The 2026-07-12 audit compared these ideas with current Go source rather than
 the pre-M0-M7 baseline:
@@ -500,7 +499,7 @@ navigation, editor-context wording, and TUI snapshot coverage. No unresolved
 source question remains for this report; implementation priority is owned by
 the current migration plan rather than this reference report.
 
-## Related Reports
+## 相关报告
 
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`codex.md`](codex.md)

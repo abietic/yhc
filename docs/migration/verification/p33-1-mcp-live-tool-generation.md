@@ -1,18 +1,16 @@
-# P33.1 MCP Live Tool Generation Verification
+# P33.1 MCP 重连与工具代次
 
 **Status:** verification
 **Last verified:** 2026-07-31
 **Scope:** P33.1 only
 
-> **Ownership:** reproducible acceptance evidence for exact MCP connection
-> generations, complete owned registry publication, permission and execution
-> pinning, lifecycle convergence, entrypoint preservation, and G5 closure.
+> **Ownership:** 在连接变化前后检查注册表发布、权限确认和实际调用，防止旧决定被用于新连接的工具。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p33-1-mcp-live-tool-generation.md) · [当前文档 · MCP](../../architecture/capabilities/mcp.md)
 
-[Acceptance Evidence](#acceptance-evidence) · [Repository Closeout](#repository-closeout)
+[验收依据](#验收依据) · [仓库验收](#仓库验收)
 
-## Acceptance Evidence
+## 验收依据
 
 | Boundary | Evidence |
 |---|---|
@@ -26,7 +24,7 @@
 | Recovery boundary | `MCPToolManager` does not enable SDK automatic reconnect. Explicit manager reconnect owns new-generation publication; persisted configuration mutation remains restart-based. |
 | Review | Independent concurrency review found the hook-reentry deadlock. The deferred-delivery fix and added regression were re-reviewed against lock ordering and exact-generation invariants. |
 
-## Source Gates
+## 源码检查
 
 ```text
 test -z "$(rg -n '\\.RegisterToolsInRegistry\\(' --glob='*.go' || true)"
@@ -38,7 +36,7 @@ These gates keep the production runtime off the legacy batch adapter, require
 manager lifecycle code to use deferred registry hook delivery, and prevent
 library-level automatic reconnect from bypassing manager-owned generations.
 
-## Focused Commands
+## 定向验证命令
 
 ```text
 go test ./engine/mcp ./tools -run 'TestMCP(Client|ToolCallTarget)|TestInitMCPManager|TestReconnectServer|TestOwnedMCPRefreshGenerationRace|TestMCPRegistryHooksCanReenterManagerLifecycle' -count=1
@@ -47,7 +45,7 @@ go test -race ./tools -run 'TestReconnect(ServerRotates|WaitsForLease)|TestConne
 go test ./server/acp -run '^TestP235ACPStdio(NewInvokeCloseAndPrivacy|MultiServerFailureRollsBackEveryChild|DiscoveredCollisionAbortsBeforeSessionVisibility|SourceCollisionFailsBeforeLaunch|SetupCancellationAndTimeoutCleanChildren|LoadDeliveryFailureAbortsPreparedGeneration|ResumeDeliveryFailureAbortsPreparedGeneration|LoadResumeAndExactActiveReconnect|DynamicCollisionRemovesWholeServerGeneration)$' -count=3 -timeout=180s
 ```
 
-## Repository Closeout
+## 仓库验收
 
 ```text
 make fmt

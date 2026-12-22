@@ -1,20 +1,19 @@
-# P50 Permission Runtime Remediation
+# P50 权限运行时的三项修复
 
 **Status:** historical
 **Accepted:** 2026-08-07
 **Completed:** 2026-08-08
 **Adoption:** `project-native`
 
-> **Ownership:** detailed accepted contract, dependency order, promotion
-> evidence, and rollback boundaries for P50.1-P50.3. Mutable execution state
-> belongs in [`queue.yaml`](../queue.yaml); task-level test-first steps belong
-> in [`docs/superpowers/plans/`](../../superpowers/plans/README.md).
+> **Ownership:** 在接入自动放行前，分别处理策略版本变化、评审耗时统计和审计写入对权限决定的影响。
 
 [设计契约](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-[Outcome](#outcome) · [Current Evidence](#current-evidence) · [Shared Invariants](#shared-invariants)
+相关资料　[`queue.yaml`](../queue.yaml) · [实施记录](../../superpowers/plans/README.md)
 
-## Outcome
+[交付结果](#交付结果) · [当时的证据](#当时的证据) · [Shared Invariants](#shared-invariants)
+
+## 交付结果
 
 Repair three independently observable permission-runtime defects before any
 host-containment proof becomes an Auto Permission input:
@@ -33,7 +32,7 @@ branch and pull request with its own rollback boundary.
 The reviewed design is
 [`Permission Runtime Remediation`](../../superpowers/specs/2026-08-07-permission-remediation-design.md).
 
-## Current Evidence
+## 当时的证据
 
 ### ProjectGraph revision window
 
@@ -221,7 +220,7 @@ For each selected slice:
 4. remove only the completed queue row and render the next legal state; and
 5. run all repository and migration gates before opening the pull request.
 
-## Compatibility Consequences
+## 兼容性影响
 
 The program intentionally strengthens fail-closed behavior in one narrow
 ProjectGraph interleaving and corrects reviewer evidence/latency isolation. It

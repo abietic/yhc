@@ -1,23 +1,19 @@
-# P24.5b Bounded Headless Goal
+# P24.5b 从无头进程继续已有目标
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** entrypoint-local `combine` within P24 `adapt`
 
-> **Ownership:** completion evidence for P24.5b. Current process behavior
-> belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`commands.md`](../../../architecture/capabilities/commands.md),
-> [`sessions.md`](../../../architecture/state/sessions.md), and
-> [`interaction-modes-and-commands.md`](../../../guides/interaction-modes-and-commands.md).
-> Executable order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 自动化入口只续跑已保存的目标，限制进程的执行范围，且不从标准输入接收新的提示词。
 
 [交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[Outcome](#outcome) · [Runtime And Result Contract](#runtime-and-result-contract) · [Isolation And Evidence](#isolation-and-evidence) · [Rollback](#rollback)
+相关资料　[斜杠命令的发现与派发](../../../architecture/capabilities/commands.md) · [会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [按任务选择交互模式与命令](../../../guides/interaction-modes-and-commands.md) · [执行队列](../../PLAN.md)
 
-## Outcome
+[交付结果](#交付结果) · [Runtime And Result Contract](#runtime-and-result-contract) · [Isolation And Evidence](#isolation-and-evidence) · [回退条件与步骤](#回退条件与步骤)
+
+## 交付结果
 
 Automation now has one explicit bounded way to continue an existing saved
 Goal:
@@ -78,7 +74,7 @@ Repository closeout uses `make fmt`, `make lint`,
 diagnostic skipped), `make build`, `make docs-check`, `make docs-check-ci`,
 manifest validation, and `git diff --check`; all required gates passed.
 
-## Rollback
+## 回退条件与步骤
 
 Disable the explicit headless Goal capability and verify no dedicated process
 owns an admitted continuation. Then revert the `goal run` command, process
@@ -86,7 +82,7 @@ loop, result schema, and `headless-goal` composition identity together.
 Versioned Goal state, provider usage, cursor recovery, TUI/Plain consumers,
 ordinary headless behavior, and older readers remain unchanged.
 
-## Remaining Program
+## 当时的后续计划
 
 P24.5c negotiated ACP Goal behavior and P24.6 measured default promotion remain
 queued. No later P24 slice is executable until root `PLAN.md` promotes it.

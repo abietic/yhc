@@ -1,4 +1,4 @@
-# P48 ACP v1 Cross-Boundary Remediation
+# P48 ACP v1 的五项修复
 
 **Status:** historical
 **Created:** 2026-08-07
@@ -6,18 +6,15 @@
 **Completed:** 2026-08-07
 **Execution state:** P48.1-P48.5 complete; G42-G46 closed
 
-> **Ownership:** accepted target behavior, slice boundaries, invariants, and
-> rollback gates for G42-G46. Root [`queue.yaml`](../queue.yaml) alone decides
-> whether a slice is executable. Current behavior remains owned by
-> [`acp-adapter.md`](../../architecture/platform/acp-adapter.md),
-> [`permissions.md`](../../architecture/capabilities/permissions.md), and the
-> MCP/runtime architecture.
+> **Ownership:** 按会话根目录、工具标识、回放类型、环境变量和私有扩展分成五项，每项都有独立的回退边界。
 
 [设计契约](README.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
 
-[Decision](#decision) · [Current Evidence](#current-evidence) · [Frozen Cross-Slice Invariants](#frozen-cross-slice-invariants)
+相关资料　[`queue.yaml`](../queue.yaml) · [工具权限裁决与跨入口边界](../../architecture/capabilities/permissions.md)
 
-## Decision
+[当时的决定](#当时的决定) · [当时的证据](#当时的证据) · [Frozen Cross-Slice Invariants](#frozen-cross-slice-invariants)
+
+## 当时的决定
 
 P48 accepts the reviewed
 [`ACP v1 Cross-Boundary Remediation design`](../../superpowers/specs/2026-08-07-acp-boundary-remediation-design.md)
@@ -34,7 +31,7 @@ slice has one public-seam negative oracle, one rollback boundary, and its own
 history and verification closeout. P48 does not introduce ACP v2, a second
 runtime owner, or a durable global Session catalog.
 
-## Current Evidence
+## 当时的证据
 
 - P48.1 replaced default-only inactive deletion with process-local canonical
   root observations from successful creation, restore, fork, and returned list
@@ -186,7 +183,7 @@ ACP SDK verification.
 **Rollback:** restore the private surface as one unit only if new compatibility
 evidence reverses the accepted `reject` decision.
 
-## Promotion Gate
+## 进入下一阶段的条件
 
 The written P48 contract approved all five independent rows. P48.1 completed
 process-local observed-root deletion and closed G42; P48.2 preserved one

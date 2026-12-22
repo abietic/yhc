@@ -1,16 +1,14 @@
-# Non-Claude Reference Sync, 2026-08-24
+# 2026-08-24 参考仓库同步记录
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-08-24, Asia/Shanghai
 **Adoption:** `defer`
 
-> **Ownership:** fast-forward evidence and source-backed change summary for the
-> non-Claude repositories under `.reference/`. This snapshot does not own YHC
-> product scope, current behavior, or execution order.
+> **Ownership:** 这次更新了哪些非 Claude 参考仓库？比较结论对应哪些版本？
 
 [对照研究](../README.md) · [当前文档 · 同步流程](../../../guides/reference-sync.md)
 
-[Evidence limits](#evidence-limits) · [Recommendation](#recommendation)
+[证据能说明什么](#证据能说明什么) · [建议](#建议)
 
 All five existing non-Claude references fast-forwarded to their configured
 upstream, and `deepseek-harness` was added as a clean sixth comparison source.
@@ -100,7 +98,7 @@ and native subprocess containment components. Its architecture and Pi
 comparison are owned by the
 [DeepSeek Harness, Pi, and platform audit](deepseek-harness-pi-platform-audit.md).
 
-## Evidence limits
+## 证据能说明什么
 
 - The synchronization closure is `HEAD...@{u} = 0/0` for all six repositories.
 - This audit inspected commits, implementation, and focused tests; it did not
@@ -110,7 +108,7 @@ comparison are owned by the
 - A reference change does not create a YHC gap without a reproduced user
   outcome and accepted contract.
 
-## Recommendation
+## 建议
 
 **`defer`: keep this range as a time-scoped evidence snapshot.** Only the
 separately accepted P52.1 headless lifecycle stream becomes YHC scope; the

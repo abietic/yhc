@@ -1,4 +1,4 @@
-# Permission Classifier Parity Audit
+# 权限分类器
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-12
@@ -6,13 +6,11 @@
 extracted, and what happens when output is malformed?
 **Result:** completed on 2026-07-12; retained as pre-implementation evidence
 
-> **Ownership:** snapshot comparison and accepted contract at the assessment
-> boundary; current behavior lives in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md)
+> **Ownership:** 参考实现如何分类工具请求？哪些结论只能由当时的验收快照支持？
 
 [对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[2026-07-26 revalidation](#2026-07-26-revalidation) · [Scope](#scope) · [Parity Matrix](#parity-matrix)
+[2026-07-26 revalidation](#2026-07-26-revalidation) · [适用范围](#适用范围) · [Parity Matrix](#parity-matrix)
 
 ## 2026-07-26 revalidation
 
@@ -33,7 +31,7 @@ and
 Those documents supersede this snapshot for future design without rewriting
 the historical 2026-07-12 contract.
 
-## Scope
+## 适用范围
 
 Reference evidence:
 
@@ -101,7 +99,7 @@ adding two-stage complexity.
 - cancellation ends the side query and clears progress without leaking a late
   approval.
 
-## Outcome
+## 交付结果
 
 The synchronous classifier was wired and hardened after the filesystem slice.
 The one-stage Go/Eino adaptation and its security/event lifecycle were proven;

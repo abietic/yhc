@@ -1,22 +1,19 @@
-# P22.H0 Bash Permission Containment
+# P22.H0 移除 Bash 首词放行规则
 
 **Status:** historical
 **Closed gaps:** G13
 **Completed:** 2026-07-26
 **Last verified:** 2026-07-26
 
-> **Ownership:** delivery evidence for removing Bash from the `acceptEdits`
-> fast path. Current behavior belongs in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md);
-> remaining Auto-review work and executable order belong in
-> [`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md)
-> and [`PLAN.md`](../../PLAN.md).
+> **Ownership:** `acceptEdits` 不再仅凭命令的第一个词跳过 Bash 权限判断。
 
 [交付档案](../README.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
 
-[Decision](#decision) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+相关资料　[工具权限裁决与跨入口边界](../../../architecture/capabilities/permissions.md) · [P22 自动权限评审](../../plans/p22-auto-permission-review.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
+
+## 当时的决定
 
 P22.H0 was delivered under the **`combine`** decision:
 
@@ -29,7 +26,7 @@ P22.H0 was delivered under the **`combine`** decision:
 - defer policy snapshots, action descriptors, reviewer separation, provider
   routing, shadow measurements, and reviewer enforcement to later P22 slices.
 
-## Outcome
+## 交付结果
 
 `AcceptEditsCheck` now admits only contained Write and Edit operations. Every
 Bash invocation returns `false` from that predicate.
@@ -46,7 +43,7 @@ The existing QueryEngine coordinator therefore supplies the outcome:
 No public API, durable schema, provider route, event contract, UI flow, or
 entrypoint-specific policy was added.
 
-## Evidence
+## 核验依据
 
 Focused tests prove:
 
@@ -81,7 +78,7 @@ git diff --check
 The full suite reported 5,027 passing tests and one opt-in physical-terminal
 diagnostic skipped.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 Compatibility intentionally narrows convenience: Bash commands beginning with
 `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp`, or `sed` no longer inherit
@@ -92,7 +89,7 @@ Rollback is one code-and-test unit, but restoring the removed Bash shortcut
 would restore G13's unsafe authorization boundary. No data or configuration
 migration is required.
 
-## Next State
+## 后续状态
 
 G13 is closed. G14 remains accepted under P22, and P22.1a remains queued.
 P23.H0 is the preferred next candidate under the root safety/data-integrity

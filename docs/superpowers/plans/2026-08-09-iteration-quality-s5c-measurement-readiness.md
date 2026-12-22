@@ -1,36 +1,32 @@
-# Iteration Quality S5C Measurement Readiness Implementation Plan
+# S5C 测量验证与钩子耗时
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `$skill-runtime` for
-> privacy/admission checks and `$iteration-workflow` for test-first execution
-> and committed evidence.
+> **For agentic workers:** REQUIRED SUB-SKILL: `$skill-runtime`、`$iteration-workflow`。仅在对应任务获准后使用。
 
 **Status:** active-plan
 **Created:** 2026-08-09
-**Plan state at review:** Ready after executed F0; C1 is the first measurement slice
+**评审时状态**　Ready · F0 后从 C1 开始。
 
-> **Ownership:** local advisory measurement and conditional optimization
-> sequence in the
-> [S5 completion design](../specs/2026-08-09-iteration-quality-s5-completion-design.md)
+> **Ownership:** 保留 S5C 评审时的前提、验证顺序与尚未确认的结果。
 
-[实施步骤](README.md) · [设计依据](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 贡献与验证](../../contributing/verification.md)
+[实施记录](README.md) · [迭代质量 S5 的收尾条件](../specs/2026-08-09-iteration-quality-s5-completion-design.md) · [当前文档 · 贡献与验证](../../contributing/verification.md) · [当前执行队列](../../migration/PLAN.md)
 
-[Frozen invariants](#frozen-invariants) · [PR C1: aggregate existing gate evidence](#pr-c1-aggregate-existing-gate-evidence)
+先汇总已有检查证据，再单独测量完整钩子路径的 p50 和 p95。测量应在本机独立进行，常规钩子不增加采集负担。
 
-**Goal:** Replace unmeasured claims about test and hook cost with repeatable
-local p50/p95 evidence while adding no normal-hook latency, CI usage, network
-dependency, or sensitive persistence.
+## 评审时的验收条件
 
-**Architecture:** `scripts/iteration metrics` reads existing diff-bound
+F0 完成后从 C1 开始。区分缺样本、测量失败和高延迟，任何预算调整都需要独立的基线与决定。
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+`scripts/iteration metrics` reads existing diff-bound
 evidence into a bounded aggregate report. `hook-benchmark` creates a disposable
 committed fixture and compares two otherwise identical shell adapters whose
 final process is current `go run` or a once-built binary. Both commands are
 opt-in and advisory; neither changes evidence or hook settings.
 
-**Tech stack:** Go 1.26.5 standard library, existing evidence JSON, temporary
-Git repositories, synthetic hook JSON, nearest-rank percentiles, and Make
-wrappers. No telemetry backend or third-party benchmark package.
-
-## Frozen invariants
+### 需要保持的行为
 
 - Metrics and benchmark output contain only allowlisted target/mode, outcome
   counts, sample count, and aggregate milliseconds.
@@ -48,9 +44,9 @@ wrappers. No telemetry backend or third-party benchmark package.
 - Start only after `make change-evidence-ready` exists and is the shared
   closeout assertion.
 
-## PR C1: aggregate existing gate evidence
+### PR C1: aggregate existing gate evidence
 
-### Task 1: add failing aggregate tests
+#### Task 1: add failing aggregate tests
 
 Create `scripts/iteration/metrics_test.go`.
 
@@ -72,7 +68,7 @@ go test ./scripts/iteration -run '^TestMetrics' -count=1
 
 Expected first result: metrics symbols or command are missing.
 
-### Task 2: implement the read-only report
+#### Task 2: implement the read-only report
 
 Create `scripts/iteration/metrics.go` and wire `metrics` in
 `scripts/iteration/main.go`.
@@ -96,7 +92,7 @@ go run ./scripts/iteration metrics --root build/iteration --format json
 make iteration-metrics
 ```
 
-### Task 3: close C1
+#### Task 3: close C1
 
 ```bash
 make fmt
@@ -109,9 +105,9 @@ make build
   merge evidence. Report `insufficient_samples` as that state, not as a trend.
 - [ ] Finish with `make change-evidence-ready` on the committed head.
 
-## PR C2: benchmark the complete hook adapter path
+### PR C2: benchmark the complete hook adapter path
 
-### Task 1: freeze the comparison contract
+#### Task 1: freeze the comparison contract
 
 Create `scripts/iteration/hook_benchmark_test.go`.
 
@@ -124,7 +120,7 @@ Create `scripts/iteration/hook_benchmark_test.go`.
 go test ./scripts/iteration -run '^TestHookBenchmark' -count=1
 ```
 
-### Task 2: implement an explicit benchmark command
+#### Task 2: implement an explicit benchmark command
 
 Wire `hook-benchmark --runs <5..100> --format json` into
 `scripts/iteration/main.go`.
@@ -151,7 +147,7 @@ go run ./scripts/iteration hook-benchmark --runs 7 --format json
 make iteration-hook-benchmark
 ```
 
-### Task 3: close C2 without changing hook settings
+#### Task 3: close C2 without changing hook settings
 
 ```bash
 make fmt
@@ -166,7 +162,7 @@ make build
 - [ ] Record the comparison in the PR description. Do not claim token, cost, or
   elapsed-time savings outside the measured fixture.
 
-## Conditional follow-up, not admitted by this plan
+### Conditional follow-up, not admitted by this plan
 
 After C2, a separate proposal may replace `go run` with a cached binary only if
 the local comparison shows material interactive cost and the proposal solves:
@@ -182,7 +178,7 @@ version, database/network policy, billing owner, false-positive policy, and
 required/blocked semantics. Until then they remain deferred; S5C must not add a
 placeholder green target.
 
-## Completion
+### Completion
 
 S5C is complete when both advisory commands are deterministic and privacy-safe,
 their committed diffs pass `make change-evidence-ready`, and no automatic hook,

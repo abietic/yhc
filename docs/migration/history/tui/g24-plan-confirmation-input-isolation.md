@@ -1,17 +1,15 @@
-# G24 Plan Confirmation Input Isolation
+# G24 隔离方案确认框的输入
 
 **Status:** historical
 **Closed gaps:** G24
 **Completed:** 2026-07-28
 **Decision:** `preserve`
 
-> **Ownership:** final G24.1 delivery evidence for Plan-dialog
-> confirmation-first keyboard and pointer routing, current-frame-only No/Yes
-> geometry, verification, compatibility, and rollback.
+> **Ownership:** 确认框优先处理翻页与鼠标输入，拒绝沿用上一帧的按钮位置，避免按键或点击落到下层页面。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Scope And Compatibility](#scope-and-compatibility) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Scope And Compatibility](#scope-and-compatibility) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
 Current behavior belongs in
 [`architecture/tui/README.md`](../../../architecture/tui/README.md). The
@@ -20,7 +18,7 @@ accepted historical contract remains in
 and the original finding remains time-scoped in the
 [`recent-delivery-remediation-audit.md`](../../reference/runtime/recent-delivery-remediation-audit.md#repair-contract-g24-confirmation-input-isolation).
 
-## Outcome
+## 交付结果
 
 G24.1 closed the TUI presentation-state defect where PageUp/PageDown ran before
 BypassConfirmation routing and mouse input could consume geometry from the
@@ -59,7 +57,7 @@ for unintended input while confirmation is visible. QueryEngine authorization,
 permission modes, reviewed bytes, persistence, replay, transcript, terminal
 lifecycle, plain, headless, ACP, and standalone MCP did not change.
 
-## Verification
+## 验证方法
 
 | Boundary | Evidence |
 |---|---|
@@ -71,7 +69,7 @@ lifecycle, plain, headless, ACP, and standalone MCP did not change.
 | Repository | `make fmt`, `make lint`, `make test`, `make build`, `make lint-new`, `make docs-check`, `make docs-check-ci`, manifest validation, and `git diff --check` pass on the final source. |
 | Review | The isolated Kimi patch passed its focused validation; Codex reviewed and extended it. Independent Terra review found and then verified closure of the cross-confirmation stale-Yes lifecycle window. |
 
-## Rollback
+## 回退条件与步骤
 
 One squash revert restores the earlier Plan-dialog presentation routing. There
 is no schema, durable state, transcript, protocol, or cross-version rollback.

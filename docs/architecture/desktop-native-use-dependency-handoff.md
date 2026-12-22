@@ -13,7 +13,7 @@
 
 ## 一个目标对应一个原生通路
 
-用户在 Desktop 选择窗口或一个打开的 TextEdit 文档。Electron main 持有 picker 和包内两个 Swift helper 的路径。会话所属的 AppServer 验证 bearer、能力类型及目标后，以自身可执行文件启动 `yhc serve native-use`。这个子进程向模型提供 stdio MCP，并为浮窗提供独立的 Unix socket。它完成 Swift 绑定后才开始接受请求。[Desktop main](../../desktop/main.cjs) · [AppServer 启动](../../cmd/yhc/cmd/serve_app.go) · [能力挂载](../../server/appserver/chat_browser.go) · [Go MCP 服务](../../internal/nativeuse/serve_darwin.go)
+在 Desktop 选中窗口或已打开的 TextEdit 文档后，先核对 Electron 主进程。它负责目标选择器，并记录应用包内两个 Swift 辅助程序的路径。会话所属的 AppServer 验证 bearer、能力类型及目标后，以自身可执行文件启动 `yhc serve native-use`。这个子进程向模型提供 stdio MCP，并为浮窗提供独立的 Unix socket。它完成 Swift 绑定后才开始接受请求。[Desktop main](../../desktop/main.cjs) · [AppServer 启动](../../cmd/yhc/cmd/serve_app.go) · [能力挂载](../../server/appserver/chat_browser.go) · [Go MCP 服务](../../internal/nativeuse/serve_darwin.go)
 
 | 所有者 | 对调用者的承诺 |
 | --- | --- |

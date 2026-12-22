@@ -1,16 +1,15 @@
-# P19.2.1 Revontuli Spinner Breathing Pulse
+# P19.2.1 加载时的呼吸星标
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery and closeout evidence for the P19.2.1 main and
-> inline running-spinner glyph motion replacement
+> **Ownership:** 改用随时间变化的星标表示加载，移除旧的往复字符序列。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Contracts](#preserved-contracts) · [Evidence](#evidence) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Preserved Contracts](#preserved-contracts) · [核验依据](#核验依据) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 P19.2.1 removed the borrowed `· ✢ * ✶ ✻ ✽` ping-pong and replaced it with the
 project-owned filled identity star `✦`. One symmetric eight-step foreground
@@ -37,7 +36,7 @@ The slice does not change:
 The three-stop aurora verb shimmer, waiting-sky semantic, stalled-token
 projection, and ANSI flat-cyan shimmer remain owned by P19.2.2.
 
-## Evidence
+## 核验依据
 
 - Pure sequence tests pin all eight intensities, negative wrapping, and the
   exact 960ms repeat boundary.
@@ -54,7 +53,7 @@ projection, and ANSI flat-cyan shimmer remain owned by P19.2.2.
   migration-manifest, documentation, and whitespace gates passed after source
   and documentation synchronization.
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 This `project-native` presentation change deliberately removes borrowed visual
 motion. It does not change runtime events, model/tool behavior, permissions,

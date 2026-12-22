@@ -1,16 +1,15 @@
-# P19.3.3 Revontuli Composer Border
+# P19.3.3 让输入框边框反映模式
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, and rollback for
-> the completed P19.3.3 mode-reactive composer-border slice
+> **Ownership:** 渲染输入框时按当前模式选择边框样式，帮助用户在提交前辨认输入状态。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The rounded composer border now reflects the current visible mode on every
 render:
@@ -26,7 +25,7 @@ Shell input has priority over Plan and bypass, matching the existing header
 badge. The adoption decision is `project-native`: the visual signal is part of
 the Revontuli design rather than a compatibility port from a reference agent.
 
-## Preserved Boundary
+## 保留的边界
 
 - `App.permissionMode` remains the current permission projection and keeps an
   attached engine authoritative; the border stores no duplicate mode state.
@@ -37,7 +36,7 @@ the Revontuli design rather than a compatibility port from a reference agent.
 - P19.3.4 user-message panels, P19.3.5 welcome wordmark, P20 Plan interaction,
   and G9 display-cell work remain separate rollback units.
 
-## Evidence
+## 核验依据
 
 [`composer_border_test.go`](../../../../internal/tui/composer_border_test.go)
 checks the four modes plus shell precedence in Polar Night, Daybreak, and dark
@@ -73,7 +72,7 @@ git diff --check
 The manifest classification does not change: this slice changes the current
 TUI presentation owner and adds no reference-derived capability mapping.
 
-## Rollback
+## 回退条件与步骤
 
 Reverting this slice restores the single subtle border foreground. P19.0.0-
 P19.3.2 remain the safe owners for live theme propagation, palette values,

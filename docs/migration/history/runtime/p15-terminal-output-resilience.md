@@ -1,14 +1,13 @@
-# P15 Terminal Output Resilience Plan
+# P15 慢终端上的输出控制
 
 **Status:** historical
 **Snapshot:** 2026-07-17
 
-> **Ownership:** completed slow-terminal measurement and bounded terminal
-> output ownership contract
+> **Ownership:** 慢终端会拖累交互。这里保留当时的测量方式、输出缓冲的上限，以及负责写入终端的组件。
 
 [交付档案](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Decision](#decision) · [Frozen Program Invariants](#frozen-program-invariants)
+[当时的决定](#当时的决定) · [各阶段必须保持的行为](#各阶段必须保持的行为)
 
 Root [`migration/PLAN.md`](../../PLAN.md) owns execution order and slice state.
 Current guarantees belong in
@@ -18,7 +17,7 @@ Grok Build evidence remains in
 changed-span renderer evidence remains in
 [`migration/reference/tui/pi.md`](../../reference/tui/pi.md).
 
-## Decision
+## 当时的决定
 
 P15 is a `combine` decision at the contract level. P15.0 was a `defer`
 decision at the mechanism level until local evidence existed:
@@ -39,7 +38,7 @@ migration. It reproduced deterministic blocked-writer shutdown and silent
 writer-error failures. P15.1 repaired those production-path failures while
 retaining the direct Bubble Tea probes as dependency-characterization tests.
 
-## Current Baseline And Gap
+## 当时的基线与差距
 
 Tests now freeze normal Bubble Tea exit, Ctrl+D, suspend/resume, panic cleanup,
 PTY restoration, blocked writes, late sends, rapid invalidation, writer errors,
@@ -54,7 +53,7 @@ platform interrupt stages. Fallback terminal restoration runs only after the
 writer has stopped. Grok's dedicated writer remains comparative evidence, not
 the mechanism adopted here.
 
-## Frozen Program Invariants
+## 各阶段必须保持的行为
 
 1. Exactly one component owns final terminal writes at any instant.
 2. No application frame may be written after cursor/raw/alternate-screen
@@ -72,7 +71,7 @@ the mechanism adopted here.
 
 **Completed:** 2026-07-17
 
-### User outcome
+### 用户能看到的变化
 
 Maintainers can reproduce slow-output, late-frame, and teardown races before
 changing the terminal architecture. A green baseline proves current Bubble Tea
@@ -224,13 +223,13 @@ Choose the smallest mechanism that closes the reproduced failure:
   production-path fail-closed cleanup. Existing normal/panic PTY and P15.0
   dependency-characterization probes remain green.
 
-### Rollback
+### 回退条件与步骤
 
 Keep the previous direct Bubble Tea path available only as a code rollback, not
 a live runtime flag. Since P15 owns presentation output only, rollback requires
 no transcript, session, checkpoint, or runtime-state migration.
 
-## Per-Slice Closeout
+## 分阶段验收
 
 P15.0 and P15.1 ran focused PTY/stress checks, `make docs-check`, manifest
 validation, `git diff --check`, `make fmt`, `make lint`, `make test`, and

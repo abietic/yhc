@@ -1,22 +1,18 @@
-# P30.1c Ordered Prompt And Selected-Route Admission
+# P30.1c 保留图文顺序并校验所选路由
 
 **Status:** historical
 **Completed:** 2026-07-29
 **Last verified:** 2026-07-29
 
-> **Ownership:** completed P30.1c `project-native` decision within P30's
-> accepted `combine` program, immediate ordered prompt admission, selected-route
-> capability binding, Hook compatibility, media lifetime, fallback boundary,
-> verification, and rollback. Current behavior belongs in
-> [`model-providers.md`](../../../architecture/platform/model-providers.md);
-> durable and cross-entrypoint expansion remains in
-> [`p30-cross-entrypoint-multimodal-input.md`](../../plans/p30-cross-entrypoint-multimodal-input.md).
+> **Ownership:** `QueryEngine.SubmitPromptInput` 按原顺序接收文字与图像，在发出请求前核对目标模型的能力。这一项采用 `project-native`，P30 整体采用 `combine`。
 
 [交付档案](../README.md) · [当前文档 · 对话记录](../../../architecture/state/transcripts.md)
 
-[Outcome](#outcome) · [Decision And Compatibility](#decision-and-compatibility) · [Verification](#verification) · [Rollback And Next State](#rollback-and-next-state)
+相关资料　[模型提供方、路由解析与凭据隔离](../../../architecture/platform/model-providers.md) · [P30 跨入口传递图文消息](../../plans/p30-cross-entrypoint-multimodal-input.md)
 
-## Outcome
+[交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [验证方法](#验证方法) · [回退与后续状态](#回退与后续状态)
+
+## 交付结果
 
 `QueryEngine.SubmitPromptInput` now accepts one versioned ordered union of
 immutable text and inline-image parts. The engine validates image bytes through
@@ -41,7 +37,7 @@ session activation, and engine close advance the route generation.
 Proactive auto-compaction uses its deterministic path for the admitted live
 turn because `SummaryModel` has no separately admitted rich route.
 
-## Decision And Compatibility
+## 决定与兼容性
 
 P30.1c used `project-native` within P30's accepted `combine` program. It
 preserves QueryEngine, ProjectGraph, classic messages, provider routing, P25.1
@@ -72,7 +68,7 @@ invalidate every ref on success, cancellation, Hook rejection, model failure,
 stale route, synchronous admission failure after store creation, or engine
 close.
 
-## Verification
+## 验证方法
 
 Closeout uses the frozen focused, race, repository, documentation, manifest,
 and diff gates:
@@ -100,7 +96,7 @@ fallback call or fallback event, no rich call to an unadmitted auto-compaction
 summary route, model and Plan generation changes, and media cleanup on success,
 cancellation, Hook rejection, model error, stale route, and close.
 
-## Rollback And Next State
+## 回退与后续状态
 
 Rollback may remove the new immediate ordered API, capability resolver, and
 turn-local store together. It may not restore valid legacy-image dispatch on

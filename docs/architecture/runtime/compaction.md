@@ -1,10 +1,9 @@
-# Compaction
+# 上下文压缩与重复尝试
 
 **Status:** current
 **Last verified:** 2026-12-10
 
-> **Ownership:** canonical ProjectGraph preparation/reconciliation ordering;
-> `engine/compact` transformations
+> **Ownership:** ProjectGraph 决定准备与校验顺序，`engine/compact` 负责实际变换。
 
 一次请求过长时，先看压缩前后送给模型的消息是否真的发生变化。一次有效的压缩会切换后续请求的上下文，同时保留先前的历史。空摘要或没有进展的变换不能成为无限重试的理由。
 
@@ -67,7 +66,7 @@ func (diagnosticsContext) ToolResultPreviewPriority(c compact.ToolResultPreviewC
 
 分数高的先生成预览，同分沿用消息顺序。已有模块可继续只实现 `Budget` 和 `Prepare`。宿主过滤豁免工具，冻结已见结果，保存新决定。已有预览直接按调用 ID 回放，即使该工具现在豁免预算。记录器拒绝写入时，当前回合以持久化错误结束，模型不会收到未保存的预览。修复写入后可重试。如果后端无法确认是否已经写入，下一次尝试先读回该会话，复用已存在的预览，只补写缺失的决定。媒体恢复提供的重试请求继续使用它自己的消息快照。[可选接口](../../../engine/compact/policy.go) · [模型调用入口](../../../engine/model_round.go)
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - The original input slice must not be mutated in place. A recovery stage counts
   as progress only when it returns a non-empty material transformation.
@@ -140,7 +139,7 @@ func (diagnosticsContext) ToolResultPreviewPriority(c compact.ToolResultPreviewC
   retain the conservative capacity fallback. Explicit `Snip` and overflow
   drain remain available independently of the proactive pressure gate.
 
-## Small example
+## 示例
 
 If the prepared history crosses the auto-compact threshold, the round lifecycle
 emits compact-boundary messages and continues from `BuildPostCompactMessages`
@@ -152,7 +151,7 @@ For media-size recovery, restart likewise selects the committed projected
 active context. It does not rehydrate omitted historical images from older
 physical prompt records or repeat the boundary.
 
-## Code references
+## 源码入口
 
 - [Canonical round message preparation](../../../engine/round_lifecycle.go)
 - [Durable automatic-compaction boundary](../../../engine/engine.go)
@@ -173,7 +172,7 @@ physical prompt records or repeat the boundary.
 - [`BuildPostCompactMessages`](../../../engine/compact/auto.go)
 - [`ApplyPostCompact`](../../../engine/compact/post_compact.go)
 
-## Related tracking
+## 相关记录
 
 Recovery ordering is in [`recovery.md`](recovery.md). Reference and gap
 tracking remain canonical in [`../reference/`](../../migration/reference) and

@@ -1,19 +1,17 @@
-# P30 Cross-Entrypoint Multimodal Input
+# P30 跨入口传递图文消息
 
 **Status:** historical
 **Created:** 2026-07-27
 **Last updated:** 2026-07-30
 **Execution state:** P30.0-P30.6 are complete; G32 is closed
 
-> **Ownership:** accepted G32 ordered prompt input, media admission, capability
-> truth consumption, private media durability, replay/recovery, TUI and ACP
-> projection, ordered atomic slices, promotion gates, and rollback boundaries.
-> Root [`migration/PLAN.md`](../PLAN.md) alone owns executable order and slice
-> state.
+> **Ownership:** 保留文字与图片的顺序，检查目标模型能否接收，并为排队、保存、恢复和导出分别规定隐私边界。
 
 [设计契约](README.md) · [当前文档 · 对话记录](../../architecture/state/transcripts.md)
 
-[Reader Contract](#reader-contract) · [User Outcome](#user-outcome) · [Reproduced Problem](#reproduced-problem) · [Scope And Non-Goals](#scope-and-non-goals)
+相关资料　[执行队列](../PLAN.md)
+
+[Reader Contract](#reader-contract) · [用户能看到的变化](#用户能看到的变化) · [已复现的问题](#已复现的问题) · [范围与排除项](#范围与排除项)
 
 The evidence and reference decision are frozen in
 [`multimodal-input-contract-audit.md`](../reference/runtime/multimodal-input-contract-audit.md).
@@ -71,7 +69,7 @@ Re-open the decision before implementation if any of these signals changes:
 - the first characterization slice disproves the transcript, queue, ordering,
   or recovery gaps recorded by the audit.
 
-## User Outcome
+## 用户能看到的变化
 
 A user can submit one ordered turn such as:
 
@@ -95,7 +93,7 @@ fails before the conversation or model-visible state is mutated. If a provider
 cannot accept the current turn's media, the turn fails explicitly rather than
 producing an answer to a text-only substitute.
 
-## Reproduced Problem
+## 已复现的问题
 
 Current code has five independent representations:
 
@@ -116,7 +114,7 @@ P25.1 proves that the provider leaf can preserve typed ordered parts once they
 arrive. P30 therefore repairs the input and lifecycle boundary instead of
 replacing the provider loop.
 
-## Decision
+## 当时的决定
 
 P30 uses `combine`:
 
@@ -140,7 +138,7 @@ P30 uses `combine`:
 The target is one canonical prompt-input path. Legacy text/image APIs are
 wrappers, not permanent parallel owners.
 
-## Scope And Non-Goals
+## 范围与排除项
 
 P30 owns:
 
@@ -182,7 +180,7 @@ Plain/headless CLI remain text-only entrypoints unless a future explicit input
 format is accepted. Library callers can use the canonical engine API. TUI leader
 and ACP are the first user-facing rich-input surfaces.
 
-## Target Ownership
+## 预期职责分工
 
 ```mermaid
 flowchart TD
@@ -712,7 +710,7 @@ It may not call the model with text-only input and return `completed`.
 that distinguish historical omission from current-turn failure. The original
 immutability assertion remains.
 
-## Entrypoint Contract
+## 各入口的行为约定
 
 | Entrypoint | Version 1 input | Capability/error behavior | Durable behavior |
 |---|---|---|---|
@@ -1723,7 +1721,9 @@ restartable, but the surrounding Session lifecycle still has incompatible
 readers. `transcript.LoadMessagePage` rejects any `user-prompt` or lifecycle
 record carrying refs. `session.BranchSession` and `session.ExportSession`
 materialize the complete active transcript through `LoadFull` and reject
-before child or output mutation. The ACP migration token carries no private
+before child or output mutation.
+
+The ACP migration token carries no private
 store, while cancelled, rejected, or failed rich writes can leave conservative
 orphans indefinitely. Removing those guards independently would either expose
 private identity, copy the wrong prefix, or collect bytes between store
@@ -2199,7 +2199,7 @@ portfolio owner.
 - Recovery counters and route bindings are query-local. Concurrent turns,
   Sessions, engines, child Agents, and retries cannot share or advance them.
 
-#### Non-goals
+#### 不在本次范围内的事项
 
 P30.3 does not:
 
@@ -2687,7 +2687,9 @@ Deliver:
 image and embedded resources behind advertised capabilities. Production
 currently preserves the baseline blocks through one bounded non-dereferencing
 string fallback, rejects every optional rich block before Session lookup, and
-advertises image and embedded context as false. P30.1c-P30.4 already provide
+advertises image and embedded context as false.
+
+P30.1c-P30.4 already provide
 the ordered, capability-bound, ref-backed engine and Session owners needed for
 rich input, but their closed public union and version-1 prompt record retain
 only text/image identity. Flattening embedded resources in `server/acp` would
@@ -2841,15 +2843,13 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-Focused fixtures cover the current Go SDK and official TypeScript SDK v1 wire,
-capability truth, Text/ResourceLink/image/embedded combinations in exact order,
-image-only and embedded-only turns, standard annotations and `_meta`
-exclusion, malformed unions, audio, invalid base64/MIME/size/dimensions,
-metadata/text bounds, ResourceLink and image-URI no-egress, selected-model
-switch, admission/persistence cancellation, restart and no-replay resume,
-branch/delete/export/private-migration/collection behavior, P23.4b
-fail-before-update rich load, error redaction, and one recorded real Zed
-new/resume prompt smoke.
+The focused tests cover three groups of behavior.
+
+- **Protocol and ordering.** Go SDK and official TypeScript SDK v1 wire behavior, advertised capabilities, ordered text, resource links, images and embedded resources, image-only and embedded-only turns, standard annotations and exclusion of `_meta`.
+- **Input limits and privacy.** Malformed unions, audio handling, invalid base64, MIME types, sizes, dimensions, metadata and text bounds, no outbound fetch for resource links or image URIs, and redacted errors.
+- **Session lifecycle.** Model changes, cancellation during admission and persistence, restart without replay on resume, branching, deletion, export, private migration, collection, and P23.4b rejection before a rich-load update.
+
+A separate Zed smoke run covered sending a prompt in a new and a resumed session.
 
 Promotion proof:
 

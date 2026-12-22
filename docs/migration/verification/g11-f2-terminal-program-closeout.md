@@ -1,18 +1,16 @@
-# G11.F2 Terminal Program Closeout Verification
+# G11.F2 终端整帧验收
 
 **Status:** verification
 
 **Last verified:** 2026-07-26
 
-> **Ownership:** reproducible G11.F2 real-program PTY, physical-grid claim
-> boundary, steady-frame structure, portable performance budgets, and
-> repository closeout procedure
+> **Ownership:** 在 32、48、72 列的伪终端中检查表格，再单独核对调整窗口大小时的行为。测试未改变生产逻辑。
 
 [验证索引](README.md) · [同项交付结果](../history/tui/g11-f2-terminal-program-closeout.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
 
-[Result](#result) · [Repository Closeout](#repository-closeout)
+[结果](#结果) · [仓库验收](#仓库验收)
 
-## Result
+## 结果
 
 G11.F2 changes no production behavior. It closes the accepted G11 `combine`
 program with real-program lifecycle and steady-frame evidence:
@@ -114,7 +112,7 @@ On Darwin arm64 / Apple M5 Pro, the median of three G11.F2 runs was:
 These machine numbers provide regression context only. The p95 budgets above
 remain the portable pass/fail contract.
 
-## Repository Closeout
+## 仓库验收
 
 Run:
 

@@ -1,4 +1,4 @@
-# Durable Goal Lifecycle Audit
+# 持久化 Goal
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-29; Eino-Agent `f37b9d6cb37e`, Codex
@@ -8,15 +8,13 @@ official ACP v1 plus `github.com/coder/acp-go-sdk` v0.13.5, and current
 official Codex documentation
 **Snapshot:** 2026-07-29
 
-> **Ownership:** source-backed evidence for persisted Goal state, automatic
-> continuation, budget, recovery, and entrypoint behavior. This report does
-> not own current Eino-Agent behavior or executable order.
+> **Ownership:** 目标在多轮之间怎样交接，重启后又依据什么决定是否继续？
 
 [对照研究](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[Research Boundary](#research-boundary) · [Current Eino-Agent Evidence](#current-eino-agent-evidence) · [Grok Build Boundary](#grok-build-boundary)
+[研究范围](#研究范围) · [当时的项目证据](#当时的项目证据) · [Grok Build Boundary](#grok-build-boundary)
 
-## Conclusion
+## 结论
 
 Codex Goal is not a task-list alias or an unbounded loop. It is a persisted
 per-thread target whose `active` state may start another turn after the
@@ -41,7 +39,7 @@ harness. For P24.5c specifically, use `combine`: official ACP capability and
 private-extension rules plus exact Codex-style request/event identity around
 the existing Eino-Agent owner, with ordinary ACP clients unchanged.
 
-## Research Boundary
+## 研究范围
 
 The observable question is:
 
@@ -68,7 +66,7 @@ claim. Current public product behavior was checked against
 [Config basics](https://learn.chatgpt.com/docs/config-file/config-basic.md) and
 [Long-running work](https://learn.chatgpt.com/docs/long-running-work.md).
 
-## Current Eino-Agent Evidence
+## 当时的项目证据
 
 ### Existing owners
 
@@ -312,7 +310,7 @@ multi-role orchestration, actor rewrite, and automatic child wake-up remain
 deferred. Reusing its visible continuation-message idea does not accept its
 runtime structure.
 
-## Evidence Matrix
+## 证据对照表
 
 | Concern | Codex snapshot | Eino-Agent now | Recommended project contract |
 |---|---|---|---|
@@ -325,7 +323,7 @@ runtime structure.
 | Recovery | Resume reads Goal and later idle evaluation may wake | Exact cursor/item reconciliation, durable rejection, transcript receipt, and three explicit consumers are complete | ACP Resume stays side-effect free; only a later negotiated continue request may claim exact durable work. |
 | Entrypoints | App, interactive CLI, IDE, App Server | TUI, Plain, and bounded headless Goal are supported; ACP is unsupported and ordinary headless stays one-shot | Add only negotiated ACP; unsupported clients and every other entrypoint remain unchanged. |
 
-## Adoption And Compatibility
+## 采纳与兼容
 
 The recommendation is `adapt`.
 

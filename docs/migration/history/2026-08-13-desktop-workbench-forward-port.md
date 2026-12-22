@@ -1,15 +1,15 @@
-# Desktop Workbench Forward-Port
+# 移植 Desktop 工作台
 
 **Status:** historical
 **Completed:** 2026-08-13
 
-> **Ownership:** local delivery record for the Desktop workbench forward-port;
-> current behavior is owned by
-> [`architecture/desktop-workbench.md`](../../architecture/desktop-workbench.md).
+> **Ownership:** Electron 负责窗口，本机 app-server 负责接入。打开历史记录和恢复对话分别触发，查看旧消息不会自动启动查询。
 
 [交付档案](README.md) · [当前文档 · 工作台](../../architecture/desktop-workbench.md)
 
-## Outcome
+实施依据　[Desktop 工作台的移植边界](../../superpowers/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md) · [将 Desktop 工作台移植到公开代码树](../../superpowers/plans/2026-08-13-yhc-desktop-workbench-forward-port.md)
+
+## 交付结果
 
 This delivery added the Electron workbench, authenticated loopback app-server,
 and embedded Web UI to the public YHC tree. It retained `QueryEngine` as the
@@ -39,7 +39,7 @@ code signing, notarization, distribution readiness, or compatibility with an
 arbitrary third-party provider endpoint and tool schema. Remote CI status is
 reported by the pull request rather than this historical source record.
 
-## Current replacement
+## 当时采用的替代方案
 
 Use the [Desktop workbench guide](../../guides/desktop-workbench.md) for the
 operator workflow and the

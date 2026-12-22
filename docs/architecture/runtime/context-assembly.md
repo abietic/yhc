@@ -1,10 +1,9 @@
-# Prompt and Message Context
+# 模型请求中的上下文顺序
 
 **Status:** current
 **Last verified:** 2026-08-07
 
-> **Ownership:** QueryEngine for source collection; canonical ProjectGraph
-> round preparation for pre-model order; `engine/context` helpers
+> **Ownership:** `QueryEngine` 收集来源，ProjectGraph 在每轮请求前按顺序组装内容。
 
 定位一段文本为何出现在请求中，先追踪谁收集了它，再检查发送前的顺序。以项目指令为例，读取到文件后还会经过上下文准备。只看磁盘内容，无法确定模型最终收到什么。
 
@@ -16,7 +15,7 @@ production composition roots. The authoritative model-facing order is the
 sequence currently called by `QueryEngine.submitMessage` and
 `runCanonicalRoundPreparation`.
 
-## QueryEngine source collection
+## QueryEngine 从哪里收集内容
 
 For a submitted turn, QueryEngine:
 
@@ -32,7 +31,7 @@ For a submitted turn, QueryEngine:
 This is the current code order. The broader `AssembleFullSystemPrompt` helper is
 an available API but is not the authoritative QueryEngine assembly path.
 
-## Pre-model order in canonical Graph preparation
+## ProjectGraph 在调用模型前如何排序
 
 1. Append drained async-hook messages to history.
 2. Select history after the compact boundary.
@@ -48,7 +47,7 @@ After a tool round, queue messages, generated attachments, memory-prefetch, and
 skill-prefetch results are appended to tool results and therefore enter the
 next iteration in that order.
 
-## Invariants and edge cases
+## 必须保持的行为与边界情况
 
 - Context helpers return copies or new slices; callers must not mutate shared
   history while a model request is in flight.
@@ -66,7 +65,7 @@ next iteration in that order.
   tool attachments and hook attachments use other active paths; do not infer a
   populated processor pipeline from the package's presence.
 
-## Code references
+## 源码入口
 
 - [QueryEngine context collection](../../../engine/engine.go)
 - [`BuildUserContext`](../../../engine/context/context.go)
@@ -79,7 +78,7 @@ next iteration in that order.
 - [Canonical round preparation](../../../engine/round_lifecycle.go)
 - [Queue/attachment/prefetch order](../../../engine/round_lifecycle.go)
 
-## Related tracking
+## 相关记录
 
 Compaction details are in [`compaction.md`](compaction.md), tool visibility in
 [`tool-registry.md`](../capabilities/tool-registry.md), and open gaps in

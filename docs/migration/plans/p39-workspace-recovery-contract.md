@@ -1,23 +1,19 @@
-# P39.0 Workspace Recovery Contract
+# P39.0 工作区恢复的行为约定
 
 **Status:** historical
 **Execution state:** complete; G2 remains open
 **Snapshot:** 2026-08-02
 **Promotion snapshot:** `fea3d98c8139494afb4697b756a6b59dae3b17cf`
 
-> **Ownership:** the completed characterization contract for a future durable,
-> conflict-safe workspace recovery service. Promotion evidence is in
-> [`p39-0-workspace-recovery-promotion.md`](../verification/p39-0-workspace-recovery-promotion.md),
-> and closeout evidence is in
-> [`p39-0-workspace-recovery-contract.md`](../history/runtime/p39-0-workspace-recovery-contract.md).
-> This document defines no production schema, writer, preview/apply API, or
-> `/rewind` handler.
+> **Ownership:** 先固定文件访问权限、冲突处理与恢复失败的行为，为后续持久化恢复服务提供可重复的测试依据。
 
 [设计契约](README.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
 
-[Decision](#decision) · [User Problem And Current Boundary](#user-problem-and-current-boundary) · [Non-Goals](#non-goals) · [Evidence And Current Owners](#evidence-and-current-owners)
+相关资料　[P39.0 工作区恢复的行为基线](../history/runtime/p39-0-workspace-recovery-contract.md)
 
-## Decision
+[当时的决定](#当时的决定) · [User Problem And Current Boundary](#user-problem-and-current-boundary) · [不在本次范围内的事项](#不在本次范围内的事项) · [Evidence And Current Owners](#evidence-and-current-owners)
+
+## 当时的决定
 
 P39.0 completed under `project-native`:
 
@@ -188,7 +184,7 @@ before state fences it as `already_applied`. Missing/corrupt/unknown-version
 records, replaced roots, mismatched operations, or incomplete snapshots fail
 closed and never auto-resume.
 
-## Entrypoint Contract
+## 各入口的行为约定
 
 | Surface | Future contract |
 |---|---|
@@ -245,7 +241,7 @@ This oracle is a sequential test-only reference model. It does not prove a
 production writer, crash `fsync`, bind-mount containment, every check/use race,
 arbitrary-process change capture, or a physical Windows runtime.
 
-## Non-Goals
+## 不在本次范围内的事项
 
 P39.0 accepts none of the following:
 

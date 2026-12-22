@@ -1,17 +1,15 @@
-# P29.2 Shared Inventory, Manual Switching, And Durable Binding
+# P29.2 模型清单与会话绑定
 
 **Status:** verification
 **Last verified:** 2026-07-30
 
-> **Ownership:** reproducible acceptance evidence for P29.2 inventory,
-> selector, model-control transaction, Session binding, recovery guard,
-> compaction, fork/export/listing, and entrypoint projection behavior.
+> **Ownership:** 将选择模型、写入会话和恢复旧记录串联起来，检查配置标识与旧版选择器是否指向预期路由。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p29-2-shared-inventory-model-binding.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-[Result](#result) · [Reproduction](#reproduction) · [Boundary](#boundary)
+[结果](#结果) · [复现步骤](#复现步骤) · [适用边界](#适用边界)
 
-## Result
+## 结果
 
 P29.2 maps the promoted contract to production behavior:
 
@@ -37,7 +35,7 @@ blocks cannot be bypassed by compaction; a context-only block can be cleared
 only after the existing compaction owner durably checkpoints a fitting
 history.
 
-## Reproduction
+## 复现步骤
 
 Focused behavior and race checks:
 
@@ -70,7 +68,7 @@ user-facing binding projection contain no account ID, endpoint, auth
 kind/reference/value, header, client, route health, digest, or opaque nested
 payload.
 
-## Boundary
+## 适用边界
 
 Passing this matrix proves shared manual inventory and recoverable main-route
 binding. It does not route Explore, Plan, general Agent, or summary roles,

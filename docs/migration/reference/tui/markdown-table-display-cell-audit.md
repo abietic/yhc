@@ -1,19 +1,18 @@
-# Markdown Table Display-Cell Audit
+# Markdown 表格的布局
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-24
 **Last revalidated:** 2026-07-25
 
-> **Ownership:** current Eino-Agent Markdown-table misalignment evidence,
-> relevant local-reference comparison, one adoption recommendation, and a
-> staged implementation contract. This report does not schedule execution;
-> accepted order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 不同实现怎样测量组合字符和表格列宽，如何避免渲染后边框错位？
 
 [对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Decision](#decision) · [Reference Evidence](#reference-evidence) · [Target Contract](#target-contract)
+相关资料　[执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [对照依据](#对照依据) · [Target Contract](#target-contract)
+
+## 当时的决定
 
 Use a **`combine`** decision:
 
@@ -31,7 +30,7 @@ one measured cell representation, and one display-cell model used by sizing,
 wrapping, truncation, padding, border placement, overflow checks, cache keys,
 and final drawing.
 
-## Observable Question
+## 要核实的行为
 
 How should Eino-Agent render a Markdown table so every border intersection
 occupies the same terminal column for ASCII, CJK, combining marks, variation
@@ -137,7 +136,7 @@ and the custom renderer in another.
    same heuristic used by production, rather than asserting independent border
    columns.
 
-## Reference Evidence
+## 对照依据
 
 | Reference | Local snapshot | Relevant mechanism | Transferable conclusion |
 |---|---|---|---|
@@ -309,7 +308,7 @@ Rollback uses the structured semantic fallback, not the deleted repair.
 | widths | narrow, 40/80/120/180 | no overflow; fallback loses no field |
 | cache | theme, color, width profile, terminal width | relevant generation invalidates |
 
-## Rejected Shortcuts
+## 为什么未采用简化方案
 
 - expanding `isEmojiWide` ranges;
 - trimming every rendered row to one target width;
@@ -321,7 +320,7 @@ Rollback uses the structured semantic fallback, not the deleted repair.
 - replacing the entire non-table Markdown stack before a table-specific owner
   proves the contract.
 
-## Compatibility Consequences
+## 兼容性影响
 
 - Column allocation and wrapping may change, but borders and content become
   internally consistent.
@@ -411,7 +410,7 @@ G9.B.
 | final column composition | [`fitLayoutColumnLine`](../../../../internal/tui/layout.go#L298) | sidebar/main join uses `x/ansi` |
 | separate editor estimator | [`countVisualLines`](../../../../internal/tui/layout.go#L315) | direct `uniseg` use is not a table contract |
 
-## Evidence Limits
+## 证据能说明什么
 
 - Reference claims apply to the named local snapshots, not floating upstream
   heads.

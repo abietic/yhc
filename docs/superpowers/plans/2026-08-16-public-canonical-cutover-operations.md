@@ -1,38 +1,35 @@
-# Public Canonical Cutover Operations Implementation Plan
+# 切换工作目录前后如何核对
 
-> **For agentic workers:** REQUIRED PROJECT SKILL: use
-> `$iteration-workflow` for repository changes. Treat GitHub, Codex project
-> routing, live recovery capture, and archive movement as separately read-back
-> operations; never infer success from a local plan checkbox.
+**Status:** active-plan
+**Created:** 2026-08-16
+**评审时状态**　Ready · 迁移前需复核现场。
 
-**Goal:** Route all new YHC work through the public checkout, preserve the
-existing Desktop and Auto Permission work, and promote the private checkout to
-a recovery archive only after the machine-readable preflight passes.
+> **Ownership:** 工作目录切换的前提、回退条件和独立确认步骤。
 
-**Architecture:** Repository documentation and recovery tooling land through
+[实施记录](README.md) · [公开工作区切换与私有归档](../specs/2026-08-15-public-canonical-cutover-design.md) · [当前文档 · 发布审查](../../publication/README.md) · [当前执行队列](../../migration/PLAN.md)
+
+分别核对公开仓库、Codex 项目指向、原工作树与未交付改动。只有从公开目录发起的新任务能验证后续路由。
+
+## 评审时的验收条件
+
+在变更目录前核验恢复清单与占用进程。读回结果不符时停止归档，按原位置恢复并重新检查。方案本身不授权移动文件。
+
+[切换与回退](../../contributing/public-canonical-cutover.md)
+
+**操作范围**　仓库变更按 `$iteration-workflow` 验证。GitHub、Codex 项目指向、现场恢复清单与归档位置各自需要独立读回，不能从本地勾选状态推断操作成功。
+
+## 原方案的技术细节
+
+下面保留评审时的步骤和测试条件。执行前按[验证流程](../../contributing/verification.md)核对当前差异与授权。
+
+Repository documentation and recovery tooling land through
 ordinary public topic PRs. Auto Permission remains a stacked Draft based on the
 unmerged Desktop topic. The public folder is added as a Codex local project
 before the old project is retired; live recovery evidence is captured outside
 both repositories, and the final filesystem rename is a reversible manual
 operation guarded by exact process, path, Git, and manifest readbacks.
 
-**Tech Stack:** Git, GitHub pull requests and checks, Codex desktop local
-projects, the `scripts/cutover_recovery` command, `lsof`, repository publication
-gates.
-
-**Status:** active-plan
-**Created:** 2026-08-16
-**Plan state at review:** Ready; archive promotion waits for a fresh public-rooted task
-
-> **Ownership:** public PR routing, Codex local-project cutover, private
-> recovery capture, reversible archive promotion, and final acceptance from the
-> [public canonical cutover design](../specs/2026-08-15-public-canonical-cutover-design.md)
-
-[实施步骤](README.md) · [设计依据](../specs/2026-08-15-public-canonical-cutover-design.md) · [核对当前执行队列](../../migration/PLAN.md) · [当前文档 · 发布审查](../../publication/README.md)
-
-[Global Constraints](#global-constraints)
-
-## Global Constraints
+### 共同约束
 
 - Public `origin/master` is the sole base for new independent iterations.
 - Desktop PR #14 remains Draft and must not be merged, closed, rebased,
@@ -54,7 +51,7 @@ gates.
 - Reverse movement is allowed only after `pre-rollback` proves archive-side
   zero occupancy and original-path collision freedom.
 
-## Operation Map
+### 操作顺序
 
 | Surface | Owner and output |
 |---|---|
@@ -67,7 +64,7 @@ gates.
 
 ---
 
-### Task 1: Land the approved cutover contract through a public PR
+#### Task 1: Land the approved cutover contract through a public PR
 
 **Files:**
 
@@ -120,7 +117,7 @@ exclusions, Desktop deferral, Auto stacked-Draft rule, and archive stop gates.
 Wait for required checks, review the exact PR diff, squash-merge it, and read
 back the new public `master` SHA. Do not mutate PR #14.
 
-### Task 2: Publish the Auto Permission review surface without merging Desktop
+#### Task 2: Publish the Auto Permission review surface without merging Desktop
 
 **Files:** None; this task changes public PR metadata only.
 
@@ -166,7 +163,7 @@ changed-file count, and every check result. A missing authenticated GitHub
 session blocks PR creation but does not justify changing branches, remotes, or
 Desktop state.
 
-### Task 3: Add and verify the public Codex local project
+#### Task 3: Add and verify the public Codex local project
 
 **Files:** None; this task changes local Codex application state only.
 
@@ -206,7 +203,7 @@ offers a verified non-destructive operation. If it does not, retain the entry
 unchanged and use the public entry for all newly created work; do not edit app
 state files directly.
 
-### Task 4: Capture and approve the live private recovery inventory
+#### Task 4: Capture and approve the live private recovery inventory
 
 **Files:** Private external artifacts only; no repository file is modified.
 
@@ -269,7 +266,7 @@ not display path bodies, secret material, or stash contents. Any unresolved
 item receives an owner and remains preserved. An active process blocks only the
 archive move; it does not block public PR or project-routing work.
 
-### Task 5: Promote the old checkout to a private archive when unoccupied
+#### Task 5: Promote the old checkout to a private archive when unoccupied
 
 **Files:** Filesystem paths recorded in the private manifest; no public source
 file is modified.
@@ -406,7 +403,7 @@ go run ./scripts/cutover_recovery verify \
 
 No failed post-move result is reported as a completed cutover.
 
-### Task 6: Prove the final public and deferred boundaries
+#### Task 6: Prove the final public and deferred boundaries
 
 **Files:** Private external evidence only; no new source change is implied.
 

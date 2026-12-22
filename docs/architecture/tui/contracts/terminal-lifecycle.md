@@ -4,16 +4,11 @@
 
 **Last verified:** 2026-08-07
 
-**Ownership:** `terminalcap.Capabilities` owns immutable startup facts;
-`terminalcap.FocusState` owns observed focus; the declarative Bubble Tea View
-owns normal terminal modes; `restoreTerminalCapabilitiesCmd` owns observed
-focus reset, repaint, and virtual-cursor restart after terminal reacquisition;
-`TerminalOutput` owns final application writes; `PanicRecovery` is a defensive
-fallback.
+> **Ownership:** `terminalcap.Capabilities` 记录启动能力，`terminalcap.FocusState` 跟踪焦点，Bubble Tea 的 View 声明常规终端模式。重新接管后，`restoreTerminalCapabilitiesCmd` 重置焦点、重绘并重启虚拟光标。`TerminalOutput` 负责最终写入，`PanicRecovery` 处理异常退出。
 
 验证退出路径时，把正常退出、取消、运行错误和 panic 分开。检查程序结束后 shell 能否继续接收输入，光标和屏幕模式是否恢复。再测一次外部编辑器返回，这条路径需要重新取得终端并重绘。PTY 可以检查协议序列，真实字体和显示效果另行验收。
 
-## Detection and Activation
+## 检测与启用
 
 [`terminalcap.Current`](../../../../internal/tui/terminalcap/capabilities.go)
 probes platform, TTY, environment, SSH/multiplexer, color, enhanced-key
@@ -36,7 +31,7 @@ Terminal intent is declared by [`App.View`](../../../../internal/tui/app.go).
 The composition root passes only context and the descriptor-preserving output
 adapter to Bubble Tea in [`runTUI`](../../../../cmd/yhc/cmd/root.go).
 
-## Focus and Notifications
+## 焦点与通知
 
 [`FocusState`](../../../../internal/tui/terminalcap/focus.go) is atomic and
 starts `unknown`. Only observed Bubble Tea focus/blur events make it
@@ -46,7 +41,7 @@ External notifications require reliable observed blur. Unknown and focused
 states suppress them. In-process TUI notifications remain available. Headless
 entrypoints do not inherit this TUI-only focus policy.
 
-## Lifecycle Guarantees
+## 退出与资源回收
 
 The evidenced lifecycle is deliberately narrow:
 
@@ -70,7 +65,7 @@ do not imply CLI root-context propagation into every request started by the
 App: [`startEngineRequestWithMetadata`](../../../../internal/tui/app.go)
 currently creates an App-owned cancellation context.
 
-## External-Editor Reacquisition
+## 从外部编辑器返回
 
 Bubble Tea v2.0.8 `ExecProcess` releases raw input and the active presentation
 modes before the child process takes ownership. Its restore path reacquires
@@ -91,7 +86,7 @@ current approval. A successful callback reloads the exact Plan and restores
 focus, selection, feedback, cursor, undo, and viewport before the resized
 frame clamps geometry.
 
-## Conservative Fallbacks
+## 能力缺失时的处理
 
 - `TERM=dumb` or non-TTY disables interactive focus/mouse/paste/suspend.
 - Windows does not advertise suspend/resume.
@@ -119,7 +114,7 @@ byte/lifecycle evidence only. The separately labelled physical-grid diagnostic
 requires a controlling terminal plus explicit terminal/version/font/fallback
 metadata and does not turn a PTY capture into a font-rendering claim.
 
-## Bounded Output-Resilience Boundary
+## 输出阻塞时的处理范围
 
 Bubble Tea v2.0.8 still owns rendering and terminal mode transitions.
 Production passes a descriptor-preserving writer to `tea.WithOutput`: writes
@@ -161,7 +156,7 @@ Exact categories and commands are owned by
 the completed P15 contract is retained in
 [`p15-terminal-output-resilience.md`](../../../migration/history/runtime/p15-terminal-output-resilience.md).
 
-## Evidence
+## 核验依据
 
 - capability matrix: [`terminalcap/capabilities_test.go`](../../../../internal/tui/terminalcap/capabilities_test.go)
 - focus policy: [`terminalcap/capabilities_test.go`](../../../../internal/tui/terminalcap/capabilities_test.go)

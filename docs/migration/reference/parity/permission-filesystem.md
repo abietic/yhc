@@ -1,4 +1,4 @@
-# Permission Filesystem Parity Audit
+# 文件系统权限
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-12
@@ -6,15 +6,13 @@
 permission matching, and when is cached state invalidated?
 **Result:** completed on 2026-07-12; retained as pre-implementation evidence
 
-> **Ownership:** snapshot comparison and accepted contract at the assessment
-> boundary; current behavior lives in
-> [`permissions.md`](../../../architecture/capabilities/permissions.md)
+> **Ownership:** 路径规则怎样处理别名、符号链接与已经缓存的授权决定？
 
 [对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
 
-[Scope](#scope) · [Parity Matrix](#parity-matrix) · [Focused Acceptance Tests](#focused-acceptance-tests)
+[适用范围](#适用范围) · [Parity Matrix](#parity-matrix) · [Focused Acceptance Tests](#focused-acceptance-tests)
 
-## Scope
+## 适用范围
 
 The behavioral specification is the local `claude-code-ripe` snapshot:
 
@@ -78,7 +76,7 @@ permission path resolver at the actual `QueryEngine` authorization boundary.
 - UNC input performs no filesystem resolution on Windows;
 - rule and approval ordering remains deny/ask before implicit allow.
 
-## Outcome
+## 交付结果
 
 This authorization gap was closed before classifier refinement. Shared path
 representations and consistent ordering, rather than a cache, were the required

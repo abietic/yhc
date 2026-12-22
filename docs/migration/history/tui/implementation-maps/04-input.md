@@ -1,19 +1,19 @@
-# TUI Implementation Map 04: Input and Commands
+# 终端实现对照 04 · 输入与命令
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 从欢迎页首次提交切入，核对普通输入、斜杠命令和 Shell 模式各自的触发方式。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Verification Evidence](#verification-evidence) · [Post-Parity Modernization Boundary](#post-parity-modernization-boundary)
+[Verification Evidence](#verification-evidence) · [后续界面改造的范围](#后续界面改造的范围)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -27,7 +27,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### Prompt Input Structure
 
@@ -94,7 +94,7 @@ Features:
 - History persists across sessions (file-based)
 - Current draft is preserved while navigating history
 
-## Implementation State at Closeout
+## 结项时的实现
 
 - Three input modes (Normal, Command, Shell) ✓
 - `/` triggers command mode with hint list ✓
@@ -131,7 +131,7 @@ Features:
 - Voice input is not implemented; voice keybinding schema exists, but no
   voice runtime/transport/UI state is wired.
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Gap |
 |--------|-----------|---------|-----|
@@ -156,7 +156,7 @@ Features:
 | External editor | Edit ordinary prompt in `$EDITOR` | Secure temp file, runtime continues, target-thread rejoin, rich reconciliation | **Done (M5.4)** |
 | Undo/kill | Undo or kill-buffer semantics | 100-entry per-thread rich undo; Bubbles word delete retained; no kill ring claimed | **Done (M5.4)** |
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Depends on the shared command registry/dispatcher and engine submission,
   cancellation, queue, and permission-mode APIs.
@@ -164,7 +164,7 @@ Features:
   where interaction is possible without a terminal.
 - Input parsing must remain separate from visual suggestion rendering.
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -291,7 +291,7 @@ func computeLayout(width, height, hintsLines int) layout {
 
 ---
 
-## Post-Parity Modernization Boundary
+## 后续界面改造的范围
 
 M5.1 makes `keybindings.Resolver` the App key-action authority. Global, Chat,
 Autocomplete, Scroll, Help, Transcript, Task, and MessageSelector resolve with
@@ -385,11 +385,11 @@ text/element/cursor snapshots and clears after submit. Bubbles word deletion is
 undoable; no kill ring is advertised. See
 [`editing.md`](../../../../architecture/tui/contracts/editing.md).
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Command suggestions appear ABOVE the input (between chat and editor)
 - [x] Suggestions have a subtle rounded border
@@ -419,7 +419,7 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Ctrl+Z undo is bounded, thread-local, rich, and cleared after submit
 - [x] Command/shell/autocomplete/Vim ownership remains deterministic
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/app.go` — `View()`, `renderEditor()`, `handleEditorKey()`, hint rendering
 - `internal/tui/key_actions.go` — contextual action dispatch, Vim boundary, active shortcut projection

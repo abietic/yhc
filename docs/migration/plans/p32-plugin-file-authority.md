@@ -1,4 +1,4 @@
-# P32 Plugin File Authority
+# P32 插件文件访问范围
 
 **Status:** historical
 **Decision:** `project-native`
@@ -6,17 +6,15 @@
 **Delivery:** completed; see
 [`p32-1-plugin-file-authority.md`](../history/runtime/p32-1-plugin-file-authority.md)
 
-> **Ownership:** the accepted contract for binding plugin roots, manifests,
-> file-backed prompt commands, and plugin skill candidates to one filesystem
-> authority before loading. Root execution order belongs in
-> [`PLAN.md`](../PLAN.md); current behavior belongs in
-> [`plugins.md`](../../architecture/capabilities/plugins.md).
+> **Ownership:** 读取插件提示内容时，应以加载器实际打开的目录为准，防止路径检查通过后目标发生变化。
 
 [设计契约](README.md) · [当前文档 · 插件](../../architecture/capabilities/plugins.md)
 
-[Outcome](#outcome) · [Supported boundary](#supported-boundary) · [Non-goals](#non-goals)
+相关资料　[执行队列](../PLAN.md)
 
-## Outcome
+[交付结果](#交付结果) · [Supported boundary](#supported-boundary) · [不在本次范围内的事项](#不在本次范围内的事项)
+
+## 交付结果
 
 A configured plugin may contribute prompt bytes only from the plugin directory
 that the loader actually opened. A link or concurrent path replacement cannot
@@ -31,7 +29,7 @@ P32 preserves the existing product boundary:
 - no durable schema, watcher, marketplace, trust UI, or new execution
   capability is added.
 
-## User problem
+## 用户遇到的问题
 
 Before P32.1, the lexical `filepath.Rel` check answered where a path string
 appeared to be, not which filesystem object would be read. A plugin-local
@@ -93,7 +91,7 @@ fail closed, including an absolute link whose target happens to be inside the
 plugin root. Plugin child directory symlinks remain undiscovered, matching
 current behavior.
 
-## Frozen invariants
+## 需要保持的行为
 
 ### Publication and precedence
 
@@ -164,7 +162,7 @@ The implementation PR added deterministic proof for all of the following.
 Tests may use package-private authority methods to place a barrier between root
 acquisition and read. Production code must not add a global mutable test hook.
 
-## Non-goals
+## 不在本次范围内的事项
 
 - plugin installation, uninstall, reconcile, marketplace, update, signature,
   or trust UX;
@@ -176,7 +174,7 @@ acquisition and read. Production code must not add a global mutable test hook.
   already opened descriptor;
 - adding a file watcher or automatically refreshing a running process.
 
-## Adoption decision
+## 采纳决定
 
 The decision is `project-native`.
 
@@ -191,7 +189,7 @@ registry owners.
 window. Copying every plugin into a new immutable store is deferred because no
 current installation/update product requires a second store.
 
-## Compatibility
+## 兼容性
 
 The intentional incompatibility is narrow: a plugin file path that currently
 escapes its plugin directory through a symlink will fail validation or reload.
@@ -206,7 +204,7 @@ valid plugins. Relative contained links remain valid; absolute links become
 invalid even when their target is beneath the plugin root. Existing regular
 hard links remain valid, without implying exclusive ownership of their inode.
 
-## Rollback
+## 回退条件与步骤
 
 P32.1 has no durable migration. A squash revert restores the prior loader and
 skill behavior, but it also reopens G4; rollback is safe only if configured
@@ -232,7 +230,7 @@ P32.1 closed after:
    [`p32-1-plugin-file-authority.md`](../history/runtime/p32-1-plugin-file-authority.md)
    replaced the live queue entry.
 
-## Source owners
+## 实现位置
 
 | Boundary | Owner |
 |---|---|

@@ -1,19 +1,18 @@
-# Task and Agent Runtime
+# 工作项、子 Agent 与执行实例
 
 **Status:** current
 **Compatibility:** includes the legacy `engine/tasks` surface where it still affects behavior
 **Last verified:** 2026-12-12
 
-> **Ownership:** This file owns the task-record and local Agent runtime truth
-> split. TUI projection and reducer ownership belong in
-> [`architecture/tui/contracts/runtime-events.md`](../tui/contracts/runtime-events.md); Agent transcript
-> durability belongs in [`transcripts.md`](../state/transcripts.md).
+> **Ownership:** 区分持久化的任务记录和本地 Agent 的运行状态。
+
+相关资料　[从运行时事件到界面快照](../tui/contracts/runtime-events.md) · [对话记录持久化与上下文重置边界](../state/transcripts.md)
 
 任务列表中的一项工作可能经历多次执行。排查“旧结果覆盖了新任务”时，先核对 WorkItem 标识，再对照 Agent 和执行代次。历史输出可以查看，不能据此结算另一代工作。
 
-[任务归属](#authoritative-runtime-owners) · [继承关系](#子代理怎样继承会话依赖) · [结果验证](#verification-and-terminal-results) · [工作树](#worktree-lifecycle-boundary) · [读取 Agent 目录](#会话插件怎样读取-agent-目录)
+[任务归属](#任务与执行状态由谁维护) · [继承关系](#子代理怎样继承会话依赖) · [结果验证](#验证与终态结果) · [工作树](#工作树的创建与回收) · [读取 Agent 目录](#会话插件怎样读取-agent-目录)
 
-## Authoritative Runtime Owners
+## 任务与执行状态由谁维护
 
 | Concern | Current owner | Notes |
 |---|---|---|
@@ -216,7 +215,7 @@ sequenceDiagram
 
 `bindSessionSubagentDependencies` 与 `applyInheritedDependencies` 分别负责父会话到执行器的绑定，以及执行器到子会话配置的投影。普通恢复发布新项目后更新后续 Agent 的快照。运行中的子会话保留启动时取得的副本。[实现](../../../engine/subagent_inheritance.go) · [生产执行回归](../../../engine/session_subagent_factory_test.go)
 
-## Verification and terminal results
+## 验证与终态结果
 
 The built-in `verification` role receives the task explicitly supplied in
 `Agent.prompt`; it does not inherit the parent transcript. The caller must
@@ -252,7 +251,7 @@ findings, and background notifications carry both failure status and findings;
 restart delivery uses that same durable completion record. A successful child
 execution does not itself prove a PASS verdict or finish the parent's work.
 
-## Lifecycle Notes
+## 生命周期说明
 
 - Task updates append output and deduplicate dependency edges.
 - Agent foreground execution waits for completion or an explicit detach;
@@ -347,6 +346,7 @@ execution does not itself prove a PASS verdict or finish the parent's work.
   that exact terminalized set. It snapshots the selected generations while
   holding the WorkBoard authority lock; live or unresolved executions block
   only their linked target, while other-item and unlinked executions do not.
+
   Batch Todo replacement validates the union of every terminalized target's
   links. `AgentRunner` answers only
   reserved/live/cancellation-pending/terminal-durable/superseded/unresolved
@@ -384,7 +384,9 @@ execution does not itself prove a PASS verdict or finish the parent's work.
   Task Explorer output/lineage boundary: it requires exact current Agent,
   generation, Session, and thread identity, performs no lineage file I/O,
   reads only terminal output, and revalidates identity/path after that bounded
-  read. `AgentTranscriptPage` is the lazy transcript boundary consumed by
+  read.
+
+  `AgentTranscriptPage` is the lazy transcript boundary consumed by
   thread switching, Ctrl+T, Ctrl+B Agent detail, and Teams:
   its process-local opaque cursor binds Agent, Session, thread, generation,
   transcript path, frozen file identity, and prefix. It rejects stale or
@@ -398,7 +400,7 @@ execution does not itself prove a PASS verdict or finish the parent's work.
 - Closing an engine shuts down only a runner and shell manager it created and
   owns.
 
-## Worktree Lifecycle Boundary
+## 工作树的创建与回收
 
 The project-local service is the only production Agent worktree mutation
 owner. `SubAgentExecutor.AgentWorktreeLifecycle` and
@@ -448,7 +450,7 @@ The completed P14 contract and exclusions are retained in
 new product gaps, if accepted, belong in
 [`migration/REMAINING.md`](../../migration/REMAINING.md).
 
-## Code References
+## 源码入口
 
 | Symbol | Evidence |
 |---|---|
@@ -485,7 +487,7 @@ new product gaps, if accepted, belong in
 | legacy/disconnected manager | [`engine/tasks/tasks.go`](../../../engine/tasks/tasks.go) |
 | legacy worktree compatibility helper | [`tools.WorktreeManager`](../../../tools/worktree_manager.go) |
 
-## Example
+## 示例
 
 ```json
 {"description":"inspect session restore","prompt":"trace the resume flow","run_in_background":true}

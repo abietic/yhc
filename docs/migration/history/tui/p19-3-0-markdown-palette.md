@@ -1,16 +1,15 @@
-# P19.3.0 Revontuli Markdown Palette
+# P19.3.0 Markdown 配色
 
 **Status:** historical
 **Completed:** 2026-07-25
 
-> **Ownership:** delivery evidence, compatibility boundary, and rollback for
-> the completed P19.3.0 Markdown palette and cache-identity slice
+> **Ownership:** 为完整回答、流式输出和方案弹窗里的 Markdown 元素统一分配主题颜色。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Preserved Boundary](#preserved-boundary) · [Evidence](#evidence) · [Rollback](#rollback)
+[交付结果](#交付结果) · [保留的边界](#保留的边界) · [核验依据](#核验依据) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 Markdown headings, inline code, quotes, and horizontal rules now use the
 Revontuli palette on finalized assistant output, compatibility streaming
@@ -33,7 +32,7 @@ Daybreak, and dark-ANSI actual output is pinned. The adoption decision was
 explicit Go/Bubble Tea style boundary, without copying the React component or
 adding a process-global theme.
 
-## Preserved Boundary
+## 保留的边界
 
 - No runtime event, interaction, permission, dialog option, layout rectangle,
   clock, streaming throttle, stable-boundary algorithm, table renderer, or
@@ -45,7 +44,7 @@ adding a process-global theme.
 - P19.3.1 tool badges, P19.3.4 message surfaces, P20 Plan interaction, and G9
   display-cell work remain separate slices.
 
-## Evidence
+## 核验依据
 
 [`markdown_theme_test.go`](../../../../internal/tui/markdown_theme_test.go)
 pins semantic token mapping, actual rendered output for Polar Night, Daybreak,
@@ -72,7 +71,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Rollback
+## 回退条件与步骤
 
 Reverting this slice restores the width-only renderer pool and literal
 Markdown colors. P19.0.0-P19.2.2 remain the safe owner for live style

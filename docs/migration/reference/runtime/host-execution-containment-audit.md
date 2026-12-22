@@ -1,4 +1,4 @@
-# Host Execution Containment Audit
+# P42 宿主执行隔离
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-08-26 Linux addendum; original 2026-08-02 Eino-Agent
@@ -6,17 +6,15 @@
 `66bd101fff6f`, Claude Code Ripe `4b9d30f79532`, OpenCode
 `411eff73f026`, and Crush `2af939d8e900`
 
-> **Ownership:** source-backed evidence for the P42 execution-envelope
-> boundary. The accepted implementation contract and queue state belong in
-> [`p42-host-execution-containment.md`](../../plans/p42-host-execution-containment.md)
-> and [`PLAN.md`](../../PLAN.md). This audit does not claim that Eino-Agent
-> currently has an OS sandbox.
+> **Ownership:** 各平台怎样限制已获准命令的读写、网络和子进程，隔离不可用时会怎样？
 
 [对照研究](../README.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md)
 
-[Decision](#decision) · [Reproduced current behavior](#reproduced-current-behavior) · [Host-process inventory and trust boundary](#host-process-inventory-and-trust-boundary) · [Capability and failure states](#capability-and-failure-states)
+相关资料　[P42 在宿主机上隔离执行](../../plans/p42-host-execution-containment.md) · [执行队列](../../PLAN.md)
 
-## Decision
+[当时的决定](#当时的决定) · [Reproduced current behavior](#reproduced-current-behavior) · [Host-process inventory and trust boundary](#host-process-inventory-and-trust-boundary) · [Capability and failure states](#capability-and-failure-states)
+
+## 当时的决定
 
 Use `project-native`. Preserve the project's existing process-tree cancellation
 and entrypoint ownership, but introduce one immutable containment-policy
@@ -90,7 +88,7 @@ This classification prevents two false conclusions: process-group ownership is
 not containment, and a trusted configuration file does not make a spawned
 program unable to escape the workspace.
 
-## Comparative evidence
+## 对照证据
 
 | Source | Verified behavior | Adoption consequence |
 |---|---|---|
@@ -198,7 +196,7 @@ changes later.
 9. Platform enforcement tests run only on a real claimed adapter. Unsupported
    targets assert `unavailable` or explicit `disabled`, never simulated success.
 
-## Compatibility and exclusions
+## 兼容性与排除项
 
 P42.0 is a behavior-preserving identity seam. It adds no sandbox adapter,
 network proxy, credential broker, public profile flag, configuration migration,
@@ -207,7 +205,7 @@ later accepted enforcement slice is delivered. Application helpers and HTTP
 hooks remain explicitly uncontained rather than being hidden inside a broad
 claim.
 
-## Source anchors
+## 源码定位
 
 | Boundary | Evidence |
 |---|---|

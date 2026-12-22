@@ -1,24 +1,21 @@
-# Untracked SBOM Design
+# 依赖检查按需生成 SBOM
 
 **Status:** historical
 **Accepted:** 2026-08-13
 **Completed:** 2026-08-13
 **Adoption:** `project-native`
 
-> **Ownership:** accepted contract for removing the committed SBOM while
-> retaining open-source licensing, third-party attribution, and fail-closed
-> dependency-license verification
->
-> **Reader task:** a maintainer can decide which licensing evidence remains
-> committed, where an SBOM is produced, and which checks must still pass. Update
-> this design if YHC starts publishing regulated artifacts or a downstream
-> consumer requires a committed SBOM.
+> **Ownership:** 如何让依赖清单随当前代码生成，同时保留许可证检查和生成失败时的阻断条件？
 
 [设计说明](README.md) · [当前文档 · 发布审查](../../publication/README.md)
 
-[Decision](#decision) · [Contract after the change](#contract-after-the-change) · [Implementation boundary](#implementation-boundary) · [Verification](#verification)
+2026-08-13 已实施并在本地验证。
 
-## Decision
+**实施记录**　[按需生成 SBOM](../plans/2026-08-13-untracked-sbom.md)
+
+[设计决定](#设计决定) · [变更后的约定](#变更后的约定) · [实现范围](#实现范围) · [验证方法](#验证方法)
+
+## 设计决定
 
 Keep YHC's Apache-2.0 license, third-party licenses, `NOTICE`, and reviewed
 dependency-license policy. Stop committing `sbom.cdx.json` and stop treating a
@@ -29,7 +26,7 @@ as an intermediate input. `make sbom` remains an on-demand local command whose
 output is not source. GitHub's dependency graph remains an independent way to
 export an SBOM for the current public repository.
 
-## Why the license stays
+## 为什么保留许可证
 
 Repository visibility grants public access, not a general right to use, modify,
 or redistribute YHC. The root Apache-2.0 text supplies that grant and matches the
@@ -41,7 +38,7 @@ The repository also distributes a modified ACP SDK and adapted Contributor
 Covenant material. Their license and attribution evidence remains independent
 of YHC's project-owned license and must not be removed as part of SBOM cleanup.
 
-## Current problem
+## 当时的问题
 
 The repository currently commits one generated CycloneDX document and couples
 it to:
@@ -57,7 +54,7 @@ repository operation requires a committed SBOM. It adds generated-source churn
 to ordinary dependency updates and makes an otherwise optional report part of
 the source-tree contract.
 
-## Contract after the change
+## 变更后的约定
 
 1. `sbom.cdx.json` is absent from the tracked tree.
 2. `make sbom` generates the current dependency report only below ignored
@@ -71,7 +68,7 @@ the source-tree contract.
 6. No runtime, CLI, provider, session, permission, protocol, or state behavior
    changes.
 
-## Implementation boundary
+## 实现范围
 
 Remove the tracked SBOM rule and manifest fields. Decouple the license command
 from a repository-relative SBOM path by passing the generated build artifact
@@ -90,7 +87,7 @@ Update focused publication tests to prove:
 Historical release plans continue to record that the bootstrap release used a
 committed SBOM. Only current publication documentation changes.
 
-## Failure and rollback
+## 失败与回退
 
 SBOM generation or dependency reconciliation remains fail-closed for
 `license-check`; an unavailable generator is a failed check, not a reason to
@@ -101,7 +98,7 @@ The change is reversible with one squash revert. A future distribution contract
 may add artifact-attached or release-generated SBOMs without restoring a
 generated document to the source tree.
 
-## Verification
+## 验证方法
 
 Use the repository iteration workflow and require:
 
@@ -112,7 +109,7 @@ Use the repository iteration workflow and require:
 - public pull-request required checks on the exact branch commit; and
 - post-squash checks on the final `master` commit.
 
-## Non-goals
+## 不在本次范围内的事项
 
 - changing YHC's Apache-2.0 license;
 - removing third-party license or notice material;

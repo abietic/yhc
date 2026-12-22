@@ -1,17 +1,15 @@
-# G11.E4 Picker And Interaction Geometry
+# G11.E4 选择器的布局与点击区域
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.E4 delivery result, picker/hint/search render-environment
-> projection, display-cell/source selection, focused evidence, compatibility,
-> and rollback
+> **Ownership:** 选择器和交互层沿用应用选择的渲染环境，按实际显示位置计算可选区域。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Compatibility Boundary](#compatibility-boundary) · [Verification](#verification) · [Rollback](#rollback)
+[交付结果](#交付结果) · [Compatibility Boundary](#compatibility-boundary) · [验证方法](#验证方法) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice makes the App-selected immutable
 [`RenderEnvironment`](../../../../internal/tui/render_environment.go) the
@@ -61,7 +59,7 @@ removed. Their zero-caller definitions retain a narrowly scoped temporary
 deletion together with the broader compatibility-owner inventory and
 universal classified source gate.
 
-## Verification
+## 验证方法
 
 Focused evidence covers:
 
@@ -102,7 +100,7 @@ complete Makefile test gate passes 5,050 tests. An independent bounded review
 found and closed the expanded-search mouse-row offset defect, then accepted
 the repaired slice with no remaining blocker.
 
-## Rollback
+## 回退条件与步骤
 
 Rollback reverts picker/search/help/rewrite environment propagation,
 hint/search/modal/label projection, cell/source selection conversion, focused

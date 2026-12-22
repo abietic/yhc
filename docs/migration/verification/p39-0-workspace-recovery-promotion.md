@@ -1,16 +1,15 @@
-# P39.0 Workspace Recovery Promotion
+# P39.0 恢复前的文件状态
 
 **Status:** verification
 **Snapshot:** `0b3885ab4725b1aa121bb3d19400afbf2b9df93b`
 **Measured:** 2026-08-02
-**Ownership:** test-only recovery reference model; no production writer or
-`/rewind` handler
+> **Ownership:** 在一次性工作区内核对回合前状态与恢复结果，并单独处理用户改动造成的冲突。这一轮使用测试模型，未实现生产写入或 `/rewind` 处理器。
 
 [验证索引](README.md) · [同项交付结果](../history/runtime/p39-0-workspace-recovery-contract.md) · [当前文档 · 工作区恢复](../../architecture/tui/contracts/sessions.md)
 
-[Result](#result) · [Reproduce](#reproduce) · [Frozen Recovery Boundary](#frozen-recovery-boundary)
+[结果](#结果) · [如何复现](#如何复现) · [Frozen Recovery Boundary](#frozen-recovery-boundary)
 
-## Result
+## 结果
 
 At this promotion snapshot, P39.0 became the sole `Ready` slice. A
 disposable-workspace matrix proves that the accepted recovery contract can
@@ -24,7 +23,7 @@ This evidence does not close G2. `/rewind` remains a non-executable tombstone,
 and production still has no durable recovery schema, writer, preview, or apply
 path. P39.0 is characterization and contract work only.
 
-## Reproduce
+## 如何复现
 
 Run the focused matrix once, repeat it to expose ordering or stale-state bugs,
 then run it under the race detector:

@@ -4,9 +4,7 @@
 
 **Last verified:** 2026-08-24
 
-**Ownership:** `internal/tui.App` owns reverse history search and
-external-editor handoff; the composer and Plan dialog own independent drafts
-over one shared bounded textarea/snapshot/undo contract.
+> **Ownership:** `internal/tui.App` 管理历史搜索和外部编辑。输入区与 Plan 弹窗各有草稿，共用文本、快照和撤销规则。
 
 外部编辑器尚未退出时，用户可能已切换线程或修改原草稿。测试时同时保留两份不同的草稿，验证迟到的返回值不会覆盖另一份文本。历史搜索、撤销和光标恢复也需要核对原线程和结构化元素。
 
@@ -14,7 +12,7 @@ This contract extends [`composer.md`](composer.md). Every
 editing operation preserves the selected thread's text, structured elements,
 and cursor or deliberately rejects a stale result.
 
-## Reverse History Search
+## 反向搜索历史
 
 [`composerHistorySearch`](../../../../internal/tui/composer_history_search.go)
 stores the original rich draft, query, matching history indices, and selected
@@ -31,7 +29,7 @@ No-match state restores the original draft while keeping the search query
 visible. Search performs no I/O on a keypress; it scans the history already
 loaded by the App.
 
-## External Editor
+## 外部编辑器
 
 [`externalEditorCommand`](../../../../internal/tui/external_editor.go)
 is the shared composer/Plan resolver. It retains `x/editor` option behavior and
@@ -70,7 +68,7 @@ resets observed focus, requests a full repaint, and restores eligible focus
 reporting, mouse cell motion, and blink in deterministic order. Suspend/resume
 uses the same helper.
 
-## Undo
+## 撤销
 
 [`composerUndoEntry`](../../../../internal/tui/composer_undo.go) captures full
 text, cloned elements, and rune cursor offset. Each thread retains at most 100
@@ -85,7 +83,7 @@ entry. Explicit `Tab` or Right Arrow acceptance writes the suggestion into the
 empty composer as one ordinary undoable edit; `Enter`, typing, history
 navigation, mode changes, and stale async results never accept it implicitly.
 
-## Ordinary History Recall
+## 按顺序调取历史
 
 Up/Down recall and autocomplete have separate ownership. When history places
 an entry into the composer, the exact untouched recalled text suppresses
@@ -98,7 +96,7 @@ enters command dispatch mode, while a later plain-text entry exits it. The
 marker is presentation-only and is cleared when traversal returns to the
 draft.
 
-## Plan Feedback
+## Plan 反馈
 
 The final Plan action opens a separate Bubbles textarea owned by
 [`PlanDialog`](../../../../internal/tui/plan_dialog.go). It uses the same
@@ -150,7 +148,7 @@ grapheme-atomic deletion. The completed
 render geometry and width-stable projection; it deliberately does not replace
 the textarea's editing unit.
 
-## Key Ownership
+## 按键由谁处理
 
 `Ctrl+R` belongs to reverse search and `Ctrl+G` to the external editor.
 Composer and Plan undo use the effective chat undo binding, `Ctrl+Z` by
@@ -159,7 +157,7 @@ Conversation rewrite remains a separate `/rewrite` or `/retry` workflow.
 Product keybindings such as the command palette and chat scrolling are not
 reinterpreted as textarea kill-ring operations.
 
-## Evidence
+## 核验依据
 
 - search behavior: [`TestReverseHistorySearchCyclesOlderAndCancelRestoresRichDraft`](../../../../internal/tui/composer_history_search_test.go)
 - editor stale-target and cleanup behavior: [`TestExternalEditorRejectsWrongThreadResult`](../../../../internal/tui/composer_editor_test.go)

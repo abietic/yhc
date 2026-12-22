@@ -1,6 +1,6 @@
 # YHC · Yet Hooked on Coding
 
-YHC 是用 Go 和 [Eino](https://github.com/cloudwego/eino) 构建的编程助手。可以在终端里让它定位一处调用、审阅补丁、运行测试，也可以把一次任务接进脚本，或回到桌面工作台继续之前的对话。
+YHC 是用 Go 和 [Eino](https://github.com/cloudwego/eino) 构建的编程助手。你可以在终端里让它追踪一次调用、审阅补丁或运行测试，也可以在桌面工作台继续对话，或把单次任务接入脚本。
 
 [开始使用](docs/guides/getting-started.md) · [工作台](docs/guides/desktop-workbench.md) · [命令与快捷键](docs/guides/interaction-modes-and-commands.md) · [故障排查](docs/guides/troubleshooting.md) · [文档地图](docs/README.md)
 
@@ -14,6 +14,8 @@ go run ./cmd/yhc doctor
 ```
 
 第一条输出构建信息，第二条检查本地配置并跳过网络探测。尚未配置模型时，即使 `doctor` 返回 0，`provider.route` 也可能显示 `fail`，`provider.credential` 显示 `skipped`。先按[模型配置指南](docs/guides/configuration-and-providers.md)设置凭据。
+
+还没有模型凭据，也可以用[空输入示例](docs/guides/automation.md#先跑一条不需要密钥的失败用例)验证脚本。它会在请求模型前退出，便于核对退出码与 JSONL 输出。
 
 ## 让它读一段真实代码
 
@@ -33,6 +35,7 @@ go run ./cmd/yhc exec --provider openai --tools Read \
 | 继续、分叉、导出或删除会话 | [会话操作](docs/guides/sessions-and-transcripts.md) |
 | 连接 IDE 或提供工具服务 | [ACP、MCP 与其他入口](docs/guides/interaction-modes-and-commands.md) |
 | 追踪一次请求或修改实现 | [运行链路](docs/architecture/README.md) · [源码地图](docs/architecture/code-map.md) · [贡献流程](CONTRIBUTING.md) |
+| 查一项设计如何落地 | [设计与实施](docs/superpowers/README.md) · [交付记录](docs/migration/history/README.md) |
 
 ## 项目与许可
 

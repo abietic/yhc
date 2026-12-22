@@ -1,23 +1,19 @@
-# P24.3 Durable Goal Continuation
+# P24.3 持久化 Goal 续跑交接
 
 **Created:** 2026-07-29
 **Completed:** 2026-07-29
 **Status:** historical
 **Adoption:** `adapt`
 
-> **Ownership:** completion evidence for P24.3. Current continuation, runtime
-> input, Session, and transcript behavior belongs in
-> [`query-engine.md`](../../../architecture/runtime/query-engine.md),
-> [`input-queue.md`](../../../architecture/runtime/input-queue.md),
-> [`sessions.md`](../../../architecture/state/sessions.md), and
-> [`transcripts.md`](../../../architecture/state/transcripts.md). Executable
-> order belongs in [`migration/PLAN.md`](../../PLAN.md).
+> **Ownership:** 符合条件的目标在一轮结束后留下可核对的续跑记录，便于重启后判断还有哪些工作需要接手。
 
 [交付档案](../README.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md)
 
-[User Problem](#user-problem) · [Delivered Contract](#delivered-contract) · [Evidence](#evidence) · [Compatibility, Rollback, And Remaining Scope](#compatibility-rollback-and-remaining-scope)
+相关资料　[运行时输入协调与生效时机](../../../architecture/runtime/input-queue.md) · [会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [对话记录持久化与上下文重置边界](../../../architecture/state/transcripts.md) · [执行队列](../../PLAN.md)
 
-## User Problem
+[用户遇到的问题](#用户遇到的问题) · [实际交付范围](#实际交付范围) · [核验依据](#核验依据) · [Compatibility, Rollback, And Remaining Scope](#compatibility-rollback-and-remaining-scope)
+
+## 用户遇到的问题
 
 P24.2b could prove exact Goal state, terminal identity, provider usage, and
 remaining budget, but an eligible completed turn had no durable handoff to a
@@ -28,7 +24,7 @@ queue or inferring work from prose.
 P24.3 closes that durability boundary. It deliberately does not make Goal
 continuation user-visible or production-reachable.
 
-## Delivered Contract
+## 实际交付范围
 
 Goal persistence advances to version 3 and may carry one positive-version
 continuation cursor. Versions 1 and 2 migrate without fabricating a cursor and
@@ -84,7 +80,7 @@ coverage:
 - conflicting payloads, stale revisions, corrupt or unknown versions, and
   unsupported scope fail closed before model or tool entry.
 
-## Evidence
+## 核验依据
 
 The implementation and focused fixtures are owned by:
 

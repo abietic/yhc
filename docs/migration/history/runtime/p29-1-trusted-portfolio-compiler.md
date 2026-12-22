@@ -1,18 +1,15 @@
-# P29.1 Trusted Portfolio Compiler And Route Identity
+# P29.1 按配置来源确定模型路由
 
 **Status:** historical
 **Completed:** 2026-07-30
 
-> **Ownership:** completion evidence for P29.1's source-aware configuration,
-> named-auth, metadata, provider-runtime, and CLI/ACP startup boundary.
-> Durable selection, manual inventory/switching, role execution, and failover
-> execution remain owned by later P29 slices.
+> **Ownership:** 区分提供方账号、稳定的模型配置标识与凭据来源，让非密钥配置可以独立校验。
 
 [交付档案](../README.md) · [同项验证](../../verification/p29-1-trusted-portfolio-compiler.md) · [当前文档 · 模型路由](../../../architecture/platform/model-providers.md)
 
-[Outcome](#outcome) · [Security And Compatibility](#security-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
+[交付结果](#交付结果) · [Security And Compatibility](#security-and-compatibility) · [Verification And Rollback](#verification-and-rollback)
 
-## Outcome
+## 交付结果
 
 P29.1 completed the frozen `combine` slice. User settings can now define
 non-secret provider accounts and stable model profiles, while project settings

@@ -6,7 +6,7 @@
 
 > **Ownership:** 区分可继续的会话、历史记录、界面偏好、文件变更与长期记忆。
 
-排查恢复问题先查数据由谁写入。终端草稿还在，不能证明上一条工具已经执行。消息能够重放，也不能证明还能继续请求模型。
+恢复后还能看见草稿、重放消息、继续提问，是三件不同的事。先找到对应数据的写入位置，再检查读取和恢复的前提。若要确认工具是否执行，还得看调用结果。
 
 ```mermaid
 flowchart TD
@@ -28,7 +28,7 @@ flowchart TD
 | 清空后为何还有旧消息 | 消息、生命周期边界及媒体引用 | [对话记录](transcripts.md) · [存储后端](../runtime/installed-session-storage.md) |
 | 待发送输入去了哪里 | 输入记录与实际交付记录 | [输入队列](../runtime/input-queue.md) |
 | 如何找回完整的长输出 | 会话下的独立输出文件 | [工具结果存储](large-tool-results.md) |
-| 工作区文件能否恢复 | 完整的 Write/Edit 捕获与恢复凭据 | [带确认的恢复](../tui/contracts/sessions.md#guarded-file-restore) |
+| 工作区文件能否恢复 | 完整的 Write/Edit 捕获与恢复凭据 | [带确认的恢复](../tui/contracts/sessions.md#文件恢复前的检查) |
 | 为什么另一个会话知道项目约定 | 项目、用户、团队或 Agent 记忆 | [记忆目录](memory-directory.md) |
 | 能否恢复滚动和界面状态 | `.view.json` 中允许保存的显示数据 | [终端恢复](../tui/contracts/sessions.md) |
 

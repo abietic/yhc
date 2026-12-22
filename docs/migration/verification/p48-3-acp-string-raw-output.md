@@ -1,16 +1,15 @@
-# P48.3 ACP String Raw Output Verification
+# P48.3 回放的字符串类型
 
 **Status:** verification
 **Last verified:** 2026-08-07
 
-> **Ownership:** reproducible evidence that ACP exposes exact redacted
-> tool-result text as string-valued `rawOutput` on both live and replay paths
+> **Ownership:** 比较实时事件与加载回放时 `rawOutput` 的类型及内容，特别检查外观像 JSON 的字符串。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-3-acp-string-raw-output.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../superpowers/plans/2026-08-07-p48-3-acp-string-raw-output.md)
 
-[Contract](#contract) · [Deterministic Evidence](#deterministic-evidence)
+[行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
-## Contract
+## 行为约定
 
 The live ACP lifecycle decodes the canonical engine JSON string to one Go
 string. Session replay passes the validated durable tool-result
@@ -22,7 +21,7 @@ This repair does not infer a typed result schema. It does not change transcript
 content, rendered tool content, outcome status, update ordering, replay
 validation, canonical redaction, or `rawInput` decoding.
 
-## Deterministic Evidence
+## 可重复的验证
 
 `TestACPToolRawOutputRemainsStringAcrossLiveAndReplay` drives each accepted
 value through two independent production seams. The live side projects an
@@ -39,7 +38,7 @@ suites retain tool pairing, content, status, ordering, malformed-input, and
 delivery-failure behavior. Focused race and the official TypeScript ACP SDK
 v1.3.0 subprocess harness cover the surrounding lifecycle and wire boundary.
 
-## Commands
+## 执行命令
 
 ```bash
 go test ./server/acp/ -run '^(TestP234bACPReplay|TestACPToolRawOutput|TestACPToolLifecycle)' -count=1
@@ -61,7 +60,7 @@ git diff --check
 
 All commands pass on the closeout tree.
 
-## Evidence Limits
+## 证据能说明什么
 
 The local checks prove Go/SDK dynamic type, exact content, deterministic replay
 behavior, and race-detector coverage. They do not claim that the text itself is

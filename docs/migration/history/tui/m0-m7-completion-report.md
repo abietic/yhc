@@ -1,4 +1,4 @@
-# Modern TUI M0-M7 Completion Report
+# M0–M7 终端界面改造结果
 
 **Completed:** 2026-07-11
 **Scope:** `engine/`, `tools/`, `internal/tui/`, CLI/ACP integration, session and
@@ -7,14 +7,13 @@ migration documentation
 **Status:** historical
 **Closeout result:** M0-M7 complete at the recorded snapshot; 3,515 tests and four platform builds passed
 
-> **Ownership:** M0-M7 closeout summary and evidence pointers; not current
-> architecture or an active plan
+> **Ownership:** 梳理 Bubble Tea 客户端从主对话和独立 Agent 面板演进到多视图交互的过程。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
 [Original Problems](#original-problems) · [Verification Evidence](#verification-evidence) · [Boundary At Closeout](#boundary-at-closeout)
 
-## Executive Summary
+## 主要结论
 
 This stage turns the Bubble Tea client from a leader-only coding chat with
 several disconnected Agent panels into a coherent multi-thread coding-agent

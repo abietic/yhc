@@ -1,16 +1,15 @@
-# G11.B Scroll Follow And Jump Pill
+# G11.B 滚动跟随与跳转提示
 
 **Status:** historical
 **Completed:** 2026-07-26
 
-> **Ownership:** G11.B delivery result, transition and hydration evidence,
-> compatibility consequences, verification, and rollback boundary
+> **Ownership:** 用户向上翻阅时保留阅读位置，区分是否跟随最新消息与离开底部后新增了多少内容。
 
 [终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
 
-[Outcome](#outcome) · [Projection And Interaction Boundary](#projection-and-interaction-boundary) · [Verification](#verification) · [Compatibility And Rollback](#compatibility-and-rollback)
+[交付结果](#交付结果) · [Projection And Interaction Boundary](#projection-and-interaction-boundary) · [验证方法](#验证方法) · [兼容性与回退](#兼容性与回退)
 
-## Outcome
+## 交付结果
 
 The accepted `combine` slice replaces `ChatView.follow` plus
 `scrollAwayCount` with one presentation-only value containing following state,
@@ -43,7 +42,7 @@ reconstructs count or label. Modal, expand, and sidebar routing still preempt
 the background hitbox. Styled width and centered columns remain on the existing
 Lip Gloss adapter until G11.D3 migrates geometry to the App-selected profile.
 
-## Verification
+## 验证方法
 
 Focused evidence covers line/page/wheel/top/item/search transitions, first
 departure, zero/one/many counts, grouping, mutation, reset/truncation,
@@ -70,7 +69,7 @@ go run ./scripts/migration_manifest.go check
 git diff --check
 ```
 
-## Compatibility And Rollback
+## 兼容性与回退
 
 The only visible compatibility change is intentional: every nonempty away view
 now retains a textual recovery action, and unseen labels count live append

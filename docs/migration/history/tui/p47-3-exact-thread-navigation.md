@@ -1,21 +1,17 @@
-# P47.3 Exact Thread Navigation
+# P47.3 切换到正确的子线程
 
 **Status:** historical
 **Closed gaps:** G40
 **Completed:** 2026-08-07
 **Adoption:** `combine`
 
-> **Ownership:** completion evidence for the exact Task Explorer switch target,
-> bounded TUI correlation, compatibility boundaries, and G40 closure. Current
-> behavior belongs in the [Task and Agent runtime
-> architecture](../../../architecture/runtime/tasks-and-agents.md) and the
-> [TUI architecture](../../../architecture/tui/README.md).
+> **Ownership:** 同一 `ThreadID` 可能先后对应不同代的子 Agent。切换入口、引擎校验与界面激活必须认准同一代实例。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-3-exact-thread-navigation.md)
 
-[Outcome](#outcome) · [Compatibility](#compatibility) · [Rollback](#rollback)
+[交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 
-## Outcome
+## 交付结果
 
 P47.3 keeps `QueryEngine` as the runtime authority and `App` as the view-state
 authority. The engine now resolves one
@@ -37,7 +33,7 @@ their results validate again before projection. A reused ThreadID therefore
 cannot apply a superseded generation's delayed or paged transcript, nor can an
 ID-only catalog lookup prewrite the exact view's mode or label.
 
-## Compatibility
+## 兼容性
 
 The result's legacy SessionID and ThreadID fields remain populated for additive
 Go source compatibility. No stored schema, WorkBoard record, replay event,
@@ -47,7 +43,7 @@ The Agent picker, Ctrl+B, `/team`, replay and evicted inspection, and generic
 bounded pager behavior. P47.4-P47.7 still own mixed rows, filter/focus, and
 snapshot/lazy detail depth.
 
-## Proof And Review
+## 验证与评审
 
 Engine table oracles cover the exact current generation, same-thread
 supersession, missing and duplicate catalog facts, Session/Agent/transcript/mode
@@ -71,7 +67,7 @@ no terminal geometry or protocol lifecycle, so it claims no new PTY,
 physical-terminal, or live-provider evidence; remote CI remains a separate PR
 gate.
 
-## Rollback
+## 回退条件与步骤
 
 A squash revert removes the additive resolver/target and the Ctrl+T-only exact
 activation path without data migration. Generic thread navigation remains

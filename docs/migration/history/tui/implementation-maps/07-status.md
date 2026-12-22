@@ -1,19 +1,19 @@
-# TUI Implementation Map 07: Status Bar and Footer
+# 终端实现对照 07 · 状态栏
 
 **Status:** historical
 **Completed:** 2026-07-11
 
-> **Ownership:** historical reference-to-Go evidence map; not an active plan
+> **Ownership:** 对照状态栏和页脚的信息分工，追溯快捷键提示与上下文状态的显示依据。
 
 [终端档案](../README.md) · [当前文档 · 终端界面](../../../../architecture/tui/README.md)
 
-[Evidence Rule](#evidence-rule) · [Dependencies and entrypoints](#dependencies-and-entrypoints)
+[证据要求](#证据要求) · [依赖与入口](#依赖与入口)
 
 Current ownership and data flow are defined in
 [`architecture/tui/README.md`](../../../../architecture/tui/README.md). Active work is owned by
 [`migration/PLAN.md`](../../../PLAN.md).
 
-## Authority and reference anchors
+## 实现与对照依据
 
 This implementation map is subordinate to [`architecture/tui/README.md`](../../../../architecture/tui/README.md), [`migration/GUIDELINE.md`](../../../GUIDELINE.md), and the file classifications in [`../../manifest.yaml`](../../../manifest.yaml). Its primary reference anchors are:
 
@@ -23,7 +23,7 @@ This implementation map is subordinate to [`architecture/tui/README.md`](../../.
 
 The anchors define behavior to review; they are not complete until their manifest entries record Go targets, tests, entrypoints, and known gaps.
 
-## Reference Behavior
+## 参考实现的行为
 
 ### StatusLine Component
 
@@ -70,7 +70,7 @@ When approaching context limits:
 ⚠ 85% context window used — consider /compact
 ```
 
-## Implementation State at Closeout
+## 结项时的实现
 
 ```
   $/! shell mode • / command mode • Ctrl+J newline    ⬡ model_name · 12.3k (42%)
@@ -90,7 +90,7 @@ Features:
 - Mode indicators with colored icons (plan=amber, bypass=red, running=green) ✅
 - Engine integration via `GetContextUsage()` and `GetTotalUsage()` ✅
 
-## Gap Analysis at Planning Snapshot
+## 制定方案时的差距
 
 | Aspect | Reference | Current | Gap |
 |--------|-----------|---------|-----|
@@ -105,7 +105,7 @@ Features:
 | Toast/transient msgs | Transient notifications | 4s auto-dismiss toasts ✅ | Done |
 | Customizable | User script hook | `StatusLineFunc` hook in Config ✅ | Done |
 
-## Historical Implementation Steps
+## 当时的实施顺序
 
 > The steps and code fragments below are design sketches, not API contracts. Re-read the current Go and reference symbols before implementation, preserve shared engine boundaries, and update the manifest when the selected design changes.
 
@@ -233,11 +233,11 @@ func (a *App) statusLeftContent() string {
 
 ---
 
-## Evidence Rule
+## 证据要求
 
 The checklist below records the section-level evidence accepted at closeout under [`GUIDELINE.md`](../../../GUIDELINE.md).
 
-## Acceptance Criteria
+## 验收条件
 
 - [x] Status bar shows model name on right side
 - [x] Context usage percentage shown when available (e.g., "12.3k (42%)")
@@ -248,12 +248,12 @@ The checklist below records the section-level evidence accepted at closeout unde
 - [x] Toast notifications replace left hints temporarily (4s auto-dismiss)
 - [x] Status bar doesn't wrap or overflow at narrow widths
 
-## Files Modified
+## 当时修改的文件
 
 - `internal/tui/app.go` — `renderStatus()`, context tracking fields
 - `internal/tui/styles.go` — Warning style if needed
 
-## Dependencies and entrypoints
+## 依赖与入口
 
 - Context window usage percentage (from token counting in model responses)
 - Session cost tracking (from API response metadata)
