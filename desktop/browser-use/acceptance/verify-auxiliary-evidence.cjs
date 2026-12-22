@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const {isDeepStrictEqual: same} = require('node:util');
 const {packageKey, samePackage} = require('./package-identity.cjs');
 const {validateTrace} = require('./preview-evidence.cjs');
-const {summarizeEvidence, inspectCrossSession} = require('./summarize-evidence.cjs');
+const {summarizeEvidence, inspectCrossSession, frameSources} = require('./summarize-evidence.cjs');
 const {verifyPluginEvidence} = require('./verify-plugin-evidence.cjs');
 
 const steps = [
@@ -26,6 +26,11 @@ function crossIssue(report, group) {
   const record = {};
   const problem = inspectCrossSession(report, record);
   if (problem) return record.field ?? problem;
+  if (Object.hasOwn(a, 'nativeCaptures')) {
+    const {native} = frameSources(a);
+    if (!native || (group === 'quiet' && (native.computer || native.textedit)) ||
+        (group === 'watch' && (!native.computer || !native.textedit))) return 'nativeCaptures';
+  }
   if (c.passed !== true || !same(c.checks,steps) || c.step !== steps.at(-1)) return 'cross.checks';
   if (!all(c,'pauseHidesNativeOnly','visibleAfterResume') || !same(c.projected,[false,true,true,true]) ||
       !same(c.browserActions,['observe','click','type','select_text','insert_text','drag','scroll']) ||
@@ -106,6 +111,7 @@ function verifyAuxiliaryEvidence(reports) {
       results[key] = {status:'fail',field};
       issues.push(key+'.'+field);
     } else {
+      if (r.fixture === 'cross-session') record.frames = frameSources(r.attempts[0]);
       record.status = key.startsWith('twins') && !r.package ? 'partial' : 'pass';
     }
   }

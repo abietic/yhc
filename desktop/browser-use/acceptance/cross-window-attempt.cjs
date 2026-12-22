@@ -103,7 +103,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   const tracing = scenario?.name === 'cross-session';
   const watchOnly = quietBatch || scenario?.checkWatch;
   const manual = noPreview || (tracing && !scenario.automatic);
-  let app, main, session, resources, fixture, recovery;
+  let app, main, session, resources, fixture, recovery, captures;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
     const entry = await status(type);
@@ -147,6 +147,9 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     if (manual) args.push('--manual-window-preview');
     app = await _electron.launch({executablePath:paths.executable, args, env, timeout:45000});
     resources = ownedResources(app);
+    if (tracing && process.env.YHC_ACCEPTANCE_NATIVE_FRAMES === '1') {
+      captures = require('./native-captures.cjs').observeCaptures(paths.app);
+    }
     main = await app.firstWindow({timeout:25000});
     main.setDefaultTimeout(20000);
     if (tracing || quietBatch) await require('./preview-observer.cjs').observePreviews(app);
@@ -226,7 +229,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
         const ctx = {main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber,
           readField:fixture.readField, pixels, orders, signal};
         if (scenario) {
-          await scenario.exercise({...ctx, root, receipt, phase, app, port:fixture.port, script:recovery.script});
+          await scenario.exercise({...ctx, root, receipt, phase, app, captures, port:fixture.port, script:recovery.script});
         } else {
           receipt.turn = {};
           await runCrossWindowTurn({...ctx, evidence:receipt.turn});
@@ -275,8 +278,12 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
       if (resources) await resources.finish(cleanup);
     } finally {
       try {
-        try { await recovery?.close(); }
-        finally { if (fixture) await fixture.close(); }
+        try {
+          if (captures) receipt.nativeCaptures = await captures.finish();
+        } finally {
+          try { await recovery?.close(); }
+          finally { if (fixture) await fixture.close(); }
+        }
       }
       finally { fs.rmSync(root, {recursive:true, force:true}); }
     }

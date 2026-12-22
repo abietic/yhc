@@ -70,13 +70,16 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
   const { processTable, descendants, commandArgument, isPrivateControlDirectory } = require(
     path.join(__dirname, 'packaged-cleanup.cjs')
   );
-  const dirs = () =>
-    new Set(
-      descendants(processTable(), app.process().pid)
+  const dirs = () => {
+    const rows = descendants(processTable(), app.process().pid);
+    ctx.captures?.sample(rows);
+    return new Set(
+      rows
         .filter((r) => / serve (browser-preview|native-use) /.test(r.command))
         .map((r) => commandArgument(r.command, '--control-dir'))
         .filter((r) => r && isPrivateControlDirectory(r) && fs.existsSync(r))
     );
+  };
   const added = (before) => [...dirs()].filter((x) => !before.has(x));
   const removed = async (xs) => waitFor(() => xs.every((x) => !fs.existsSync(x)), 10000);
   let opened = false;
