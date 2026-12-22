@@ -39,7 +39,7 @@ interrupts, settlement, and final registry acquisition. The Core can therefore
 consume existing proof without creating a second policy or execution owner.
 
 The prior two-stage design remains useful background in
-[`Darwin Sandbox And Auto Permission Design`](../../superpowers/specs/2026-08-07-darwin-sandbox-auto-permission-design.md).
+[`Darwin Sandbox And Auto Permission Design`](../../specs/2026-08-07-darwin-sandbox-auto-permission-design.md).
 This contract supersedes its earlier critical-command wording: persistent
 authority never satisfies the critical subset.
 

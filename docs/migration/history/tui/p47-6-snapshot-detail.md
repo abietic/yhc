@@ -7,7 +7,7 @@
 
 > **Ownership:** 概览与活动页签只读取已有快照，并限制展示范围。查看任务状态时无需读入对话、输出文件或调用关系。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-6-snapshot-detail.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../plans/2026-08-07-p47-6-snapshot-detail.md)
 
 [交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 

@@ -35,7 +35,7 @@ go run ./cmd/yhc exec --provider openai --tools Read \
 | 继续、分叉、导出或删除会话 | [会话操作](docs/guides/sessions-and-transcripts.md) |
 | 连接 IDE 或提供工具服务 | [ACP、MCP 与其他入口](docs/guides/interaction-modes-and-commands.md) |
 | 追踪一次请求或修改实现 | [运行链路](docs/architecture/README.md) · [源码地图](docs/architecture/code-map.md) · [贡献流程](CONTRIBUTING.md) |
-| 查一项设计如何落地 | [设计与实施](docs/superpowers/README.md) · [交付记录](docs/migration/history/README.md) |
+| 查一项设计如何落地 | [设计与实施](docs/README.md#设计与实施) · [交付记录](docs/migration/history/README.md) |
 
 ## 项目与许可
 

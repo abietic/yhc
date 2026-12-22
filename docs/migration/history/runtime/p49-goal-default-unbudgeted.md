@@ -7,7 +7,7 @@
 
 > **Ownership:** 在受支持的 TUI 和 Plain 入口中，已保存的根会话在未指定开关时默认启用 Goal。创建目标可以省略 token 预算，恢复后仍保留这一选择。显式预算必须为正数。
 
-[交付档案](../README.md) · [同项验证](../../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md) · [实施记录](../../../superpowers/plans/2026-08-07-p49-goal-default-unbudgeted.md)
+[交付档案](../README.md) · [同项验证](../../verification/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../../architecture/runtime/query-engine.md) · [实施记录](../../../plans/2026-08-07-p49-goal-default-unbudgeted.md)
 
 相关资料　[会话发现、导出与恢复准入边界](../../../architecture/state/sessions.md) · [分层配置快照与生效边界](../../../architecture/platform/configuration.md)
 

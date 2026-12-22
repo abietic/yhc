@@ -6,7 +6,7 @@
 
 > **Ownership:** P51.2 只允许 Auto 在 `QueryEngine` 把本次 Bash 调用绑定到完整的 Darwin Guest 隔离证明后，省去常规确认。命中高风险字面目标规则的 `rm` 或 `rmdir` 仍须实时询问，只有当次 `AllowOnce` 可以放行。
 
-[交付档案](../README.md) · [同项验证](../../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md) · [实施记录](../../../superpowers/plans/2026-08-07-p51-2-auto-containment-admission.md)
+[交付档案](../README.md) · [同项验证](../../verification/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../../guides/permissions-and-safety.md) · [实施记录](../../../plans/2026-08-07-p51-2-auto-containment-admission.md)
 
 [交付结果](#交付结果) · [Delivery boundary](#delivery-boundary) · [核验依据](#核验依据)
 

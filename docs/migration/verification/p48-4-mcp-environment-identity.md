@@ -5,7 +5,7 @@
 
 > **Ownership:** 分别核对不同系统下重名变量的校验、配置指纹与进程实际收到的环境。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../superpowers/plans/2026-08-07-p48-4-mcp-environment-identity.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p48-4-mcp-environment-identity.md) · [当前文档 · ACP](../../architecture/platform/acp-adapter.md) · [实施记录](../../plans/2026-08-07-p48-4-mcp-environment-identity.md)
 
 [行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 

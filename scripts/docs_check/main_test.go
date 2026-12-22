@@ -48,6 +48,7 @@ func TestPublicGovernanceFilesAndCanonicalLinks(t *testing.T) {
 		"CONTRIBUTING.md":             {"https://github.com/abietic/yhc", "provenance", "compatible"},
 		"README.md":                   {"Apache-2.0", "CONTRIBUTING.md", "SECURITY.md", "docs/publication/README.md"},
 		"docs/contributing/README.md": {"../../SECURITY.md", "../../CONTRIBUTING.md", "../publication/README.md"},
+		"docs/README.md":              {"](plans/README.md)", "](specs/README.md)"},
 	}
 	for path, want := range checks {
 		data, err := os.ReadFile(filepath.Join(root, path))
@@ -176,6 +177,43 @@ func TestChinesePlanIndexKeepsLifecycleChecks(t *testing.T) {
 	}
 }
 
+func TestCheckRepositoryRequiresImplementationIndexOnlyForPlans(t *testing.T) {
+	root := t.TempDir()
+	const home = "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n" +
+		"[Design](specs/design.md) · [Contract](migration/plans/contract.md)\n"
+	const page = "# Record\n\n**Status:** active-plan\n\n> **Ownership:** test record\n"
+	writeFixture(t, root, "docs/README.md", home)
+	writeFixture(t, root, "docs/specs/design.md", page)
+	writeFixture(t, root, "docs/migration/plans/contract.md", page)
+	if errs := checkRepository(root).errs; len(errs) != 0 {
+		t.Fatalf("designs and migration contracts do not require an implementation index: %v", errs)
+	}
+
+	writeFixture(t, root, "docs/README.md", home+"[Implementation](plans/plan.md)\n")
+	writeFixture(t, root, "docs/plans/plan.md", page)
+	got := errorsText(checkRepository(root).errs)
+	if !strings.Contains(got, "docs/plans/README.md: missing Implementation Plan Index") {
+		t.Fatalf("missing implementation index was not diagnosed at its current path: %q", got)
+	}
+}
+
+func TestCheckRepositoryChecksHistoricalPlanSkillsWithoutIndex(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plan](plans/old.md)\n")
+	writeFixture(t, root, "docs/plans/old.md", "# Old plan\n\n**Status:** historical\n\n"+
+		"> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill`.\n\n> **Ownership:** old plan\n")
+
+	got := errorsText(checkRepository(root).errs)
+	for _, want := range []string{
+		"docs/plans/README.md: missing Implementation Plan Index",
+		"docs/plans/old.md: historical plan must not contain a live REQUIRED SUB-SKILL instruction",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("errors %q do not contain %q", got, want)
+		}
+	}
+}
+
 func TestCheckRepositoryRejectsPlanIndexLifecycleMismatch(t *testing.T) {
 	root := t.TempDir()
 	writePlanLifecycleFixture(t, root, "Executed and retained as closeout evidence", "active-plan", "", "")
@@ -191,7 +229,8 @@ func TestCheckRepositoryRejectsUnknownPlanIndexState(t *testing.T) {
 	writePlanLifecycleFixture(t, root, "Deferred pending discussion", "active-plan", "", "")
 
 	joined := errorsText(checkRepository(root).errs)
-	if !strings.Contains(joined, `unknown Implementation Plan Index state "Deferred pending discussion"`) {
+	if !strings.Contains(joined, "docs/plans/README.md:") ||
+		!strings.Contains(joined, `unknown Implementation Plan Index state "Deferred pending discussion"`) {
 		t.Fatalf("errors %q do not contain unknown state", joined)
 	}
 }
@@ -789,13 +828,13 @@ func validAgentInstructions() string {
 
 func writePlanLifecycleFixture(t *testing.T, root, indexState, status, instruction, extraIndex string) {
 	t.Helper()
-	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plans](superpowers/plans/README.md)\n")
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plans](plans/README.md)\n")
 	indexRow := ""
 	if indexState != "" {
 		indexRow = "| [`plan.md`](plan.md) | contract | " + indexState + " |\n"
 	}
-	writeFixture(t, root, "docs/superpowers/plans/README.md", "# Implementation Plan Index\n\n**Status:** active-plan\n\n> **Ownership:** plan index\n\n| Plan | Owning accepted contract | State |\n|---|---|---|\n"+indexRow+extraIndex)
-	writeFixture(t, root, "docs/superpowers/plans/plan.md", "# Plan\n\n"+instruction+"**Status:** "+status+"\n\n> **Ownership:** fixture plan\n")
+	writeFixture(t, root, "docs/plans/README.md", "# Implementation Plan Index\n\n**Status:** active-plan\n\n> **Ownership:** plan index\n\n| Plan | Owning accepted contract | State |\n|---|---|---|\n"+indexRow+extraIndex)
+	writeFixture(t, root, "docs/plans/plan.md", "# Plan\n\n"+instruction+"**Status:** "+status+"\n\n> **Ownership:** fixture plan\n")
 }
 
 func writeFixture(t *testing.T, root, relative, content string) {

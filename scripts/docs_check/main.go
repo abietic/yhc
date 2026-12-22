@@ -157,8 +157,7 @@ func checkRepository(root string) checkResult {
 		result.errs = append(result.errs, validateLocalLinkLabels(root, source, data)...)
 	}
 	result.errs = append(result.errs, validateClosedGapTraceability(root, docFiles, contentCache)...)
-	result.errs = append(result.errs, validatePlanLifecycle(root, docFiles, contentCache)...)
-	result.errs = append(result.errs, validateRequiredProjectSkills(root, docFiles, contentCache)...)
+	result.errs = append(result.errs, validateImplementationPlans(root, docFiles, contentCache)...)
 
 	home := filepath.Join(root, "docs", "README.md")
 	if _, ok := graph[home]; !ok {
@@ -175,9 +174,9 @@ func checkRepository(root string) checkResult {
 	return result
 }
 
-func validatePlanLifecycle(root string, docFiles []string, contentCache map[string][]byte) []error {
-	indexPath := filepath.Join(root, "docs", "superpowers", "plans", "README.md")
-	plansRoot := filepath.Join(root, "docs", "superpowers", "plans") + string(filepath.Separator)
+func validateImplementationPlans(root string, docFiles []string, contentCache map[string][]byte) []error {
+	indexPath := filepath.Join(root, "docs", "plans", "README.md")
+	plansRoot := filepath.Dir(indexPath) + string(filepath.Separator)
 	var planFiles []string
 	for _, path := range docFiles {
 		if !strings.HasPrefix(path, plansRoot) || filepath.Base(path) == "README.md" {
@@ -188,11 +187,19 @@ func validatePlanLifecycle(root string, docFiles []string, contentCache map[stri
 	if len(planFiles) == 0 {
 		return nil
 	}
-	indexData, ok := contentCache[indexPath]
-	if !ok {
-		return []error{fmt.Errorf("docs/superpowers/plans/README.md: missing Implementation Plan Index")}
+	var entries map[string][]planIndexEntry
+	var errs []error
+	if indexData, ok := contentCache[indexPath]; ok {
+		entries, errs = parsePlanIndex(root, indexPath, indexData)
+		errs = append(errs, validatePlanLifecycle(root, planFiles, contentCache, entries)...)
+	} else {
+		errs = append(errs, fmt.Errorf("%s: missing Implementation Plan Index", displayPath(root, indexPath)))
 	}
-	entries, errs := parsePlanIndex(root, indexPath, indexData)
+	return append(errs, validateRequiredProjectSkills(root, planFiles, contentCache, entries)...)
+}
+
+func validatePlanLifecycle(root string, planFiles []string, contentCache map[string][]byte, entries map[string][]planIndexEntry) []error {
+	var errs []error
 	for _, path := range planFiles {
 		matches := entries[path]
 		switch len(matches) {
@@ -247,12 +254,12 @@ func parsePlanIndex(root, indexPath string, data []byte) (map[string][]planIndex
 		}
 		target, err := resolveTarget(root, indexPath, match[1])
 		if err != nil {
-			errs = append(errs, fmt.Errorf("docs/superpowers/plans/README.md:%d: %w", lineNumber+1, err))
+			errs = append(errs, fmt.Errorf("%s:%d: %w", displayPath(root, indexPath), lineNumber+1, err))
 			continue
 		}
 		lifecycle, ok := normalizePlanLifecycle(cells[2])
 		if !ok {
-			errs = append(errs, fmt.Errorf("docs/superpowers/plans/README.md:%d: unknown Implementation Plan Index state %q", lineNumber+1, cells[2]))
+			errs = append(errs, fmt.Errorf("%s:%d: unknown Implementation Plan Index state %q", displayPath(root, indexPath), lineNumber+1, cells[2]))
 			continue
 		}
 		entries[target] = append(entries[target], planIndexEntry{
@@ -310,15 +317,9 @@ func normalizePlanLifecycle(state string) (planLifecycle, bool) {
 	}
 }
 
-func validateRequiredProjectSkills(root string, docFiles []string, contentCache map[string][]byte) []error {
-	plansRoot := filepath.Join(root, "docs", "superpowers", "plans") + string(filepath.Separator)
-	indexPath := filepath.Join(root, "docs", "superpowers", "plans", "README.md")
-	entries, _ := parsePlanIndex(root, indexPath, contentCache[indexPath])
+func validateRequiredProjectSkills(root string, planFiles []string, contentCache map[string][]byte, entries map[string][]planIndexEntry) []error {
 	var errs []error
-	for _, path := range docFiles {
-		if !strings.HasPrefix(path, plansRoot) || filepath.Base(path) == "README.md" {
-			continue
-		}
+	for _, path := range planFiles {
 		instruction := firstRequiredSubSkillBlock(contentCache[path])
 		status := statusRE.FindStringSubmatch(firstDocumentLines(contentCache[path]))
 		requiresInstruction := len(entries[path]) == 1 &&

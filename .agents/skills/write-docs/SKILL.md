@@ -24,8 +24,8 @@ Record only decisions that affect ownership, evidence or validation.
 | How do I maintain, test or publish it? | `docs/contributing/` or `docs/publication/` |
 | What outcome or adoption rule did we choose? | `PROJECT_DIRECTION.md` |
 | What is verified, missing or ready for work? | `docs/migration/STATUS.md`, `REMAINING.md` or `PLAN.md` respectively |
-| What was accepted, and why? | `docs/migration/plans/` or `docs/superpowers/specs/` |
-| How was it implemented and delivered? | `docs/superpowers/plans/` and `docs/migration/history/` |
+| What design or migration contract was accepted, and why? | [Designs](../../../docs/specs/README.md) and [migration contracts](../../../docs/migration/plans/README.md) |
+| How was it implemented and delivered? | [Implementation plans](../../../docs/plans/README.md) and [delivery records](../../../docs/migration/history/README.md) |
 | How can I reproduce the evidence? | `docs/migration/verification/` |
 | What did a comparison establish? | `docs/migration/reference/` |
 

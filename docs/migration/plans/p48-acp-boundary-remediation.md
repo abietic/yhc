@@ -17,7 +17,7 @@
 ## 当时的决定
 
 P48 accepts the reviewed
-[`ACP v1 Cross-Boundary Remediation design`](../../superpowers/specs/2026-08-07-acp-boundary-remediation-design.md)
+[`ACP v1 Cross-Boundary Remediation design`](../../specs/2026-08-07-acp-boundary-remediation-design.md)
 and delivers it as five independent pull requests:
 
 1. `project-native` process-local Session-root correlation for delete;

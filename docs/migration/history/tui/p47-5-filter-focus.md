@@ -7,7 +7,7 @@
 
 > **Ownership:** 把筛选限制在本地列表。明确区分输入框和列表焦点，让键盘操作、鼠标点击与屏幕提示对应同一行为。
 
-[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../superpowers/plans/2026-08-07-p47-5-filter-focus.md)
+[终端档案](README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md) · [实施记录](../../../plans/2026-08-07-p47-5-filter-focus.md)
 
 [交付结果](#交付结果) · [兼容性](#兼容性) · [回退条件与步骤](#回退条件与步骤)
 

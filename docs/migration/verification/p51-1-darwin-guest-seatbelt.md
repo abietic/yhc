@@ -5,7 +5,7 @@
 
 > **Ownership:** 分别检查不同入口的 Bash 绑定、工作区写入和子进程行为。隔离不可用时要核对是否在启动前停止。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md) · [实施记录](../../superpowers/plans/2026-08-07-p51-1-darwin-guest-seatbelt.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-1-darwin-guest-seatbelt.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md) · [实施记录](../../plans/2026-08-07-p51-1-darwin-guest-seatbelt.md)
 
 [行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 

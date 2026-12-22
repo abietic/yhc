@@ -293,5 +293,5 @@ these statements together:
 
 The gate was satisfied before implementation. P49 completed on 2026-08-07,
 closed G21 and G47, left the active queue, and promoted P47.2 as the sole
-`Ready` slice. The executed test-first plan remains under
-`docs/superpowers/plans/` as closeout evidence.
+`Ready` slice. The [executed test-first plan](../../plans/2026-08-07-p49-goal-default-unbudgeted.md)
+records the closeout evidence.

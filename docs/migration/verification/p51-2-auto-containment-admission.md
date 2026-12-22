@@ -6,7 +6,7 @@
 
 > **Ownership:** 只有实际取得 Darwin 隔离绑定的测试才能说明隔离效果。跳过的场景不能计为通过。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md) · [实施记录](../../superpowers/plans/2026-08-07-p51-2-auto-containment-admission.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p51-2-auto-containment-admission.md) · [当前文档 · 进程隔离](../../guides/permissions-and-safety.md) · [实施记录](../../plans/2026-08-07-p51-2-auto-containment-admission.md)
 
 [验收结论](#验收结论) · [行为与证据对照](#行为与证据对照) · [Commands and observed results](#commands-and-observed-results) · [如何区分失败与跳过](#如何区分失败与跳过)
 

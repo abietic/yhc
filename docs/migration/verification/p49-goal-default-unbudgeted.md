@@ -5,7 +5,7 @@
 
 > **Ownership:** 分别检查未填写配置、未设预算和显式设定正预算的情况，再验证重启后继续目标时能否区分这些状态。
 
-[验证索引](README.md) · [同项交付结果](../history/runtime/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md) · [实施记录](../../superpowers/plans/2026-08-07-p49-goal-default-unbudgeted.md)
+[验证索引](README.md) · [同项交付结果](../history/runtime/p49-goal-default-unbudgeted.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md) · [实施记录](../../plans/2026-08-07-p49-goal-default-unbudgeted.md)
 
 [行为约定](#行为约定) · [可重复的验证](#可重复的验证)
 
