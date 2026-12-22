@@ -86,17 +86,31 @@ function ownedResources(app) {
     }
     receipt.remainingProcesses = remaining().length;
     if (receipt.remainingProcesses) throw new Error('owned process survived');
-    for (const [dir, before] of directories) {
-      const after = fs.lstatSync(dir, {throwIfNoEntry:false});
-      if (!after) continue;
-      assert.ok(after.isDirectory() && before.dev === after.dev && before.ino === after.ino, 'control directory changed owner');
-      fs.rmSync(dir, {recursive:true});
-    }
-    receipt.controlDirectories = directories.size;
-    receipt.remainingControlDirectories = [...directories.keys()].filter(dir => fs.existsSync(dir)).length;
+    finishControlDirectories(directories, receipt);
   }
   sample();
   return {sample, finish};
+}
+
+function finishControlDirectories(directories, receipt) {
+  receipt.controlDirectories = directories.size;
+  let stage;
+  try {
+    for (const [dir, before] of directories) {
+      stage = 'inspect';
+      const after = fs.lstatSync(dir, {throwIfNoEntry:false});
+      if (!after) continue;
+      stage = 'identity';
+      assert.ok(after.isDirectory() && before.dev === after.dev && before.ino === after.ino, 'control directory changed owner');
+      stage = 'remove';
+      fs.rmSync(dir, {recursive:true});
+    }
+    stage = 'verify';
+    receipt.remainingControlDirectories = [...directories.keys()].filter(dir => fs.existsSync(dir)).length;
+  } catch (error) {
+    receipt.controlCleanupFailure = stage;
+    throw error;
+  }
 }
 
 async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, quietBatch, signal, receipt, save}) {
@@ -302,4 +316,4 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   }
 }
 
-module.exports = { expandCapability, hideAndMonitorViewer, runAttempt };
+module.exports = { expandCapability, finishControlDirectories, hideAndMonitorViewer, runAttempt };
