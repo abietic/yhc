@@ -218,6 +218,69 @@ class ActualTrialCreateTests(unittest.IsolatedAsyncioTestCase):
             session_id='digest-fixture__verifier', trial_paths=paths, task_env_config=TaskEnvironment(docker_image=reference),
             network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK), verifier_proof_dir=str(self.root / 'proofs'))
 
+    async def test_stall_watch_is_scoped_and_cannot_replace_grader_result(self):
+        from harbor.environments.docker.docker import DockerEnvironment
+        from scripts.terminal_bench.verifier_stall import StallWatch
+
+        env = self.isolated_environment(IMAGE)
+        self.addCleanup(env._isolation_overlay_dir.cleanup)
+        grade = '(/tests/test.sh) > /logs/verifier/test-stdout.txt 2>&1'
+        ready = asyncio.Event()
+
+        async def observe():
+            ready.set()
+            raise OSError('diagnostics unavailable')
+
+        async def execute(*args, **kwargs):
+            if 'NODE_OPTIONS' in (kwargs.get('env') or {}) and not kwargs['env']['NODE_OPTIONS'].startswith('existing'):
+                await asyncio.wait_for(ready.wait(), 1)
+            return 17
+
+        with patch.object(StallWatch, 'observe', side_effect=observe) as watch, \
+                patch.object(DockerEnvironment, 'exec', side_effect=execute) as run:
+            await env.exec(grade)
+            env._node_verifier = 'a' * 64
+            await env.exec('chmod +x /tests/test.sh')
+            await env.exec(grade, env={'NODE_OPTIONS': 'existing'})
+            watch.assert_not_called()
+            self.assertEqual(run.call_args.kwargs['env'], {'NODE_OPTIONS': 'existing'})
+            original = {'LANG': 'C'}
+            self.assertEqual(await env.exec(grade, env=original, timeout_sec=900), 17)
+            watch.assert_awaited_once()
+            self.assertEqual(run.call_args.args, (grade,))
+            self.assertEqual(run.call_args.kwargs['timeout_sec'], 900)
+            self.assertEqual(original, {'LANG': 'C'})
+            self.assertEqual(run.call_args.kwargs['env']['LANG'], 'C')
+            self.assertIn('--report-on-signal', run.call_args.kwargs['env']['NODE_OPTIONS'])
+
+    async def test_cancelled_grade_joins_observer(self):
+        from harbor.environments.docker.docker import DockerEnvironment
+        from scripts.terminal_bench.verifier_stall import StallWatch
+
+        env = self.isolated_environment(IMAGE)
+        self.addCleanup(env._isolation_overlay_dir.cleanup)
+        env._node_verifier = 'a' * 64
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def observe():
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def execute(*args, **kwargs):
+            await asyncio.Future()
+
+        with patch.object(StallWatch, 'observe', side_effect=observe), \
+                patch.object(DockerEnvironment, 'exec', side_effect=execute):
+            task = asyncio.create_task(env.exec('(/tests/test.sh) > /logs/verifier/test-stdout.txt 2>&1'))
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+            self.assertTrue(stopped.is_set())
+
     @unittest.skipUnless(os.name == 'posix', 'requires a POSIX process group')
     async def test_verifier_cancel_reaps_compose_plugin_holding_stdout(self):
         env = self.isolated_environment(IMAGE)

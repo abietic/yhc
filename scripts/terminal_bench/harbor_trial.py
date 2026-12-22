@@ -25,7 +25,9 @@ from harbor.models.task.verifier_mode import resolve_effective_verifier_env_conf
 from harbor.models.trial.config import TrialConfig
 from harbor.models.trial.paths import EnvironmentPaths
 from harbor.trial.trial import Trial, TrialEvent
+from harbor.utils.scripts import build_execution_command
 
+from scripts.terminal_bench import verifier_stall
 from scripts.terminal_bench.artifact_closeout import CloseoutError, project_native_session_artifacts
 from scripts.terminal_bench.trial_policy import (
     PolicyError, verify_compose, verify_container, verify_proof_directory,
@@ -244,6 +246,7 @@ class IsolatedDockerEnvironment(DockerEnvironment):
         self._isolation_overlay_dir = None
         self._isolation_overlay = None
         self._compose_verified = False
+        self._node_verifier = None
         self._agent_capture_source = None
         if verifier_proof_dir is None:
             raise PolicyError("host_owned_verifier_proof_required")
@@ -421,8 +424,31 @@ class IsolatedDockerEnvironment(DockerEnvironment):
             out.flush()
             os.fsync(out.fileno())
         self.verifier_proof_path.chmod(0o400)
+        if (self.environment_dir.name == 'tests'
+                and re.fullmatch(r'[0-9a-f]{64}', row['Id'])
+                and verifier_stall.supported((row.get('Config') or {}).get('Env') or [])):
+            self._node_verifier = row['Id']
+
+    async def exec(self, command, cwd=None, env=None, timeout_sec=None, user=None):
+        grade = build_execution_command('/tests/test.sh', '/logs/verifier/test-stdout.txt',
+                                        task_os=TaskOS.LINUX)
+        if (not self._node_verifier or command != grade
+                or 'NODE_OPTIONS' in (self._merge_env(env) or {})):
+            return await super().exec(command, cwd=cwd, env=env, timeout_sec=timeout_sec, user=user)
+
+        watch = verifier_stall.StallWatch(self._node_verifier,
+                                          self.verifier_proof_path.with_suffix('.stall.json'))
+        observer = asyncio.create_task(watch.observe())
+        try:
+            return await super().exec(command, cwd=cwd, env={**(env or {}), 'NODE_OPTIONS': watch.options},
+                                      timeout_sec=timeout_sec, user=user)
+        finally:
+            # Diagnostics cannot replace a grade, timeout or cancellation.
+            observer.cancel()
+            await asyncio.gather(observer, return_exceptions=True)
 
     async def stop(self, delete):
+        self._node_verifier = None
         try:
             return await super().stop(delete)
         finally:

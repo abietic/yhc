@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-21
 
 > **Ownership:** 配置可选的 Harbor 评分环境，区分任务得分与独立验证结果。
 
@@ -95,13 +95,23 @@ known. Every outcome keeps `can_resume_agent=false`; joint recovery proof
 and new dispatch admission remain separate requirements. This helper neither
 allocates money nor releases reservations.
 
+## Node 评分长时间没有输出
+
+先到宿主机的 `verifier_proof_dir` 查找与该次隔离凭据同名的 `*.stall.json`。它只用于排查卡顿，得分和超时仍以 Harbor 的官方结果为准。
+
+[隔离环境](../../scripts/terminal_bench/harbor_trial.py)只在断网的 `tests` 容器执行官方 `/tests/test.sh` 时启用采集。镜像须声明 Node 20、22 或 24 的完整版本，并提供 `/usr/local/bin/node`。已有 `NODE_OPTIONS` 时跳过采集。[观察器](../../scripts/terminal_bench/verifier_stall.py)每 10 秒检查进程和评分日志，连续至少 45 秒没变化时尝试采集一次。日志被缓冲、子进程仍在切换时不会触发。
+
+- 先看 `tasks` 中各系统线程在发信号前的状态和等待点，再看 `threads` 中主线程和 Worker 的原生栈、活跃句柄 `handles` 和仍被引用的句柄 `referenced`。计数按类型汇总。
+- [采集脚本](../../scripts/terminal_bench/verifier_snapshot.cjs)从评分脚本的子进程中选择一个进程，优先选择名称含 `vitest` 的进程。`candidate_count` 是候选数量，`pid` 是本次采样对象。信号回调可能出现在主线程栈顶，不能据此定位 JavaScript 源码行。单次快照也无法证明死锁。
+- `unavailable` 表示未拿到原生栈，有时仍能看到系统线程等待点。没有文件时，先查运行时条件、进程是否持续变化以及 Docker 是否可用。
+
 ## 离线复现
 
 Run the pure classification checks with the system Python. Run the actual
 Harbor factory checks in the virtualenv containing the pinned requirements:
 
 ```bash
-python3 -m unittest scripts.terminal_bench.test_trial_policy
+python3 -m unittest scripts.terminal_bench.test_trial_policy scripts.terminal_bench.test_verifier_stall
 python -m unittest scripts.terminal_bench.test_harbor_trial
 ```
 
@@ -133,3 +143,10 @@ and a `nobody` account. The check makes a root-only log directory, proves that
 a dropped-UID child can neither read nor write it, then downloads the trusted
 marker. This tests the effective filesystem boundary and log retrieval, not
 just the intended Compose settings.
+
+要复现 Node 卡顿，使用本机已缓存、符合上述条件且可写 `/tests` 的测试镜像。把 `CACHED_NODE_IMAGE_ID` 设为不可变镜像 ID。测试在临时容器内让 Node 和 Worker 等待，缩短采集等待时间，校验快照后放行并检查结果。它不运行原任务的官方测试。
+
+```bash
+YHC_BENCH_NODE_VERIFIER="$CACHED_NODE_IMAGE_ID" \
+  python -m unittest scripts.terminal_bench.test_verifier_stall_docker
+```
