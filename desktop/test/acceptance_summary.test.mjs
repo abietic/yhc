@@ -187,3 +187,43 @@ test('a cleanup flag cannot stand in for detach, directory and process evidence'
     }
   }
 });
+
+test('only complete watch-only evidence certifies batch silence; older business scores survive', () => {
+  const r = live('offset');
+  const record = () => summarizeEvidence([r]).records[0];
+  assert.equal(record().previewMode, 'no-preview');
+  assert.equal(record().quietTrace, 'untested');
+  assert.equal(record().status, 'pass');
+  r.quietBatch = true;
+  r.closePreview = false;
+  assert.equal(record().quietTrace, 'fail');
+  assert.equal(record().status, 'fail');
+  const p = r.attempts[0].preview;
+  p.traceVerified = true;
+  p.trace = {watchRequests:1, windows:[{kind:'preview', owner:'A', action:'watch',
+    created:1, shown:2, firstRequest:2, firstReply:3, renderReady:4, lastRequest:3, closed:5,
+    requested:2, replies:1, rejected:1, rejectAfterClose:1, late:0, replyAfterClose:0, focused:false}]};
+  assert.equal(record().previewMode, 'quiet-batch');
+  assert.equal(record().quietTrace, 'pass');
+  assert.equal(record().status, 'pass');
+  assert.equal(record().frames[0].preview.requested, 2);
+  assert.equal(record().frames[0].native, null);
+  p.trace.windows[0].requested++;
+  assert.equal(record().quietTrace, 'fail');
+  assert.equal(record().reason, 'preview-trace');
+  delete r.quietBatch;
+  assert.equal(record().quietTrace, 'untested');
+});
+
+test('frame accounting separates native starts and explicit tools, with no estimate for missing IPC', () => {
+  const r = live('offset');
+  const a = r.attempts[0];
+  a.nativeCaptures = {computer:[25],textedit:[6,11]};
+  a.turn.toolBatches = [['mcp__yhc-computer-use__screenshot','mcp__yhc-chat-browser__screenshot'],
+    ['mcp__yhc-chat-browser__screenshot']];
+  const sources = () => summarizeEvidence([r]).records[0].frames[0];
+  assert.deepEqual(sources(),{preview:null,native:{computer:1,textedit:2},screenshotTools:{computer:1,cdp:2}});
+  a.nativeCaptures.computer.push(-1);
+  delete a.turn.toolBatches;
+  assert.deepEqual(sources(), {preview:null,native:null,screenshotTools:null});
+});
