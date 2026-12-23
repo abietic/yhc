@@ -455,6 +455,46 @@ func TestLoaderRegisterShellHooksFromEnabledPlugins(t *testing.T) {
 	}
 }
 
+func TestPluginToolFailureClosesOnlyItsOwnInvocation(t *testing.T) {
+	root := t.TempDir()
+	writePluginManifest(t, filepath.Join(root, "tool-lifecycle"), `{
+		"name": "tool-lifecycle",
+		"hooks": [
+			{"event":"PreToolUse","command":"echo $HOOK_EVENT/$TOOL_USE_ID","matcher":"Edit"},
+			{"event":"PostToolUse","command":"echo $HOOK_EVENT/$TOOL_USE_ID","matcher":"Edit"},
+			{"event":"PostToolUseFailure","command":"echo $HOOK_EVENT/$TOOL_USE_ID","matcher":"Edit"}
+		]
+	}`)
+	loader := NewLoader(root)
+	if err := loader.Load(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &hooks.ShellHookConfig{}
+	if err := loader.RegisterShellHooks(cfg); err != nil {
+		t.Fatal(err)
+	}
+	executor := hooks.NewExecutor()
+	executor.RegisterShellHooks(cfg)
+	ctx := context.Background()
+	input := map[string]any{"file_path": "config.json"}
+	first := executor.ExecutePreTool(ctx, "Edit", "a", input)
+	failed := executor.ExecutePostToolFailure(ctx, "Edit", "a", input, errors.New("no match"))
+	next := executor.ExecutePostTool(ctx, "Edit", "b", input, "ok")
+	if len(failed.Attachments) != 1 || strings.TrimSpace(failed.Attachments[0].Content) != "PostToolUseFailure/a" {
+		t.Fatalf("missing failure settlement: %#v", failed.Attachments)
+	}
+	if len(first.Attachments) != 1 || strings.TrimSpace(first.Attachments[0].Content) != "PreToolUse/a" {
+		t.Fatalf("missing pre-tool identity: %#v", first.Attachments)
+	}
+	if len(next.Attachments) != 1 || strings.TrimSpace(next.Attachments[0].Content) != "PostToolUse/b" {
+		t.Fatalf("unexpected success callbacks: %#v", next.Attachments)
+	}
+	other := executor.ExecutePostToolFailure(ctx, "Read", "c", input, errors.New("missing file"))
+	if len(other.Attachments) != 0 {
+		t.Fatalf("mismatched tool received failure callback: %#v", other)
+	}
+}
+
 func TestLoaderRegisterShellHooksSkipsDisabledPlugins(t *testing.T) {
 	root := t.TempDir()
 	pluginDir := filepath.Join(root, "disabled-hook-plugin")

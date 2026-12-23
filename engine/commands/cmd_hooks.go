@@ -21,7 +21,7 @@ func executeHooks(ctx *CommandContext, args string) (*CommandResult, error) {
 	}
 	cfg := snapshot.Hooks
 
-	if cfg == nil || (len(cfg.PreToolHooks) == 0 && len(cfg.PostToolHooks) == 0 && len(cfg.UserPromptHooks) == 0) {
+	if cfg.Count() == 0 {
 		source := "runtime hook executor"
 		if cfg != nil && cfg.Source != "" {
 			source = cfg.Source
@@ -42,9 +42,10 @@ func executeHooks(ctx *CommandContext, args string) (*CommandResult, error) {
 
 	writeHookSection(&sb, "PreToolUse", cfg.PreToolHooks)
 	writeHookSection(&sb, "PostToolUse", cfg.PostToolHooks)
+	writeHookSection(&sb, "PostToolUseFailure", cfg.PostToolFailureHooks)
 	writeHookSection(&sb, "UserPromptSubmit", cfg.UserPromptHooks)
 
-	total := len(cfg.PreToolHooks) + len(cfg.PostToolHooks) + len(cfg.UserPromptHooks)
+	total := cfg.Count()
 	fmt.Fprintf(&sb, "Total: %d hook(s)\n", total)
 	sb.WriteString("\nHooks are read-only runtime inspection.")
 

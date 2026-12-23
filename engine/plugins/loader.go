@@ -632,6 +632,8 @@ func registerPackageShellHooks(config *hooks.ShellHookConfig, packages []*Plugin
 				config.PreToolHooks = append(config.PreToolHooks, *shellHook)
 			case hooks.HookEventPostToolUse:
 				config.PostToolHooks = append(config.PostToolHooks, *shellHook)
+			case hooks.HookEventPostToolUseFailure:
+				config.PostToolFailureHooks = append(config.PostToolFailureHooks, *shellHook)
 			case hooks.HookEventUserPromptSubmit:
 				config.UserPromptHooks = append(config.UserPromptHooks, *shellHook)
 			}
@@ -646,7 +648,7 @@ func pluginHookToShellHook(plugin *Plugin, pluginHook PluginHook) (*hooks.ShellH
 	}
 	event := hooks.HookEvent(pluginHook.Event)
 	switch event {
-	case hooks.HookEventPreToolUse, hooks.HookEventPostToolUse, hooks.HookEventUserPromptSubmit:
+	case hooks.HookEventPreToolUse, hooks.HookEventPostToolUse, hooks.HookEventPostToolUseFailure, hooks.HookEventUserPromptSubmit:
 	default:
 		return nil, nil
 	}
@@ -661,6 +663,8 @@ func pluginHookToShellHook(plugin *Plugin, pluginHook PluginHook) (*hooks.ShellH
 	switch event {
 	case hooks.HookEventPostToolUse:
 		phase = "post"
+	case hooks.HookEventPostToolUseFailure:
+		phase = "post_failure"
 	case hooks.HookEventUserPromptSubmit:
 		phase = "user_prompt"
 	default:
