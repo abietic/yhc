@@ -2,11 +2,14 @@
 
 // Only the scripted /second page and its returned viewer are instrumented.
 // No extra capture, IPC request, click, retry or change to the pixel deadline.
-function observeReplies({ ipcMain, nativeImage, BrowserWindow }, { start, session, epoch }) {
+function observeReplies({ ipcMain, nativeImage, BrowserWindow }, { start }) {
   const handlers = ipcMain._invokeHandlers;
   const original = handlers.get('preview:frame');
   const viewer = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/floating-preview/index.html'));
   const sender = viewer.webContents;
+  // ChromePreview owns the viewer socket (epoch 0). Pause/resume uses a
+  // separate backend binding. Compare replies only within this viewer.
+  let viewerSession;
   const rows = [];
   const now = () => Date.now() - start;
   async function observed(event, ...args) {
@@ -21,8 +24,13 @@ function observeReplies({ ipcMain, nativeImage, BrowserWindow }, { start, sessio
       throw error;
     }
     row.reply = now();
-    row.bound = value?.kind === 'chrome' && value.session === session && value.epoch === epoch;
-    if (row.bound) {
+    if (value?.kind === 'chrome' && typeof value.session === 'string' && value.epoch === 0) {
+      viewerSession ??= value.session;
+    }
+    row.sameViewer = viewerSession !== undefined && value?.kind === 'chrome' &&
+      value.session === viewerSession && value.epoch === 0;
+    if (row.sameViewer) {
+      row.previewEpoch = value.epoch;
       row.document = value.document;
       row.second = value.page === '/second';
       // Defer the test-only JPEG probe until the handler has returned.
@@ -82,8 +90,7 @@ function observeViewer(start) {
 
 async function observeHandoff(app, page, viewer, returned, state) {
   const start = Date.now();
-  const { session, epoch } = returned;
-  const trace = { epoch, samples: [] };
+  const trace = { handbackEpoch: returned.epoch, samples: [] };
   state.mark = name => { trace[name] = Date.now() - start; };
   await page.evaluate(start => {
     const changes = [];
@@ -97,7 +104,7 @@ async function observeHandoff(app, page, viewer, returned, state) {
       return changes;
     };
   }, start);
-  await app.evaluate(observeReplies, { start, session, epoch });
+  await app.evaluate(observeReplies, { start });
   await viewer.evaluate(observeViewer, start);
   return {
     sample(color) {
