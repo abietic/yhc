@@ -236,10 +236,19 @@ func extractFilePathFromInput(toolInput map[string]any) string {
 // ShellHookConfig holds all shell-based hooks loaded from configuration.
 // Mirrors the hooks settings structure from the reference.
 type ShellHookConfig struct {
-	Source          string      `json:"-"`
-	PreToolHooks    []ShellHook `json:"pre_tool_hooks"`
-	PostToolHooks   []ShellHook `json:"post_tool_hooks"`
-	UserPromptHooks []ShellHook `json:"user_prompt_hooks"`
+	Source               string      `json:"-"`
+	PreToolHooks         []ShellHook `json:"pre_tool_hooks"`
+	PostToolHooks        []ShellHook `json:"post_tool_hooks"`
+	PostToolFailureHooks []ShellHook `json:"post_tool_failure_hooks,omitempty"`
+	UserPromptHooks      []ShellHook `json:"user_prompt_hooks"`
+}
+
+// Count includes all phases, even projects with failure-only hooks.
+func (config *ShellHookConfig) Count() int {
+	if config == nil {
+		return 0
+	}
+	return len(config.PreToolHooks) + len(config.PostToolHooks) + len(config.PostToolFailureHooks) + len(config.UserPromptHooks)
 }
 
 // ShellHookResult captures the outcome of a shell hook execution.
@@ -279,9 +288,10 @@ const shellHookTerminationGracePeriod = 250 * time.Millisecond
 // hooksJSON is the on-disk representation of .claude/hooks.json.
 // It uses string durations for timeout (e.g., "30s", "5m").
 type hooksJSON struct {
-	PreToolUse       []hookEntryJSON `json:"PreToolUse"`
-	PostToolUse      []hookEntryJSON `json:"PostToolUse"`
-	UserPromptSubmit []hookEntryJSON `json:"UserPromptSubmit"`
+	PreToolUse         []hookEntryJSON `json:"PreToolUse"`
+	PostToolUse        []hookEntryJSON `json:"PostToolUse"`
+	PostToolUseFailure []hookEntryJSON `json:"PostToolUseFailure"`
+	UserPromptSubmit   []hookEntryJSON `json:"UserPromptSubmit"`
 }
 
 type hookEntryJSON struct {
@@ -316,18 +326,27 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 		return nil, fmt.Errorf("parse hooks config: %w", err)
 	}
 
-	cfg := &ShellHookConfig{Source: path}
+	return &ShellHookConfig{
+		Source:               path,
+		PreToolHooks:         shellCommands(raw.PreToolUse, "pre"),
+		PostToolHooks:        shellCommands(raw.PostToolUse, "post"),
+		PostToolFailureHooks: shellCommands(raw.PostToolUseFailure, "post_failure"),
+		UserPromptHooks:      shellCommands(raw.UserPromptSubmit, "user_prompt"),
+	}, nil
+}
 
-	for _, entry := range raw.PreToolUse {
+func shellCommands(entries []hookEntryJSON, phase string) []ShellHook {
+	var result []ShellHook
+	for _, entry := range entries {
 		for _, h := range entry.Hooks {
 			timeout := DefaultShellHookTimeout
 			if h.Timeout > 0 {
 				timeout = time.Duration(h.Timeout) * time.Second
 			}
-			cfg.PreToolHooks = append(cfg.PreToolHooks, ShellHook{
+			result = append(result, ShellHook{
 				Command:       h.Command,
 				Timeout:       timeout,
-				Phase:         "pre",
+				Phase:         phase,
 				ToolPattern:   entry.Matcher,
 				If:            h.If,
 				Async:         h.Async || h.AsyncRewake,
@@ -336,46 +355,7 @@ func LoadShellHooks(configDir string) (*ShellHookConfig, error) {
 			})
 		}
 	}
-
-	for _, entry := range raw.PostToolUse {
-		for _, h := range entry.Hooks {
-			timeout := DefaultShellHookTimeout
-			if h.Timeout > 0 {
-				timeout = time.Duration(h.Timeout) * time.Second
-			}
-			cfg.PostToolHooks = append(cfg.PostToolHooks, ShellHook{
-				Command:       h.Command,
-				Timeout:       timeout,
-				Phase:         "post",
-				ToolPattern:   entry.Matcher,
-				If:            h.If,
-				Async:         h.Async || h.AsyncRewake,
-				AsyncRewake:   h.AsyncRewake,
-				StatusMessage: h.StatusMessage,
-			})
-		}
-	}
-
-	for _, entry := range raw.UserPromptSubmit {
-		for _, h := range entry.Hooks {
-			timeout := DefaultShellHookTimeout
-			if h.Timeout > 0 {
-				timeout = time.Duration(h.Timeout) * time.Second
-			}
-			cfg.UserPromptHooks = append(cfg.UserPromptHooks, ShellHook{
-				Command:       h.Command,
-				Timeout:       timeout,
-				Phase:         "user_prompt",
-				ToolPattern:   entry.Matcher,
-				If:            h.If,
-				Async:         h.Async || h.AsyncRewake,
-				AsyncRewake:   h.AsyncRewake,
-				StatusMessage: h.StatusMessage,
-			})
-		}
-	}
-
-	return cfg, nil
+	return result
 }
 
 // ExecuteShellHook runs a single shell hook command with the provided
@@ -547,44 +527,7 @@ func RunPreToolHooks(
 		return nil, nil
 	}
 
-	var results []*ShellHookResult
-
-	for i := range config.PreToolHooks {
-		hook := &config.PreToolHooks[i]
-		if !matchToolPattern(hook.ToolPattern, toolName) {
-			continue
-		}
-		if !hook.MatchesCondition(toolName, toolInput) {
-			continue
-		}
-
-		env := buildHookEnv("PreToolUse", toolName, toolInput, "")
-
-		// Async hooks transfer ownership to the engine's hook executor.
-		if hook.Async || hook.AsyncRewake {
-			dispatchAsyncShellHook(ctx, "PreToolUse", toolName, hook, env)
-			continue
-		}
-
-		// Emit status if configured.
-		if hook.StatusMessage != "" {
-			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "running")
-		}
-
-		result, err := ExecuteShellHook(ctx, hook, env)
-
-		if hook.StatusMessage != "" {
-			emitHookStatus(ctx, hook.Command, hook.StatusMessage, "completed")
-		}
-
-		if err != nil {
-			results = append(results, failedShellHookResult(hook, err))
-			continue
-		}
-		results = append(results, result)
-	}
-
-	return results, nil
+	return runToolShellHooks(ctx, config.PreToolHooks, HookEventPreToolUse, toolName, "", toolInput, ""), nil
 }
 
 // RunPostToolHooks runs all post-tool hooks that match the given tool name.
@@ -603,10 +546,26 @@ func RunPostToolHooks(
 		return nil, nil
 	}
 
+	return runToolShellHooks(ctx, config.PostToolHooks, HookEventPostToolUse, toolName, "", toolInput, toolResult), nil
+}
+
+func runToolShellHooks(
+	ctx context.Context,
+	configured []ShellHook,
+	event HookEvent,
+	toolName, toolUseID string,
+	toolInput map[string]any,
+	toolResult string,
+) []*ShellHookResult {
 	var results []*ShellHookResult
 
-	for i := range config.PostToolHooks {
-		hook := &config.PostToolHooks[i]
+	for i := range configured {
+		// A cancelled execution can itself report failure. Do not launch
+		// detached shell work for a turn that has already been cancelled.
+		if event == HookEventPostToolUseFailure && ctx != nil && ctx.Err() != nil {
+			break
+		}
+		hook := &configured[i]
 		if !matchToolPattern(hook.ToolPattern, toolName) {
 			continue
 		}
@@ -614,11 +573,12 @@ func RunPostToolHooks(
 			continue
 		}
 
-		env := buildHookEnv("PostToolUse", toolName, toolInput, toolResult)
+		env := buildHookEnv(string(event), toolName, toolInput, toolResult)
+		env["TOOL_USE_ID"] = toolUseID
 
 		// Async hooks transfer ownership to the engine's hook executor.
 		if hook.Async || hook.AsyncRewake {
-			dispatchAsyncShellHook(ctx, "PostToolUse", toolName, hook, env)
+			dispatchAsyncShellHook(ctx, string(event), toolName, hook, env)
 			continue
 		}
 
@@ -640,7 +600,7 @@ func RunPostToolHooks(
 		results = append(results, result)
 	}
 
-	return results, nil
+	return results
 }
 
 // matchToolPattern checks whether toolName matches the given pattern.

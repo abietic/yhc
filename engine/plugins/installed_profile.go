@@ -156,7 +156,7 @@ func (p *RuntimeProfile) ConfigureInstalled(path string, selection Selection) (*
 			return registry, err
 		}
 	}
-	if len(shell.PreToolHooks)+len(shell.PostToolHooks)+len(shell.UserPromptHooks) > 0 {
+	if shell.Count() > 0 {
 		load := factories.LoadShellHooks
 		factories.LoadShellHooks = func(cwd string) (*hooks.ShellHookConfig, error) {
 			base, err := load(cwd)
@@ -169,6 +169,7 @@ func (p *RuntimeProfile) ConfigureInstalled(path string, selection Selection) (*
 			}
 			cfg.PreToolHooks = slices.Concat(cfg.PreToolHooks, shell.PreToolHooks)
 			cfg.PostToolHooks = slices.Concat(cfg.PostToolHooks, shell.PostToolHooks)
+			cfg.PostToolFailureHooks = slices.Concat(cfg.PostToolFailureHooks, shell.PostToolFailureHooks)
 			cfg.UserPromptHooks = slices.Concat(cfg.UserPromptHooks, shell.UserPromptHooks)
 			return &cfg, nil
 		}

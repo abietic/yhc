@@ -16,5 +16,5 @@ func (e *Executor) HasWorkspaceMutationHooks() bool {
 		return true
 	}
 	config := e.ShellHookSnapshot()
-	return config != nil && len(config.PreToolHooks)+len(config.PostToolHooks)+len(config.UserPromptHooks) > 0
+	return config.Count() > 0
 }
