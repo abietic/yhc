@@ -125,7 +125,7 @@ async function main() {
         report.cases[mode] = evidence;
         await runHandoff({...args, liveProvider, evidence});
       } else {
-        if (watchOnly) args.evidence = report.cases[mode] = {};
+        if (mode === 'handoff') args.evidence = report.cases[mode] = {};
         report.cases[mode] = mode === 'handoff' ? await runHandoff(args) : await runCleanup(args);
       }
       assert.deepEqual(dailyChrome(), baseline, 'the original Chrome process changed during ' + mode);

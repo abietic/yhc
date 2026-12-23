@@ -125,6 +125,7 @@ function fixtureServer(state) {
         state.clickRequests++;
         if (state.phase !== 'returned' || state.agentClicks !== 0) return response.writeHead(409).end();
         state.agentClicks++;
+        state.mark?.('click');
         return response.writeHead(204).end();
       }
       if (url.pathname !== '/v1/responses' || request.method !== 'POST') return response.writeHead(404).end();
@@ -208,6 +209,7 @@ function fixtureServer(state) {
       if (state.flow === 'final-snapshot-output') {
         assert.match(outputFor(requestBody.input, 'final-snapshot'), /AGENT ACTION COMPLETE/);
         state.snapshots++;
+        state.mark?.('readback');
         state.flow = 'complete';
         return sendResponse(response, message('Handoff completed.'), sequence);
       }
@@ -301,7 +303,7 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     {title:'YHC packaged handoff B', path:'/second?opaque=two#second'},
   ];
   const { _electron, chromium } = require('playwright-core');
-  let app;
+  let app, probe, frameTrace;
   let browser;
   let editor;
   let permissions;
@@ -333,7 +335,7 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     const environment = testEnvironment({ home, tmp, shim, profile, chromiumPath, root, providerEnv, npmCache });
     app = await _electron.launch({ executablePath: executable, args: [`--user-data-dir=${data}`, '--use-mock-keychain', ...(watchOnly ? ['--watch-only-previews'] : [])], env: environment, timeout: 30_000 });
     const main = await app.firstWindow();
-    if (watchOnly) await require('./preview-observer.cjs').observePreviews(app);
+    if (!liveProvider) await require('./preview-observer.cjs').observePreviews(app);
     main.setDefaultTimeout(30_000);
     await app.evaluate(({ dialog }, values) => { dialog.showOpenDialog = async (_window, options) => options?.title?.includes('Chrome profile') ? { canceled: false, filePaths: [values.profileDirectory] } : { canceled: false, filePaths: [values.project] }; }, { profileDirectory, project });
     await main.locator('#new-session').click();
@@ -446,6 +448,7 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
       return [window.isAlwaysOnTop(), window.isVisible(), window.isFocusable(), window.isFocused()];
     });
     assert.deepEqual(passive, [true, true, false, false]);
+    probe = await require('./handoff-trace.cjs').observeHandoff(app, second, resumed, returned, state);
     editor = spawn(editorPath, [root], {stdio:'ignore', env:{HOME:home, TMPDIR:tmp, PATH:process.env.PATH}});
     await guarded(() => fs.existsSync(path.join(root, 'armed')), 'foreground editor');
     await start('Use browser_snapshot, click Agent action once, then browser_snapshot.');
@@ -453,9 +456,11 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     assert.equal(state.clickRequests, 1, 'every click request, including rejected duplicates, is counted');
     const after = await until(async () => {
       const color = await previewColor(resumed);
-      if (watchOnly) evidence.lastColor = color;
+      probe.sample(color);
+      if (evidence) evidence.lastColor = color;
       return color && color[0] > color[1] && color[2] > color[1] ? color : null;
     }, 'purple post-action preview', 12_000, signal);
+    frameTrace = await probe.finish();
     await guarded(() => fs.existsSync(path.join(root, 'typed')), 'at least ten foreground keys');
     await fsp.writeFile(path.join(root, 'stop'), '');
     await guarded(() => fs.existsSync(path.join(root, 'focus.json')), 'foreground typing evidence');
@@ -483,25 +488,30 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     await main.evaluate(([id, browserID]) => window.yhcDesktop.chatBrowser('disconnect', id, browserID), [sessionID, binding.id]);
     assert.equal((await status()).state, 'none');
     await guarded(() => resumed.isClosed(), 'preview close after disconnect');
+    const trace = await require('./preview-observer.cjs').traceFor(app);
+    frameTrace.windows = trace.windows;
     let watchTrace;
     if (watchOnly) {
-      watchTrace = await require('./preview-observer.cjs').traceFor(app);
+      watchTrace = trace;
       assert.equal(watchTrace.watchRequests, 2);
       assert.equal(watchTrace.unattributedRequest, undefined);
       assert.deepEqual(watchTrace.windows.map(row => row.action), ['watch','watch']);
       assert.ok(watchTrace.windows.every(row => row.kind === 'chrome' && row.replies > 0 &&
         !row.focused && !row.late && !row.replyAfterClose && row.lastRequest <= row.closed));
     }
-    return {localhostOnly:true, profileType:'generated', model:'scripted-localhost', watchTrace,
+    return {localhostOnly:true, profileType:'generated', model:'scripted-localhost', watchTrace, frameTrace,
       firstTabSelected:state.firstSelected, secondTabSelected:state.secondSelected, clearedTarget:true, closedTabHandbackRejected:true, identicalURL:true, crossClientStaleEpochRejected:true,
       selectedActionClicks:state.agentClicks, clickRequests:state.clickRequests, snapshots:state.snapshots,
       pausedToolRejected:state.pausedRejected, manualMarkerAccepted:state.manualComplete, disconnected:true,
       foregroundTyping:focus, passive, selectedFrame:{before, after}};
   } catch (error) {
-    if (watchOnly && evidence && app) {
+    if (!liveProvider && evidence && app) {
+      evidence.frameTrace = frameTrace ?? await probe?.finish();
       evidence.clickRequests = state.clickRequests;
       evidence.snapshots = state.snapshots;
-      evidence.watchTrace = await require('./preview-observer.cjs').traceFor(app).catch(() => null);
+      const trace = await require('./preview-observer.cjs').traceFor(app).catch(() => null);
+      if (watchOnly) evidence.watchTrace = trace;
+      if (evidence.frameTrace) evidence.frameTrace.windows = trace?.windows;
     }
     throw error;
   } finally {
