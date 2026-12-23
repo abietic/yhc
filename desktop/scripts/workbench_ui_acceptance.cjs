@@ -983,6 +983,14 @@ async function main() {
         await goalPage.setViewportSize({ width: 390, height: 844 });
         assert.equal(await goalPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await screenshot(goalPage, surface + '-goal-narrow');
+        // Playwright click would scroll a clipped action into view and hide the regression.
+        assert.ok(await goalAction('clear').evaluate(button => {
+          const r = button.getBoundingClientRect();
+          const bar = button.closest('.capability-bar').getBoundingClientRect();
+          return document.activeElement === button && r.top >= bar.top && r.bottom <= bar.bottom &&
+            r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+            button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }), 'the focused Goal action fits before auto-scroll');
         await goalAction('clear').click();
         await goalPage.locator('#confirm-accept').click();
         await goalPage.waitForFunction(() => !document.querySelector('[data-goal-operation="create"]').hidden);
