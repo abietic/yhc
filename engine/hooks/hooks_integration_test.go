@@ -13,6 +13,60 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+func TestFailureOnlyShellConfigSurvivesRegistration(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".claude")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"PostToolUseFailure":[{"matcher":"Edit","hooks":[{"command":"echo failed >&2; exit 2","timeout":2}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "hooks.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadShellHooks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Count() != 1 || len(cfg.PostToolFailureHooks) != 1 || cfg.PostToolFailureHooks[0].Timeout != 2*time.Second {
+		t.Fatalf("unexpected failure-only configuration: %#v", cfg)
+	}
+	executor := NewExecutor()
+	executor.RegisterShellHooks(cfg)
+	cfg.PostToolFailureHooks[0].Command = "exit 0"
+	if !executor.HasWorkspaceMutationHooks() {
+		t.Fatal("missing failure hook in workspace capture")
+	}
+	ctx := context.Background()
+	success := executor.ExecutePostTool(ctx, "Edit", "first", nil, "ok")
+	if success.PreventContinuation || len(success.Attachments) > 0 {
+		t.Fatalf("failure hook ran on success: %#v", success)
+	}
+	failure := executor.ExecutePostToolFailure(ctx, "Edit", "second", nil, os.ErrNotExist)
+	if !failure.PreventContinuation || failure.StopReason != "failed" {
+		t.Fatalf("failure hook did not use the registered snapshot: %#v", failure)
+	}
+}
+
+func TestCancelledToolFailureDoesNotStartShellHooks(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	executor := NewExecutor()
+	started := make(chan struct{}, 1)
+	executor.SetAsyncShellCompletionHandler(func(c AsyncShellHookCompletion) {
+		if c.Phase == "running" {
+			started <- struct{}{}
+		}
+	})
+	executor.RegisterShellHooks(&ShellHookConfig{PostToolFailureHooks: []ShellHook{
+		{Command: "exit 2", ToolPattern: "Edit", Async: true},
+		{Command: "exit 2", ToolPattern: "Edit"},
+	}})
+	result := executor.ExecutePostToolFailure(ctx, "Edit", "cancelled", nil, ctx.Err())
+	if len(started) != 0 || result.PreventContinuation || len(result.Attachments) != 0 {
+		t.Fatalf("cancelled tool started failure hooks: %#v", result)
+	}
+}
+
 func TestPreToolShellHookJSONProtocol(t *testing.T) {
 	executor := NewExecutor()
 	executor.RegisterShellHooks(&ShellHookConfig{PreToolHooks: []ShellHook{{

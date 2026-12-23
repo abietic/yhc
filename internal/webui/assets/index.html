@@ -167,7 +167,7 @@
           <div id="command-completion" class="command-completion" hidden></div>
           <span id="command-completion-status" class="completion-status" role="status" aria-live="polite"></span>
           <div id="capability-bar" class="capability-bar" aria-label="Conversation capabilities">
-            <details class="capability" id="browser-capability">
+            <details class="capability" name="composer-tools" id="browser-capability">
               <summary>Browser <span id="chat-browser-state" class="capability-state" aria-live="polite">Available</span></summary>
               <section id="chat-browser" class="chat-browser" aria-label="App or browser for this conversation" hidden>
                 <div class="chat-browser-copy">
@@ -176,10 +176,10 @@
                   <p id="chat-browser-status" role="status" aria-live="polite" hidden></p>
                 </div>
                 <div class="chat-browser-actions">
-                  <label>Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
-                  <button id="chat-browser-preview" class="quiet" type="button">Open preview</button>
-                  <button id="chat-browser-chrome" class="quiet" type="button">Use Chrome</button>
-                  <button id="chat-browser-textedit" class="quiet" type="button" hidden>Use TextEdit</button>
+                  <label class="attach-target">Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
+                  <button id="chat-browser-preview" class="quiet attach-target" type="button">Open preview</button>
+                  <button id="chat-browser-chrome" class="quiet attach-target" type="button">Use Chrome</button>
+                  <button id="chat-browser-textedit" class="quiet attach-target" type="button" hidden>Use TextEdit</button>
                   <button id="chat-browser-refresh" class="quiet" type="button">Refresh</button>
                   <button id="chat-browser-watch" class="quiet" type="button" hidden>Show preview</button>
                   <button id="chat-browser-control" class="quiet" type="button" hidden>Take over</button>
@@ -187,7 +187,7 @@
                 </div>
               </section>
             </details>
-            <details class="capability" id="computer-capability">
+            <details class="capability" name="composer-tools" id="computer-capability">
               <summary>Computer <span id="chat-computer-state" class="capability-state" aria-live="polite">Available</span></summary>
               <section id="chat-computer" class="chat-browser" aria-label="Desktop computer for this conversation" hidden>
                 <div class="chat-browser-copy">
@@ -196,8 +196,8 @@
                   <p id="chat-computer-status" role="status" aria-live="polite" hidden></p>
                 </div>
                 <div class="chat-browser-actions">
-                  <button id="chat-computer-computer" class="quiet" type="button">Use computer</button>
-                  <button id="chat-computer-textedit" class="quiet" type="button">Use TextEdit</button>
+                  <button id="chat-computer-computer" class="quiet attach-target" type="button">Use computer</button>
+                  <button id="chat-computer-textedit" class="quiet attach-target" type="button">Use TextEdit</button>
                   <button id="chat-computer-refresh" class="quiet" type="button">Refresh</button>
                   <button id="chat-computer-watch" class="quiet" type="button" hidden>Show preview</button>
                   <button id="chat-computer-control" class="quiet" type="button" hidden>Pause agent</button>
@@ -205,11 +205,11 @@
                 </div>
               </section>
             </details>
-            <details class="capability" id="goal-capability">
+            <details class="capability" name="composer-tools" id="goal-capability">
               <summary>Goal <span id="goal-state" class="capability-state" aria-live="polite">Available</span></summary>
               <section id="goal-panel" class="goal-panel" aria-label="Goal" hidden></section>
             </details>
-            <details class="capability" id="browser-takeover-capability">
+            <details class="capability" name="composer-tools" id="browser-takeover-capability">
               <summary>Browser control <span id="browser-takeover-state" class="capability-state" aria-live="polite">Available</span></summary>
               <section id="browser-takeover" class="browser-takeover" aria-label="Isolated browser control" hidden>
                 <div class="browser-takeover-copy">

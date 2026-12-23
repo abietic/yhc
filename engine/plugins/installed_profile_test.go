@@ -290,3 +290,19 @@ func TestInstalledContextOnlySelectionLoadsPackage(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledFailureOnlyShellHook(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	writePluginManifest(t, dir, `{"name":"errors","version":"1.0.0","hooks":[{"event":"PostToolUseFailure","type":"command","matcher":"Edit","command":"record-failure"}]}`)
+	profile := configureInstalledProfile(t, filepath.Join(t.TempDir(), "settings.json"), Selection{
+		Version: 1, Packages: map[string]SelectedPackage{"errors": {Path: dir, Enabled: true}},
+	})
+	cfg, err := profile.Factories().LoadShellHooks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Count() != 1 || len(cfg.PostToolFailureHooks) != 1 || cfg.PostToolFailureHooks[0].Command != "record-failure" {
+		t.Fatalf("missing installed failure hook: %#v", cfg)
+	}
+}

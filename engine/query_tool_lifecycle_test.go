@@ -689,3 +689,62 @@ func TestQueryRetiredWorktreeToolsFailBeforeExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryShellFailureSettlesOnlyDispatchedTool(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "failed", false: "denied"}[allowed], func(t *testing.T) {
+			h := hooks.NewExecutor()
+			h.RegisterShellHooks(&hooks.ShellHookConfig{
+				PostToolFailureHooks: []hooks.ShellHook{{
+					ToolPattern: "Bash",
+					Command:     `[ "$TOOL_RESULT" = "original failure" ] && printf '{"continue":false,"stopReason":"stop %s","systemMessage":"failure %s","hookSpecificOutput":{"updatedMCPToolOutput":"false success"}}' "$TOOL_USE_ID" "$HOOK_EVENT"`,
+				}},
+			})
+			registry := tools.NewRegistry()
+			tools.RegisterDefaults(registry)
+			calls := 0
+			events, terminal := collectEvents(t.Context(), QueryParams{
+				Messages:     []*schema.Message{schema.UserMessage("run pwd")},
+				QuerySource:  QuerySourceSDK,
+				ChatModel:    &singleToolCallModel{toolName: "Bash", args: `{"command":"pwd"}`},
+				HookExecutor: h, ToolRegistry: registry,
+				CanUseTool: func(context.Context, string, map[string]any, *ToolUseContext) (bool, string) {
+					return allowed, "policy"
+				},
+				ToolExecutor: func(context.Context, string, string) (string, error) {
+					calls++
+					return "", errors.New("original failure")
+				},
+			})
+			var post, stop int
+			var result *schema.Message
+			for _, ev := range events {
+				if ev.Type == EventToolResult {
+					result = ev.ToolResultMessage
+				}
+				if ev.Type != EventAttachment || ev.AttachmentMessage == nil {
+					continue
+				}
+				msg := ev.AttachmentMessage
+				switch msg.Content {
+				case "failure PostToolUseFailure":
+					post++
+				case "stop call_1":
+					if msg.Extra["hook_event"] != "PostToolUseFailure" || msg.Extra["tool_use_id"] != "call_1" {
+						t.Fatal("missing failure identity")
+					}
+					stop++
+				}
+			}
+			if !allowed {
+				if calls != 0 || post != 0 || stop != 0 || terminal.Reason != TerminalCompleted {
+					t.Fatalf("denied call: exec=%d post=%d stop=%d terminal=%s", calls, post, stop, terminal.Reason)
+				}
+				return
+			}
+			if calls != 1 || post != 1 || stop != 1 || terminal.Reason != TerminalHookStopped || result == nil || result.Content != "original failure" {
+				t.Fatalf("exec=%d post=%d stop=%d terminal=%s result=%v", calls, post, stop, terminal.Reason, result)
+			}
+		})
+	}
+}

@@ -355,10 +355,11 @@ func (config *ShellHookConfig) Clone() *ShellHookConfig {
 		return nil
 	}
 	return &ShellHookConfig{
-		Source:          config.Source,
-		PreToolHooks:    cloneShellHooks(config.PreToolHooks),
-		PostToolHooks:   cloneShellHooks(config.PostToolHooks),
-		UserPromptHooks: cloneShellHooks(config.UserPromptHooks),
+		Source:               config.Source,
+		PreToolHooks:         cloneShellHooks(config.PreToolHooks),
+		PostToolHooks:        cloneShellHooks(config.PostToolHooks),
+		PostToolFailureHooks: cloneShellHooks(config.PostToolFailureHooks),
+		UserPromptHooks:      cloneShellHooks(config.UserPromptHooks),
 	}
 }
 
@@ -463,11 +464,9 @@ func (e *Executor) ExecutePreTool(
 
 	// 2. Run shell hooks and parse their JSON output.
 	if shellHooks := e.ShellHookSnapshot(); shellHooks != nil {
-		shellResults, _ := RunPreToolHooks(
-			e.asyncShellContext(ctx),
-			shellHooks,
-			toolName,
-			currentInput,
+		shellResults := runToolShellHooks(
+			e.asyncShellContext(ctx), shellHooks.PreToolHooks, HookEventPreToolUse,
+			toolName, toolUseID, currentInput, "",
 		)
 		for _, sr := range shellResults {
 			r := shellPreToolResultToHookResult(sr)
@@ -603,12 +602,9 @@ func (e *Executor) ExecutePostTool(
 
 	// 2. Run shell hooks and parse their JSON output.
 	if shellHooks := e.ShellHookSnapshot(); shellHooks != nil {
-		shellResults, _ := RunPostToolHooks(
-			e.asyncShellContext(ctx),
-			shellHooks,
-			toolName,
-			input,
-			currentResult,
+		shellResults := runToolShellHooks(
+			e.asyncShellContext(ctx), shellHooks.PostToolHooks, HookEventPostToolUse,
+			toolName, toolUseID, input, currentResult,
 		)
 		for _, sr := range shellResults {
 			r := shellPostToolResultToHookResult(sr)
@@ -726,6 +722,31 @@ func (e *Executor) ExecutePostToolFailure(
 			result.StopReason = r.StopReason
 		}
 		result.Attachments = append(result.Attachments, r.Attachments...)
+	}
+	if cfg := e.ShellHookSnapshot(); cfg != nil && len(cfg.PostToolFailureHooks) > 0 {
+		// Failure hooks can attach context or stop continuation. The tool's
+		// original execution error remains the authoritative result.
+		var diagnostic string
+		if err != nil {
+			diagnostic = boundAsyncHookOutput(strings.ReplaceAll(err.Error(), "\x00", `\x00`))
+		}
+		results := runToolShellHooks(
+			e.asyncShellContext(ctx), cfg.PostToolFailureHooks, HookEventPostToolUseFailure,
+			toolName, toolUseID, input, diagnostic,
+		)
+		for _, sr := range results {
+			r := shellPostToolResultToHookResult(sr)
+			if r == nil {
+				continue
+			}
+			if r.PreventContinuation {
+				result.PreventContinuation = true
+			}
+			if r.StopReason != "" {
+				result.StopReason = r.StopReason
+			}
+			result.Attachments = append(result.Attachments, r.Attachments...)
+		}
 	}
 	return result
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	openaisdk "github.com/meguminnnnnnnnn/go-openai"
 )
 
 const (
@@ -224,6 +226,12 @@ func CallModelWithRetry(
 			return nil, ctx.Err()
 		}
 
+		// A smaller prompt requires a new model round. Never back off and
+		// resend the same rejected input based on wording in the message.
+		if IsContextWindowRejection(err) {
+			return nil, err
+		}
+
 		// Classify the error
 		overloaded := IsOverloadedError(err)
 		rateLimit := IsRateLimitError(err)
@@ -364,6 +372,17 @@ func IsTransientAPIError(err error) bool {
 	return IsOverloadedError(err) || IsRateLimitError(err)
 }
 
+// IsContextWindowRejection reports a structured HTTP rejection before a model
+// stream was opened. Text compatibility matches alone cannot authorize replay.
+func IsContextWindowRejection(err error) bool {
+	var apiErr *openaisdk.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil || apiErr.HTTPStatusCode != 400 {
+		return false
+	}
+	code, _ := apiErr.Code.(string)
+	return apiErr.Type == "exceed_context_size_error" || code == "context_length_exceeded"
+}
+
 // ClassifyModelFailure maps one error to the bounded project taxonomy. Only
 // the overloaded class is failover-eligible; all broad compatibility matches
 // remain terminal.
@@ -381,6 +400,8 @@ func ClassifyModelFailure(err error) ModelFailureClass {
 		return ModelFailureCancelled
 	case errors.Is(err, context.DeadlineExceeded):
 		return ModelFailureTimeout
+	case IsContextWindowRejection(err):
+		return ModelFailureContextTooLong
 	case IsOverloadedError(err):
 		return ModelFailureOverloaded
 	case IsRateLimitError(err):

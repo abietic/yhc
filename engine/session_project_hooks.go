@@ -22,7 +22,7 @@ func (e *QueryEngine) bindInitialProjectHooks(mode queryEngineConstructionOption
 	// Startup is best-effort and preserves hooks injected by an embedder
 	// when discovery contributes none. Restore replaces even an empty set.
 	cfg := project.config
-	if cfg != nil && len(cfg.PreToolHooks)+len(cfg.PostToolHooks)+len(cfg.UserPromptHooks) > 0 {
+	if cfg.Count() > 0 {
 		project.activate()
 	}
 }

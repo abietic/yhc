@@ -28,7 +28,13 @@ owns the tool-hook ordering.
   surfaced as hook-failure attachments and do not execute as successful hook
   output.
 - Post-tool hooks can replace the result, attach context, or prevent another
-  model turn. Execution failures use the post-tool-failure branch.
+  model turn. On execution errors, `PostToolUseFailure` runs after programmatic
+  failure hooks. The shell receives the bounded error text in `TOOL_RESULT`
+  and can attach context or stop continuation. The original error stays in
+  the tool result. A cancelled turn skips new failure shell commands.
+- Project and installed plugin command hooks receive the same `TOOL_USE_ID`
+  at `PreToolUse` and at the matching `PostToolUse` or `PostToolUseFailure`.
+  A pre-dispatch denial skips execution and its completion events.
 - `continue: false` is represented as a stop/prevent-continuation decision and
   must survive through the query terminal decision.
 

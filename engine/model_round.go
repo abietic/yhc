@@ -649,6 +649,12 @@ func runCanonicalModelRound(
 				result.attemptedModel = currentModel
 				return result
 			}
+			if callFailure == execution.ModelFailureContextTooLong && execution.IsContextWindowRejection(callErr) {
+				result.withheldError = newAPIErrorMessage("Prompt is too long", "413")
+				result.withheldReason = "413"
+				result.attemptedModel = currentModel
+				return result
+			}
 			execution.YieldMissingToolResults(
 				result.assistantMessages,
 				callErr.Error(),

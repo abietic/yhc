@@ -29,6 +29,8 @@
 
 Linux Desktop 使用独立可见窗口接管。每条对话独立连接一个浏览器，**Disconnect** 撤掉这条对话的浏览器工具，关闭对话会回收连接。两种模式都需要本机 Node 和 npm。Windows 可使用 Chrome 扩展模式。
 
+**Tools** 一次展开一个面板。切换 Browser 和 Computer 会保留两个连接，收起后仍可点输入框上方的状态查看详情。窗口较矮时，授权卡出现会自动收起网页或应用窗口的详情。要结束共享，请在对应面板点 **Disconnect**。
+
 macOS 14 及以上版本在 **Tools → Computer** 面板点 **Use computer** 可以授权一个应用窗口，同时保留网页连接。也可以共享一份已经打开的纯文本文档。点 **Use TextEdit** 选择文件后即可查看后台追加的结果。[TextEdit 共享与暂停操作](../../desktop/native-use/README.md#在工作台共享一个-textedit-窗口)
 
 ## 连接工作 Profile

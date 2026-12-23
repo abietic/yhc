@@ -484,6 +484,10 @@ func executeToolCall(
 				outcome.AfterResults = append(outcome.AfterResults, failureResult.Attachments...)
 				if failureResult.PreventContinuation {
 					outcome.PreventContinuation = true
+					outcome.AfterResults = append(outcome.AfterResults, newHookStoppedContinuationMessage(
+						toolName, toolUseID, "PostToolUseFailure", failureResult.StopReason,
+						"Execution stopped by PostToolUseFailure hook",
+					))
 				}
 			}
 		}

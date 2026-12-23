@@ -1261,6 +1261,7 @@ function renderInteraction(session) {
   interactionSignature = signature;
   const pending = activeInteraction(session);
   const panel = $('interaction-panel');
+  if (pending && panel.hidden) makeRoomForInteraction();
   panel.hidden = !pending;
   if (!pending) {
     $('interaction-body').replaceChildren();
@@ -2924,6 +2925,15 @@ $('sheet-backdrop').onclick = () => closeSheet();
 // even when the user hides the menu of available tools.
 const toolsToggle = $('tools-toggle');
 const capabilities = $('capability-bar');
+function makeRoomForInteraction() {
+  // Fold the target once on arrival. Leave drafts, focus outside the tool,
+  // and the user's choice to reopen it during a decision alone.
+  if (window.innerHeight > 700) return;
+  const target = capabilities.querySelector('details[open]:has(> .chat-browser)');
+  if (!target) return;
+  if (target.contains(document.activeElement)) target.querySelector('summary').focus({preventScroll: true});
+  target.open = false;
+}
 function showTools(expanded) {
   toolsToggle.setAttribute('aria-expanded', String(expanded));
   if (expanded) {
