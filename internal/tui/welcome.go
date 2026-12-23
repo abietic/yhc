@@ -26,11 +26,13 @@ var welcomeGreetings = []string{
 	"Let's turn an idea into working code.",
 }
 
+const firstRunCommands = "First run! /help, /model, /permissions"
+
 var welcomeTips = []string{
-	"Use /commands for available slash commands",
+	"Use /help to list commands",
 	"Press ? for keybinding help",
 	"Use ! to run a shell command",
-	"Use /mode to change permission mode",
+	"Plan mode: /permissions mode plan",
 }
 
 func (a *App) rotateWelcomeTip() {
@@ -271,6 +273,10 @@ func (a *App) renderWelcomeBudget(maxLines int) string {
 		0,
 	))
 	tip := a.styles.AuroraSky.Render("Tip:") + " " + secondary.Render(a.welcomeTip)
+	// Keep all three commands intact down to the minimum 40-column layout.
+	if a.welcomeTipPinned && profile.measure(tip, 0) > width-2 {
+		tip = secondary.Render(firstRunCommands)
+	}
 
 	var lines []string
 	switch welcomeTierFor(width, a.height) {

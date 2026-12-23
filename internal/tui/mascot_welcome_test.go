@@ -364,7 +364,17 @@ func TestEnoCondensedWelcomeBudgetsProjectPathBeforeDimensions(t *testing.T) {
 	}
 }
 
+func useReturningUserHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEnoWelcomeResponsiveGolden(t *testing.T) {
+	useReturningUserHome(t)
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{CWD: "/workspace/eno-agent"})
 	defer eng.Close()
 
@@ -385,9 +395,6 @@ func TestEnoWelcomeResponsiveGolden(t *testing.T) {
 			ReducedMotion: true,
 			Chooser:       func(int) int { return 0 },
 		})
-		app.welcomeGreeting = "Welcome back. What are we building?"
-		app.welcomeTip = "Use /commands for available slash commands"
-
 		golden.WriteString("== " + viewport.name + " ==\n")
 		golden.WriteString(normalizeAppLayoutGolden(app.renderView()))
 		golden.WriteString("\n")
@@ -484,11 +491,7 @@ func TestWelcomeDynamicStateAndSessionChoicesStayStable(t *testing.T) {
 }
 
 func TestWelcomeTipsRotateAcrossInteractiveRestarts(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	useReturningUserHome(t)
 	transcriptDir := t.TempDir()
 	newApp := func(sessionID string) (*App, *engine.QueryEngine) {
 		query := engine.NewQueryEngine(engine.QueryEngineConfig{
@@ -523,6 +526,13 @@ func TestFirstRunWelcomeTipStaysPinned(t *testing.T) {
 	app := New(Config{Engine: query})
 	if !strings.HasPrefix(app.welcomeTip, "First run!") {
 		t.Fatalf("persistent rotation replaced first-run guidance: %q", app.welcomeTip)
+	}
+	for _, width := range []int{80, 40, 57, 100} {
+		app.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		view := xansi.Strip(app.renderView())
+		if !strings.Contains(view, "/help, /model, /permissions") || (width >= 80 && !strings.Contains(view, "API key")) {
+			t.Errorf("missing first-run commands at width %d:\n%s", width, view)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(transcriptDir, "tip-history.json")); !os.IsNotExist(err) {
 		t.Fatalf("hidden rotated tip was recorded during first run: %v", err)

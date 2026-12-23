@@ -32,15 +32,13 @@
 | 新建、清空、压缩、分叉 | `/new`、`/clear`、`/compact`、`/fork` 对历史的影响不同，见[会话操作](sessions.md) |
 | 检查运行状态 | `/status` 看当前状态，`/context` 看上下文，`/usage` 看用量，`/doctor` 看诊断 |
 | 改模型与设置 | `/model` 与 `/effort` 作用于当前模型，`/config` 查看来源，空闲时用 `/settings` 改[持久默认值](models.md#编辑持久默认值) |
-| 调整授权 | `/plan` 进入规划，`/permissions` 检查模式与规则 |
+| 调整授权 | `/permissions` 查看模式与规则，用 [`/permissions mode MODE`](permissions.md#选择模式) 切换模式。例如 `/permissions mode plan` 和 `/plan` 都能进入规划模式 |
 | 查看项目 | `/diff`、`/files`、`/add-dir PATH`。后者会扩大会话工作范围 |
 | 查看执行与任务 | `/tasks` 查看 WorkBoard，`/agents` 查看运行中的 Agent 和可用类型，Ctrl+T 打开任务面板 |
 | 使用扩展 | `/skills`、`/mcp`、`/reload-plugins`。`/commit` 和 `/review` 是内置工作流提示，工具仍需授权 |
 | 退出 | `/quit` 或 `/exit`。退出后按[会话指南](sessions.md)继续 |
 
-欢迎页有时仍会提示 `/mode`。该命令已移除，切换模式请用 [`/permissions mode MODE`](permissions.md)，例如 `/permissions mode plan`。
-
-快捷操作随入口和忙闲状态变化。以当时的 `/help` 和[命令注册表](../architecture/capabilities/commands.md)为准。`/login`、`/plugin`、`/branch`、`/rewind` 等旧名称只给迁移提示。`/settings` 已有独立的编辑功能。
+快捷操作随入口和忙闲状态变化。以当时的 `/help` 和[命令注册表](../architecture/capabilities/commands.md)为准。`/mode`、`/login`、`/plugin`、`/branch`、`/rewind` 等旧名称只给迁移提示。`/settings` 已有独立的编辑功能。
 
 ## 继续已有 Goal
 
