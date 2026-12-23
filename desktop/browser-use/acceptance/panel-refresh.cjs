@@ -35,8 +35,45 @@ async function checkTransport(host, checkState) {
   }
 }
 
+// Hold the next real catalog response across one session change. Restore the
+// original fetch on both success and failure. Never substitute panel content.
+async function holdCatalog(host) {
+  const gate = await host.evaluateHandle(() => {
+    const original = globalThis.fetch;
+    let release, held = false;
+    const pause = new Promise(resolve => { release = resolve; });
+    const intercept = async (url, options) => {
+      if (typeof url !== 'string' || options?.method !== 'GET' ||
+          new URL(url,'http://localhost').pathname !== '/v1/workbench/panels') return original(url, options);
+      globalThis.fetch = original;
+      const result = await original(url, options);
+      held = result.ok;
+      await pause;
+      return result;
+    };
+    globalThis.fetch = intercept;
+    return {held:() => held, restore() {
+      if (globalThis.fetch === intercept) globalThis.fetch = original;
+      release();
+    }};
+  });
+  return {
+    async wait() {
+      const end = Date.now()+12_000;
+      while (!await gate.evaluate(g => g.held())) {
+        if (Date.now() >= end) throw new Error('catalog response was not held');
+        await delay(100);
+      }
+    },
+    async release() {
+      await gate.evaluate(g => g.restore());
+      await gate.dispose();
+    },
+  };
+}
+
 // Observe the UI's own refreshes on Web. Never give it access to the desktop bridge.
-async function panelRefresh({desktop, page, root, workspace, environment, cli, sessionID, latestWeb}) {
+async function panelRefresh({desktop, page, root, workspace, environment, cli, sessionID, otherID, latestWeb}) {
   assert.equal(environment.HOME, path.join(root,'home'));
   const plugin = path.join(root,'session-facts');
   fs.cpSync(path.resolve(__dirname,'../../../examples/plugins/session-facts'),plugin,{recursive:true});
@@ -46,14 +83,23 @@ async function panelRefresh({desktop, page, root, workspace, environment, cli, s
   const steps = [];
   const prompt = page.locator('#prompt');
   const tab = page.getByRole('tab',{name:'Session facts',exact:true});
-  const draft = '保留面板测试草稿';
+  const firstDraft = '保留面板测试草稿';
+  let draft = firstDraft;
   async function focusDraft() {
     await prompt.fill(draft);
     await prompt.evaluate(node => { node.focus(); node.setSelectionRange(2,4); });
   }
   const currentSession = () => page.locator('.session-row.active').getAttribute('data-session-id');
-  const selected = await currentSession();
-  assert.ok(selected && (!sessionID || selected === sessionID));
+  let selected = await currentSession();
+  assert.ok(selected && selected === sessionID);
+  const view = page.locator('[id^="contributed-panel-"][role=tabpanel]:visible');
+  async function facts() {
+    assert.equal(await tab.getAttribute('aria-selected'),'true');
+    await view.waitFor({timeout:5000});
+    const values = await view.locator('dd').allTextContents();
+    assert.deepEqual(values.slice(0,2),[selected === sessionID ? path.basename(workspace) : 'other-project', selected]);
+    assert.equal(await currentSession(),selected);
+  }
   let nativePanels;
   async function expectState(step, count, stale = false) {
     const end = Date.now() + 16_000;
@@ -88,7 +134,8 @@ async function panelRefresh({desktop, page, root, workspace, environment, cli, s
         document.getElementById('chat-'+kind).hidden &&
         document.getElementById('chat-'+kind+'-state').dataset.active !== 'true')));
     }
-    if (!latestWeb && step === 'disabled') {
+    if (count && step !== 'installed') await facts();
+    if (step === 'disabled') {
       await page.locator('#activity-tab[aria-selected=true]').waitFor({timeout:3000});
     }
     return noticeVisible;
@@ -109,22 +156,66 @@ async function panelRefresh({desktop, page, root, workspace, environment, cli, s
       const box = el.getBoundingClientRect();
       return document.elementFromPoint(box.left + box.width/2, box.top + box.height/2) === el;
     }), 'contributed tab center covered');
-    await tab.click({timeout:3000});
-    const view = page.locator('[id^="contributed-panel-"][role=tabpanel]:visible');
-    await view.waitFor({timeout:5000});
-    assert.ok((await view.innerText()).includes(sessionID));
-    await focusDraft();
   }
+  await tab.click({timeout:3000});
+  await facts();
+  await focusDraft();
   const transport = await checkTransport(desktop ?? page, stale => checkState('transport',1,stale));
   const file = path.join(plugin,'plugin.json');
   const good = fs.readFileSync(file);
-  fs.writeFileSync(file,'{');
+  const gate = await holdCatalog(desktop ?? page);
+  try {
+    fs.writeFileSync(file,'{');
+    await gate.wait();
+    await facts();
+    if (latestWeb) {
+      await page.locator('[data-session-id="'+otherID+'"] .session-select').click();
+    } else {
+      const other = path.join(root,'other-project');
+      fs.mkdirSync(other);
+      await desktop.evaluate(({dialog}, dir) => {
+        dialog.showOpenDialog = async () => ({canceled:false,filePaths:[dir]});
+      }, other);
+      await page.locator('#new-session').click();
+      await page.waitForFunction(id => {
+        const current = document.querySelector('.session-row.active');
+        return current && current.dataset.sessionId !== id;
+      }, sessionID);
+      otherID = await currentSession();
+    }
+    assert.ok(otherID && otherID !== sessionID);
+    selected = otherID;
+    await facts();
+    assert.equal(await prompt.inputValue(),'');
+    draft = '第二项目面板草稿';
+    await focusDraft();
+  } finally {
+    await gate.release();
+  }
   await expectState('damaged',1,true);
   fs.writeFileSync(file,good);
   await expectState('repaired',1);
+  await page.locator('[data-session-id="'+sessionID+'"] .session-select').click();
+  selected = sessionID;
+  await facts();
+  assert.equal(await prompt.inputValue(),firstDraft);
+  draft = firstDraft;
+  await focusDraft();
   command('disable','session-facts');
   await expectState('disabled',0);
-  return {steps, transport, sessionVerified:true, draftFocusSelection:true, nativePanelsPreserved:true};
+  // The first removal kept focus in the draft. Exercise removal while the
+  // selected plugin tab itself owns keyboard focus as a separate control.
+  command('enable','session-facts');
+  await tab.waitFor({state:'visible',timeout:16_000});
+  await tab.click();
+  await facts();
+  await tab.focus();
+  command('disable','session-facts');
+  await tab.waitFor({state:'detached',timeout:16_000});
+  await page.locator('#activity-tab[aria-selected=true]:focus').waitFor({timeout:3000});
+  assert.equal(await prompt.inputValue(),firstDraft);
+  const switching = {projects:2, sessions:2, lateCatalog:true, activeFacts:true, draftsIsolated:true, fallbackFocused:true};
+  return {steps, transport, switching, sessionVerified:true, draftFocusSelection:true, nativePanelsPreserved:true};
 }
 
 async function desktopPanels(ctx) {

@@ -121,6 +121,8 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，五步中只在损坏阶段提示刷新失败，修复后提示清除。安装后另在临时宿主中让两次面板 GET 请求失败，检查保留面板和提示，下次刷新恢复后清除提示。该项单列在 `panel.transport`，旧回执缺项时不追认。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
+`panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
+
 ### 复查工作台外观、草稿与偏好重启
 
 采用相同的 macOS 目录包和测试 Chrome 环境。在仓库根目录运行 `node desktop/browser-use/acceptance/workbench-appearance.cjs`。命令打印本轮 `appearance.json` 的路径，合成测试页面的截图保存在同一目录。它不参与模型计分。

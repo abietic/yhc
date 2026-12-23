@@ -203,7 +203,7 @@ function operation(op, input = {}, conversation = false) {
         cwd: '/private/synthetic-detail-path' },
       output: { requested: input.includeOutput, text: input.includeOutput && detailMode !== 'live'
         ? `${detailMode === 'long' ? '界'.repeat(30000) : ''}<script>synthetic exact output</script>` : '',
-        truncated: false, error_category: '' }, output_file: '/private/synthetic-detail-path' };
+        truncated: false, error_category: input.includeOutput && detailMode === 'read-error' ? 'output_read_failed' : '' }, output_file: '/private/synthetic-detail-path' };
   }
   if (op === 'promptSuggestion') {
     suggestionRequests++;
@@ -2331,6 +2331,28 @@ async function main() {
         await taskPage.locator('#execution-output-tab').press('Home'); await taskPage.locator('#execution-lineage-tab').press('ArrowRight');
         assert.equal(detailReads.length, before + 1, 'tab cache does not poll');
         await screenshot(taskPage, `${surface}-execution-output-wide`);
+        const tail = '<script>synthetic exact output</script>';
+        const displayed = '界'.repeat(Math.floor((65536 - tail.length) / 3)) + tail;
+        const output = taskPage.locator('#execution-output');
+        assert.equal(await output.textContent(), displayed);
+        // Inspect the copy selection locally without writing to the system clipboard.
+        assert.ok(await output.evaluate(node => {
+          const selection = getSelection();
+          selection.selectAllChildren(node);
+          let exact = false;
+          const onCopy = event => {
+            event.preventDefault();
+            exact = selection.toString() === node.textContent;
+          };
+          try {
+            document.addEventListener('copy', onCopy, { once:true });
+            document.execCommand('copy');
+            return exact;
+          } finally {
+            document.removeEventListener('copy', onCopy);
+            selection.removeAllRanges();
+          }
+        }), 'copy selection must contain the displayed tail without markup changes');
         await taskPage.locator('#back-to-tasks').click(); detailMode = 'normal';
       });
       await check(`${surface} entering an exact child conversation preserves parent DOM, draft, selection, scroll and native undo`, async () => {
@@ -2450,6 +2472,18 @@ async function main() {
         await taskPage.locator('#refresh-tasks').click();
         await taskPage.waitForFunction(() => !document.querySelector('#refresh-tasks').disabled);
         assert.equal(await taskPage.locator('#execution-detail').isVisible(), false);
+      });
+      await check(`${surface} output read failure hides stale content and private paths`, async () => {
+        detailMode = 'read-error';
+        try {
+          await inspect(); await waitDetail();
+          await taskPage.locator('#execution-output-tab').click(); await waitDetail();
+          assert.equal(await taskPage.locator('#execution-output').textContent(), '');
+          const note = await taskPage.locator('#execution-output-note').textContent();
+          assert.match(note, /Output could not be read/);
+          assert.ok(!note.includes('/private'));
+          await taskPage.locator('#back-to-tasks').click();
+        } finally { detailMode = 'normal'; }
       });
       await check(`${surface} mismatched lineage and live empty output do not borrow another generation`, async () => {
         detailMode = 'wrong-lineage'; await inspect();
