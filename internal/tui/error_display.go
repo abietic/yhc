@@ -71,7 +71,7 @@ func (c ErrorCategory) String() string {
 // SuggestedAction represents an actionable suggestion for resolving an error.
 type SuggestedAction struct {
 	Label       string // Human-readable action label
-	Command     string // Optional command to run (e.g., "/retry", "/model")
+	Command     string // Optional command to run (e.g., "/model")
 	Description string // Explanation of what this action does
 }
 
@@ -96,8 +96,7 @@ type ErrorEntry struct {
 // coloring, collapsible details, and suggested actions.
 //
 // It can function both as an inline chat item (for single errors embedded
-// in the conversation) and as a scrollable panel (for the /errors command
-// showing error history).
+// in the conversation) and as a scrollable error history panel.
 //
 // Reference: claude-code-ripe error handling in query.ts — structured error
 // types with recovery suggestions.
@@ -107,7 +106,7 @@ type ErrorDisplay struct {
 	// Error history
 	errors []ErrorEntry
 
-	// Panel state (when showing as overlay via /errors)
+	// Panel state
 	panelVisible bool
 	panelOffset  int // scroll offset in panel mode
 	panelHeight  int
@@ -300,7 +299,7 @@ func (m *ErrorMessage) RenderTranscript(ctx HistoryRenderContext) string {
 	return m.RenderRaw(ctx)
 }
 
-// --- Panel rendering (for /errors overlay) ---
+// --- Panel rendering ---
 
 // ShowPanel opens the error history panel.
 func (e *ErrorDisplay) ShowPanel(height int) {
@@ -707,8 +706,8 @@ func NewNetworkError(message string) ErrorEntry {
 		Message:   message,
 		Retryable: true,
 		Suggestions: []SuggestedAction{
-			{Label: "Retry the request", Command: "/retry", Description: "Attempt the request again"},
 			{Label: "Check connectivity", Description: "Verify network connection and proxy settings"},
+			{Label: "Review changes before resending", Description: "Only resend the request if it is safe to repeat"},
 		},
 	}
 }
@@ -723,7 +722,7 @@ func NewAuthError(message string) ErrorEntry {
 		Retryable: false,
 		Suggestions: []SuggestedAction{
 			{Label: "Check API key", Description: "Verify your API key is valid and not expired"},
-			{Label: "Reconfigure", Command: "/config", Description: "Update authentication configuration"},
+			{Label: "Check configuration", Command: "/config", Description: "See which credential source is in use"},
 		},
 	}
 }
@@ -739,7 +738,7 @@ func NewModelError(title, message string) ErrorEntry {
 		Suggestions: []SuggestedAction{
 			{Label: "Compact context", Command: "/compact", Description: "Reduce context size by summarizing earlier messages"},
 			{Label: "Change model", Command: "/model", Description: "Switch to a model with larger context window"},
-			{Label: "Clear and restart", Command: "/clear", Description: "Start a fresh conversation"},
+			{Label: "Clear context", Command: "/clear", Description: "Reset the context in this session"},
 		},
 	}
 }
@@ -769,7 +768,7 @@ func NewConfigError(message string) ErrorEntry {
 		Message:   message,
 		Retryable: false,
 		Suggestions: []SuggestedAction{
-			{Label: "Check configuration", Command: "/config", Description: "Review and update settings"},
+			{Label: "Check configuration", Command: "/config", Description: "Review effective settings and their sources"},
 		},
 	}
 }

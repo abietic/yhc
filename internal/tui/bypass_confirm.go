@@ -18,7 +18,6 @@ var bypassConfirmOptions = []struct {
 }
 
 // showBypassConfirm opens the bypass permissions confirmation dialog.
-// Called when the user attempts to enter bypass mode via shift+tab or /bypass.
 func (a *App) showBypassConfirm() {
 	a.bypassConfirmIdx = 0 // default to "No, go back" (safe default)
 	a.pushDialog(StateBypassConfirm)

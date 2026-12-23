@@ -761,7 +761,7 @@ func (m *MCPToolManager) GetPrompt(ctx context.Context, serverName, promptName s
 }
 
 // ReconnectServer disconnects and reconnects a named server, re-discovering
-// its tools. Useful for manual reconnection (e.g. /mcp restart <name>).
+// its tools. The TUI server panel uses this for manual reconnection.
 func (m *MCPToolManager) ReconnectServer(ctx context.Context, name string) error {
 	m.lifecycleMu.Lock()
 	var hookDispatches mcpRegistryHookDispatches

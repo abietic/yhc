@@ -473,7 +473,7 @@ func New(cfg Config) *App {
 
 	// Show first-run guidance if this is a new installation.
 	if state := onboarding.CheckOnboardingNeeded(); state.IsFirstRun {
-		app.welcomeTip = "First run! Key commands: /help, /model, /mode. Configure API key in env or config."
+		app.welcomeTip = firstRunCommands + ". Set API key via env or config."
 		app.welcomeTipPinned = true
 	} else {
 		app.rotateWelcomeTip()

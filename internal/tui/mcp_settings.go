@@ -15,6 +15,8 @@ import (
 // mcpSettingsSubView tracks whether the panel shows the server list or a tool list.
 type mcpSettingsSubView int
 
+const mcpSetupHint = "Edit MCP config and restart YHC."
+
 const (
 	mcpViewServerList mcpSettingsSubView = iota
 	mcpViewToolList                      // expanded tool list for selected server
@@ -35,7 +37,7 @@ type mcpToolEntry struct {
 }
 
 // MCPSettingsPanel is a modal overlay that shows configured MCP servers,
-// their tools, and management controls (add/remove/restart).
+// their tools, and management controls.
 // Triggered by /mcp (without subcommand arguments).
 type MCPSettingsPanel struct {
 	visible     bool
@@ -56,7 +58,7 @@ type MCPSettingsPanel struct {
 	toolCursor     int
 	toolOffset     int
 
-	// Action feedback message (briefly shown after add/remove/restart)
+	// Action feedback message
 	feedback string
 	manager  *tools.MCPToolManager
 }
@@ -189,19 +191,20 @@ func (p *MCPSettingsPanel) handleServerListKey(msg tea.KeyPressMsg, viewHeight i
 		return false, nil
 
 	case "a":
-		// Add server — delegate to /mcp add command (notify user)
-		p.feedback = "Use /mcp add <name> <command> [args...] to add a server"
+		if len(p.servers) > 0 {
+			p.feedback = mcpSetupHint
+		}
 		return false, nil
 
 	case "d":
 		if len(p.servers) > 0 && p.cursor < len(p.servers) {
-			return false, p.removeSelectedServer()
+			return false, p.disconnectSelectedServer()
 		}
 		return false, nil
 
 	case "r":
 		if len(p.servers) > 0 && p.cursor < len(p.servers) {
-			return false, p.restartSelectedServer()
+			return false, p.reconnectSelectedServer()
 		}
 		return false, nil
 
@@ -326,23 +329,26 @@ func (p *MCPSettingsPanel) enterToolList() {
 	p.toolItems = items
 }
 
-func (p *MCPSettingsPanel) removeSelectedServer() tea.Cmd { //nolint:unparam
+func (p *MCPSettingsPanel) disconnectSelectedServer() tea.Cmd { //nolint:unparam
 	if p.cursor >= len(p.servers) {
 		return nil
 	}
 	server := p.servers[p.cursor]
 
-	mgr := p.manager
-	if mgr != nil {
-		_ = mgr.DisconnectServer(server.name)
+	if p.manager == nil {
+		p.feedback = "No MCP manager available"
+		return nil
 	}
-
-	p.feedback = fmt.Sprintf("Removed server %q", server.name)
+	if err := p.manager.DisconnectServer(server.name); err != nil {
+		p.feedback = fmt.Sprintf("Disconnect failed for %q", server.name)
+	} else {
+		p.feedback = fmt.Sprintf("Disconnected %q", server.name)
+	}
 	p.Refresh()
 	return nil
 }
 
-func (p *MCPSettingsPanel) restartSelectedServer() tea.Cmd { //nolint:unparam
+func (p *MCPSettingsPanel) reconnectSelectedServer() tea.Cmd { //nolint:unparam
 	if p.cursor >= len(p.servers) {
 		return nil
 	}
@@ -355,9 +361,9 @@ func (p *MCPSettingsPanel) restartSelectedServer() tea.Cmd { //nolint:unparam
 	}
 
 	if err := mgr.ReconnectServer(context.Background(), server.name); err != nil {
-		p.feedback = fmt.Sprintf("Restart failed: %v", err)
+		p.feedback = fmt.Sprintf("Reconnect failed: %v", err)
 	} else {
-		p.feedback = fmt.Sprintf("Restarted %q", server.name)
+		p.feedback = fmt.Sprintf("Reconnected %q", server.name)
 	}
 
 	p.Refresh()
@@ -413,10 +419,10 @@ func (p *MCPSettingsPanel) renderServerListView(dialogWidth, height int) string 
 
 	// Content
 	if len(p.servers) == 0 {
-		parts = append(parts, p.styles.Subtle.Render("  No MCP servers configured"))
+		parts = append(parts, p.styles.Subtle.Render("  No MCP servers connected"))
 		parts = append(parts, "")
-		parts = append(parts, p.styles.Subtle.Render("  Use /mcp add <name> <command> [args...]"))
-		parts = append(parts, p.styles.Subtle.Render("  or configure .mcp.json"))
+		parts = append(parts, p.styles.Subtle.Render("  "+mcpSetupHint))
+		parts = append(parts, p.styles.Subtle.Render("  Project example: .mcp.json"))
 		parts = append(parts, "")
 	} else {
 		// Build all server lines
@@ -457,10 +463,11 @@ func (p *MCPSettingsPanel) renderServerListView(dialogWidth, height int) string 
 	// Footer
 	parts = append(parts, "")
 	parts = append(parts, strings.Repeat("\u2500", dialogWidth-4))
-	helpText := p.styles.DialogHelp.Render(
-		"  \u2191\u2193 navigate \u00b7 Enter tools \u00b7 a add \u00b7 d remove \u00b7 r restart \u00b7 Esc close",
-	)
-	parts = append(parts, helpText)
+	helpText := "  Esc close"
+	if len(p.servers) > 0 {
+		helpText = "  ↑↓ · Enter tools · a setup · d disconnect · r reconnect · Esc"
+	}
+	parts = append(parts, p.styles.DialogHelp.Render(helpText))
 
 	return contentRenderStyleWidth(
 		p.environment.normalized().profile,
