@@ -201,6 +201,11 @@ Usage:
 			args = append(args, "--type", params.Type)
 		}
 
+		// A single explicitly rooted archive glob can be searched directly.
+		if !strings.ContainsAny(params.Glob, " ,\t\r\n") {
+			searchPath, params.Glob = explicitTranscriptGlob(searchPath, params.Glob)
+		}
+
 		// Glob filter
 		if params.Glob != "" {
 			// Split on spaces, preserving brace patterns
@@ -220,6 +225,7 @@ Usage:
 		}
 
 		// Add search path as the last argument
+		args = excludeTranscriptSearch(args, searchPath)
 		args = append(args, searchPath)
 
 		// Execute ripgrep

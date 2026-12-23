@@ -76,6 +76,8 @@ func GlobTool() ToolImpl {
 				}
 			}
 
+			searchDir, searchPattern = explicitTranscriptGlob(searchDir, searchPattern)
+
 			// Use ripgrep for file listing with glob matching
 			// This mirrors the reference implementation which uses rg --files --glob
 			files, err := globWithRipgrep(searchDir, searchPattern)
@@ -182,6 +184,7 @@ func globWithRipgrep(dir, pattern string) ([]string, error) {
 		args = append(args, "--glob", "!"+vcsDir)
 	}
 
+	args = excludeTranscriptSearch(args, dir)
 	args = append(args, dir)
 
 	cmd := exec.Command(rgPath, args...)
@@ -231,12 +234,19 @@ func globWithWalk(dir, pattern string) ([]string, error) {
 		".sl":          true,
 	}
 
+	allowTranscripts := insideTranscriptDir(dir)
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil // skip errors
 		}
 
 		// Skip common noise directories
+		if info.IsDir() && !allowTranscripts && info.Name() == "transcripts" {
+			abs, err := filepath.Abs(path)
+			if err == nil && isTranscriptDir(abs) {
+				return filepath.SkipDir
+			}
+		}
 		if info.IsDir() && skipDirs[info.Name()] {
 			return filepath.SkipDir
 		}
