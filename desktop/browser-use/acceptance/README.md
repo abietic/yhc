@@ -155,6 +155,8 @@ node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json
 
 双挂载项读取[输入区回执](dual-composer.cjs)。它与默认包共用选窗、单写读回及断开清理检查，并核对四次授权、工具顺序和结果。两种尺寸必须齐全，逐项检查两个活动目标、控件、焦点、键盘、选区、接管归还和网页断开。省略旧包未测的场景时 `dual` 保持 `untested`。矛盾字段见 `auxiliary.dual.field`。
 
+`auxiliary.dual.layout` 单列布局覆盖。完全没有布局记录的旧包显示 `untested`，保留原双挂载结论。有任一布局字段时，四次授权必须分别记录正文区域、卡片分离和按钮命中，两档窗口必须记录草稿、Browser、Computer 和接管状态。各项底部余量必须是至少 8 px 的有限数。最早的布局回执只保存 890×620 下的 Browser 余量，`sidebarComputer` 单列为 `untested`。新回执在同一次尝试中标明 `layoutVersion: 1` 并保存两侧余量。部分缺项或不支持的版本按字段报错。此检查不计入模型轮次。
+
 外观项读取[实包外观回执](workbench-appearance.cjs)，兼容未带场景名的旧文件。它要求与基准同包，核对首启浅色、Tools 键盘操作、草稿尺寸和溢出、活动目标、三次主题与浮窗颜色、重启偏好、断开和清理。输入高度不设固定像素门槛，窄窗长草稿应比短草稿高。未提供回执时 `appearance` 为 `untested`。重复、错包或字段矛盾时查看 `auxiliary.appearance.field`。它不能证明宽屏选区、真人输入或模型成绩。
 
 跨会话核对 15 步顺序、拒绝原因、单写读回、选窗与清理。静默组还要求直到断开的窗口和帧轨迹完整。首窗关闭前发出的请求必须能与成功回包和被拒请求对齐。关闭后新请求或成功回包均失败。关闭时被拒的旧请求单列。与主汇总相同，发现矛盾返回非零，退出码 0 不代表全部项目已测。
