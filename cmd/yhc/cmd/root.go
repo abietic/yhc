@@ -37,9 +37,9 @@ type rootOptions struct {
 func newRootCommand() *cobra.Command {
 	options := &rootOptions{mouse: true, outputFormat: string(outputFormatText)}
 	root := &cobra.Command{
-		Use:               identity.CommandName + " [prompt]",
+		Use:               identity.CommandName,
 		Short:             identity.ProductLongName + ", an AI coding assistant",
-		Long:              "An AI coding assistant with access to tools. Starts an interactive TUI by default; use exec or -p for non-interactive execution.",
+		Long:              "Starts an interactive coding assistant. To pass a prompt on the command line, use " + identity.CommandName + " exec [prompt] or " + identity.CommandName + " -p [prompt].",
 		Args:              maximumNArgs(1),
 		SilenceErrors:     true,
 		PersistentPreRunE: bindPluginProfile,

@@ -6,7 +6,7 @@ import "testing"
 
 func TestP203PlanEditorRoundTripPTY(t *testing.T) {
 	t.Skip(
-		"Bubble Tea v2.0.8 races RestoreTerminal.initInput against its resize listener; " +
+		"PTY restore/resize race previously observed with Bubble Tea v2.0.8. " +
 			"run this real PTY acceptance without -race and run the P20.3 state tests with -race",
 	)
 }

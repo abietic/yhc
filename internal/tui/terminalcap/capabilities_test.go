@@ -62,7 +62,7 @@ func TestProbePlatformDegradationMatrix(t *testing.T) {
 				t.Fatalf("Probe() = %#v, want matching %#v", got, tt.want)
 			}
 			if got.EnhancedKeysInUse {
-				t.Fatal("Bubble Tea v1 compatibility mode must not enable enhanced keys")
+				t.Fatal("detecting enhanced keys must not activate them")
 			}
 		})
 	}

@@ -38,7 +38,7 @@
 | 使用扩展 | `/skills`、`/mcp`、`/reload-plugins`。`/commit` 和 `/review` 是内置工作流提示，工具仍需授权 |
 | 退出 | `/quit` 或 `/exit`。退出后按[会话指南](sessions.md)继续 |
 
-快捷操作随入口和忙闲状态变化。以当时的 `/help` 和[命令注册表](../architecture/capabilities/commands.md)为准。`/mode`、`/login`、`/plugin`、`/branch`、`/rewind` 等旧名称只给迁移提示。`/settings` 已有独立的编辑功能。
+快捷操作随入口和忙闲状态变化，用 `/help` 查看当前可用的命令。看到迁移提示时，查[旧命令及替代操作](../architecture/capabilities/commands.md#已移除命令的兼容处理)。要编辑持久设置，用 `/settings`。
 
 ## 继续已有 Goal
 

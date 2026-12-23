@@ -4358,7 +4358,7 @@ func (e *QueryEngine) SetResumedMessages(messages []*schema.Message) {
 // up to (but not including) the message at the given index. This effectively
 // branches the conversation by removing all messages from that point forward,
 // allowing the user to resubmit from an earlier point.
-// Used by the /rewrite feature to edit and resubmit a prior user message.
+// The TUI message selector uses this to put a prior user message back in the editor.
 func (e *QueryEngine) TruncateToMessage(messageIndex int) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()

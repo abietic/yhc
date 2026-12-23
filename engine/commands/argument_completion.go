@@ -381,9 +381,9 @@ func builtinArgumentCompletion(name string) []ArgumentCompletion {
 		return []ArgumentCompletion{{Suggest: true, Rest: true}}
 	case "permissions":
 		var modes []string
-		for _, mode := range permission.ValidModes() {
-			if mode != permission.ModeBypassPermissions {
-				modes = append(modes, string(mode))
+		for _, mode := range permission.SessionModeNames() {
+			if mode != string(permission.ModeBypassPermissions) {
+				modes = append(modes, mode)
 			}
 		}
 		return []ArgumentCompletion{{Choices: []string{"mode", "bypass", "rules"}, Branches: map[string][]ArgumentCompletion{"mode": options(modes...), "bypass": options("confirm"), "rules": options("list", "add", "remove")}}}

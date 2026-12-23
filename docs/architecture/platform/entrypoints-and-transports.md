@@ -40,23 +40,33 @@ flowchart LR
     MCP --> Registry["standalone tools.Registry"]
 ```
 
-| Entry | Transport | Runtime ownership |
+| 命令入口 | 用法与输出 | 运行边界 |
 |---|---|---|
-| `yhc` | terminal UI | Creates one `QueryEngine`; Bubble Tea projects engine events and snapshots. |
-| `yhc --plain` | line-oriented stdin/stdout | Creates one `QueryEngine`; the REPL dispatches engine-owned slash commands and submits prompts. |
-| `yhc exec [prompt]` | prompt argument and/or stdin; text, one versioned JSON object, or a versioned JSONL lifecycle stream on stdout | Creates one `QueryEngine`; consumes its event channel until terminal completion. |
-| `yhc -p [prompt]` | compatibility route to the same headless owner | Preserves existing scripts while `exec` is the canonical non-interactive entrypoint. |
-| `yhc goal run --resume <id>` | bounded continuation driver; text or one versioned JSON object on stdout | Resumes one exact saved root Goal and invokes only the dedicated continuation claim/submission boundary; it does not dispatch slash input or create/edit Goal state. |
-| `yhc resume <id>` / `--resume` | same surface as selected mode | Resumes the configured session before accepting new input. |
-| `yhc serve acp` | ACP SDK over stdio | `server/acp.Agent` owns multiple ACP sessions, each backed by a `QueryEngine`. |
-| `yhc serve app` | authenticated loopback HTTP/SSE; optional same-origin Web UI | `server/appserver.Server` owns bounded Desktop sessions, typed event/snapshot projection, browser pairing, and one on-demand `QueryEngine` per activated session. |
-| `yhc serve mcp` | MCP SDK over stdio | Exposes registered tools directly; it is not a conversation `QueryEngine` transport. |
-| `yhc version` / `completion` | text or JSON build identity / shell script | Initializes neither a model runtime nor a conversation engine. |
-| `yhc usage inspect` | validated invocation accounting JSON | Reads the private opt-in [usage checkpoint](../../guides/usage.md); constructs neither a provider nor QueryEngine and grants no continuation or spending authority. |
-| `yhc sessions {list,resume,rename,export,fork,delete,recover-workboard}` | text or one versioned JSON administration result | Creates a provider-free administration `QueryEngine` only to reuse its engine-owned `SessionService`; it performs no model call and opens no TUI. Delete owns contained artifact cleanup; destructive WorkBoard recovery requires exact identity, revision, and acknowledgement. |
-| `yhc config show` / `doctor` | text or one versioned JSON diagnostic result | Creates a provider-free inspection host and calls the existing source-derived diagnostic snapshot; provider routing is resolved as data without constructing a provider runtime or probing connectivity. |
-| `yhc mcp {list,get}` | configured-server text or versioned JSON | Loads only configured server names/enabled state into an unconnected inventory; health is `unprobed` and connection material is omitted. |
-| `yhc plugins {list,validate,reload}` | candidate/live-generation text or versioned JSON | Reuses the bundled/configured generation loader and registry checks; validate does not mutate, and reload is atomic only inside the short-lived inspection host. |
+| `yhc`、`yhc --plain` | 全屏终端或逐行对话 | 共用 `QueryEngine`。默认由 Bubble Tea 显示事件和快照，Plain 通过逐行输入处理命令和提示 |
+| `yhc exec`、`yhc -p` | 接收提示参数和标准输入，输出 text、JSON 或 JSONL | 各执行一次请求。根命令直接接提示参数时必须带 `-p` |
+| `yhc goal run` | 必填 `--resume SESSION_ID` 和正数 `--max-continuations N`，输出 text 或 JSON | 只执行已有目标的匹配续跑项，不接收新提示。见[目标入口](../runtime/goals.md#哪些入口能继续) |
+| `yhc resume` | 接受会话 ID，打开配置的交互终端 | 要逐行继续，用 `yhc --plain --resume SESSION_ID`。要从脚本提交新请求，用 `yhc exec --resume SESSION_ID` |
+| `yhc serve acp` | ACP SDK，标准输入和输出 | 一个 Agent 管理多个 ACP 会话，各有自己的引擎 |
+| `yhc serve app` | 回环地址上的认证 HTTP 和 SSE，可启用同源 Web UI | 按需为激活的桌面会话创建引擎 |
+| `yhc serve mcp` | MCP SDK，标准输入和输出 | 直接暴露独立工具清单，无对话循环 |
+| `yhc version`、`yhc completion` | 版本信息或 shell 补全脚本 | 无需初始化模型或会话 |
+
+下面是标准构建中可从帮助发现的管理命令。用 `yhc <命令> <子命令> --help` 核对参数，尤其是删除和恢复所需的标识与证明。
+
+| 管理入口 | 操作对象 | 副作用与限制 |
+|---|---|---|
+| `yhc sessions list`、`yhc sessions resume` | 已保存的会话 | 列表支持分页和搜索。恢复只校验并报告结果，随后退出 |
+| `yhc sessions rename`、`yhc sessions export`、`yhc sessions fork` | 名称、Markdown 导出、子会话 | 分叉先提交子会话，再验证能否激活 |
+| `yhc sessions delete` | 精确会话 ID | [删除记录和关联数据](../../guides/sessions.md#清空上下文恢复文件和删除记录)会直接执行，不恢复工作区文件 |
+| `yhc sessions recover-workboard`、`yhc sessions recover-history` | 工作板、工作区历史 | 前者需要工作板身份、版本和 `--acknowledge-data-loss`。后者从标准输入读取来源证明，另验摘要、迁移 ID 和目标绑定 |
+| `yhc config show`、`yhc doctor` | 有效配置及来源、诊断 | 解析路由，不探测提供方连通性 |
+| `yhc config settings`、`yhc config set`、`yhc config reset` | [共享设置](../../guides/models.md#编辑持久默认值) | 分别查看、写入和移除指定作用域的覆盖值 |
+| `yhc mcp list`、`yhc mcp get` | 已配置的服务 | 不启动或连接服务，健康状态为 `unprobed` |
+| `yhc plugins list`、`yhc plugins validate`、`yhc plugins reload` | 当前版本与候选配置 | 验证不切换版本，重载只更新本次管理进程 |
+| `yhc plugins install`、`yhc plugins uninstall`、`yhc plugins enable`、`yhc plugins disable`、`yhc plugins select` | [本地包、模块和角色选择](../capabilities/plugins.md) | 更新持久配置，影响后续启动的宿主 |
+| `yhc usage inspect` | [启用后保留的用量记录](../../guides/usage.md) | 只读 JSON，不授予续跑或消费权限 |
+| `yhc permission-review-audit report`、`yhc permission-review-audit delete` | 本地脱敏评审记录 | 分别生成报告、删除记录 |
+| `yhc migrate-state inspect`、`yhc migrate-state apply` | 指定来源的旧版状态 | 先检查，再显式导入 |
 
 TUI, plain, headless, ACP, and child-Agent conversation entrypoints all use
 `NewQueryEngine` and therefore enter the same compiled ProjectGraph. New root
@@ -119,36 +129,11 @@ Desktop session lease; AppServer keeps those long-lived concerns in its
 `WireEvent` and snapshot owners. Both transports consume engine-owned facts,
 but neither wire schema embeds or versions the other.
 
-`sessions` applies the same text/JSON and exit taxonomy to durable session
-administration. List supports bounded current-workspace search and cursor
-pagination; resume restores and reports the exact durable session then exits;
-rename and export use the same durable service as interactive `/sessions`; and
-fork commits the child before activation validation and compensates only its
-own child on failure. Administration construction skips provider resolution,
-MCP connection, plugins, shell hooks, and long-lived settings services, and
-does not compile ProjectGraph merely to list sessions.
+[会话管理引擎](../../../engine/session_administration.go)复用 `SessionService`。列出会话无需编译 ProjectGraph。恢复和分叉会验证持久化内核及对应检查点，关闭时不会补写第二个目标检查点。分叉验证失败时只清理本次创建的子会话。具体边界见[会话存储](../state/sessions.md)。
 
-Resume/fork activation
-validates the selected durable kernel and preserves its canonical target
-checkpoint while skipping project runtime reload; close adds neither a second
-target checkpoint nor a synthetic source transcript. Archive/delete remain
-absent. Root `resume SESSION_ID` remains the TUI path, while `exec --resume`
-continues a model turn.
+[诊断入口](../../../cmd/yhc/cmd/diagnostics_extensions.go)加载配置失败时，`config show` 返回错误，`doctor` 把失败列在检查结果里。插件候选验证失败时保留原有版本。插件安装和选择由[本地配置管理](../../../cmd/yhc/cmd/plugin_selection.go)负责。CLI 没有插件市场，也没有 `mcp add` 或 `mcp remove`。
 
-Diagnostic and extension administration uses the same envelope and exit
-taxonomy without inheriting runtime flags. `config show` fails closed when the
-effective settings cannot load, while `doctor` reports settings failures in
-its ordered check set. MCP inspection never launches or connects a configured
-server. Plugin validation returns the retained live generation on rejection;
-reload declares its process-local scope. MCP add/remove and plugin
-install/uninstall/enable/disable/marketplace are not registered.
-
-Runtime flags are local to the command that consumes them: root interactive
-mode, `exec`, `resume`, and `serve acp`. They must follow the selected
-subcommand. `serve mcp`, `version`, and `completion` reject model, permission,
-and tool-selection flags instead of accepting no-op configuration. The default
-MCP tool hook logs only tool name, byte counts, outcome, and duration; it never
-logs argument bodies, result bodies, or raw tool errors.
+[共享运行参数](../../../cmd/yhc/cmd/root_runtime.go)只绑定到根命令、`exec`、`goal run`、`resume`、`serve acp` 和 `serve app`。使用子命令时，参数放在该子命令之后。`serve mcp`、`version` 和 `completion` 会拒绝模型、权限和内置工具选择参数。独立 MCP 的默认日志只记录工具名、字节数、结果状态和耗时，省略参数、结果正文和原始工具错误。
 
 Runtime semantics for Graph interrupts belong to
 [`query-engine.md`](../runtime/query-engine.md) and
@@ -215,15 +200,14 @@ entrypoint.
 | provider-free diagnostic/extension host | [`NewInspectionAdministrationEngine`](../../../engine/inspection_administration.go), [`newConfigCommand`](../../../cmd/yhc/cmd/diagnostics_extensions.go) |
 | process exit taxonomy and signal context | [`ExitCode`](../../../cmd/yhc/cmd/cli_errors.go), [`main`](../../../cmd/yhc/main.go) |
 | build identity | [`buildinfo.Current`](../../../internal/buildinfo/buildinfo.go), [`newVersionCommand`](../../../cmd/yhc/cmd/version.go) |
-| ACP stdio bootstrap | [`newServeACPCommand`](../../../cmd/yhc/cmd/serve_acp.go), [`server/acp.Agent.createEngine`](../../../server/acp/agent.go) |
-| ACP per-session engine identity | [`server/acp.Agent.createEngine`](../../../server/acp/agent.go) |
+| ACP stdio bootstrap and per-session engine identity | [`newServeACPCommand`](../../../cmd/yhc/cmd/serve_acp.go), [`server/acp.Agent.createEngine`](../../../server/acp/agent.go) |
 | ACP event, Plan resolution, and canonical tool lifecycle projection | [`server/acp.Agent.resolveProjectGraphPermission`](../../../server/acp/agent.go), [`server/acp.Agent.streamEvent`](../../../server/acp/agent.go), [`acpToolLifecycleLedger`](../../../server/acp/tool_lifecycle.go) |
 | negotiated ACP Goal extension | [`server/acp.Agent.handleGoalExtension`](../../../server/acp/goal_extension.go) |
 | AppServer long-lived wire protocol | [`appserver.WireEvent`](../../../server/appserver/protocol.go), [`appserver.ProtocolVersion`](../../../server/appserver/protocol.go) |
 | MCP stdio bootstrap and safe default hook | [`newServeMCPCommand`](../../../cmd/yhc/cmd/serve_mcp.go), [`DefaultMCPToolHook`](../../../server/mcp/server.go) |
 | headless JSONL projection and writer | [`ProjectLifecycleEvent`](../../../engine/transport/lifecycle_jsonl.go), [`LifecycleWriter.WriteEvent`](../../../engine/transport/lifecycle_jsonl.go), [`LifecycleWriter.WriteResult`](../../../engine/transport/lifecycle_jsonl.go) |
 | disconnected legacy structured I/O | [`engine/transport/structured_io.go`](../../../engine/transport/structured_io.go) |
-| disconnected remote transport | [`engine/remote/transport.go`](../../../engine/remote/transport.go), [`engine/remote/transport.go`](../../../engine/remote/transport.go) |
+| disconnected remote transport | [`engine/remote/transport.go`](../../../engine/remote/transport.go) |
 
 ## 示例
 

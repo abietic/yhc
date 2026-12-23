@@ -18,9 +18,11 @@ Use `migration-slice` as the audit kind.
 
 1. Read `git status --short` and the relevant diff.
 2. Preserve unrelated and uncommitted user changes.
-3. Read `PROJECT_DIRECTION.md`, `docs/migration/PLAN.md`, `REMAINING.md`,
-   `docs/contributing/documentation-policy.md`, and the affected architecture
-   documents.
+3. Read the [project direction](../../../PROJECT_DIRECTION.md),
+   [execution queue](../../../docs/migration/PLAN.md),
+   [open gaps](../../../docs/migration/REMAINING.md),
+   [documentation policy](../../../docs/contributing/documentation-policy.md)
+   and the affected architecture documents.
 4. Select exactly one accepted slice. Do not silently expand its scope.
 
 ## Freeze the behavioral contract

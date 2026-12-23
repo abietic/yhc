@@ -17,7 +17,7 @@ go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}
 go list ./...
 ```
 
-例如，`engine/filehistory` 确实出现在依赖中。沿 [`OpenRevisionJournal` 的调用方](../../engine/workspace_revisions.go)可以找到变更历史，沿[恢复入口](../../engine/workspace_restore.go)可以追到预览和执行。仅凭包名推断 `/rewind` 可用会得到错误结论。
+例如，`engine/filehistory` 确实出现在依赖中。沿 [`OpenRevisionJournal` 的调用方](../../engine/workspace_revisions.go)可以找到变更历史，沿[恢复入口](../../engine/workspace_restore.go)可以追到预览和执行。实际操作从 `/changes` 进入，[`/rewind`](capabilities/commands.md#已移除命令的兼容处理) 已移除。
 
 ## 如何理解接入状态
 
