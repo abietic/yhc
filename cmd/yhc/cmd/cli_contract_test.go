@@ -23,7 +23,7 @@ import (
 
 func TestRootCommandPublishesYHCIdentityAndNoLegacyCommandAlias(t *testing.T) {
 	root := newRootCommand()
-	if got, want := root.Use, identity.CommandName+" [prompt]"; got != want {
+	if got, want := root.Use, identity.CommandName; got != want {
 		t.Fatalf("root use = %q, want %q", got, want)
 	}
 	if root.Name() != identity.CommandName || !strings.Contains(root.Short, identity.ProductLongName) {

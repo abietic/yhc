@@ -822,6 +822,10 @@ func validateLocalLinkLabels(root, source string, data []byte) []error {
 }
 
 func trackedSkillMarkdown(ctx context.Context, root string) ([]string, error) {
+	return trackedMarkdown(ctx, root, ".agents/skills")
+}
+
+func trackedMarkdown(ctx context.Context, root string, paths ...string) ([]string, error) {
 	// Source archives have no index. Walking .agents would include private
 	// installations whose links are unrelated to the repository.
 	if _, err := os.Lstat(filepath.Join(root, ".git")); errors.Is(err, fs.ErrNotExist) {
@@ -829,7 +833,7 @@ func trackedSkillMarkdown(ctx context.Context, root string) ([]string, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--", ".agents/skills")
+	cmd := exec.CommandContext(ctx, "git", append([]string{"ls-files", "-z", "--"}, paths...)...)
 	cmd.Dir = root
 	// A hook may have exported the index or worktree of another checkout.
 	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
@@ -845,7 +849,7 @@ func trackedSkillMarkdown(ctx context.Context, root string) ([]string, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}
-		return nil, fmt.Errorf("list tracked skill Markdown: %w", err)
+		return nil, fmt.Errorf("list tracked Markdown: %w", err)
 	}
 	var files []string
 	for name := range bytes.SplitSeq(out, []byte{0}) {

@@ -450,3 +450,25 @@ func assertSourceNotKey(t *testing.T, source, key string) {
 		t.Errorf("source %q must not equal the API key value", source)
 	}
 }
+
+func TestProviderNameHints(t *testing.T) {
+	_, err := NormalizeProvider("unknown")
+	if err == nil || !strings.Contains(err.Error(), PublicProviderNames) {
+		t.Fatalf("missing supported provider names: %v", err)
+	}
+	shown := make(map[string]bool)
+	for _, group := range strings.Split(PublicProviderNames, ", ") {
+		names := strings.Split(group, "/")
+		for _, name := range names {
+			if providerAliases[name] == "" || providerAliases[name] != providerAliases[names[0]] {
+				t.Errorf("invalid provider group %q", group)
+			}
+			shown[name] = true
+		}
+	}
+	for name := range providerAliases {
+		if !strings.HasPrefix(name, "agentic") && !shown[name] {
+			t.Errorf("provider diagnostic omits %q", name)
+		}
+	}
+}

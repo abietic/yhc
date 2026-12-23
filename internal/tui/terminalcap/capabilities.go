@@ -114,8 +114,8 @@ func Probe(opts ProbeOptions) Capabilities {
 		SuspendResume:  interactive && goos != "windows",
 	}
 
-	// Bubble Tea v1 does not fully parse Kitty CSI-u reports, so record support
-	// without enabling the protocol. This avoids corrupt input over SSH/xterm.js.
+	// Record potential enhanced-key support separately from YHC's choice
+	// to keep compatibility input enabled across terminals and multiplexers.
 	caps.EnhancedKeys = multiplexer == "tmux" || oneOf(termName,
 		"iterm2", "kitty", "wezterm", "ghostty", "windows-terminal")
 	caps.EnhancedKeysInUse = false

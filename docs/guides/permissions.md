@@ -38,7 +38,7 @@ flowchart TD
 
 ## 选择模式
 
-启动时用 `--permission-mode` 或配置项 `permission_mode` 选模式。对话中可用 `/permissions mode MODE` 或 `/plan` 切换。想知道哪些操作还会要求确认，先看下表，再检查命中的规则。
+启动时用 `--permission-mode` 或配置项 `permission_mode` 选模式。对话中输入 `/permissions mode` 查看当前模式，输入 `/permissions mode auto` 切到自动分类，或用 `/plan` 进入规划模式。补全只列出可以直接切换的模式。[绕过模式需要单独确认](#在会话中切换到绕过模式)。
 
 | 模式 | 未命中明确规则时怎样处理 |
 |---|---|
@@ -97,7 +97,7 @@ yhc --sandbox workspace-write
 /permissions bypass confirm
 ```
 
-`/mode`、顶层 `/bypass` 和 `/yolo` 都不能代替这条命令。ACP 的模式选择没有对应的确认步骤，因此不能请求绕过。TUI 的确认框和这条命令都由引擎处理。
+[`/mode`、顶层 `/bypass` 和 `/yolo`](../architecture/capabilities/commands.md#已移除命令的兼容处理) 已移除。启动参数 `--yolo` 仍可用。ACP 的模式选择没有对应的确认步骤，因此不能请求绕过。TUI 的确认框和这条命令都由引擎处理。
 
 在 TUI 按 Shift+Tab 依次切换 Default → Plan → 确认绕过 → Bypass → Default。取消确认会留在 Plan。若当前回合仍在运行或计划正在等待审批，即使确认也无法切换。
 

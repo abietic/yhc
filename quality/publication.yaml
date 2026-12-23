@@ -1293,27 +1293,27 @@ privacy:
       match_sha256: 4fa34f0ebeccb0b16dccb24d2fbe510ffc0b2babed711fd73a191d2c53d517ac
       purpose: build-metadata
     - path: docs/architecture/platform/entrypoints-and-transports.md
-      line: 71
+      line: 81
       rule_id: bearer-token
       match_sha256: 38a5be91af79d7e5ba9809bf383c699b6864ee50446239fe56a45e32b84638fe
       purpose: documentation-example
     - path: docs/architecture/tui/editor.md
-      line: 174
+      line: 165
       rule_id: high-entropy-token
       match_sha256: ab0a2dfd15ac1a32b32ed6da4b697e159eb0198ed218ed8c603b6b3a37419240
       purpose: documentation-example
     - path: docs/architecture/tui/editor.md
-      line: 176
+      line: 167
       rule_id: high-entropy-token
       match_sha256: 9c43aef97b694a3de5498af95ae86fc2975189d9b8c05e65c6712b57bb2b6c9d
       purpose: documentation-example
     - path: docs/architecture/tui/editor.md
-      line: 183
+      line: 174
       rule_id: high-entropy-token
       match_sha256: 2bf966cb5ea152e22180c57e8462d301806fb0ae758567c433c9b5c87c9ecc7a
       purpose: documentation-example
     - path: docs/architecture/tui/editor.md
-      line: 185
+      line: 176
       rule_id: high-entropy-token
       match_sha256: f825aa1468cad6e8b12fcad06830639d9730e8cb6ad1221e20bc0769d5c65061
       purpose: documentation-example
@@ -1338,7 +1338,7 @@ privacy:
       match_sha256: aece79c263020517bf0e500b74fa44f5d8434ca372e0203fa4f8e766a181d5bc
       purpose: documentation-example
     - path: docs/architecture/tui/terminal-lifecycle.md
-      line: 170
+      line: 164
       rule_id: high-entropy-token
       match_sha256: 7bbafa91c679ef267047d715cbe1243e47055ea74aeacf3a1b1e76f7f4248fb3
       purpose: documentation-example

@@ -63,11 +63,7 @@ The evidenced lifecycle is deliberately narrow:
 
 ## 从外部编辑器返回
 
-Bubble Tea v2.0.8 `ExecProcess` releases raw input and the active presentation
-modes before the child process takes ownership. Its restore path reacquires
-input and restarts the renderer; the next App View declaratively reasserts
-alternate screen, paste, focus reporting, mouse, and title from current App
-state. The dependency does not own the App's observed focus snapshot.
+[Bubble Tea v2](../../../go.mod) 的 `ExecProcess` 在交给外部编辑器前释放终端，返回时重新接管输入并重启渲染器。下一帧由 App 根据当前状态重新声明备用屏幕、粘贴、焦点报告、鼠标和标题。应用自己保存观察到的焦点状态。
 
 Composer and Plan completion therefore run
 [`restoreTerminalCapabilitiesCmd`](../../../internal/tui/external_editor.go).
@@ -88,8 +84,8 @@ frame clamps geometry.
 - Windows does not advertise suspend/resume.
 - Unknown terminals do not assume hyperlink, image, or enhanced-key support.
 - SSH alone does not disable mouse; explicit user/config disablement still wins.
-- Enhanced-key support is reported but not enabled because the current Bubble
-  Tea parser boundary does not safely consume all reports.
+- [检测到增强按键支持](../../../internal/tui/terminalcap/capabilities.go)时，`/terminal` 显示兼容模式仍生效。
+  YHC 不会仅因探测成功就启用该协议，`super` 和 `cmd` 修饰键仍不受支持。
 
 `/terminal` reports the effective snapshot and focus status plus the
 App-selected immutable display-cell identity and its Unicode, segmentation,
@@ -112,7 +108,7 @@ metadata and does not turn a PTY capture into a font-rendering claim.
 
 ## 输出阻塞时的处理范围
 
-Bubble Tea v2.0.8 still owns rendering and terminal mode transitions.
+Bubble Tea v2 owns rendering and terminal mode transitions.
 Production passes a descriptor-preserving writer to `tea.WithOutput`: writes
 delegate to one [`TerminalOutput`](../../../internal/tui/terminal_output.go),
 while `Fd` reports the original output terminal so Bubble Tea can deliver its
@@ -160,9 +156,7 @@ the completed P15 contract is retained in
 - Plan fake-Vim resize, repaint, mouse/focus, repeated round trips,
   post-reacquisition visible feedback cursor, and bypass-confirmation frame:
   [`TestP203PlanEditorRoundTripPTY`](../../../internal/tui/plan_editor_pty_unix_test.go)
-  runs in the normal Unix suite; its `-race` counterpart explicitly skips the
-  Bubble Tea v2.0.8 `RestoreTerminal.initInput` versus resize-listener race
-  while the project-owned P20.3 state tests remain race-enabled
+  在常规 Unix 测试中运行。[`-race` 构建](../../../internal/tui/plan_editor_pty_race_unix_test.go)仍跳过这一项，原因是曾在 Bubble Tea v2.0.8 观察到恢复终端和监听窗口大小之间的竞态。跳过记录无法说明当前依赖版本是否还有该问题。项目自身的状态测试仍启用竞态检测。
 - panic cleanup: [`TestPanicRecoveryRestoresAndRepanics`](../../../internal/tui/terminal_test.go)
 - PTY initial size plus normal/panic restoration paths: [`TestTUITerminalRestorationPTY`](../../../cmd/yhc/cmd/terminal_lifecycle_unix_test.go)
 - bounded writer and platform interruption: [`TestTerminalOutputBlockedWriteTimesOutAndCloseInterrupts`](../../../internal/tui/terminal_output_test.go)

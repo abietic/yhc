@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-08-24
+**Last verified:** 2026-12-23
 
 > **Ownership:** `internal/tui.App` 管理历史搜索和外部编辑。输入区与 Plan 弹窗各有草稿，共用文本、快照和撤销规则。
 
@@ -141,21 +141,15 @@ runtime state. Blur and blink-hidden frames omit the caret; reduced motion
 keeps it statically visible. Final-cell emulation, normalized goldens, and a
 real color/no-color PTY capture cover empty/start/middle/end positions.
 
-The shared Bubbles v1 textarea still edits by rune. It preserves valid UTF-8
-and renders CJK, combining, and ZWJ sequences, but this contract does not claim
-grapheme-atomic deletion. The completed
-[`DisplayCellProfile`](../../../internal/tui/display_cell.go) owns measured
-render geometry and width-stable projection; it deliberately does not replace
-the textarea's editing unit.
+[共享编辑器](../../../internal/tui/text_editor.go)使用 [Bubbles v2](../../../go.mod) 的 textarea，按 rune 编辑。组合字符或通过零宽连接符拼接的 emoji 可能要多次退格才能删完。[`DisplayCellProfile`](../../../internal/tui/display_cell.go) 负责显示宽度和布局，不决定一次删多少字符。
 
 ## 按键由谁处理
 
-`Ctrl+R` belongs to reverse search and `Ctrl+G` to the external editor.
-Composer and Plan undo use the effective chat undo binding, `Ctrl+Z` by
-default; Plan submit and newline likewise use the configured chat actions.
-Conversation rewrite remains a separate `/rewrite` or `/retry` workflow.
-Product keybindings such as the command palette and chat scrolling are not
-reinterpreted as textarea kill-ring operations.
+`Ctrl+R` 反向搜索输入历史，`Ctrl+G` 打开外部编辑器。输入框和 Plan 反馈框共用聊天撤销键，默认为 `Ctrl+Z`。Plan 提交和换行也沿用聊天快捷键。命令面板和聊天滚动等操作由应用处理。
+
+要修改已发送的消息，先给 [`chat:rewriteMessage`](../../../internal/tui/keybindings/schema.go) 绑定按键，默认没有快捷键。对话空闲时按键，选择一条自己的非空消息。[确认选择](../../../internal/tui/app.go)后，TUI 把原文放回草稿，等你编辑后再发送。图片只保留提示。
+
+如果[引擎](../../../engine/engine.go)能按顺序匹配这条消息并成功截断对话，聊天视图也会从这条消息起移除后续内容。此次操作只影响内存，不改写持久化历史或还原工作区文件。要保留原对话继续试验，先用 `/fork` 分叉。旧命令 [`/rewrite` 和 `/retry`](../capabilities/commands.md#已移除命令的兼容处理) 已移除。
 
 ## 核验依据
 
@@ -165,10 +159,7 @@ reinterpreted as textarea kill-ring operations.
   [`TestP203ExternalEditorCommandResolution`](../../../internal/tui/external_editor_test.go)
 - real Plan editor terminal round trip:
   [`TestP203PlanEditorRoundTripPTY`](../../../internal/tui/plan_editor_pty_unix_test.go)
-  (normal Unix suite; after two editor handoffs it verifies the visible
-  feedback cursor and explicit risk/No/Yes bypass-confirmation frame; the race
-  build explicitly skips Bubble Tea v2.0.8's dependency-owned restore/resize
-  race)
+  在常规 Unix 测试中往返两次，检查反馈光标和绕过确认界面。[竞态检测下的跳过原因](terminal-lifecycle.md#核验依据)单独记录。
 - bounded per-thread undo: [`TestComposerUndoIsBoundedAndClearsAfterSubmit`](../../../internal/tui/composer_undo_test.go)
 - shared-but-independent Plan feedback editing:
   [`TestP202FeedbackEditorSupportsComposerEditingContract`](../../../internal/tui/plan_feedback_editor_test.go)

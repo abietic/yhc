@@ -54,6 +54,9 @@ var providerPriority = []Provider{
 	ProviderAgenticKimi,
 }
 
+// PublicProviderNames groups the supported short names for CLI help and diagnostics.
+const PublicProviderNames = "anthropic/claude, openai, google/gemini, deepseek, glm/zhipu/zai, kimi/moonshot, qwen/dashscope, ark/volcengine"
+
 var providerAliases = map[string]Provider{
 	"anthropic":       ProviderAgenticClaude,
 	"claude":          ProviderAgenticClaude,
@@ -86,7 +89,7 @@ func NormalizeProvider(value Provider) (Provider, error) {
 	if provider, ok := providerAliases[normalized]; ok {
 		return provider, nil
 	}
-	return "", fmt.Errorf("unknown provider %q (supported: anthropic/claude, openai, google/gemini, deepseek, glm/zhipu/zai, kimi/moonshot, qwen, ark)", value)
+	return "", fmt.Errorf("unknown provider %q (supported: %s)", value, PublicProviderNames)
 }
 
 // ResolveConfig resolves one provider configuration with deterministic priority:

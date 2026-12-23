@@ -59,6 +59,29 @@ func TestInputCompletionNeverEnumeratesUnadmittedSources(t *testing.T) {
 	}
 }
 
+func TestPermissionModeCompletion(t *testing.T) {
+	r := NewRegistry()
+	RegisterDefaults(r)
+	ctx := &CommandContext{Engine: completionRuntime{}}
+	const input = "/permissions mode "
+	for _, entry := range []Entrypoint{EntrypointTUI, EntrypointAppServer} {
+		got := r.CompleteInputFor(t.Context(), entry, CompletionRequest{Input: input, Cursor: len(input)}, ctx)
+		want := map[string]bool{"default": true, "plan": true, "acceptEdits": true, "dontAsk": true, "auto": true}
+		for _, choice := range got.Candidates {
+			if !want[choice.Value] {
+				t.Errorf("%v: unexpected mode %q", entry, choice.Value)
+			}
+			if _, err := permissionsMode(ctx, []string{choice.Value}); err != nil {
+				t.Errorf("%v: suggested mode %q requires more input: %v", entry, choice.Value, err)
+			}
+			delete(want, choice.Value)
+		}
+		if len(want) != 0 {
+			t.Errorf("%v: missing modes %v", entry, want)
+		}
+	}
+}
+
 func TestInputCompletionBoundsAndCancellation(t *testing.T) {
 	r := NewRegistry()
 	RegisterDefaults(r)

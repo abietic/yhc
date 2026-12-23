@@ -49,7 +49,7 @@ ProjectGraph 恢复一批决定时，从同一个策略修订开始，逐个重�
 | `dontAsk` | 不进入普通交互兜底 |
 | `auto` | 先核对精确授权和可判定的安全范围，再按动作选择人工询问或分类 |
 
-`bubble` 只供子任务把询问交给父级。`auto` 可经配置、启动参数、会话恢复和 `/permissions mode` 选择。进入绕过模式需要显式确认，普通模式设置和 ACP 模式选择不能代替确认。`/mode`、顶层 `/bypass` 与 `/yolo` 不可用。[命令定义](../../../engine/commands/cmd_permissions.go)校验一条带引号的规则和写入范围，拒绝未知选项。
+`bubble` 只供子任务把询问交给父级。`auto` 可经配置、启动参数、会话恢复和 `/permissions mode` 选择。在会话内进入绕过模式需要显式确认，普通模式设置和 ACP 模式选择不能代替确认。[`/mode`、顶层 `/bypass` 与 `/yolo`](commands.md#已移除命令的兼容处理) 已移除。启动参数 `--yolo` 仍可用。[命令定义](../../../engine/commands/cmd_permissions.go)校验一条带引号的规则和写入范围，拒绝未知选项。
 
 TUI 的 Shift+Tab 从 Default 进入 Plan，再次按下显示风险确认。确认后才切换至 Bypass，取消保持 Plan，Bypass 再切回 Default。活动轮次和等待审批可阻止切换。主动放弃 Plan 会恢复进入前的模式。用户切换和模型请求审批是两条路径。
 

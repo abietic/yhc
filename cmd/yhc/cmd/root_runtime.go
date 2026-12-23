@@ -56,15 +56,15 @@ type runtimeFlags struct {
 }
 
 func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
-	flags.StringVar(&values.provider, "provider", "", "Model provider (anthropic/claude, openai, google/gemini, deepseek, glm/zhipu/zai, kimi/moonshot, qwen, ark)")
+	flags.StringVar(&values.provider, "provider", "", "Model provider ("+provider.PublicProviderNames+")")
 	flags.StringVar(&values.model, "model", "", "Model name")
 	flags.StringVar(&values.modelProfile, "model-profile", "", "Configured user model profile")
 	flags.StringVar(&values.apiKey, "api-key", "", "API key")
 	flags.StringVar(&values.baseURL, "base-url", "", "Model provider base URL")
 	flags.StringVar(&values.fallbackModel, "fallback-model", "", "Fallback model used after bounded overload retries")
 	flags.BoolVar(&values.preflight, "provider-preflight", false, "Check provider connectivity and credentials during startup")
-	flags.BoolVarP(&values.yolo, "yolo", "y", false, "Bypass all permission checks")
-	flags.StringVar(&values.permissionMode, "permission-mode", "", "Permission mode (default, plan, acceptEdits, bypassPermissions)")
+	flags.BoolVarP(&values.yolo, "yolo", "y", false, "Select bypassPermissions. Explicit deny rules and critical safety checks still apply")
+	flags.StringVar(&values.permissionMode, "permission-mode", "", "Permission mode ("+strings.Join(permission.SessionModeNames(), ", ")+")")
 	flags.BoolVar(&values.approvalReviewShadow, "permission-review-shadow", false, "Run the separate permission reviewer in non-authoritative shadow mode")
 	flags.StringVar(&values.approvalReviewProvider, "permission-review-provider", "", "Explicit provider for the separate permission reviewer")
 	flags.StringVar(&values.approvalReviewModel, "permission-review-model", "", "Explicit model for the separate permission reviewer")
@@ -74,7 +74,7 @@ func bindRuntimeFlags(flags *pflag.FlagSet, values *runtimeFlags) {
 	flags.BoolVar(&values.approvalReviewAudit, "permission-review-audit", false, "Retain bounded local redacted permission reviewer measurements")
 	flags.StringVar(&values.approvalReviewAuditDir, "permission-review-audit-dir", "", "Override the local permission reviewer audit directory")
 	flags.IntVar(&values.maxTurns, "max-turns", 0, "Max conversation turns (0 = unlimited)")
-	flags.StringSliceVar(&values.tools, "tools", nil, "Available built-in tools: empty disables all, default enables all, or provide a comma-separated list")
+	flags.StringSliceVar(&values.tools, "tools", nil, "Select built-in tools by comma-separated name, default for enabled visible tools, or an empty value for none. MCP tools are separate")
 	flags.StringVar(&values.sandbox, "sandbox", "", "Sandbox profile (workspace-write or danger-full-access)")
 }
 
@@ -264,7 +264,7 @@ func buildEngineConfigForCWD(ctx context.Context, flags runtimeFlags, cwd string
 	if err != nil {
 		safeErr := redactSensitiveText(err.Error(), flags.apiKey)
 		fmt.Fprintf(stderr, "Model init error: %s\n", safeErr)
-		fmt.Fprintln(stderr, "\nSupported providers: anthropic/claude, openai, google/gemini, deepseek, glm/zhipu/zai, kimi/moonshot, qwen, ark")
+		fmt.Fprintln(stderr, "\nSupported providers: "+provider.PublicProviderNames)
 		fmt.Fprintln(stderr, "Set provider-specific variables or PROV, PROV_API_KEY, PROV_MODEL; flags have highest priority")
 		return engine.QueryEngineConfig{}, provider.ResolvedConfig{}, appConfig, errors.New(safeErr)
 	}

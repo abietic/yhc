@@ -126,7 +126,7 @@ func validateUserBindingBlocks(blocks []userBindingBlock) []ValidationIssue {
 			if chord, _ := ParseChord(normalized); chordUsesSuper(chord) {
 				issues = append(issues, ValidationIssue{
 					Severity: ValidationError, Type: "unsupported_modifier", Key: key, Context: context,
-					Message: fmt.Sprintf("%q uses super/cmd, which Bubble Tea v1 cannot report reliably", key),
+					Message: fmt.Sprintf("%q uses super/cmd, an unsupported modifier in YHC terminal keybindings", key),
 				})
 			}
 			if entry, ok := reserved[normalized]; ok {

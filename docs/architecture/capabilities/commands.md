@@ -104,9 +104,9 @@ flowchart TD
 
 | 以前的输入 | 现在怎样完成 |
 |---|---|
-| `/branch`、`/undo`、`/rewrite`、`/retry`、`/rewind` | 修正后重新输入或用 `/fork` 分支。文件回退要单独检查捕获记录或 Git |
+| `/branch`、`/undo`、`/rewrite`、`/retry`、`/rewind` | 修正后重新输入、[将已发送的消息放回草稿](../tui/editor.md#按键由谁处理)，或用 `/fork` 分叉。恢复文件请看 [`/changes`](../../guides/files.md#预览并恢复文件) |
 | `/color`、`/fast`、`/tag`、`/share`、`/release-notes` | 分别看 `/theme`、`/model`、`/sessions rename`、`/sessions export`、`/version` 与发布记录 |
-| `/mode`、`/bypass`、`/yolo`、`/allowed-tools` | 用 `/permissions` 检查模式和规则，绕过仍须明确确认 |
+| `/mode`、`/bypass`、`/yolo`、`/allowed-tools` | 用 `/permissions` 检查规则，用 `/permissions mode` 查看或[切换模式](../../guides/permissions.md#选择模式)。在会话中绕过仍须明确确认 |
 | `/login`、`/logout`、`/env`、`/output-style`、`/plugin` | 凭据由外部管理。配置和环境查 `/config`、`/doctor`，插件查管理命令或 `/reload-plugins` |
 | `/session`、`/remote`、`/stats`、`/cost`、`/bashes` | 依次按任务查 `/sessions`、`/usage` 或 `/tasks` |
 | `/summary`、`/onboarding` | 需要概括时直接提问，`/compact` 用于压缩，`/init` 用于初始化 |

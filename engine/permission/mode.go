@@ -25,7 +25,7 @@ const (
 	// auto-denies anything not covered by allow rules.
 	ModeDontAsk Mode = "dontAsk"
 
-	// ModeAuto (internal) uses an AI classifier to decide whether tool use is safe.
+	// ModeAuto uses an AI classifier for eligible tool calls.
 	// Falls back to prompting on denial limits.
 	ModeAuto Mode = "auto"
 
@@ -167,9 +167,17 @@ func ParseMode(s string) Mode {
 	}
 }
 
-// ValidModes returns all valid external permission modes (user-addressable).
-// Internal modes like "auto" and "bubble" are excluded.
-// Mirrors EXTERNAL_PERMISSION_MODES from the reference.
+// SessionModeNames lists the canonical names for session help and completion.
+// The engine validates changes separately, including confirmation for bypass.
+func SessionModeNames() []string {
+	return []string{
+		string(ModeDefault), string(ModePlan), string(ModeAcceptEdits),
+		string(ModeDontAsk), string(ModeAuto), string(ModeBypassPermissions),
+	}
+}
+
+// ValidModes lists the target modes of the standalone ModeManager.
+// It excludes auto, which is available in QueryEngine sessions.
 func ValidModes() []Mode {
 	return []Mode{
 		ModeDefault,

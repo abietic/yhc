@@ -96,8 +96,8 @@ func parsePermissionMode(value string) (permission.Mode, error) {
 		return permission.ModeBypassPermissions, nil
 	default:
 		return "", fmt.Errorf(
-			"unsupported permission mode %q (valid: default, plan, acceptEdits, dontAsk, auto, bypassPermissions)",
-			value,
+			"unsupported permission mode %q (valid: %s)",
+			value, strings.Join(permission.SessionModeNames(), ", "),
 		)
 	}
 }

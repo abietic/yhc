@@ -90,6 +90,15 @@ flowchart TD
 | 移动含长路径或模拟数据的示例 | `make publication-scan-expression PUBLICATION_ROOT=.` | 没有新增或失效的命中。遇到报告时按[发布审查](release.md#隐私与依赖检查)逐条核对 |
 | 命令、输出或图示 | 以文中前提重跑成功与失败示例，渲染图示 | 退出码、输出字段、分支条件互相吻合。链接检查无法证明这些行为 |
 
+修改命令说明时，另外运行下面的 Go 测试。它们对照 Cobra 公开子命令检查入口表，核对启动提示、技能中的迁移链接和现行文档里的已移除命令。举例说明旧名称时，把名称链接到[迁移表](../architecture/capabilities/commands.md#已移除命令的兼容处理)。仍需在目标入口实测参数组合和命令可用性。
+
+```sh
+scripts/go-cache go test ./cmd/yhc/cmd ./scripts/docs_check ./engine/commands ./engine/provider -count=1 \
+  -run '^Test(DocumentedCLIEntrypoints|RuntimeHelpDescribesSupportedInputs|CurrentSlashCommandReferences|CommandMentions|SkillMigrationLinks|PermissionModeCompletion|ProviderNameHints)$'
+```
+
+公开仓库检查单独运行。
+
 ```sh
 scripts/go-cache go test ./scripts/docs_check -run '^TestPublicGovernanceFilesAndCanonicalLinks$' -count=1
 ```

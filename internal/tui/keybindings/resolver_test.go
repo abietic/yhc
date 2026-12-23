@@ -3,6 +3,7 @@ package keybindings
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -138,6 +139,16 @@ func TestValidateBindingsRejectsReservedConflictAndUnreachableAction(t *testing.
 		if !found {
 			t.Fatalf("missing %s issue: %#v", issueType, issues)
 		}
+	}
+}
+
+func TestSuperModifierDiagnosticDescribesYHCSupport(t *testing.T) {
+	issues := ValidateBindings([]Block{
+		{Context: ContextChat, Bindings: map[string]Action{"cmd+k": ActionChatSubmit}},
+	})
+	if len(issues) != 1 || issues[0].Type != "unsupported_modifier" ||
+		!strings.Contains(issues[0].Message, "YHC") || strings.Contains(issues[0].Message, "Bubble Tea v1") {
+		t.Fatalf("expected YHC's modifier restriction, got %#v", issues)
 	}
 }
 

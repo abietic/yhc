@@ -23,7 +23,7 @@ Record only decisions that affect ownership, evidence or validation.
 | What actually runs, and where? | `docs/architecture/` |
 | How do I contribute, test or publish? | [Contributor tasks](../../../docs/contributing/README.md), [evaluation](../../../docs/contributing/evaluation/README.md) or [release checks](../../../docs/contributing/release.md) |
 | What outcome or adoption rule did we choose? | `PROJECT_DIRECTION.md` |
-| What is verified, missing or ready for work? | `docs/migration/STATUS.md`, `REMAINING.md` or `PLAN.md` respectively |
+| What is verified, missing or ready for work? | [Implementation status](../../../docs/migration/STATUS.md), [open gaps](../../../docs/migration/REMAINING.md) or [execution queue](../../../docs/migration/PLAN.md) respectively |
 | What conditions still require verification? | [Reviewed plans](../../../docs/migration/plans/README.md) and [reusable checks](../../../docs/migration/verification/README.md) |
 | Why did we choose this design and what shipped? | One topic in [design and delivery history](../../../docs/history/README.md), with dated decisions and evidence |
 | What did a comparison establish? | [Versioned comparisons](../../../docs/migration/reference/README.md) |
@@ -56,6 +56,13 @@ execution queue selects migration work. User authorization is separate.
    or `REFERENCE_DIR` in durable instructions.
 4. Preserve required metadata, stable identifiers, existing security constraints
    and generated-file boundaries. Update a generated source through its owner.
+
+For CLI examples, check the full subcommand's `--help` and the handler that
+consumes its flags. For slash commands, verify the target entrypoint and
+whether the session is busy. Exercise the example in that context. Link any
+retired names to the [migration table](../../../docs/architecture/capabilities/commands.md#已移除命令的兼容处理).
+Run the [command checks](../../../docs/contributing/verification.md#检查文档改动)
+when changing command guidance.
 
 ## Improve the reading path
 

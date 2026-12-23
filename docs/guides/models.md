@@ -35,7 +35,7 @@ yhc doctor
 
 ## 各提供方的环境变量
 
-下表列出 YHC [内置配置](../../engine/model/provider_detect.go)的短名和默认值。账号实际可用的模型以所用服务为准。多个密钥变量按表中从左到右的顺序选用。
+下表列出 YHC [内置配置](../../engine/model/provider_detect.go)的短名和默认值。`--provider` 也接受[别名](../../engine/provider/resolver.go)，例如 `dashscope` 对应 `qwen`，`volcengine` 对应 `ark`。账号实际可用的模型以所用服务为准。多个密钥变量按表中从左到右的顺序选用。
 
 | 提供方与默认模型 | 专用密钥变量 | 端点变量 |
 |---|---|---|
@@ -78,7 +78,7 @@ flowchart TD
 | 最大回合数 | 显式传入的 `--max-turns`、`CLAUDE_MAX_TURNS`、`max_turns` |
 | 授权模式 | `-y` 或 `--yolo`、`--permission-mode`、`permission_mode`、`default` |
 
-设置 `PROV` 后，通用密钥和端点只用于选定的提供方。`/login` 不负责写入凭据。`--provider-preflight` 会访问服务端，先确认端点来源。
+设置 `PROV` 后，通用密钥和端点只用于选定的提供方。[`/login`](../architecture/capabilities/commands.md#已移除命令的兼容处理) 已移除。`--provider-preflight` 会访问服务端，先确认端点来源。
 
 ## 编辑持久默认值
 

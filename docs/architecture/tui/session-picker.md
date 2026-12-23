@@ -314,7 +314,7 @@ eligible turn. In `/changes`, **r** opens a current-disk-to-target preview;
 Enter confirms that exact preview and then requests a separate native
 allow-once permission. Opening the history view remains read-only. Recovery
 never invokes a model, rewrites conversation messages, stages files or resets
-Git. `/rewind` remains a removed-command tombstone.
+Git. [`/rewind`](../capabilities/commands.md#已移除命令的兼容处理) was removed.
 
 [`PrepareWorkspaceRestore`](../../../engine/workspace_restore.go) owns the
 live preview, Session/thread/generation identity, policy revision and two-minute
