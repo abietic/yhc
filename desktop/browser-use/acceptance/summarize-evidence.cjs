@@ -17,6 +17,8 @@ const allTrue = (value,...keys) => keys.every(key => value?.[key] === true);
 function workbenchOK(report) {
   const {result,fixture} = report;
   const panel = result?.panel;
+  if (panel && Object.hasOwn(panel,'transport') && (panel.transport?.failures !== 2 ||
+      !allTrue(panel.transport,'noticeVisible','recovered','draftFocusSelection'))) return false;
   const notices = Array.isArray(panel?.steps) && panel.steps.some(step => step && Object.hasOwn(step,'noticeVisible'));
   const steps = ['initial','installed','damaged','repaired','disabled'];
   if (!allTrue(report,'passed','cleaned','defaultReproduced') || report.cliCommit !== report.package.commit ||

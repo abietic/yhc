@@ -112,7 +112,9 @@ sequenceDiagram
 
 ## 工作台可以展示和修改什么
 
-[工作台面板](../../../internal/webui/assets/workbench_panels.mjs)按窗口可见性刷新。`GET /v1/workbench/panels` 需要认证。[服务端](../../../server/appserver/workbench_panels.go)共享读取，清单无效时沿用最近一次完整结果。`stale` 变为真时只提示一次，读取恢复后即使标签没变也要清除提示。[回归测试](../../../desktop/test/workbench_panels.test.mjs)覆盖这两次变化。
+[工作台面板](../../../internal/webui/assets/workbench_panels.mjs)按窗口可见性刷新。`GET /v1/workbench/panels` 需要认证。[服务端](../../../server/appserver/workbench_panels.go)共享读取，清单无效时沿用最近一次完整结果。`stale` 变为真时只提示一次，读取恢复后即使标签没变也要清除提示。
+
+首次请求失败时，检查器提示正在重试。已有有效清单时保留上次结果，包括成功加载的空清单。窗口隐藏或挂起后，旧请求不会改变提示。收到 404 或后端退出时停止轮询并清除局部提示。见[面板回归测试](../../../desktop/test/workbench_panels.test.mjs)。
 
 未绑定设置文件的嵌入宿主使用静态清单。插件页只投影当前会话允许的字段，内置 Activity、Tasks 和 Changes 各有数据来源。添加面板见[会话面板示例](../runtime/composition.md#给工作台增加会话面板)。
 

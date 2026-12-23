@@ -89,6 +89,11 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
+    - path: desktop/browser-use/acceptance/panel-refresh.cjs
+      line: 16
+      rule_id: private-url
+      match_sha256: 8605b8ba08c20d42f9e455151871896d0e0de980596286fb736d11eec013e2a4
+      purpose: synthetic-security-fixture
     - path: desktop/browser-use/acceptance/workbench-panels.cjs
       line: 22
       rule_id: private-url
@@ -3258,7 +3263,7 @@ privacy:
       match_sha256: 6da19f5057f0dd1085db2213932a52da09a1df6b9194447953db96f7e48663a7
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/app.mjs
-      line: 1894
+      line: 1895
       rule_id: credential-assignment
       match_sha256: 7be5b39a6e1069827d150a278fb65d3c2390f796795f7bb7de3965780d39150c
       purpose: runtime-loopback

@@ -248,6 +248,17 @@ export function createWorkbenchPanelRegistry({
     return true;
   };
 
+  // An empty catalog is still a successful load. A failed request must not
+  // replace any tabs or erase a stale indication supplied by the server.
+  let hasCatalog = false;
+  const setUnavailable = (unavailable) => {
+    if (disposed || !catalogStatus) return;
+    let notice = '';
+    if (unavailable && hasCatalog) notice = '面板刷新失败，正在显示上次结果。';
+    else if (unavailable) notice = '暂时无法加载面板，正在重试。';
+    if (catalogStatus.textContent !== notice) catalogStatus.textContent = notice;
+  };
+
   // replaceCatalog validates both halves first, then reconciles selection once.
   // This prevents a native reorder from selecting a panel a simultaneous plugin
   // update removes (or from stealing focus from a retained panel).
@@ -257,11 +268,8 @@ export function createWorkbenchPanelRegistry({
     if (hasNativeUpdate && (!Array.isArray(nativePanels) ||
         new Set(nativePanels).size !== nativePanels.length ||
         !nativePanels.every(id => native.has(id)))) return false;
-    // A failed read retains the previous descriptors. Only announce transitions.
-    if (catalogStatus) {
-      const notice = stale === true ? '面板刷新失败，正在显示上次结果。' : '';
-      if (catalogStatus.textContent !== notice) catalogStatus.textContent = notice;
-    }
+    hasCatalog = true;
+    setUnavailable(stale === true);
     const previous = panels.get(selected);
     const focused = document.activeElement;
     const restoreFocus = previous && (previous.button === focused ||
@@ -316,7 +324,7 @@ export function createWorkbenchPanelRegistry({
     disposed = true;
   };
 
-  return { registerNative, replaceNative, replaceContributed, replaceCatalog, render, select, dispose,
+  return { registerNative, replaceNative, replaceContributed, replaceCatalog, setUnavailable, render, select, dispose,
     hasNative: id => nativeOrder.includes(id),
     focus() {
       const panel = visible(panels.get(selected)) ? panels.get(selected) : orderedPanels()[0];
@@ -332,6 +340,7 @@ export function createWorkbenchPanelRegistry({
 export function createWorkbenchPanelRefresh({
   request,
   apply,
+  unavailable = () => {},
   document,
   window,
   active = () => true,
@@ -372,7 +381,10 @@ export function createWorkbenchPanelRefresh({
         if (response.live_updates !== true) stop();
       }
     } catch (error) {
-      if (current === generation && error?.status === 404) stop();
+      if (current !== generation || !eligible()) return;
+      const unsupported = error?.status === 404;
+      unavailable(!unsupported);
+      if (unsupported) stop();
     } finally {
       running = false;
       if (eligible()) {

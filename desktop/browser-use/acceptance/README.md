@@ -119,7 +119,7 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [联测入口](workbench-panels.cjs)核对默认后端可复现且未链接示例，完整 CLI 只负责在临时 HOME 造数和管理插件。[桌面端](../../scripts/heavy_workbench_acceptance.cjs)复用 206 → 208 条消息、图片、展开 Diff、流式更新和跨消息选区测试。帧间隔另列。配对 Web 使用独立临时进程、一次性配对和测试浏览器，检查无桌面桥、无桌面操作区。
 
-[两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，检查器仅在损坏阶段提示刷新失败，修复后提示清除。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
+[两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，五步中只在损坏阶段提示刷新失败，修复后提示清除。安装后另在临时宿主中让两次面板 GET 请求失败，检查保留面板和提示，下次刷新恢复后清除提示。该项单列在 `panel.transport`，旧回执缺项时不追认。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
 ### 复查工作台外观、草稿与偏好重启
 

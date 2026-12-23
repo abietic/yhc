@@ -422,3 +422,72 @@ test('an unchanged catalog signals stale data once and clears it on recovery wit
   registry.replaceCatalog({panels:[], stale:false});
   assert.equal(catalogStatus.textContent,'');
 });
+
+test('transport failures distinguish first load from a saved catalog, including an empty one', async () => {
+  for (const panels of [[], contributed()]) {
+    const {registry, catalogStatus, tablist, document:dom} = fixture();
+    const changes = [];
+    Object.defineProperty(catalogStatus, 'textContent', {
+      get:() => changes.at(-1) ?? '', set:value => changes.push(value),
+    });
+    const responses = [];
+    const refresh = createWorkbenchPanelRefresh({
+      document:new EventTarget(), window:new EventTarget(),
+      request:async () => {
+        const response = responses.shift();
+        if (response instanceof Error) throw response;
+        return response;
+      },
+      apply:registry.replaceCatalog, unavailable:registry.setUnavailable,
+      setTimer:() => 1, clearTimer:() => {},
+    });
+    const send = response => { responses.push(response); return refresh.start(); };
+    const offline = new Error('private details');
+    const catalog = {panels, live_updates:true};
+    await send(offline);
+    await send(offline);
+    assert.deepEqual(changes, ['暂时无法加载面板，正在重试。']);
+    await send(catalog);
+    const tab = tablist.childNodes.at(-1);
+    tab.focus();
+    await send(offline);
+    await send(offline);
+    await send({...catalog, stale:true});
+    await send({...catalog, panels:[{}]});
+    assert.deepEqual(changes, ['暂时无法加载面板，正在重试。', '', '面板刷新失败，正在显示上次结果。']);
+    await send(catalog);
+    assert.equal(catalogStatus.textContent, '');
+    assert.equal(dom.activeElement, tab);
+    assert.equal(tablist.childNodes.at(-1), tab);
+    await send({...catalog, stale:true});
+    registry.setUnavailable(false); // Global backend exit replaces local diagnostics.
+    assert.equal(catalogStatus.textContent, '');
+    await send({...catalog, stale:true});
+    await send(Object.assign(new Error('unsupported'), {status:404}));
+    assert.equal(catalogStatus.textContent, '');
+    refresh.stop();
+  }
+});
+
+test('late failures cannot announce or stop a newer, hidden or unavailable workbench', async () => {
+  for (const action of ['suspend','hide','offline','stop']) {
+    const document = new EventTarget();
+    const window = new EventTarget();
+    let active = true;
+    const before = deferred();
+    const updates = [];
+    const refresh = createWorkbenchPanelRefresh({
+      document, window, request:() => before.promise, active:() => active,
+      apply:() => assert.fail(), unavailable:value => updates.push(value),
+    });
+    const pending = refresh.start();
+    if (action === 'hide') { document.hidden = true; document.emit('visibilitychange'); }
+    if (action === 'suspend') refresh.suspend();
+    if (action === 'offline') active = false;
+    if (action === 'stop') refresh.stop();
+    before.reject(new Error('interrupted'));
+    await pending;
+    assert.deepEqual(updates, []);
+    refresh.stop();
+  }
+});
