@@ -2,20 +2,29 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/provider"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	openaisdk "github.com/meguminnnnnnnnn/go-openai"
 )
 
 type scriptedOverflowModel struct {
-	streams   [][]*schema.Message
-	inputs    [][]*schema.Message
-	callCount int
+	preStreamErrors    map[int]error
+	partialStreamError error
+	streams            [][]*schema.Message
+	inputs             [][]*schema.Message
+	callCount          int
 }
 
 func (m *scriptedOverflowModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
@@ -27,6 +36,16 @@ func (m *scriptedOverflowModel) Stream(ctx context.Context, input []*schema.Mess
 	m.inputs = append(m.inputs, copied)
 	idx := m.callCount
 	m.callCount++
+	if err := m.preStreamErrors[idx]; err != nil {
+		return nil, err
+	}
+	if m.partialStreamError != nil {
+		reader, writer := schema.Pipe[*schema.Message](2)
+		writer.Send(schema.AssistantMessage("partial", nil), nil)
+		writer.Send(nil, m.partialStreamError)
+		writer.Close()
+		return reader, nil
+	}
 	if idx >= len(m.streams) {
 		return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, Content: "done"}}), nil
 	}
@@ -457,5 +476,165 @@ func TestP301aMediaSizeHistoricalOnlyFailsClosed(t *testing.T) {
 	}
 	if model.callCount != 1 {
 		t.Fatalf("expected historical-only media failure to terminalize without retry, got %d calls", model.callCount)
+	}
+}
+
+func TestPreStreamContextRejectionRecoversWithCompletedToolResult(t *testing.T) {
+	const receipt = "req-d2c9623eccd5ac81"
+	call := schema.ToolCall{ID: "verify-1", Type: "function", Function: schema.FunctionCall{Name: "verify", Arguments: "{}"}}
+	rejected := fmt.Errorf("model stream: %w", &openaisdk.APIError{HTTPStatusCode: 400, Code: 400, Type: "exceed_context_size_error", Message: "request exceeds the available context size"})
+	m := &scriptedOverflowModel{
+		streams: [][]*schema.Message{
+			{{Role: schema.Assistant, ToolCalls: []schema.ToolCall{call}}},
+			nil, nil,
+			{{Role: schema.Assistant, Content: receipt}},
+		},
+		preStreamErrors: map[int]error{
+			1: rejected,
+			2: &openaisdk.APIError{HTTPStatusCode: 400, Code: "context_length_exceeded", Message: "rate_limit_error is unrelated"},
+		},
+	}
+	var history []*schema.Message
+	for range 10 {
+		history = append(history, schema.UserMessage("Investigation"), schema.AssistantMessage(strings.Repeat("older detail ", 100), nil))
+	}
+	history = append(history, schema.UserMessage("Verify the repair and report the receipt."))
+	usage, err := execution.NewRunUsage(execution.RunUsageLimits{MaxProviderCalls: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executions := 0
+	events, terminal := collectEvents(context.Background(), QueryParams{
+		Messages: history, ChatModel: m, QuerySource: QuerySourceSDK, Deps: &QueryDeps{ProviderUsage: usage},
+		ToolExecutor: func(context.Context, string, string) (string, error) {
+			executions++
+			return receipt, nil
+		},
+	})
+	if terminal.Reason != TerminalCompleted || m.callCount != 4 || executions != 1 {
+		t.Fatalf("terminal %s, model calls %d, tool executions %d", terminal.Reason, m.callCount, executions)
+	}
+	if got := usage.Snapshot().ProviderCalls; got != 4 {
+		t.Fatalf("accounted for %d provider calls, want 4 including both rejections", got)
+	}
+	for i, input := range m.inputs[2:] {
+		if compact.EstimateTokenCount(input) >= compact.EstimateTokenCount(m.inputs[i+1]) {
+			t.Fatalf("retry %d did not shrink the rejected input", i+1)
+		}
+		found := false
+		for j, msg := range input {
+			if j > 0 && msg.Role == schema.Tool && msg.ToolCallID == call.ID && msg.Content == receipt {
+				prev := input[j-1]
+				found = prev.Role == schema.Assistant && len(prev.ToolCalls) == 1 && prev.ToolCalls[0].ID == call.ID
+			}
+		}
+		if !found {
+			t.Fatalf("retry %d lost the completed tool call or receipt", i+1)
+		}
+	}
+	for _, event := range events {
+		if msg := assistantEventMessage(event); msg != nil && msg.Content == receipt {
+			return
+		}
+	}
+	t.Fatal("recovered answer was not delivered")
+}
+
+func TestPreStreamContextRejectionRequiresStructuredEvidence(t *testing.T) {
+	rejection := &openaisdk.APIError{HTTPStatusCode: 400, Code: "context_length_exceeded"}
+	for _, err := range []error{
+		&execution.ProviderUsageTerminalError{Err: rejection},
+		errors.Join(context.Canceled, rejection),
+		errors.Join(context.DeadlineExceeded, rejection),
+		fmt.Errorf("context too long"),
+		&openaisdk.APIError{HTTPStatusCode: 400, Type: "invalid_request_error", Message: "context too long"},
+		&openaisdk.APIError{HTTPStatusCode: 401, Type: "exceed_context_size_error"},
+	} {
+		m := &scriptedOverflowModel{preStreamErrors: map[int]error{0: err}}
+		_, terminal := collectEvents(context.Background(), QueryParams{
+			Messages:  []*schema.Message{schema.UserMessage(strings.Repeat("old ", 400)), schema.AssistantMessage("ready", nil), schema.UserMessage("continue")},
+			ChatModel: m, QuerySource: QuerySourceSDK,
+		})
+		if terminal.Reason != TerminalModelError || m.callCount != 1 {
+			t.Fatalf("error %v: terminal %s, calls %d", err, terminal.Reason, m.callCount)
+		}
+	}
+}
+
+func TestPreStreamContextRejectionHonorsLimits(t *testing.T) {
+	rejected := &openaisdk.APIError{HTTPStatusCode: 400, Code: "context_length_exceeded"}
+	t.Run("no removable history", func(t *testing.T) {
+		m := &scriptedOverflowModel{preStreamErrors: map[int]error{0: rejected}}
+		_, terminal := collectEvents(t.Context(), QueryParams{
+			Messages: []*schema.Message{schema.UserMessage("continue")}, ChatModel: m, QuerySource: QuerySourceSDK,
+		})
+		if terminal.Reason != TerminalPromptTooLong || m.callCount != 1 {
+			t.Fatalf("terminal %s, calls %d", terminal.Reason, m.callCount)
+		}
+	})
+	var history []*schema.Message
+	for range 10 {
+		history = append(history, schema.UserMessage("Investigate"), schema.AssistantMessage(strings.Repeat("old ", 400), nil))
+	}
+	history = append(history, schema.UserMessage("continue"))
+	t.Run("output already started", func(t *testing.T) {
+		m := &scriptedOverflowModel{partialStreamError: rejected}
+		_, terminal := collectEvents(t.Context(), QueryParams{
+			Messages: history, ChatModel: m, QuerySource: QuerySourceSDK,
+		})
+		if terminal.Reason != TerminalModelError || m.callCount != 1 {
+			t.Fatalf("terminal %s, calls %d", terminal.Reason, m.callCount)
+		}
+	})
+	t.Run("unknown usage with a token limit", func(t *testing.T) {
+		usage, err := execution.NewRunUsage(execution.RunUsageLimits{MaxTotalTokens: 50000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := &scriptedOverflowModel{preStreamErrors: map[int]error{0: rejected}}
+		_, terminal := collectEvents(t.Context(), QueryParams{
+			Messages: history, ChatModel: m, QuerySource: QuerySourceSDK,
+			Deps: &QueryDeps{ProviderUsage: usage},
+		})
+		if !errors.Is(terminal.Err, execution.ErrRunUsageUnknown) || m.callCount != 1 || usage.Snapshot().UnknownCalls != 1 {
+			t.Fatalf("terminal %+v, calls %d, usage %+v", terminal, m.callCount, usage.Snapshot())
+		}
+	})
+	t.Run("no calls left", func(t *testing.T) {
+		usage, err := execution.NewRunUsage(execution.RunUsageLimits{MaxProviderCalls: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := &scriptedOverflowModel{preStreamErrors: map[int]error{0: rejected}}
+		_, terminal := collectEvents(t.Context(), QueryParams{
+			Messages: history, ChatModel: m, QuerySource: QuerySourceSDK,
+			Deps: &QueryDeps{ProviderUsage: usage},
+		})
+		if !errors.Is(terminal.Err, execution.ErrRunBudgetExceeded) || m.callCount != 1 || usage.Snapshot().ProviderCalls != 1 {
+			t.Fatalf("terminal %+v, calls %d, usage %+v", terminal, m.callCount, usage.Snapshot())
+		}
+	})
+}
+
+func TestPreStreamContextRejectionThroughQwenAdapter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":400,"type":"exceed_context_size_error","message":"request too large"}}`))
+	}))
+	defer server.Close()
+	m, err := provider.NewChatModel(t.Context(), provider.Config{
+		Provider: provider.ProviderAgenticQwen, BaseURL: server.URL, APIKey: "fixture", Model: "qwen-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := m.Stream(t.Context(), []*schema.Message{schema.UserMessage("hello")})
+	if stream != nil {
+		stream.Close()
+		t.Fatal("expected a rejection before the stream opened")
+	}
+	if !execution.IsContextWindowRejection(err) {
+		t.Fatalf("unrecognized provider rejection: %T %v", err, err)
 	}
 }
