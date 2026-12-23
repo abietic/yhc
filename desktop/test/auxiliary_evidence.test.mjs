@@ -126,3 +126,67 @@ test('new panel reports prove both the stale warning and recovery without backfi
   delete steps[2].noticeVisible;
   assert.equal(status(),'fail');
 });
+
+function dualComposer() {
+  const page = 'mcp__yhc-chat-browser__observe', observe = 'mcp__yhc-computer-use__observe';
+  const write = 'mcp__yhc-computer-use__type_text';
+  const turn = {terminal:'completed', fieldChanges:1, passed:true, businessComplete:true,
+    strictToolSelection:true, allApprovalsTrusted:true, readBack:true, answerMatches:true, browserRead:true,
+    answeredPermissions:4, panelClicks:4, trustedPanelClicks:4, firstWriteShape:{kind:'match'},
+    writeComparison:{argumentMatchesExpected:true,fieldMatchesArgument:true,fieldMatchesExpected:true,observationMatchesField:true},
+    toolBatches:[[page],[observe],[write],[observe]], toolOutcomes:[
+      [{outcome:'page_value_matched'}],[{outcome:'field_value_absent'}],
+      [{outcome:'write_acknowledged',argumentMatchesExpected:true}],[{outcome:'field_value_matched'}]]};
+  const composer = [[1220,810],[700,560]].map(([width,height]) => ({
+    width,height,composer:359,prompt:157,active:[true,true],visible:2,overflow:0,
+    promptVisible:true,sendVisible:true,toolsVisible:true,focused:true,keyboard:true,
+    noComposingSubmit:true,pauseResume:true,selection:true,
+  }));
+  return {fixture:'dual-composer',mode:'local-scenario',package:{...pkg},noPreview:true,closePreview:false,
+    planned:1,passed:true,interrupted:false,dailyChromePreserved:true,addedDockTiles:0,fixtureRemoved:true,
+    attempts:[{index:1,passed:true,bothMounted:true,browserReady:true,composerBrowserDetached:true,
+      preview:{neverOpened:true,stayedClosed:true},composer,turn,
+      pickers:[['popup','target','selection','allow'].map((stage,i)=>({stage,result:'one',elapsedMs:i}))],
+      cleanup:{passed:true,browserDetached:true,windowStillReady:true,windowDetached:true,
+        fixtureRemoved:true,remainingProcesses:0,remainingControlDirectories:0}}]};
+}
+
+test('dual composer is an optional observation and never scores or establishes a baseline', () => {
+  const r = dualComposer();
+  assert.equal(verify([base]).auxiliary.dual.status,'untested');
+  assert.ok(verify([r]).issues.includes('no-default-package'));
+  const result = verify([r,base]);
+  assert.deepEqual(result.issues,[]);
+  assert.equal(result.auxiliary.dual.status,'pass');
+  assert.deepEqual(result.scored,verify([base]).scored);
+  assert.deepEqual(verify([base,r,r]).issues,['dual.duplicate']);
+});
+
+test('dual composer rejects mixed builds, incomplete transfers and UI or cleanup contradictions', () => {
+  for (const [bad,field] of [
+    [(a,r)=>r.package.backendSHA256='9'.repeat(64),'package'],
+    [(a,r)=>r.mode='live','mode'], [(a,r)=>r.noPreview=false,'mode'],
+    [a=>a.preview.stayedClosed=false,'preview'], [a=>a.pickers[0].pop(),'pickers[0]'],
+    [a=>a.turn.fieldChanges++,'task'], [a=>a.turn.trustedPanelClicks--,'turn.trustedPanelClicks'],
+    [a=>a.turn.writeComparison.fieldMatchesArgument=false,'turn.writeComparison.fieldMatchesArgument'],
+    [a=>a.turn.toolBatches.push(a.turn.toolBatches[2]),'turn.toolBatches'],
+    [a=>a.turn.toolOutcomes[3][0].outcome='wrong','turn.toolOutcomes[3]'],
+    [a=>a.turn.firstWriteShape.kind='mismatch','turn.firstWriteShape'],
+    [a=>a.turn.browserRead=false,'turn.browserRead'], [a=>delete a.composerBrowserDetached,'composerBrowserDetached'],
+    [a=>a.composer.pop(),'composer'], [a=>a.composer.reverse(),'composer[0].width'],
+    [a=>a.composer[1].active.pop(),'composer[1].active'], [a=>a.composer[0].prompt=0,'composer[0].prompt'],
+    [a=>a.composer[1].overflow=1,'composer[1].overflow'], [a=>delete a.composer[1].selection,'composer[1].selection'],
+    [a=>a.composer[0].pauseResume=false,'composer[0].pauseResume'],
+    [a=>a.composer[1].noComposingSubmit=false,'composer[1].noComposingSubmit'],
+    [a=>a.cleanup.windowStillReady=false,'cleanup.windowStillReady'],
+    [a=>delete a.cleanup.remainingProcesses,'cleanup.remainingProcesses'],
+    [a=>a.cleanup.remainingControlDirectories=1,'cleanup.remainingControlDirectories'],
+  ]) {
+    const r = dualComposer();
+    bad(r.attempts[0],r);
+    const result = verify([base,r]);
+    assert.deepEqual(result.issues,['dual.'+field]);
+    assert.equal(result.auxiliary.dual.status,'fail');
+    assert.equal(result.scored.results.web.status,'pass');
+  }
+});

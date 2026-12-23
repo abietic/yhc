@@ -91,7 +91,7 @@ node desktop/browser-use/acceptance/dual-composer.cjs
 
 [双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后两个活动目标仍能看见。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
 
-回执 `attempts[].composer` 只保留两组尺寸、布局与操作结果。检查合成组合键事件不会误提交，不代替真人输入法、物理跨屏、帧率或真实模型成绩。该回执单列，不放入计分汇总。控制目录清理抛错时，`attempts[].cleanup.controlCleanupFailure` 标明检查、身份核对、移除或复核步骤。目录身份变化时保留现场并报错。
+回执 `attempts[].composer` 只保留两组尺寸、布局与操作结果。检查合成组合键事件不会误提交，不代替真人输入法、物理跨屏、帧率或真实模型成绩。该回执在辅助核验中单列为 `dual`，不放入默认计分组。控制目录清理抛错时，`attempts[].cleanup.controlCleanupFailure` 标明检查、身份核对、移除或复核步骤。目录身份变化时保留现场并报错。进程和控制目录残留数都须明确为 0，未知或非零时停止后续轮次。复核路径重新出现时只记录，不再删除。
 
 ## 验收会话插件和项目恢复
 
@@ -146,10 +146,12 @@ node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json
 ### 分开核对默认包、辅助场景和插件专用包
 
 ```sh
-node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json appearance.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
+node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json appearance.json dual.json quiet.json watch.json manual.json auto.json cancel.json twins.json twins-watch.json plugins.json project.json
 ```
 
-[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列外观、跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+[辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列外观、双挂载输入区、跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+
+双挂载项读取[输入区回执](dual-composer.cjs)。它与默认包共用选窗、单写读回及断开清理检查，并核对四次授权、工具顺序和结果。两种尺寸必须齐全，逐项检查两个活动目标、控件、焦点、键盘、选区、接管归还和网页断开。省略旧包未测的场景时 `dual` 保持 `untested`。矛盾字段见 `auxiliary.dual.field`。
 
 外观项读取[实包外观回执](workbench-appearance.cjs)，兼容未带场景名的旧文件。它要求与基准同包，核对首启浅色、Tools 键盘操作、草稿尺寸和溢出、活动目标、三次主题与浮窗颜色、重启偏好、断开和清理。输入高度不设固定像素门槛，窄窗长草稿应比短草稿高。未提供回执时 `appearance` 为 `untested`。重复、错包或字段矛盾时查看 `auxiliary.appearance.field`。它不能证明宽屏选区、真人输入或模型成绩。
 

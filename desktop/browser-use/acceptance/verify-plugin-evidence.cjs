@@ -87,7 +87,12 @@ function phaseIssue(attempt, project) {
     if (counting) turns++;
   }
   if (attempt.plugins.passed !== true) return 'plugins.passed';
-  const turn = attempt.turn;
+  return transferIssue(attempt.turn, true);
+}
+
+// Both local scenarios end in the same four approved calls. Only plugin
+// checks include the two earlier observation turns in their tool trace.
+function transferIssue(turn, withProbes = false) {
   for (const key of ['answeredPermissions', 'panelClicks', 'trustedPanelClicks']) {
     if (turn[key] !== 4) return 'turn.' + key;
   }
@@ -99,18 +104,12 @@ function phaseIssue(attempt, project) {
   ]) {
     if (turn.writeComparison?.[field] !== true) return 'turn.writeComparison.' + field;
   }
-  // The two observation turns precede the final four-step transfer.
-  const tools = [page, observe, page, observe, page, observe, write, observe];
-  const expected = [
-    'page_value_matched',
-    'field_value_absent',
-    'page_value_matched',
-    'field_value_absent',
-    'page_value_matched',
-    'field_value_absent',
-    'write_acknowledged',
-    'field_value_matched',
-  ];
+  const tools = [page, observe, write, observe];
+  const expected = ['page_value_matched', 'field_value_absent', 'write_acknowledged', 'field_value_matched'];
+  if (withProbes) {
+    tools.unshift(page, observe, page, observe);
+    expected.unshift('page_value_matched', 'field_value_absent', 'page_value_matched', 'field_value_absent');
+  }
   if (
     !same(
       turn.toolBatches,
@@ -181,4 +180,4 @@ if (require.main === module) {
     process.exitCode = 2;
   }
 }
-module.exports = { verifyPluginEvidence };
+module.exports = { transferIssue, verifyPluginEvidence };

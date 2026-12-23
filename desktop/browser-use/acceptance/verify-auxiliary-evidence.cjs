@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const {isDeepStrictEqual: same} = require('node:util');
 const {packageKey, samePackage} = require('./package-identity.cjs');
 const {validateTrace} = require('./preview-evidence.cjs');
-const {summarizeEvidence, inspectCrossSession, frameSources} = require('./summarize-evidence.cjs');
-const {verifyPluginEvidence} = require('./verify-plugin-evidence.cjs');
+const {summarizeEvidence, inspectCrossSession, inspectRounds, frameSources} = require('./summarize-evidence.cjs');
+const {transferIssue, verifyPluginEvidence} = require('./verify-plugin-evidence.cjs');
 
 const steps = [
   'both-mounted', 'visible-actions', 'native-epoch', 'new-workspace', 'no-inheritance',
@@ -123,12 +123,45 @@ function appearanceIssue(r, base) {
   return ['disconnect','dailyChromePreserved','fixtureRemoved','passed'].find(key => r[key] !== true);
 }
 
+function dualIssue(report, base) {
+  if (!samePackage(report.package,base)) return 'package';
+  if (report.mode !== 'local-scenario' || report.noPreview !== true || report.closePreview !== false ||
+      (report.quietBatch ?? false) !== false) return 'mode';
+  const record = {};
+  const problem = inspectRounds(report,1,record);
+  if (problem) return record.field ?? problem;
+  const a = report.attempts[0];
+  if (a.browserReady !== true) return 'browserReady';
+  if (a.composerBrowserDetached !== true) return 'composerBrowserDetached';
+  if (a.turn.browserRead !== true) return 'turn.browserRead';
+  if (a.turn.firstWriteShape?.kind !== 'match') return 'turn.firstWriteShape';
+  const transfer = transferIssue(a.turn);
+  if (transfer) return transfer;
+  const sizes = [[1220,810],[700,560]];
+  if (!Array.isArray(a.composer) || a.composer.length !== sizes.length) return 'composer';
+  for (const [i,[width,height]] of sizes.entries()) {
+    const row = a.composer[i], key = 'composer['+i+'].';
+    for (const [field,value] of Object.entries({width,height,visible:2,overflow:0})) {
+      if (row?.[field] !== value) return key+field;
+    }
+    if (!same(row.active,[true,true])) return key+'active';
+    for (const field of ['prompt','composer']) {
+      if (!Number.isFinite(row[field]) || row[field] <= 0) return key+field;
+    }
+    for (const field of ['promptVisible','sendVisible','toolsVisible','focused','keyboard',
+      'noComposingSubmit','pauseResume','selection']) {
+      if (row[field] !== true) return key+field;
+    }
+  }
+}
+
 function verifyAuxiliaryEvidence(reports) {
   const defaults = [], plugins = [], observations = [], issues = [];
-  const results = Object.fromEntries(['quiet','watch','manual','auto','cancel','twins','twinsWatch','appearance']
+  const results = Object.fromEntries(['quiet','watch','manual','auto','cancel','twins','twinsWatch','appearance','dual']
     .map(key => [key,{status:'untested'}]));
   for (const r of reports) {
-    if (isAppearance(r)) observations.push(['appearance',r]);
+    if (r?.fixture === 'dual-composer') observations.push(['dual',r]);
+    else if (isAppearance(r)) observations.push(['appearance',r]);
     else if (r?.fixture === 'cross-session') observations.push([crossGroup(r.attempts?.[0]?.cross),r]);
     else if (r?.cases?.handoff) observations.push([r.watchOnly ? 'twinsWatch' : 'twins',r]);
     else if (typeof r?.package === 'string') observations.push(['cancel',r]);
@@ -146,6 +179,7 @@ function verifyAuxiliaryEvidence(reports) {
     try {
       if (record.status !== 'untested') field = 'duplicate';
       else if (!base) field = 'no-default-package';
+      else if (key === 'dual') field = dualIssue(r,base);
       else if (key === 'appearance') field = appearanceIssue(r,base);
       else if (key === 'cancel') field = cancelIssue(r,base);
       else if (key.startsWith('twins')) field = twinIssue(r,base,key === 'twinsWatch');
