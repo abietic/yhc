@@ -8,7 +8,7 @@ extracted, and what happens when output is malformed?
 
 > **Ownership:** 参考实现如何分类工具请求？哪些结论只能由当时的验收快照支持？
 
-[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+[对照研究](../README.md) · 现行说明　[分类器](../../../architecture/capabilities/permissions.md#auto-何时使用模型) · [相关交付](../../../history/permissions/reviewer.md)
 
 [2026-07-26 revalidation](#2026-07-26-revalidation) · [适用范围](#适用范围) · [Parity Matrix](#parity-matrix)
 
@@ -25,9 +25,9 @@ configured reviewer and has duplicated name allowlists.
 
 The current facts, reproduced Bash/classifier gaps, cross-product evidence, and
 new `combine` decision are in
-[`auto-permission-review-audit.md`](../runtime/auto-permission-review-audit.md)
+[`auto-permission-review.md`](../engine/auto-permission-review.md)
 and
-[`p22-auto-permission-review.md`](../../plans/p22-auto-permission-review.md).
+[`reviewer.md`](../../../history/permissions/reviewer.md).
 Those documents supersede this snapshot for future design without rewriting
 the historical 2026-07-12 contract.
 

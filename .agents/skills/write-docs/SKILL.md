@@ -21,20 +21,23 @@ Record only decisions that affect ownership, evidence or validation.
 |---|---|
 | How do I use or troubleshoot this? | `docs/guides/` |
 | What actually runs, and where? | `docs/architecture/` |
-| How do I maintain, test or publish it? | `docs/contributing/` or `docs/publication/` |
+| How do I contribute, test or publish? | [Contributor tasks](../../../docs/contributing/README.md), [evaluation](../../../docs/contributing/evaluation/README.md) or [release checks](../../../docs/contributing/release.md) |
 | What outcome or adoption rule did we choose? | `PROJECT_DIRECTION.md` |
 | What is verified, missing or ready for work? | `docs/migration/STATUS.md`, `REMAINING.md` or `PLAN.md` respectively |
-| What design or migration contract was accepted, and why? | [Designs](../../../docs/specs/README.md) and [migration contracts](../../../docs/migration/plans/README.md) |
-| How was it implemented and delivered? | [Implementation plans](../../../docs/plans/README.md) and [delivery records](../../../docs/migration/history/README.md) |
-| How can I reproduce the evidence? | `docs/migration/verification/` |
-| What did a comparison establish? | `docs/migration/reference/` |
+| What conditions still require verification? | [Reviewed plans](../../../docs/migration/plans/README.md) and [reusable checks](../../../docs/migration/verification/README.md) |
+| Why did we choose this design and what shipped? | One topic in [design and delivery history](../../../docs/history/README.md), with dated decisions and evidence |
+| What did a comparison establish? | [Versioned comparisons](../../../docs/migration/reference/README.md) |
 
-Link to the owner from other pages. Preserve dated decisions and prior failures.
-For a reader landing directly on a plan, distinguish its review state from
-what later merged and what ran on a particular build. Link to a fixed revision
-before replacing obsolete steps. Keep acceptance conditions and unresolved
-cases on the page. Only the current execution queue selects migration work.
-User authorization to act is separate.
+Link other pages to that owner. When work closes, update the relevant guide
+and architecture, then fold the decision, failure, acceptance conditions,
+outcome and remaining limits into its history topic. Link to the exact Git
+revision before retiring a procedure. Avoid keeping parallel narratives for
+the design, steps, tests and result. Preserve the original phase IDs. Register
+a closed gap on one historical page only.
+
+For a reader arriving directly at a plan, distinguish its review state from
+what later merged and what ran on a particular build. Only the current
+execution queue selects migration work. User authorization is separate.
 
 ## Verify the claim before drafting
 

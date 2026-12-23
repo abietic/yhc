@@ -86,7 +86,11 @@ func TestScanEntropySkipsOnlyGoIdentifiers(t *testing.T) {
 			t.Fatal("provider detector matched an embedded sk- substring")
 		}
 	}
-	if hasEntropy("evidence: docs/plans/2026-08-09-yhc-publication-readiness.md\n", "policy.yaml", Config{}) {
+	const documentPath = "docs/history/project/2026-08-09-yhc-publication-readiness.md"
+	if !hasEntropy(strings.TrimSuffix(documentPath, ".md")+"\n", "policy.yaml", Config{}) {
+		t.Fatal("test path must reach the entropy threshold without its file extension")
+	}
+	if hasEntropy("evidence: "+documentPath+"\n", "policy.yaml", Config{}) {
 		t.Fatal("reported a repository path literal as a high-entropy value")
 	}
 }

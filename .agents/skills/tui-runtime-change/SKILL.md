@@ -13,18 +13,20 @@ Use `tui-runtime-change` as the audit kind.
 
 ## Route the change
 
-Read `docs/architecture/tui/README.md` and the relevant contract under
-`docs/architecture/tui/contracts/`:
+Start with the [TUI map](../../../docs/architecture/tui/README.md).
+Follow the observable behavior to the owning contract.
 
-- runtime events and reducer;
-- composer and editing;
-- prompt queue;
-- session and replay;
-- responsive layout;
-- terminal capability;
-- accessibility;
-- renderer maps;
-- compatibility, comparative, and performance verification.
+| Question | Contract |
+|---|---|
+| Which facts survive reduction and replay? | [Events](../../../docs/architecture/tui/events.md) and [activity and permissions](../../../docs/architecture/tui/activity-and-permissions.md) |
+| What is edited, submitted or queued? | [Composer](../../../docs/architecture/tui/composer.md), [editor](../../../docs/architecture/tui/editor.md) and [follow-ups](../../../docs/architecture/tui/follow-ups.md) |
+| Which session opens and what is restored? | [Session picker](../../../docs/architecture/tui/session-picker.md) and [session state](../../../docs/architecture/state/sessions.md) |
+| What appears at this size or color depth? | [Layout](../../../docs/architecture/tui/layout.md), [visual design](../../../docs/architecture/tui/visual-design.md) and [accessibility](../../../docs/architecture/tui/accessibility.md) |
+| Which terminal modes and resources must be restored? | [Terminal lifecycle](../../../docs/architecture/tui/terminal-lifecycle.md) |
+
+Use the [verification index](../../../docs/migration/verification/README.md)
+for PTY and performance checks. Keep [comparison snapshots](../../../docs/migration/reference/README.md#终端交互)
+separate from the current implementation.
 
 ## Preserve core invariants
 

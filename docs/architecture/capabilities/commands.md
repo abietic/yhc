@@ -1,515 +1,115 @@
 # 斜杠命令的发现与派发
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-23
 
-> **Ownership:** 斜杠命令的注册、发现、入口过滤与执行。进程参数见[命令行入口](../platform/entrypoints-and-transports.md)，扩展来源见[插件](plugins.md)。
+> **Ownership:** 解释命令怎样注册、按入口和运行阶段过滤、执行并返回结果。
 
-[注册规则](#注册规则) · [各入口如何展示](#各入口如何展示命令) · [旧名称兼容](#已移除命令的兼容处理) · [执行限制](#执行条件与安全限制) · [变更历史命令](#历史命令)
+用户打开命令面板时会话空闲，选中 `/model` 时主任务可能已经开始。面板只能说明打开时的可用性。真正派发前，引擎会重新检查入口、阶段、参数和运行能力。想找某个操作，先查[终端命令指南](../../guides/terminal.md#按目的查斜杠命令)。
+
+[注册规则](#注册规则) · [各入口如何展示](#各入口如何展示命令) · [执行限制](#执行条件与安全限制) · [变更历史命令](#历史命令) · [旧名称兼容](#已移除命令的兼容处理)
 
 ## 命令为何能搜到却不能执行
 
-用户在空闲时打开命令面板，选中命令后会话可能已开始工作。派发时必须重新检查当前阶段、入口和能力。旧名称如果只保留迁移说明，直接输入也只返回提示。
-
-Every `QueryEngine` owns one `commands.Registry`. Its canonical record now
-declares identity, category, primary/secondary discovery tier, display order,
-idle/active-turn phase scope, entrypoints, static and runtime-resolved
-availability, dependency, side-effect, result shape, compatibility, argument
-schema, execution owner, and a `context.Context`-aware handler. After an
-entrypoint classifies local ownership, `Registry.Dispatch` is the only strict
-parse, validation, live phase/capability revalidation, cancellation, and
-execution boundary; the test-only `CommandDispatcher` has been removed.
-
-The registry combines compiled commands with bundled TUI/plain prompts. Removed-command tombstones reserve
-canonical names and aliases without making them executable or discoverable.
-Static and contextual projections are checked in the
-[catalog tests](../../../engine/commands/p21_catalog_test.go). Contextual discovery may narrow those sets.
-
-During an active TUI
-turn only `/agent`, `/team`, `/keybindings`, `/queue`, and the explicitly requested
-`/btw`, `/changes`, and `/recap` remain reachable; other entrypoints expose no active-turn slash
-projection. `/effort` is omitted when the active resolved provider/model does
-not support the exact request field, and `/copy` is omitted without an
-interactive clipboard-capable TUI.
-
-One engine command executor now
-applies each engine-owned runtime/session action exactly once after validating
-its typed payload. It emits one losslessly delivered `EventCommandResult` that
-TUI, plain, headless, and ACP project without repeating the mutation; bounded
-runtime replay retains its typed identity and status fields. TUI selectors and
-panels remain entrypoint-owned presentation. Standalone MCP exposes tools and
-has no slash runtime.
-
 ```mermaid
-flowchart TB
-    accTitle: Slash command dispatch and projection
-    accDescr: Input is classified by entrypoint, validated by the registry, applied once by QueryEngine, and projected as one typed command result.
-    I["slash input + entrypoint"] --> O{"entrypoint ownership classification"}
-    O -- "TUI-local" --> U["TUI panel or queue projection"]
-    O -- "engine-owned" --> R["Registry.Dispatch"]
-    R --> P["strict parse and validation"]
-    P --> K{"active or removed name"}
-    K -- "removed" --> G["typed tombstone guidance + ActionNone"]
-    K -- "active" --> V["static + runtime availability and cancellation"]
-    V --> C["context-aware Command.Execute"]
-    C --> A["validated command intent"]
-    A --> E["QueryEngine command executor"]
-    E --> M["one runtime or session mutation"]
-    M --> Z["source-bound EventCommandResult"]
-    Z --> T["TUI projection"]
-    Z --> L["plain projection"]
-    Z --> H["headless projection"]
-    Z --> X["ACP projection"]
+flowchart TD
+    accTitle: 从选择命令到接收结果
+    accDescr: 入口按职责分类，注册表按当前状态重新检查。已移除或不可用的命令不执行。引擎负责一次性应用动作，客户端展示结果。
+    I["选择或输入命令"] --> C["入口识别命令归属"]
+    C --> R["注册表解析名称与参数"]
+    R --> A{"当前可用且参数有效？"}
+    A -- 否 --> N["返回原因或旧名称用法"]
+    A -- 是 --> H["生成命令动作"]
+    H --> L["入口处理本地界面"]
+    H --> E["引擎校验并应用动作"]
+    E --> V["按来源发送命令结果"]
+    V --> S["客户端展示"]
 ```
+
+[`Registry.Dispatch`](../../../engine/commands/registry.go) 去掉两端空白，按小写名称处理查找，保留带引号的参数边界。未闭合的引号、末尾孤立的转义符会被拒绝。它重建当前执行环境，通过可用性和 `ValidateArgs` 检查后才调用处理函数。
+
+引擎动作以类型化数据交给[命令执行器](../../../engine/command_executor.go)。它校验动作和载荷，只应用一次。进入运行回合后，成功、失败或取消由 `EventCommandResult` 送回。[来源身份](../../../engine/runtime_events.go)固定在提交时的会话与线程，即便动作激活另一会话也不变。客户端展示结果时不能重复修改，回放只读取已记录的结果。
+
+在回合接收前就遭到拒绝时，调用者只拿到错误反馈，没有可排序的运行事件。此时不能把错误插进另一个仍在执行的回合。
 
 ## 注册规则
 
-| Type | Current responsibility | Current limitation |
-|---|---|---|
-| `Command` | Canonical identity/help, source/version/trust attribution, category, primary/secondary tier, display order, phase scope, kind, entrypoint set, static availability plus an optional runtime resolver/reason, dependency, side-effect, result kind, compatibility, argument schema, execution owner, and context-aware handler. | CLI administration calls the same service/read-model owners directly; it does not register a second slash-command set. |
-| `RemovedCommand` | Canonical removed name, aliases, reason, replacement guidance, and removal boundary without an executable handler, entrypoint, or discovery metadata. | It preserves deterministic migration guidance, not a hidden capability or future implementation promise. |
-| `Registry` | Separate collision-safe active and removed catalogs, immutable ordered discovery snapshots, strict quote-aware parsing, contextual phase/capability availability, validation, cancellation, handler execution, and atomic prompt-command generation replacement. | It produces command intents or typed removal guidance; it does not own runtime/session mutation. |
-| `CommandContext` | Dispatch context plus typed entrypoint/idle-or-active-turn environment, CWD, detached active workspace roots, session/model/messages, engine, normalized input, parsed args, and optional extra values. | Legacy inner executors still receive a joined argument string after canonical parsing. |
-| `CommandResult` | Text/prompt output, action enum, structured intent payload, typed removed-command metadata, explicit alias compatibility warning, and validated required/optional string/bool accessors. | The payload bridge remains until later command subsets replace remaining legacy fields with dedicated intents. |
-| `EventCommandResult` | Losslessly delivered command, action, status, output, error, and follow-up-prompt outcome. | Runtime replay retains bounded typed fields; this is not a durable transcript-schema migration. |
+每个 `QueryEngine` 持有一份 `commands.Registry`。同一条记录定义规范名称、别名、入口、可执行阶段、执行方、参数、返回类型和可选的动态能力判定。查询返回副本。
 
-`Registry.Dispatch` trims the complete input, lowercases the parsed name,
-rejects unterminated quotes and trailing escapes, preserves quote boundaries
-in `CommandContext.Args`, populates the live engine context, checks entrypoint
-plus the same typed phase and runtime-capability rules used by discovery,
-invokes `ValidateArgs`, and only then calls the context-aware handler.
+| 要查的问题 | 使用的接口 |
+|---|---|
+| 名称是否已注册 | `Get`、`GetFor`、`List`、`ListFor` 查活动记录。`GetRemoved` 和 `ListRemoved` 查已移除记录 |
+| 这个入口现在能用什么 | `ResolveForContext`、`GetForContext`、`ListForContext` 依据当前环境解析 |
+| 如何新增命令 | [`Registry.Register`](../../../engine/commands/module_command.go) 规范化名称与别名并检查碰撞。无前缀的旧名和旧别名仍保留 |
+| 如何更新提示命令 | 校验[内置工作流](../../../engine/plugins/bundled/workflows.json)和全部配置来源。`ReplacePromptCommandGeneration` 在锁内完成最终冲突检查并一起替换映射、顺序、版本、摘要、来源和诊断。失败保留完整旧版本 |
 
-Dispatch
-rebuilds the effective entrypoint environment and re-evaluates the rules from
-its current context; it does not authorize execution from an earlier discovery
-snapshot. Cancellation is checked before handler execution and the same
-context is stored in
-`CommandContext.Context`. Permission rule mutations consume the parsed
-arguments, so a rule such as `"Bash(rm -rf *)"` remains one value.
-
-Registration normalizes canonical names and aliases before checking the live
-snapshot. Active and removed names reject exact unqualified collisions in both
-directions before any candidate is installed. Removed canonical names and old
-aliases also reserve the unqualified dynamic namespace, while a qualified
-configured plugin name such as `plugin:bug` remains independent.
-
-`ResolveForContext`, `GetForContext`, and
-`ListForContext` resolve runtime availability while `Get`, `GetFor`, `List`,
-and `ListFor` retain active static inspection. `GetRemoved` and `ListRemoved`
-inspect only tombstones. Every lookup returns cloned records so a caller cannot
-mutate registry truth after lookup.
-
-Bundled workflows and configured plugin prompt commands are generation-bound.
-The loader validates the embedded pack plus every configured source and
-command, aggregates diagnostics, qualifies plugin canonical names and aliases,
-and returns one complete candidate with a functional digest.
-`ReplacePromptCommandGeneration` performs the final core/name/alias collision
-checks and swaps command map, order, revision, digest, sources, and diagnostics
-under one registry lock. Their content executes as `ActionPrompt` model input.
-
-A rejected candidate leaves the complete previous generation live. Core static
-commands have precedence over the unqualified bundled pack; configured plugins
-remain qualified as `<plugin>:<command>`. Detailed help renders each command's
-source and trust class.
-
-`/tasks`, `/agents`, `/skills`, `/mcp`, and `/hooks` consume one
-`QueryEngine.RuntimeInspectionSnapshot` call. It aggregates detached read
-models from the engine-owned Agent/task, skill, MCP, hook, and prompt-command owners;
-it does not promise a cross-subsystem transaction. Each contributing owner
-does promise an internally stable snapshot or generation. Mutation-shaped task
-and MCP arguments are rejected before manager side effects.
+核心命令优先。内置工作流使用无前缀名称。配置插件使用 `<plugin>:<command>`，因此 `plugin:bug` 可以和已移除的 `bug` 共存。详细帮助显示来源和信任级别。附加的 [Skill 命令](../../../engine/commands/skill_commands.go)还有自己的注册条件。默认活动项和移除清单由[目录测试](../../../engine/commands/p21_catalog_test.go)维护，实际可见列表还要受当前入口和扩展影响。
 
 ## 各入口如何展示命令
 
-| Entrypoint | How it dispatches | Current observable boundary |
+| 入口 | 命令操作 | 不能从这里推断的能力 |
 |---|---|---|
-| TUI | Discovery, help, completion, palette, and dispatch use the TUI-filtered registry snapshot. `/search`, `/team`, `/queue`, `/btw`, `/changes`, `/recap`, `/keybindings`, `/terminal`, and capability-gated `/copy` are registered TUI-only commands whose panels, diagnostics, or side effects remain local. | Engine-owned commands enter `QueryEngine`; the TUI only projects the typed result and local presentation. |
-| Plain REPL | Uses the plain-filtered registry snapshot. Engine-owned commands, including runtime-gated `/goal`, enter `QueryEngine`; entrypoint-owned presentation/workflow actions remain local. | TUI-only commands are excluded before handler execution; enabled saved-root Plain shares Goal command authority but not TUI panels. |
-| Headless `exec` / compatibility `-p` | Passes input through a headless-configured `QueryEngine`; lifecycle, model, effort, plan, permissions, diagnostics, `/diff`, `/files`, and explicit `/add-dir` are in scope when contextual capability admits them. | One text/JSON renderer projects typed success and stable failure/cancellation status. Prompt workflows and TUI-only commands remain outside this projection. |
-| Dedicated headless Goal | `yhc goal run` resumes an exact saved Session and calls only the engine's dedicated Goal continuation claim/submission boundary. It does not dispatch slash input. | Requires an explicit Session and positive continuation limit; emits one final text/JSON `goal_run` result and exits `0` only for durable Goal completion. |
-| ACP | Passes prompt text through an ACP-configured session `QueryEngine`; clear, compact, model, effort, plan, permissions, diagnostics, `/diff`, `/files`, and explicit `/add-dir` are in scope when contextual capability admits them. | Slash `/sessions` and identity-changing slash `/new`, `/resume`, and `/fork` fail registry admission before mutation; explicit ACP protocol list/load/resume/fork remains protocol-owned. |
-| CLI administration | `sessions {list,resume,rename,export,fork,delete,recover-workboard,recover-history}` calls the existing `SessionService`; `config show`, `doctor`, `mcp {list,get}`, and `plugins {list,validate,reload}` call the existing diagnostic, inventory, candidate-validation, and atomic-generation owners. | The provider-free hosts open no TUI or model/Graph turn. Delete is exact owned-artifact cleanup. WorkBoard recovery requires exact Session/Board/revision identity plus explicit data-loss acknowledgement. [History import](../../guides/workspace-session-cold-recovery.md#导入已结束会话的工作区历史) requires an externally anchored proof and admitted closed workspace. Both recovery operations are absent from slash, ACP, tools, hooks and standalone MCP. MCP is configuration-only with `unprobed` health; plugin reload changes only its short-lived inspection process. |
-| Standalone MCP | Does not use `QueryEngine` or the slash registry. | Tool server only; slash parity does not apply. |
+| TUI | 帮助、补全、命令面板和派发按 TUI 能力过滤。选择器和本地面板由界面处理 | 看得到命令不保证此刻可执行，`/copy` 还依赖交互式剪贴板 |
+| Plain | 引擎命令走[普通终端分派](../../../cmd/yhc/cmd/root.go)，可用的提示工作流作为模型输入 | 不提供 TUI 面板。`/goal` 还要满足[目标条件](../runtime/goals.md#哪些入口能继续) |
+| `exec` 和兼容的 `-p` | [无交互入口](../../../cmd/yhc/cmd/headless.go)接收允许的会话、运行控制、诊断和工作区命令，统一渲染输出 | 不执行交互面板或提示工作流。`yhc goal run` 只领取指定会话的目标续跑，不派发斜杠输入 |
+| ACP | 通过会话引擎执行当前允许的命令，包括清空、压缩、模型、权限和诊断 | `/sessions`、`/new`、`/resume`、`/fork` 在修改前被拒绝。会话身份操作按 [ACP 协议](../platform/acp-adapter.md)办理 |
+| 管理命令与独立 MCP | [进程命令](../platform/entrypoints-and-transports.md)调用专门的管理服务。独立 [MCP](mcp.md) 只暴露工具 | 均不通过对话的斜杠命令表 |
 
-`/goal` is an engine-owned, idle-only TUI/Plain command whose runtime
-availability requires the saved-root Goal capability and excludes Plan.
-Bare `/goal` reads the detached state; explicit objective, edit, pause, resume,
-clear, and positive-budget forms carry typed intent into the same Goal
-transition owner.
+### 主任务还在运行时
 
-`/goal OBJECTIVE` becomes active immediately and emits its
-initial turn even without a budget; an explicit resume can also reactivate a
-paused nil-budget Goal. Ordinary headless, dedicated headless Goal, ACP,
-administration, child/review, ephemeral, disabled, and standalone MCP contexts
-never discover or execute the slash command.
+[阶段规则](../../../engine/commands/registry.go)默认按空闲处理。主任务运行时，TUI 允许以下操作，具体仍需能力判定。
 
-An explicitly enabled ACP Session may instead expose the negotiated private
-Goal v1 extension. That protocol surface calls the same engine transition and
-continuation owners but never enters slash discovery or dispatch; see
-[`acp-adapter.md`](../platform/acp-adapter.md#协议与-sdk-版本).
+- `/agent`、`/team`、`/keybindings` 只能无参数使用。`/queue` 进入队列视图。
+- [`/btw`](../../../engine/commands/side_question.go) 检查主会话和独立提问能力。提交问题可触发一次不带工具的模型调用。
+- [`/changes` 和 `/recap`](#历史命令)需要可读的主会话历史，打开面板本身不请求模型。
 
-## 进程入口的职责
+### 如何进入最近使用
 
-Slash commands are only one input class projected by a conversation
-entrypoint. Dedicated `goal run`, provider-free administration, standalone MCP,
-and build/completion processes do not dispatch through this registry. Headless
-and ACP may dispatch only the slash subset admitted by their contextual
-snapshot; their flags, stdin/stdout schemas, protocol negotiation, and exit
-codes are owned by
-[`entrypoints-and-transports.md`](../platform/entrypoints-and-transports.md).
+[命令面板](../../../internal/tui/command_palette.go)在空查询下先显示仍可用的最近成功项，最多三条，再按主命令的显示顺序去重补齐。输入查询后，同时搜索主次命令、别名、描述、来源及路径。配置插件默认属于次级命令。排序与分组可查[发现测试](../../../engine/commands/p21_discovery_test.go)。
 
-A slash command rejected before runtime-turn admission returns typed
-caller-only feedback with an empty runtime envelope. It is intentionally not
-reducer state or replay input because another turn may still own that
-session/thread. Admitted engine-owned commands publish source-bound, sequenced
-results after exactly one validated mutation.
+按回车时，[TUI](../../../internal/tui/app.go) 只记下这次面板提交的身份。引擎命令要匹配当前 `queryID` 和成功结果，本地动作要匹配本次提交并且应用成功。异步复制还要等相应的剪贴板请求确认成功，单条或批量结果都只记一次。
 
-## 已移除命令的兼容处理
-
-| Removed command/boundary | Current behavior | Compatibility boundary |
-|---|---|---|
-| `/plugin`, `/bug` (`/feedback`), `/undo`, `/rewrite` (`/retry`), `/branch`, `/rewind` | Absent from active lookup/help/palette; direct dispatch returns the P21.0 tombstone and `ActionNone`. | Guidance routes plugin management to `/reload-plugins` or provider-free inspection, feedback to an owned external channel, undo/rewrite to corrected input or `/fork` before more work, branch to `/fork [name]`, and rewind to Git/workspace recovery. No dead handler remains. |
-| `/color`, `/fast`, `/tag`, `/share`, `/release-notes` | Absent from active discovery; their old action and renderer branches are deleted. | Guidance points to `/theme`, explicit `/model`, `/sessions rename`, `/sessions export`, or `/version` plus authoritative release artifacts. |
-| `/mode`, `/bypass`, `/yolo` | Reserved tombstones; the TUI cannot pre-apply them. | `/permissions mode ...` and the exact `/permissions bypass confirm` form are the canonical typed safety surface. |
-| `/agent`, `/team`, `/queue`, `/search` | Supported only in the TUI-filtered snapshot. Other entrypoints reject them at the registry scope boundary before a local action can execute. | `/agents` and read-only `/tasks` remain the portable runtime vocabulary; search/thread pickers remain TUI projections. |
-| `/login`, `/logout`, `/env`, `/output-style`, `/session` (`/remote`) | Former hidden records are now tombstones only. | Guidance keeps authentication/credential ownership outside the project, points diagnostics to `/doctor` or `/config`, output style to project config, and legacy session access to `/sessions`. |
-| `/stats` (`/cost`), `/allowed-tools`, `/bashes` | Expired aliases no longer execute `/usage`, `/permissions`, or `/tasks`. | Direct dispatch returns replacement guidance; stable `/reset`, `/exit`, `/ctx`, and `/teams` aliases remain warning-free. `/settings` now owns persistent defaults rather than aliasing `/config`. |
-| `/summary`, `/onboarding`, `/pr-comments`, `/issue`, `/commit-push-pr` (`/cpr`) | Removed from the P21.2 default workflow pack and absent from active discovery. | Guidance keeps summaries as ordinary requests, reserves `/compact` for compaction, points onboarding to `/init`, and keeps issue/PR/push operations behind explicit requests or qualified configured-plugin workflows. |
-| `/history`, `/rename`, `/export` | Removed from registration and direct dispatch at P16.7b. | Canonical interactive use is `/sessions`; provider-free process use is `yhc sessions ...`. |
-
-## 按来源和阶段发现命令
-
-P21.1 gives help, command completion, and the palette one typed contextual
-projection. Every reachable command carries one of eight ordered categories:
-Session, Runtime, Safety, Workspace, Agents, Extensions, UI, or Workflow.
-`/help` and the TUI help overlay retain primary and secondary capabilities,
-group them by category, and order each group by `DisplayOrder` then canonical
-name.
-
-An empty-query TUI palette is intentionally bounded. It shows at most three
-process-local Recent selections that remain reachable, followed by the
-deduplicated primary order:
-
-```text
-new compact sessions model plan permissions
-status diff files agents review commit
-```
-
-Typing searches every currently reachable primary and secondary command by
-name, alias, and description. Configured prompt commands default to secondary;
-dynamic palette rows retain source and trust attribution. Recent state belongs
-only to one `CommandPalette`, is newest-first and deduplicated. Palette Enter
-revalidates the contextual snapshot and creates App-owned process-local
-provenance instead of recording eagerly.
-
-Engine-owned selections bind that
-provenance to the exact live TUI `queryID`; single and batched result wrappers
-commit once only after a matching successful typed result has passed the
-existing TUI action projection. TUI-local selections use a separate monotonic
-submission identity and commit only after strict dispatch and the existing
-local action owner accepts and applies the action. The asynchronous clipboard
-action additionally binds the exact clipboard request and waits for its typed
-confirmed-success result.
-
-Failed, unsupported, cancelled, missing, stale, superseded, mismatched, or
-duplicate results clear or cannot match the pending provenance. Replay,
-async-hook delivery, typed or queued manual same-text input, and non-palette
-entrypoints cannot create or inherit it. Durable `CommandResultEvent`,
-registry execution, cancellation policy, and non-TUI entrypoint schemas remain
-unchanged.
-
-Delivery evidence is in the
-[`G27 closeout`](../../migration/history/tui/g27-result-bound-command-recency.md);
-the original reproduction and adoption boundary remain in the
-[`recent-delivery remediation audit`](../../migration/reference/runtime/recent-delivery-remediation-audit.md#repair-contract-g27-result-bound-recent-commands).
-
-The typed phase environment defaults to idle. During an active TUI turn only
-`/agent`, `/team`, `/keybindings`, `/queue`, `/btw`, `/changes`, and `/recap` are discoverable. A command
-seen while idle but dispatched after the phase changes is revalidated by
-`Registry.Dispatch` and fails with `ActionNone` before its handler. This does
-not broaden plain, headless, ACP, administration, or standalone MCP ownership.
-
-The closed P21 program left the embedded pack with only
-`/commit` and `/review`. The five removed canonical workflows and `/cpr` alias
-return typed P21.2 guidance, while qualified configured-plugin commands remain
-independent. Its cross-entrypoint delivery evidence is retained in
-[`migration/history/runtime/p21-command-surface-simplification.md`](../../migration/history/runtime/p21-command-surface-simplification.md).
-
-## 诊断信息怎样反映实际状态
-
-`/status`, `/context`, `/usage`, `/config`, and `/doctor` call one detached
-`QueryEngine.DiagnosticsSnapshot`. The snapshot is renderer-neutral and every
-field carries one of `known`, `unavailable`, `stale`, or `refreshing`, plus its
-source and observation time. TUI, plain, headless, and ACP therefore project
-the same output instead of rediscovering provider, transcript, or configuration
-state.
-
-- `/status` is a compact runtime/session/provider summary and links to the four
-  detailed commands;
-- `/context` counts active message roles and tool calls, reports the latest
-  persisted provider input usage only when present, and marks per-request
-  system/tool/prefetch contributors unavailable instead of estimating them;
-- `/usage` aggregates persisted provider `ResponseMeta.Usage` across ordinary
-  messages and cumulative lifecycle snapshots. Missing metadata and corrupt or
-  legacy boundaries degrade coverage explicitly. `/stats` and `/cost` are
-  expired tombstone names that guide to `/usage` without executing it; no price
-  is rendered without an authoritative provider/model billing catalog;
-- `/config` resolves the active provider route through the injected runtime,
-  reports per-field winning sources and precedence, renders credential presence
-  as a boolean, and reduces an endpoint to scheme plus host; and
-- `/doctor` emits a stable ordered check-ID set for engine, provider route and
-  credential, transcript, bounded JSON settings files, tools, permission mode,
-  and connectivity. Connectivity is explicitly skipped because the read-only
-  command performs no provider request.
-
-`yhc config show` and `yhc doctor` reuse the same snapshot and
-text renderers without constructing `provider.Runtime`. Their JSON results
-carry the same typed configuration or doctor payload inside the shared
-administration envelope. Invalid effective configuration fails `config show`;
-`doctor` still returns its ordered checks and reports the invalid settings
-source as a failed check. The inspection host has no active Session transcript,
-so that check is explicitly `skipped` rather than synthesized or reported as a
-storage failure.
-
-The TUI status line uses the same provider-reported usage principle and a known
-model window. It no longer estimates context from character count, renders a
-generic dollar price, or opens a price-derived warning. `/login` is reserved as
-a non-discoverable tombstone until the project owns an authentication flow.
-
-`/new` is a canonical durable-session command, not an alias for `/clear`.
-It creates and commits a fresh empty identity before activation, while
-`/clear` keeps the current identity and appends a reset boundary. `/reset`
-remains the only temporary clear alias.
-
-`/sessions` is the canonical session surface:
-
-```text
-/sessions [list [limit]]
-/sessions search <query> [limit]
-/sessions resume <session-id>
-/sessions rename <session-id|current> <name>
-/sessions export <session-id|current> [filename]
-```
-
-List/search, direct/startup resume, the provider-free sessions CLI, and the TUI
-no-argument resume picker all use the engine-owned `SessionService`. Export
-reads the durable active transcript and writes Markdown through a
-temp-file/sync/rename boundary; the removed TUI renderer is no longer a second
-content owner.
-
-`/fork [name]` also uses `SessionService`. One operation identity selects one
-deterministic child, whose copied active context, lineage, branch name, and
-complete execution metadata commit through a synced no-clobber install before
-activation. TUI picker fork mode calls the same service. ACP keeps slash fork
-unavailable and projects the equivalent lifecycle only through its explicit
-protocol operation, registering the child handle after durable restore.
-
-## 保存默认设置
-
-`/settings [user|project [<key> <JSON value>]]` is an idle-only TUI
-command backed by `engine/config`. It reads or atomically patches the same
-non-secret defaults as `yhc config {settings,set,reset}` and the AppServer
-settings API. `null` removes a scoped override.
-
-The caller context reaches
-the locked persistence boundary; cancelled or stale writes do not publish.
-It does not alter the current execution model, credentials, or permission
-bypass, and is not admitted by Plain, headless, ACP, administration slash,
-or standalone MCP discovery. See the
-[configuration guide](../../guides/configuration-and-providers.md#编辑持久默认值).
+失败、取消、过期或已被替换的请求不能写入最近使用。手工输入同一条命令、队列、异步 Hook 或回放也不会继承这次面板提交。最近使用只保存在当前面板实例。
 
 ## 执行条件与安全限制
 
-`/model`, `/effort`, `/plan`, and `/permissions` converge on engine-owned
-control methods instead of entrypoint-local mutation:
+| 操作 | 谁决定是否生效 |
+|---|---|
+| `/model`、`/effort` | [引擎控制](../../../engine/execution_controls.go)按当前 profile 与适配器确定[推理档位](../platform/model-providers.md#推理强度)，在锁内复核并[保存绑定](../platform/model-providers.md#保存与恢复主路由)。旧 `SetModel` 也走 `ChangeModel` |
+| `/plan`、`/permissions` | [权限状态](permissions.md)和活动回合串行变更。权限规则按 `list`、`add`、`remove` 操作。绕过需要完整的 `/permissions bypass confirm` 或等价的明确界面确认 |
+| `/settings` | 只在 TUI 空闲时编辑[用户或项目的默认值](../../guides/models.md#编辑持久默认值)。`null` 删除该层覆盖。持久化前检查取消和过期状态，不会切换当前模型、写入密钥或开启绕过 |
+| `/new`、`/clear`、`/sessions`、`/fork` | [会话服务](../state/sessions.md)区分新身份、同一身份的清空边界、持久记录操作和分支。新身份先提交再激活。分支按操作标识选择子会话，落盘时不覆盖既有目标 |
+| `/diff` | [只读 Git 服务](../../../engine/workspace_commands.go)区分非仓库、运行器缺失、命令失败、超时和取消。默认清理重定向变量，禁用可选锁、外部差异程序、文本转换和 fsmonitor |
+| `/files`、`/add-dir PATH` | [文件清单](../../../engine/commands/cmd_files.go)仅从已提交消息的工具参数取路径，解析后按活动根过滤去重。添加根目录时核实目录和符号链接，跳过已覆盖的子路径，在回合检查点保存规范路径 |
+| `/copy [N]` | [复制动作](../../../engine/commands/cmd_copy.go)只选择已提交的助手消息。TUI 负责 OSC 52 或本机剪贴板，不生成临时文件 |
+| `/init`、`/memory`、`/commit`、`/review` | [初始化](../../../engine/commands/cmd_init.go)和[记忆](../../../engine/commands/cmd_memory.go)的修改请求、内置提交及评审工作流产生普通提示。检查 Git、编辑和外部操作仍经工具和权限判断。`/memory status` 和 `browse` 只读清单 |
 
-- model changes resolve the requested provider/model route before mutation;
-  an invalid route leaves model and effort unchanged, while a successful
-  incompatible switch clears process-local effort and checkpoints the
-  effective model;
-- effort accepts `default`, `low`, `medium`, `high`, and `max`, is discoverable
-  only for a resolved Agentic Claude route whose model capability supports
-  thinking, and controls the provider request field rather than the unrelated
-  continuation `TokenBudget`;
-- plan and permission mode transitions serialize with the active engine turn,
-  mutate once, and rewrite command output from the effective engine state;
-- permission rules use typed `list`, `add`, and `remove` operations, and bypass
-  requires the exact `/permissions bypass confirm` command or an equivalent
-  explicitly confirmed TUI action;
-- direct TUI and ACP controls call the same engine methods and fail without
-  mutation while another turn owns the transition. ACP advertises current
-  model/effort options and permission mode, then emits protocol updates after a
-  successful change.
+## 诊断信息怎样反映实际状态
 
-Reasoning effort is intentionally process-local in this slice. It is not
-restored from a transcript and is omitted on an incompatible fallback route.
-The deprecated source-compatible `SetModel(string)` adapter remains for
-embedded callers; it reuses `ChangeModel` and therefore fails closed when no
-resolver is installed or another turn owns the boundary.
+[`DiagnosticsSnapshot`](../../../engine/diagnostics.go) 为 `/status`、`/context`、`/usage`、`/config` 和 `/doctor` 提供同一结构。字段携带来源、观察时间和 `known`、`unavailable`、`stale` 或 `refreshing` 状态。
 
-## 工作区与终端能力
-
-Workspace inspection, root mutation, prompt workflows, and terminal actions
-have distinct owners:
-
-| Command | Owner and entrypoints | Current contract |
-|---|---|---|
-| `/diff [stat|full|staged]` | Engine; TUI, plain, headless, ACP | Calls the injected, cancellable read-only Git runner. Non-Git, missing runner, command failure, timeout, and cancellation remain distinct outcomes. The default runner clears repository-redirect environment variables, disables optional locks, external diff, text conversion, and fsmonitor, and handles repositories without an initial commit. |
-| `/files` | Engine; TUI, plain, headless, ACP | Reads only committed message tool-call arguments, resolves every path through the permission path resolver, deduplicates canonical paths, and omits paths outside the detached active-root snapshot. |
-| `/add-dir PATH` | Engine action; TUI, plain, headless, ACP | Expands the exact home form, resolves symlinks to an existing canonical directory, rejects unsafe/non-directory paths, and updates the active root set once under the turn-control lock. Existing roots cover nested duplicates. The final command checkpoint persists the canonical additional root. |
-| `/copy [N]` | TUI only | Contextual discovery and dispatch require the interactive terminal capability. The handler selects only a committed assistant message and returns a typed copy action; the TUI owns OSC 52/native clipboard projection. No temp file is written. |
-| `/init [--force]` | Prompt workflow; TUI and plain | Produces a project-native `AGENTS.md` workflow. The handler performs no Git or filesystem inspection or mutation; the follow-up must use ordinary Agent tools and permissions. |
-| `/memory` | Prompt workflow; TUI and plain | `status`/`browse` read the active instruction-memory inventory. `edit project`, `delete project`, and `migrate project` are the only mutation forms and return ordinary tool workflows; arbitrary paths and implicit editor launches are absent. |
-| `/commit`, `/review` | Bundled prompt workflows; TUI and plain | Loaded from the versioned embedded workflow pack and executed as ordinary model prompts. Git, filesystem, or external-service effects still pass through normal tools and permissions; disabling the pack removes only these workflows. Removed defaults return typed guidance instead of executing a prompt. |
-
-`/keybindings`, `/terminal`, `/search`, and `/copy` are absent from plain,
-headless, and ACP discovery. `/terminal-setup` is absent from the registry rather
-than retained as a successful-looking setup command.
-
-## 必须保持的行为
-
-- one `QueryEngine` registry is the canonical active name/alias lookup for
-  compiled core commands and the active bundled/configured prompt-command
-  generation, with a separate removed-name catalog;
-- one freshly constructed Cobra tree owns process parsing; command-local flags
-  cannot leak into protocol or administration entrypoints that do not consume
-  them;
-- one registry record and contextual capability result drives dispatch, help,
-  completion, and the TUI palette for the active entrypoint;
-- production dispatch preserves quoted argument boundaries, rejects malformed
-  quoting, validates before command execution, and cannot lose cancellation at
-  its handler boundary;
-- canonical names and aliases are normalized and collision-safe; prompt-command
-  generation replacement is atomic with revision/digest/source diagnostics,
-  and failed bundled or configured candidate validation leaves the old snapshot live;
-- every supported engine-owned command reaches one executor, validates its
-  intent, and mutates canonical engine/session state at most once;
-- the compiled core contract is exactly 41 supported active commands plus 26
-  canonical tombstones reserving 32 removed names and aliases; the default
-  2-command bundled pack produces 43 active commands; maximum
-  TUI/plain/headless/ACP/administration discovery is 43/32/18/14/0,
-  with `/effort` and `/copy` removed contextually for incompatible runtime or
-  terminal capabilities;
-- `/new` creates a different durable identity; `/clear` appends a reset boundary
-  on the current identity; `/reset` remains the only clear alias;
-- removed names return typed P21.0 or P21.2 guidance with `ActionNone`, remain
-  absent from active discovery, and reserve unqualified dynamic names;
-  TUI-local commands remain scoped to the TUI;
-- fork/rename/export/permissions/reload handlers describe pure mutation
-  intents, and all session discovery/lifecycle intents converge on
-  `SessionService`;
-- `/undo` and `/logout` have no executable handler or action; their tombstones
-  cannot mutate messages, credentials, or project state;
-- entrypoint ownership is rejected before an engine-owned handler executes, so
-  unsupported entrypoints cannot trigger hidden side effects;
-- provider/model and effort capability checks complete before mutation, and
-  direct external controls fail closed while an admitted turn owns the engine;
-- workspace paths are canonicalized against the same symlink-aware permission
-  representation before projection or root mutation; invalid paths and runner
-  terminal failures precede active-root or clipboard side effects;
-- workspace prompt handlers do not start Git, launch an editor, or write files;
-  `/init`, `/memory` mutation, and `/commit` delegate those operations through
-  ordinary Agent tools and permissions;
-- pre-admission rejection is caller-only and unsequenced; reducer-rejected
-  events are never published, and only accepted events advance the canonical
-  per-thread sequence;
-- one source-bound `EventCommandResult` delivers succeeded, failed, or
-  unsupported status; bounded runtime replay retains typed
-  command/action/status/error/prompt fields;
-- a command that activates another session still emits its result and terminal
-  event against the submit-time source session/thread; the new identity applies
-  only to later turns;
-- ACP excludes identity-changing slash commands before handler execution until
-  its external session-handle map has an atomic remap contract; explicit
-  protocol fork creates and restores a durable child before registering its
-  separate handle;
-- TUI-only panels and terminal lifecycle actions cannot be made cross-entrypoint
-  merely by registering their names;
-- extension inspection reads engine-owned detached snapshots; `/tasks` and
-  `/mcp` cannot mutate runtime owners through their slash handlers;
-- CLI MCP inventory never starts a configured command or transport and labels
-  configuration-only health as `unprobed`; candidate plugin validation returns
-  the live generation observed under the same registry read lock without
-  replacing it;
-- all five diagnostic commands read one engine snapshot; token zero is factual
-  only with known coverage, secrets and URL-sensitive components are omitted,
-  and no generic money estimate is presented;
-- standalone MCP intentionally remains outside the conversation command model;
-- the dedicated headless Goal process has no slash discovery or dispatch,
-  consumes only exact Goal cursors, and cannot widen ordinary headless; and
-- headless stdout is rendered once as text or a schema-versioned JSON object;
-  diagnostic payloads and default MCP logging cannot expose tool bodies or raw
-  errors, and cancellation remains distinct from failure at exit `130`.
-
-The historical P16 inventory is
-[`migration/reference/runtime/command-surface-audit.md`](../../migration/reference/runtime/command-surface-audit.md).
-The refreshed post-P16 comparison and selected simplification contract are in
-[`migration/reference/runtime/command-surface-simplification-audit.md`](../../migration/reference/runtime/command-surface-simplification-audit.md).
-
-## 源码入口
-
-| Boundary | Code reference | Why it matters |
-|---|---|---|
-| canonical command metadata | [`Command`](../../../engine/commands/registry.go) | Defines identity, availability, entrypoint, execution owner, side-effect, result, compatibility, arguments, and execution. |
-| registration and snapshots | [`Registry.Register`](../../../engine/commands/registry.go) | Normalizes records, rejects collisions, and installs cloned immutable truth. |
-| contextual discovery | [`Registry.ListForContext`](../../../engine/commands/registry.go) | Supplies an entrypoint- and capability-aware snapshot to help, completion, and palette; dispatch applies the same resolver contract again against current state. |
-| registry dispatch | [`Registry.Dispatch`](../../../engine/commands/registry.go) | Sole strict parse, validation, live availability revalidation, cancellation, and execution boundary after entrypoint ownership classification. |
-| compatibility defaulting | [`applyCommandContractDefaults`](../../../engine/commands/registry.go) | Currently applies static availability/entrypoint defaults and implicitly marks otherwise-unclassified aliases deprecated. |
-| quote-aware parser | [`ParseCommandInput`](../../../engine/commands/parse.go) | Exposes the compatibility parser while dispatch uses its strict error-returning form. |
-| engine command executor | [`QueryEngine.executeCommand`](../../../engine/command_executor.go) | Rejects unsupported ownership before dispatch, validates intent payloads, applies one mutation, and returns one typed outcome. |
-| execution controls | [`QueryEngine.ChangeModel`](../../../engine/execution_controls.go) | Resolves model/effort capabilities and serializes model, effort, and confirmed permission transitions before mutation. |
-| workspace root control | [`QueryEngine.addWorkingDirectoryForCommandTurn`](../../../engine/execution_controls.go) | Canonicalizes, validates, deduplicates, and commits one session root under the engine turn owner. |
-| workspace Git service | [`QueryEngine.WorkspaceDiff`](../../../engine/workspace_commands.go) | Owns the cancellable read-only Git runner and its explicit terminal states outside command handlers. |
-| file-context projection | [`executeFiles`](../../../engine/commands/cmd_files.go) | Resolves transcript-observed paths against detached active roots and omits out-of-scope paths. |
-| terminal copy intent | [`executeCopy`](../../../engine/commands/cmd_copy.go) | Selects committed assistant output after capability admission without performing clipboard or temp-file I/O. |
-| project-native workflows | [`executeInit`](../../../engine/commands/cmd_init.go), [`executeMemory`](../../../engine/commands/cmd_memory.go) | Keeps initialization and scoped memory mutations behind ordinary Agent tools and permissions. |
-| typed command event | [`CommandResultEvent`](../../../engine/events.go) | Carries the lossless cross-renderer status, output, error, action, and follow-up prompt. |
-| source event identity | [`turnEventEmitter`](../../../engine/runtime_events.go) | Freezes submit-time session/thread identity across new, fork, or resume actions. |
-| durable new-session activation | [`QueryEngine.startNewSessionForCommandTurn`](../../../engine/session_lifecycle.go) | Commits an empty transcript and then reuses the resume service to switch identity. |
-| lifecycle transcript commit | [`Recorder.RecordLifecycleBoundary`](../../../engine/transcript/persist.go) | Makes clear/compact durable before live context mutation. |
-| durable fork service | [`SessionService.CreateFork`](../../../engine/session_service.go) | Commits one idempotent child and owns activation compensation across slash, TUI, and ACP protocol adapters. |
-| no-clobber child install | [`Recorder.BranchWithState`](../../../engine/transcript/persist.go) | Syncs complete child state before installing a target without replacement. |
-| runtime replay | [`RuntimeEventRecord`](../../../engine/runtime_state.go) | Retains typed command-result fields instead of flattening status into display text. |
-| TUI interception/projection | [`App.sendSlashCommand`](../../../internal/tui/app.go) | Owns local selectors/panels and delegates engine-owned mutations. |
-| TUI palette ranking | [`sortPaletteItems`](../../../internal/tui/command_palette.go) | Currently sorts equal-score empty-query entries alphabetically after contextual discovery. |
-| plain projection | [`runPlainEngineCommand`](../../../cmd/yhc/cmd/root.go) | Consumes the typed engine outcome without repeating its action. |
-| CLI tree and local flag scope | [`newRootCommand`](../../../cmd/yhc/cmd/root.go), [`bindRuntimeFlags`](../../../cmd/yhc/cmd/root.go) | Constructs fresh entrypoint-local parsing without persistent flags. |
-| headless projection | [`newExecCommand`](../../../cmd/yhc/cmd/headless.go), [`renderHeadlessResult`](../../../cmd/yhc/cmd/headless.go) | Resolves prompt/stdin and gives text or JSON stdout one renderer owner. |
-| bounded headless Goal projection | [`newGoalRunCommand`](../../../cmd/yhc/cmd/headless_goal.go), [`driveHeadlessGoal`](../../../cmd/yhc/cmd/headless_goal.go) | Resumes one saved Goal, consumes only exact continuation cursors, and renders one final result without changing ordinary headless. |
-| sessions CLI projection | [`newSessionsCommand`](../../../cmd/yhc/cmd/sessions.go), [`NewSessionAdministrationEngine`](../../../engine/session_administration.go) | Reuses the engine-owned session service without provider, TUI, model turn, or synthetic close checkpoint. |
-| diagnostics and extension CLI projection | [`newConfigCommand`](../../../cmd/yhc/cmd/diagnostics_extensions.go), [`NewInspectionAdministrationEngine`](../../../engine/inspection_administration.go) | Reuses diagnostic, configured-MCP inventory, and plugin-generation owners without provider runtime, MCP connection, Graph compilation, or long-lived services. |
-| process exit contract | [`ExitCode`](../../../cmd/yhc/cmd/cli_errors.go), [`main`](../../../cmd/yhc/main.go) | Separates success, runtime failure, usage, and cancellation after signal propagation. |
-| shared build identity | [`buildinfo.Current`](../../../internal/buildinfo/buildinfo.go), [`executeVersion`](../../../engine/commands/cmd_version.go) | Keeps CLI and slash version facts under one renderer-neutral owner. |
-| safe MCP diagnostics | [`DefaultMCPToolHook`](../../../server/mcp/server.go) | Logs metadata without argument, result, or raw error payloads. |
-| ACP projection | [`Agent.streamEvent`](../../../server/acp/agent.go) | Projects command results plus model/effort configuration and permission-mode updates. |
-| inspection read model | [`RuntimeInspectionSnapshot`](../../../engine/commands/inspection.go) | Gives portable inspection commands one engine-owned source and no package-global fallback. |
-| diagnostic read model | [`QueryEngine.DiagnosticsSnapshot`](../../../engine/diagnostics.go) | Resolves one source/freshness/redaction snapshot for all diagnostic renderers. |
-| diagnostic schema and renderer | [`diagnostics.Snapshot`](../../../engine/diagnostics/types.go), [`renderDiagnosticStatus`](../../../engine/commands/cmd_diagnostics.go) | Separates typed facts from text projection and preserves four-state semantics. |
-| persisted usage ledger | [`transcript.UsageSummary`](../../../engine/transcript/usage.go) | Aggregates provider metadata and tracks missing coverage without estimates. |
-| truthful TUI projection | [`QueryEngine.GetContextUsage`](../../../engine/engine.go), [`App.renderStatus`](../../../internal/tui/app.go) | Uses known provider usage/window facts and omits generic price estimates. |
-| bundled workflow pack | [`workflows.json`](../../../engine/plugins/bundled/workflows.json), [`buildBundledWorkflowPack`](../../../engine/plugins/bundled_workflows.go) | Owns the two versioned default prompt workflows without a compiled name switch. |
-| atomic prompt-command replacement | [`Registry.ReplacePromptCommandGeneration`](../../../engine/commands/registry.go) | Commits the complete bundled/configured prompt set and generation metadata together or retains the prior generation. |
-| non-mutating generation validation | [`Registry.ValidatePromptCommandGeneration`](../../../engine/commands/registry.go) | Applies the same source/name/alias/live-registry collision checks and returns the retained live generation under one read lock. |
-| removed-command catalog | [`RemovedCommand`](../../../engine/commands/registry.go), [`registerRemovedDefaults`](../../../engine/commands/registry.go) | Returns cloned typed guidance with `ActionNone`, reserves unqualified removed names, and keeps `/logout` credential ownership non-mutating. |
+- `/context` 列消息角色和调用数，有记录时显示提供方输入用量。`/usage` 累计消息和生命周期快照，明确指出损坏或缺失导致的覆盖缺口。没有用量元数据时不能报告零。按次核费见[用量记录](../../guides/usage.md)。
+- `/config` 展示各字段胜出的来源。密钥只显示是否存在，地址只保留协议和主机。`/doctor` 的本地检查不能证明提供方可连接。`yhc config show` 和 `yhc doctor` 复用这些诊断。
+- `/tasks`、`/agents`、`/skills`、`/mcp`、`/hooks` 读取[运行清单](../../../engine/commands/inspection.go)。各子系统各自保证快照稳定，跨系统无共同事务。检查型命令在管理器产生副作用前拒绝任务和 MCP 修改参数。
 
 ## 历史命令
 
-[`registerWorkspaceHistoryCommands`](../../../engine/commands/workspace_history.go)
-registers TUI-only `/changes` and `/recap` as read-only UI actions, with no model
-invocation. They require the open leader session and an explicit absolute
-workspace; discovery and dispatch use the same availability reason. Their
-panels read engine-owned facts and revalidate source identity before adding
-captured content to a draft.
+[`registerWorkspaceHistoryCommands`](../../../engine/commands/workspace_history.go) 注册只读的 `/changes` 和 `/recap`。它们要求打开的主会话和明确的绝对工作区。把已捕获内容加入草稿前再次核对来源。`/recap` 展示[已捕获的记录](../tui/session-picker.md#已捕获的改动和执行结果)，不会请模型生成摘要。
 
-The removed `/summary` workflow remains a P21.2
-tombstone; `/recap` is a factual projection with no summarization request.
-The [session contract](../tui/contracts/sessions.md#已捕获的改动和执行结果)
-owns capture, persistence, coverage and replay semantics.
+按 **r** 才进入单独的文件恢复操作。预览选中路径，再请求一次性原生权限。**t** 和 **b** 为中断恢复准备相应操作，仍需通过[文件恢复检查](../tui/session-picker.md#文件恢复前的检查)。具体按键见[预览与恢复文件](../../guides/files.md#预览并恢复文件)。
 
+## 已移除命令的兼容处理
 
-The history panel's **r** action is a separate engine-owned filesystem
-transition, not a side effect of dispatching `/changes`. Its preview confirms
-the bounded path set before a fresh native allow-once permission is requested;
-**t** and **b** prepare interrupted recovery with the same fences. These actions
-make no model request. The [guarded restore contract](../tui/contracts/sessions.md#文件恢复前的检查)
-owns their eligibility, durability, cancellation and read-guard behavior.
+已移除的规范名与别名不进入活动列表。直接输入保留的旧名时返回迁移提示和 `ActionNone`，不会替用户执行替代命令。`/reset`、`/exit`、`/ctx`、`/teams` 仍是有效别名。
+
+| 以前的输入 | 现在怎样完成 |
+|---|---|
+| `/branch`、`/undo`、`/rewrite`、`/retry`、`/rewind` | 修正后重新输入或用 `/fork` 分支。文件回退要单独检查捕获记录或 Git |
+| `/color`、`/fast`、`/tag`、`/share`、`/release-notes` | 分别看 `/theme`、`/model`、`/sessions rename`、`/sessions export`、`/version` 与发布记录 |
+| `/mode`、`/bypass`、`/yolo`、`/allowed-tools` | 用 `/permissions` 检查模式和规则，绕过仍须明确确认 |
+| `/login`、`/logout`、`/env`、`/output-style`、`/plugin` | 凭据由外部管理。配置和环境查 `/config`、`/doctor`，插件查管理命令或 `/reload-plugins` |
+| `/session`、`/remote`、`/stats`、`/cost`、`/bashes` | 依次按任务查 `/sessions`、`/usage` 或 `/tasks` |
+| `/summary`、`/onboarding` | 需要概括时直接提问，`/compact` 用于压缩，`/init` 用于初始化 |
+| `/bug`、`/feedback`、`/pr-comments`、`/issue`、`/commit-push-pr`、`/cpr` | 反馈走项目渠道。操作 issue、推送和发起 PR 需明确请求，或使用已配置的带前缀工作流 |
+
+更早的 `/history`、`/rename`、`/export` 已退出注册和直接分派，使用 `/sessions` 或 `yhc sessions`。完整变化见[命令收敛与面板交付](../../history/engine/commands.md)。

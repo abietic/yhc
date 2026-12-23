@@ -12,13 +12,13 @@ import (
 
 func TestInventoryCommandWritesNULDelimitedCurrentIdentityPaths(t *testing.T) {
 	repo := newPublicationRepo(t, map[string]string{
-		".agents/skills/demo/SKILL.md":       "current eino-agent workflow\n",
-		"AGENTS.md":                          "Eino AgenticModel remains an Eino framework API.\n",
-		"README.md":                          "# eino-agent\n",
-		"docs/architecture/current.md":       "run eino-agent exec\n",
-		"docs/architecture/state.md":         "legacy path `.eino-agent/transcripts`\n",
-		"docs/migration/history/old-name.md": "historical Eino-Agent release\n",
-		"scripts/publication/fixture.txt":    "tracked subdirectory fixture\n",
+		".agents/skills/demo/SKILL.md":    "current eino-agent workflow\n",
+		"AGENTS.md":                       "Eino AgenticModel remains an Eino framework API.\n",
+		"README.md":                       "# eino-agent\n",
+		"docs/architecture/current.md":    "run eino-agent exec\n",
+		"docs/architecture/state.md":      "legacy path `.eino-agent/transcripts`\n",
+		"docs/history/old-name.md":        "historical Eino-Agent release\n",
+		"scripts/publication/fixture.txt": "tracked subdirectory fixture\n",
 	})
 	configPath := filepath.Join(repo, "policy.yaml")
 	writePublicationFile(t, repo, "policy.yaml", publicationConfig(`

@@ -1,7 +1,7 @@
 # 请求失败后的重试与模型切换
 
 **Status:** current
-**Last verified:** 2026-12-12
+**Last verified:** 2026-12-23
 
 > **Ownership:** ProjectGraph 处理恢复状态，`runCanonicalModelRound` 决定模型请求如何重试或切换。
 
@@ -184,25 +184,9 @@ category-specific `Try*Recovery` cascades above.
 
 ## 冷启动后恢复 Goal
 
-P24.1 recovery never resumes Goal work. A supported saved-root Goal in a
-terminal, paused, blocked, or usage-limited state restores inertly. A saved
-`active` Goal has no revision-bound continuation cursor in this slice, so cold
-restore advances its revision, changes it to `paused`, and durably checkpoints
-that normalization before the Session becomes live. Child and review Sessions
-discard a nested Goal record because those scopes cannot own one.
+读取目标不会直接发请求。旧版 P24.1 的活动目标没有续跑游标，重启时会暂停。当前的 [`restorePersistedGoalStateWithUsage`](../../../engine/goal_persistence.go) 先核对未结算的用量。仍为 `active` 的目标只有持有 `pending` 或 `admitting` 的有效游标，才进入[续跑核对](goals.md#一次续跑怎样避免重复投递)。缺少可用游标时递增修订并持久暂停。修订已耗尽则标记目标不可用。已有投递回执时结清旧项，不能因重启再发一次。
 
-Unknown versions, malformed-but-valid nested Goal JSON, and semantically
-corrupt records do not make the enclosing Session unreadable. The engine keeps
-the Goal unavailable and preserves the record across unrelated checkpoints;
-only an explicit clear may remove it.
-
-Restore staging may need to commit both the runtime-input recovery ledger and
-the transcript-backed Session checkpoint containing Goal normalization. These
-are separate monotonic durable owners, not one atomic store. Once commit starts,
-the staging owner enters a retry-only state: failure cannot report a successful
-abort or publish the Session, and a retry or the next process restore converges
-the remaining write before activation. ACP registers the Session only after
-this commit and closes the engine on delivery or commit failure.
+暂存恢复可能同时要写输入账本和会话检查点。两处分别提交。一旦开始提交，失败只能重试，不能报告已放弃或发布会话。重试或下次启动先补齐剩余写入。ACP 在提交成功后才登记会话，交付或提交失败会关闭引擎。
 
 ## 从项目 A 恢复到 B，哪些资源会切换？
 
@@ -298,28 +282,28 @@ Unresolved parity belongs in
 [`migration/REMAINING.md`](../../migration/REMAINING.md).
 
 The frozen contract and remaining rich-entrypoint work are owned by
-[`P30 Cross-Entrypoint Multimodal Input`](../../migration/plans/p30-cross-entrypoint-multimodal-input.md).
+[`P30 Cross-Entrypoint Multimodal Input`](../../history/models/multimodal.md).
 
 The retired production strip-and-retry behavior and the retained
 non-production transform are reproduced in
-[`P30.0 multimodal characterization`](../../migration/verification/p30-0-multimodal-characterization.md).
+[`P30.0 multimodal characterization`](../../history/models/multimodal.md).
 The fail-closed replacement is recorded in
-[`P30.1a terminal media safety`](../../migration/history/runtime/p30-1a-terminal-media-safety.md).
+[`P30.1a terminal media safety`](../../history/models/multimodal.md).
 
 The restart-safe immediate prompt boundary is recorded in
-[`P30.2a durable media store`](../../migration/history/runtime/p30-2a-durable-media-store.md).
+[`P30.2a durable media store`](../../history/models/multimodal.md).
 The ref-only saved-queue and transcript-before-settlement boundary is recorded in
-[`P30.2b runtime media refs`](../../migration/history/runtime/p30-2b-runtime-media-refs.md).
+[`P30.2b runtime media refs`](../../history/models/multimodal.md).
 
 Ref-only lifecycle projections, independent branching, sanitized export,
 private-migration rejection, and manual reachability collection are recorded
-in [`P30.2c Session media lifecycle`](../../migration/history/runtime/p30-2c-session-media-lifecycle.md).
+in [`P30.2c Session media lifecycle`](../../history/models/multimodal.md).
 
 Exact historical projection, Recovery Profile v1, durable activation, and
 fresh rich fallback admission are recorded in
-[`P30.3 media-size recovery`](../../migration/history/runtime/p30-3-media-size-recovery.md).
+[`P30.3 media-size recovery`](../../history/models/multimodal.md#p303-媒体过大时保留当前问题).
 The final writer/reader and restart-compaction evidence is recorded in
-[`P30.6 multimodal program closeout`](../../migration/history/runtime/p30-6-multimodal-program-closeout.md).
+[`P30.6 multimodal program closeout`](../../history/models/multimodal.md).
 
 ## 一次恢复怎样处理四种会话资源？
 
@@ -379,7 +363,7 @@ flowchart TD
     W --> A["回放 Agent 记录"]
 ```
 
-记忆文件的路径由会话记录目录决定。新建会话沿用长会话开关，恢复时只有开启长会话服务且带模型的根会话使用共享目录。共享默认保留 500 条，每会话默认保留 100 条。[目录与保留量示例](core-module-composition.md#配置会话记忆的保留量) · [恢复发布入口](../../../engine/session_rebind.go) · [提交失败重试回归](../../../engine/session_rebind_test.go)
+记忆文件的路径由会话记录目录决定。新建会话沿用长会话开关，恢复时只有开启长会话服务且带模型的根会话使用共享目录。共享默认保留 500 条，每会话默认保留 100 条。[目录与保留量示例](composition.md#配置会话记忆的保留量) · [恢复发布入口](../../../engine/session_rebind.go) · [提交失败重试回归](../../../engine/session_rebind_test.go)
 
 ```sh
 go test -race ./engine -run 'TestSessionWorktreeBinding|TestMemoryRetentionModule|TestSessionRebind' -count=1

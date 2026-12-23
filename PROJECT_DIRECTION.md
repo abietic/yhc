@@ -34,7 +34,7 @@ YHC 是用 Go 和 Eino 构建的独立编程助手。用户应该能在真实仓
 | OpenCode | 扩展、会话、工作区、权限与集成 | 实验性方案的稳定性与复杂度 |
 | Pi 等小型 Agent | 核心与扩展的分工 | 哪些安全、持久性和工作流必须保留 |
 
-参考材料按要回答的问题选取。注明快照，避免把本地研究当成上游最新状态。已有例子包括[运行时对照](docs/migration/reference/runtime/agent-runtime-comparison.md)、[终端交互研究](docs/migration/reference/tui/modern-coding-agent-synthesis.md)和[Eino 内核评估](docs/migration/reference/runtime/query-engine-eino-convergence-audit.md)。
+参考材料按要回答的问题选取。注明快照，避免把本地研究当成上游最新状态。已有例子包括[运行时对照](docs/migration/reference/engine/agent-runtime-comparison.md)、[终端交互研究](docs/migration/reference/tui/modern-coding-agent-synthesis.md)和[Eino 内核评估](docs/migration/reference/engine/query-engine-eino-convergence.md)。
 
 ## 每项提案给出一个决定
 

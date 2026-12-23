@@ -1,25 +1,20 @@
-# 从一条请求读懂 YHC
+# 从现象追到源码
 
 **Status:** current
+**Last verified:** 2026-12-23
 
-**Last verified:** 2026-12-20
+> **Ownership:** 从入口找到执行决定、可观察的副作用与恢复依据。
 
-> **Ownership:** 定位对话入口、执行顺序、工具副作用与可恢复状态的实现。
+先沿[源码地图](code-map.md)找调用方。包被编进二进制，只能证明该构建依赖它。要确认用户能触发某项能力，还要核对入口、配置和实际调用。
 
-以 `yhc exec "读一下 main.go"` 为例。命令行解析输入，`QueryEngine` 管理这段会话，ProjectGraph 组织每一轮模型请求与工具执行。终端和协议客户端消费执行事件。要查包的路径，从[源码地图](code-map.md)开始。
-
-## 各入口是否运行对话循环
-
-| 入口 | 何时执行 | 关键差异 |
+| 要解释的现象 | 第一处判断 | 接着看 |
 |---|---|---|
-| TUI、Plain、`exec` | 提交用户输入时 | 全屏、逐行和单次进程有不同的交互能力 |
-| `goal run` | 对已有目标显式续跑 | 有自己的继续次数和停止条件 |
-| `serve acp` | 客户端在 ACP 会话中提交请求 | 协议管理会话句柄与授权交互 |
-| `serve app` | 工作台提交新请求时 | 可以先读取已保存的历史，再激活会话 |
-| `sessions`、`config show`、`doctor` | 管理或检查后退出 | 无需向模型提问，部分管理命令会写入本地状态 |
-| `serve mcp` | 直接调度允许提供的工具 | 独立工具服务，没有对话循环 |
-
-[入口与传输](platform/entrypoints-and-transports.md)给出进程级差异。直接调用 [`engine.Query`](../../engine/query.go) 也走同一条 ProjectGraph 执行路径，无需启动 CLI。
+| 同一参数在 CLI 和客户端里表现不同 | [入口、配置和模型](platform/README.md) | [ACP](platform/acp-adapter.md) · [独立 MCP](capabilities/mcp.md) |
+| 输入排队、模型重试或回答中断 | [一次请求的执行顺序](runtime/README.md) | [恢复与重试](runtime/recovery.md) |
+| 命令或工具消失，调用被拒绝 | [工具与扩展](capabilities/README.md) | [权限](capabilities/permissions.md) · [子进程隔离](platform/runtime-services.md) |
+| 记录可读却无法续跑 | [持久化与恢复](state/README.md) | [状态目录与导入](state/paths.md) |
+| 终端与引擎显示不一致 | [终端事件与布局](tui/README.md) | [任务与执行实例](runtime/tasks-and-agents.md) |
+| 桌面选错对话，或页面仍展示旧状态 | [工作台与本机服务](desktop/README.md) | [设置与草稿](desktop/settings.md) · [网页与窗口授权](desktop/computer-use.md) |
 
 ## 读文件的请求怎样到达磁盘
 
@@ -52,24 +47,4 @@ sequenceDiagram
 
 图中只展示一次工具调用，省略了重试、并行工具和更多轮交互。日志里出现 `Read` 只说明模型提过请求。要证明读到了哪个文件，还要查[工具结果](runtime/model-and-tool-execution.md)和[权限决定](capabilities/permissions.md)。
 
-1. **准备请求。** [上下文装配](runtime/context-assembly.md)选择本轮材料。[压缩](runtime/compaction.md)与[预算](runtime/budgets-and-limits.md)分别处理内容和额度，不能靠截断界面预览控制实际请求大小。
-2. **提交工具。** 执行层验证参数，检查规划模式与重复调用，再运行前置 hook。如果 hook 改写了参数，权限检查以改写后的最终输入为准。执行成功与失败走各自的后置路径。[工具注册表](capabilities/tool-registry.md)和[hooks](capabilities/hooks.md)解释模型看见的工具与实际调度的差别。
-3. **呈现与恢复。** 引擎先把事件交给状态归并器，再发布给消费者。运行中快照服务于界面，[会话记录](state/transcripts.md)负责跨进程恢复。即使会话因兼容性检查失败而不能续跑，历史记录仍可能允许查看或导出。
-
-## 按现象找负责的模块
-
-| 现象或目标 | 先读 | 再核对 |
-|---|---|---|
-| 模型重试、回答中断 | [运行时](runtime/README.md) · [恢复顺序](runtime/recovery.md) | [模型适配](platform/model-providers.md) |
-| 选错模型、缺少命令或工具 | [平台装配](platform/README.md) | [命令、插件与工具](capabilities/README.md) |
-| 新增模块或替换策略 | [核心模块配置](runtime/core-module-composition.md) | [调度策略](runtime/scheduling-policies.md) · [工具分组](runtime/tool-groups.md) |
-| 重启后找不到记录 | [存储与会话](state/README.md) | [可安装的存储后端](runtime/installed-session-storage.md) |
-| 用户看见的状态与实际执行不一致 | [TUI](tui/README.md) · [ACP](platform/acp-adapter.md) | [任务与子代理](runtime/tasks-and-agents.md) |
-| 工作台设置或授权异常 | [工作台交互](workbench-experience.md) | [宿主与服务协议](desktop-workbench.md) |
-| 网页或原生窗口操作中断 | [挂载与接管](desktop-computer-use.md) | [启动依赖与回收](desktop-native-use-dependency-handoff.md) |
-
-## 从源码复核
-
-- [`QueryEngine.SubmitMessage`](../../engine/engine.go) 接收输入。[`queryKernelForTurn`](../../engine/query_kernel_selection.go) 校验内核标记，[`newProjectGraphQueryKernel`](../../engine/graph_query_kernel.go) 构造执行路径。旧 `legacy/v1` 或缺少内核标记的记录不会自动改用新内核。
-- [`runCanonicalRoundPreparation`](../../engine/round_lifecycle.go) 决定请求准备顺序。[`executeToolCall`](../../engine/tool_execution.go) 负责工具调用准入与执行。
-- [`turnEventEmitter.Emit`](../../engine/runtime_events.go) 处理事件顺序。[真实二进制测试](../../scripts/e2e/harness_test.go)里的 `TestReadEditTest` 和 `TestPermissionRejectedNoWrite` 分别从文件内容核对执行与拒绝路径。
+从 [`QueryEngine.SubmitMessage`](../../engine/engine.go) 进入[生产查询路径](runtime/query-engine.md)。重点查 [`executeToolCall`](../../engine/tool_execution.go) 最终核对了哪些参数，以及 [`turnEventEmitter.Emit`](../../engine/runtime_events.go) 在向客户端发布前保存了什么。用[真实二进制测试](../../scripts/e2e/harness_test.go)中的 `TestReadEditTest` 和 `TestPermissionRejectedNoWrite` 对照成功与拒绝后的磁盘状态。

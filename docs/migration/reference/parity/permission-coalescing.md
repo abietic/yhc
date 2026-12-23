@@ -6,9 +6,7 @@
 
 > **Ownership:** 一次持久授权可以覆盖哪些待处理请求，哪些仍须单独确认？
 
-[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
-
-相关资料　[对齐后的迭代记录](../../history/runtime/post-parity.md)
+[对照研究](../README.md) · 现行说明　[授权和结算](../../../architecture/capabilities/permissions.md) · [相关交付](../../../history/permissions/settlement.md)
 
 [要核实的行为](#要核实的行为) · [Pre-Implementation Eino-Agent Evidence](#pre-implementation-eino-agent-evidence) · [Reference Matrix](#reference-matrix)
 

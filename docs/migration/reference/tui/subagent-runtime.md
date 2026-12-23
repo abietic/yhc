@@ -1,12 +1,12 @@
 # 终端中的子 Agent
 
 **Status:** reference-snapshot
-**Date:** 2026-07-10
+**Date:** 2026-07-10（原索引另记 2026-07-12 更正）
 **Scope:** `.reference/claude-code-ripe`, `.reference/crush`, `.reference/codex`, `.reference/opencode`, and current `eino-agent`
 
 > **Ownership:** 不同运行时如何处理子任务的启动、完成通知和主会话恢复？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[子任务](../../../architecture/runtime/tasks-and-agents.md) · [相关交付](../../../history/engine/child-agents.md)
 
 [Post-Snapshot Pi And Grok Build Evidence](#post-snapshot-pi-and-grok-build-evidence) · [Non-Goals for the First Slice](#non-goals-for-the-first-slice)
 
@@ -48,8 +48,8 @@ The later audits preserve four conclusions relevant to the sub-Agent runtime:
 
 These findings refine future work without reopening the completed M0-M7
 snapshot. The accepted project-owned contracts and execution boundaries live
-in [`P14`](../../plans/p14-async-child-interaction.md) and
-[`P15`](../../history/runtime/p15-terminal-output-resilience.md).
+in [`P14`](../../../history/engine/child-agents.md) and
+[`P15`](../../../history/tui/output.md).
 
 ## Detailed Report Set
 
@@ -75,7 +75,7 @@ into the following source-backed reports:
 
 When this focused note and the detailed reports differ in scope, the detailed
 reports own the full TUI assessment. The implementation checklist is maintained
-in [`migration/history/tui/m0-m7-refinement-plan.md`](../../history/tui/m0-m7-refinement-plan.md).
+in [`history/tui/first-release.md`](../../../history/tui/first-release.md).
 
 ## Purpose
 

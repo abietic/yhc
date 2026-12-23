@@ -5,7 +5,7 @@
 
 > **Ownership:** 分别核对回合数、调用用量、token、任务、美元费用和上下文限制在哪里生效。
 
-遇到 `TerminalMaxTurns` 时，先查 `TurnTracker` 的回合数。调用次数、上下文容量和费用各有独立计数，调高其中一项不会解除其他限制。实际配置见[单次调用示例](../../guides/invocation-limits.md)。
+遇到 `TerminalMaxTurns` 时，先查 `TurnTracker` 的回合数。调用次数、上下文容量和费用各有独立计数，调高其中一项不会解除其他限制。实际配置见[单次调用示例](../../guides/limits.md)。
 
 [限制对照](#不同上限的作用范围) · [回合数](#最大回合数) · [单次调用明细](#调用用量与逐次记录) · [原币种费用](#按原币种估算与停止) · [上下文压力](#上下文窗口不足)
 
@@ -24,7 +24,7 @@
 
 ## 最大回合数
 
-`MaxTurns == 0` means unlimited; negative values are rejected when configuration is built and again by engine/query guards. CLI resolution is flag, then environment, then config in [`resolveMaxTurns`](../../../cmd/yhc/cmd/root.go). The actual boundary is enforced by [`TurnTracker.Advance`](../../../engine/turn_tracker.go) in canonical ProjectGraph reconciliation, which emits `EventMaxTurnsReached` and returns `TerminalMaxTurns`.
+`MaxTurns == 0` means unlimited; negative values are rejected when configuration is built and again by engine/query guards. CLI resolution is flag, then environment, then config in [`resolveMaxTurns`](../../../cmd/yhc/cmd/root_runtime.go). The actual boundary is enforced by [`TurnTracker.Advance`](../../../engine/turn_tracker.go) in canonical ProjectGraph reconciliation, which emits `EventMaxTurnsReached` and returns `TerminalMaxTurns`.
 
 This applies to any surface that submits through `QueryEngine`, including TUI, plain REPL, headless, ACP, and sub-agents. It is a turn-count boundary, not a model-call, tool-call, wall-clock, or token boundary.
 
@@ -112,7 +112,7 @@ closing with in-flight work and crashing before closure remain incomplete.
 The owner must stop its children before closing storage. The rooted store is
 private local Linux/macOS storage, not a same-user security boundary or a
 distributed transaction with native transcripts. Operator commands and failure
-handling are in [Invocation usage checkpoints](../../guides/invocation-usage-checkpoints.md).
+handling are in [Invocation usage checkpoints](../../guides/usage.md).
 
 `requested_model` is the configured call label and may be an alias/profile;
 `provider` is the descriptor's configured provider or `unknown`. The project

@@ -81,7 +81,7 @@ modules:
         exclude: [server/appserver/**/*_test.go, server/appserver/**/testdata/**]
     test_paths: [server/appserver/**/*_test.go, server/appserver/**/testdata/**]
     packages: [./server/appserver]
-    owner_docs: [docs/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md]
+    owner_docs: [docs/architecture/desktop/README.md]
     risks: [contract, concurrency, e2e, desktop]
     focused_packages: [./server/appserver]
   desktop-native-use:
@@ -91,7 +91,7 @@ modules:
         exclude: [internal/nativeuse/**/*_test.go, internal/nativeuse/**/testdata/**]
     test_paths: [internal/nativeuse/**/*_test.go, internal/nativeuse/**/testdata/**]
     packages: [./internal/nativeuse]
-    owner_docs: [docs/architecture/desktop-native-use-dependency-handoff.md]
+    owner_docs: [docs/architecture/desktop/computer-use.md]
     risks: [contract, concurrency, e2e, desktop]
     focused_packages: [./internal/nativeuse]
   desktop-browser-preview:
@@ -101,7 +101,7 @@ modules:
         exclude: [internal/browserpreview/**/*_test.go, internal/browserpreview/**/testdata/**]
     test_paths: [internal/browserpreview/**/*_test.go, internal/browserpreview/**/testdata/**]
     packages: [./internal/browserpreview]
-    owner_docs: [docs/architecture/desktop-native-use-dependency-handoff.md]
+    owner_docs: [docs/architecture/desktop/computer-use.md]
     risks: [contract, concurrency, e2e, desktop]
     focused_packages: [./internal/browserpreview]
   webui-adapter:
@@ -112,7 +112,7 @@ modules:
         exclude: [internal/webui/**/*_test.go, internal/webui/**/testdata/**]
     test_paths: [internal/webui/**/*_test.go, internal/webui/**/testdata/**]
     packages: [./internal/webui]
-    owner_docs: [docs/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md]
+    owner_docs: [docs/architecture/desktop/README.md]
     risks: [desktop]
     focused_packages: [./internal/webui]
   desktop-workbench:
@@ -122,7 +122,7 @@ modules:
         exclude: [desktop/test/**]
     test_paths: [desktop/test/**]
     packages: [./cmd/yhc/cmd]
-    owner_docs: [docs/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md]
+    owner_docs: [docs/architecture/desktop/README.md]
     risks: [desktop]
     focused_packages: [./cmd/yhc/cmd]
   build-metadata:
@@ -142,7 +142,7 @@ modules:
         exclude: [internal/identity/**/*_test.go]
     test_paths: [internal/identity/**/*_test.go]
     packages: [./internal/identity]
-    owner_docs: [docs/specs/2026-08-09-yhc-public-release-design.md]
+    owner_docs: [docs/architecture/state/paths.md]
     risks: []
     focused_packages: [./internal/identity]
   state-foundation:
@@ -156,7 +156,7 @@ modules:
       - internal/statepath/**/*_test.go
       - internal/statemigration/**/*_test.go
     packages: [./internal/statepath, ./internal/statemigration]
-    owner_docs: [docs/plans/2026-08-09-yhc-state-foundation.md]
+    owner_docs: [docs/architecture/state/paths.md]
     risks: [contract, concurrency]
     focused_packages: [./internal/statepath, ./internal/statemigration]
   publication-tooling:
@@ -166,7 +166,7 @@ modules:
         exclude: [scripts/publication/**/*_test.go, scripts/publication/**/testdata/**]
     test_paths: [scripts/publication/**/*_test.go, scripts/publication/**/testdata/**]
     packages: [./scripts/publication]
-    owner_docs: [docs/specs/2026-08-09-yhc-public-release-design.md]
+    owner_docs: [docs/contributing/release.md]
     risks: [contract]
     focused_packages: [./scripts/publication]
   repository-tooling:

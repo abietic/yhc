@@ -1,0 +1,109 @@
+# 继续、分叉、导出或删除一次会话
+
+**Status:** current
+
+**Last verified:** 2026-12-20
+
+> **Ownership:** 在正确的项目识别会话，选择是否发起模型请求，区分上下文、磁盘文件和历史记录。
+
+先回到启动 YHC 的项目目录，执行 `yhc sessions list --limit 20`。以下示例中的 `SESSION_ID` 要替换成列表里显示的完整 ID。如果两个会话名称相似，用完整 ID 核对操作目标。列表可能包含首条提示，分享前先脱敏。
+
+## 选择恢复入口
+
+| 目标 | 命令 | 执行后的状态 |
+|---|---|---|
+| 只核对能否恢复 | `yhc sessions resume SESSION_ID` | 输出恢复结果并退出，不提交新的模型请求 |
+| 自己接手对话 | `yhc resume SESSION_ID` | 打开交互终端，等待输入 |
+| 交给脚本继续 | `yhc exec --resume SESSION_ID "解释上次失败"` | 提交新请求，可能计费 |
+| 用逐行模式继续 | `yhc --plain --resume SESSION_ID` | 在当前终端等待下一条输入 |
+
+```mermaid
+flowchart TD
+    accTitle: 继续、导出和分叉的选择
+    accDescr: 从当前项目确定会话 ID。只查看可导出，要新路线先分叉，要接着问则恢复原会话。遇到旧格式先检查导入条件。
+    Locate["列出会话"] --> Legacy{"提示 import required"}
+    Legacy -->|"是"| Import["核对旧进程并检查导入"]
+    Legacy -->|"否"| Use{"接下来要做什么"}
+    Use -->|"留一份可读副本"| Export["导出 Markdown"]
+    Use -->|"接着问"| Resume["在原会话继续"]
+    Use -->|"保留原对话，另试方案"| Child["分叉，再使用子会话 ID"]
+```
+
+列表中同名的会话可以用 ID 区分。若同一 ID 出现在多个存储根，直接恢复会失败。不要用猜测的文件路径绕过这个检查。
+
+## 先导出留档，再分叉试另一种实现
+
+```sh
+yhc sessions list --search "release"
+yhc sessions export SESSION_ID review.md
+yhc sessions fork SESSION_ID alternative
+yhc sessions list --limit 5
+```
+
+- **导出**生成的 `review.md` 供阅读和脱敏后分享，不能用它恢复执行。
+- **分叉**创建一条子会话并记录来源。用新生成的子会话 ID 继续，原对话保持不变。要沿用规划阶段，仍需单独准备子会话的 Plan 文件。
+- **工作目录仍然共享。** 分叉不会复制项目源码。父、子会话写入同一个文件时会互相影响。
+
+交互环境中，`/resume` 打开选择器，`/fork alternative` 提交成功后切换到子会话。ACP 客户端应使用协议提供的会话操作。子会话恢复失败时，客户端不能继续使用一个假定已存在的新句柄。
+
+## 清空上下文、恢复文件和删除记录
+
+**恢复会话、清空上下文和删除记录都不会回滚工作区文件。** 要撤销某次写入，先查看[文件恢复条件](files.md#预览并恢复文件)。`/rewind` 和 `/undo` 不提供全工作区回滚。
+
+| 操作 | 改变的对象 | 仍保留什么 |
+|---|---|---|
+| `/new` | 创建新会话 | 原会话及工作区文件 |
+| `/clear` | 在原会话追加上下文重置边界 | 重置前的记录 |
+| `/compact` | 用摘要等内容缩短活跃上下文 | 先前的原始记录 |
+| `/changes` 中预览并确认恢复 | 本会话完整捕获且符合恢复条件的 Write/Edit 变更 | 对话和输入草稿 |
+| `yhc sessions delete SESSION_ID` | 指定会话及其[关联数据](../architecture/state/sessions.md#删除时哪些内容可能留下)，包括该会话捕获的文件历史 | 其他会话、独立的输入历史、导出文件等 |
+
+删除前先停止仍在使用该会话的进程，核对 ID，按需要导出。**删除命令直接执行，不弹出确认框。** 可先查看 `yhc sessions delete --help`。确认要删除后，才运行下面的命令。
+
+```sh
+yhc sessions delete SESSION_ID --output-format json
+```
+
+成功时检查 `result.cleanup_completed`，再重新列出会话。如果主记录已移除、附属数据清理失败，先检查错误及目录权限，保留原 ID 处理剩余清理。不要为修复一条记录删除整个 `.yhc` 目录。
+
+## 默认存在哪里
+
+| 位置 | 用途 |
+|---|---|
+| `<project>/.yhc/transcripts/<session-id>.jsonl` | 默认后端的消息与执行记录，可能附带媒体、运行中输入和恢复数据 |
+| `~/.yhc/session-roots.json` | 定位会话根的目录索引，`YHC_SESSION_CATALOG` 只改变索引位置 |
+| `~/.claude/history.jsonl`、`<project>/.yhc/history` | TUI 的输入历史，可能含粘贴内容 |
+| `~/.eino-agent/session-roots.json` | 默认目录发现时读取的旧版索引。显式指定索引后不再合并 |
+
+安装了[其他会话后端](../architecture/state/sqlite.md)时，数据可能由数据库持有。应使用同一后端的会话命令管理。不要把隐藏目录、完整对话、导出文件或媒体提交到仓库。
+
+## 旧版会话提示需要导入
+
+先检查来源。停止旧进程、确认它不再写入后，才执行带 `--confirm-legacy-stopped` 的复制操作。
+
+```sh
+yhc migrate-state inspect --owner session --session SESSION_ID
+```
+
+- 只导入，使用 `yhc migrate-state apply --owner session --session SESSION_ID --confirm-legacy-stopped`。
+- 导入后进入终端，使用 `yhc resume SESSION_ID --confirm-legacy-stopped`。
+
+导入检查旧记录、WorkBoard 等文件与项目归属，复制到 `.yhc`，保留旧来源。仅能查看或导出的历史仍可能缺少受支持的执行内核标记。导入不能使已经退役的内核重新可用。
+
+## 能读到消息，为什么无法回放
+
+普通读取可以跳过损坏的旧格式记录。严格回放要求整份历史完整，工具调用也要能与结果配对。遇到回放失败时先保留原记录，核对错误中的行号、媒体和工具结果。重新导出能看到的文字，无法修补缺失的原件。参见[同一份文件的两种读取结果](../architecture/state/sessions.md#示例)。
+
+## 实现与排障依据
+
+| Concern | Source |
+|---|---|
+| Transcript recorder | [`persist.go`](../../engine/transcript/persist.go) |
+| New-session commit | [`session_lifecycle.go`](../../engine/session_lifecycle.go) |
+| Resume and context restore | [`session_restore.go`](../../engine/session_restore.go), [`resume.go`](../../engine/session/resume.go) |
+| Session command service | [`session_service.go`](../../engine/session_service.go), [`cmd_sessions.go`](../../engine/commands/cmd_sessions.go) |
+| Provider-free sessions CLI | [`sessions.go`](../../cmd/yhc/cmd/sessions.go), [`session_administration.go`](../../engine/session_administration.go) |
+| Durable fork commit | [`branch.go`](../../engine/session/branch.go), [`persist.go`](../../engine/transcript/persist.go) |
+| Session-root catalog | [`catalog.go`](../../engine/session/catalog.go) |
+| TUI prompt history | [`history.go`](../../internal/tui/history.go), [`history.go`](../../engine/history/history.go) |
+| Architecture | [State](../architecture/state/README.md) |

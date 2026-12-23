@@ -2,7 +2,7 @@
 
 **Status:** current
 **Wiring:** supported composition roots are active; legacy structured and remote transport surfaces remain inactive
-**Last verified:** 2026-10-26
+**Last verified:** 2026-12-23
 
 > **Ownership:** 定位命令行程序、协议服务及实际接入生产路径的传输组件。
 
@@ -52,7 +52,7 @@ flowchart LR
 | `yhc serve app` | authenticated loopback HTTP/SSE; optional same-origin Web UI | `server/appserver.Server` owns bounded Desktop sessions, typed event/snapshot projection, browser pairing, and one on-demand `QueryEngine` per activated session. |
 | `yhc serve mcp` | MCP SDK over stdio | Exposes registered tools directly; it is not a conversation `QueryEngine` transport. |
 | `yhc version` / `completion` | text or JSON build identity / shell script | Initializes neither a model runtime nor a conversation engine. |
-| `yhc usage inspect` | validated invocation accounting JSON | Reads the private opt-in [usage checkpoint](../../guides/invocation-usage-checkpoints.md); constructs neither a provider nor QueryEngine and grants no continuation or spending authority. |
+| `yhc usage inspect` | validated invocation accounting JSON | Reads the private opt-in [usage checkpoint](../../guides/usage.md); constructs neither a provider nor QueryEngine and grants no continuation or spending authority. |
 | `yhc sessions {list,resume,rename,export,fork,delete,recover-workboard}` | text or one versioned JSON administration result | Creates a provider-free administration `QueryEngine` only to reuse its engine-owned `SessionService`; it performs no model call and opens no TUI. Delete owns contained artifact cleanup; destructive WorkBoard recovery requires exact identity, revision, and acknowledgement. |
 | `yhc config show` / `doctor` | text or one versioned JSON diagnostic result | Creates a provider-free inspection host and calls the existing source-derived diagnostic snapshot; provider routing is resolved as data without constructing a provider runtime or probing connectivity. |
 | `yhc mcp {list,get}` | configured-server text or versioned JSON | Loads only configured server names/enabled state into an unconnected inventory; health is `unprobed` and connection material is omitted. |
@@ -83,20 +83,9 @@ through typed interaction requests.
 
 The Activity panel is a semantic lifecycle
 projection, not a raw event-stream dump. See the [Desktop workbench
-architecture](../desktop-workbench.md) for boundary details.
+architecture](../desktop/README.md) for boundary details.
 
-Goal is currently narrower than ProjectGraph reachability. Supported production
-composition roots default it on for saved-root TUI and Plain, with no default
-token budget; `goal.enabled: false` disables it. They expose typed `/goal`
-controls, dynamic root-Goal-turn tools, progress, and the dedicated continuation
-consumer. ACP exposes Goal only after private version-1 negotiation and only
-through its extension methods; it does not make `/goal` a protocol command.
-
-Direct low-level engines with nil `GoalCapability`, ordinary headless,
-unnegotiated or disabled ACP, child/review, ephemeral/administration, disabled
-TUI/Plain, and standalone MCP expose no Goal command, model tool, or claim
-capability. The separate `goal run` process continues an already-created Goal
-and still requires a positive `--max-continuations` bound.
+共用 ProjectGraph 的入口未必能领取目标。TUI、Plain、桌面 AppServer、专用 `goal run` 和完成协商的 ACP 分别有自己的控制与领取方式，见 [Goal 入口对照](../runtime/goals.md#哪些入口能继续)。
 
 `exec` owns a deterministic process contract. With no positional prompt, or
 with the explicit `-` sentinel, it reads stdin. When both a prompt and piped
@@ -221,7 +210,7 @@ entrypoint.
 | TUI and plain engine construction | [`runTUI`](../../../cmd/yhc/cmd/root.go), [`runPlainREPL`](../../../cmd/yhc/cmd/root.go), [`drivePlainQueryEvents`](../../../cmd/yhc/cmd/root.go) |
 | headless input, result, and renderer ownership | [`newExecCommand`](../../../cmd/yhc/cmd/headless.go), [`resolveHeadlessPrompt`](../../../cmd/yhc/cmd/headless.go), [`renderHeadlessResult`](../../../cmd/yhc/cmd/headless.go) |
 | dedicated Goal continuation process | [`newGoalCommand`, `newGoalRunCommand`, and `driveHeadlessGoal`](../../../cmd/yhc/cmd/headless_goal.go) |
-| sessions administration tree and renderer | [`newSessionsCommand`](../../../cmd/yhc/cmd/sessions.go), [`renderSessionAdministration`](../../../cmd/yhc/cmd/sessions.go) |
+| sessions administration tree and renderer | [`newSessionsCommand`](../../../cmd/yhc/cmd/sessions.go), [`renderSessionAdministrationSuccess` 与 `renderSessionAdministrationFailure`](../../../cmd/yhc/cmd/sessions.go) |
 | provider-free session-service host | [`NewSessionAdministrationEngine`](../../../engine/session_administration.go) |
 | provider-free diagnostic/extension host | [`NewInspectionAdministrationEngine`](../../../engine/inspection_administration.go), [`newConfigCommand`](../../../cmd/yhc/cmd/diagnostics_extensions.go) |
 | process exit taxonomy and signal context | [`ExitCode`](../../../cmd/yhc/cmd/cli_errors.go), [`main`](../../../cmd/yhc/main.go) |

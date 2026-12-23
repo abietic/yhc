@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +24,40 @@ func TestCheckRepositoryAcceptsReachableLinksAndAnchors(t *testing.T) {
 	}
 	if result.markdownFiles != 2 || result.reachable != 2 || result.links != 3 {
 		t.Fatalf("unexpected result: %+v", result)
+	}
+}
+
+func TestTrackedSkillLinks(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n")
+	writeFixture(t, root, "docs/guide.md", "# Guide\n\n**Status:** current\n\n> **Ownership:** guide\n")
+	const skill = ".agents/skills/example/SKILL.md"
+	const example = ".agents/skills/example/references/example.md"
+	writeFixture(t, root, skill, "[Guide](../../../docs/guide.md)\n")
+	writeFixture(t, root, example, "[Guide](../../../../docs/guide.md#retired)\n")
+	writeFixture(t, root, ".agents/skills/local/SKILL.md", "[Local](missing.md)\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "--force", "--", skill, example}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = root
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	// An inherited index must not hide the checked repository's skills.
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "other-index"))
+	result := checkRepository(root)
+	got := errorsText(result.errs)
+	if result.markdownFiles != 2 || result.reachable != 1 || result.links != 2 ||
+		!strings.Contains(got, "guide.md: not reachable") || !strings.Contains(got, example+":1:") ||
+		!strings.Contains(got, "retired") || len(result.errs) != 2 {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if files, err := trackedSkillMarkdown(ctx, root); !errors.Is(err, context.Canceled) || len(files) != 0 {
+		t.Fatalf("canceled skill lookup returned %v, %v", files, err)
 	}
 }
 
@@ -46,9 +83,9 @@ func TestPublicGovernanceFilesAndCanonicalLinks(t *testing.T) {
 		"NOTICE":                      {"YHC Authors", "github.com/coder/acp-go-sdk", "Contributor Covenant 2.1"},
 		"SECURITY.md":                 {"https://github.com/abietic/yhc/security/advisories/new"},
 		"CONTRIBUTING.md":             {"https://github.com/abietic/yhc", "provenance", "compatible"},
-		"README.md":                   {"Apache-2.0", "CONTRIBUTING.md", "SECURITY.md", "docs/publication/README.md"},
-		"docs/contributing/README.md": {"../../SECURITY.md", "../../CONTRIBUTING.md", "../publication/README.md"},
-		"docs/README.md":              {"](plans/README.md)", "](specs/README.md)"},
+		"README.md":                   {"Apache-2.0", "CONTRIBUTING.md", "SECURITY.md", "docs/contributing/release.md"},
+		"docs/contributing/README.md": {"../../SECURITY.md", "../../CONTRIBUTING.md", "release.md"},
+		"docs/README.md":              {"](guides/README.md)", "](architecture/README.md)", "](contributing/README.md)", "](migration/README.md)", "](history/README.md)"},
 	}
 	for path, want := range checks {
 		data, err := os.ReadFile(filepath.Join(root, path))
@@ -180,33 +217,33 @@ func TestChinesePlanIndexKeepsLifecycleChecks(t *testing.T) {
 func TestCheckRepositoryRequiresImplementationIndexOnlyForPlans(t *testing.T) {
 	root := t.TempDir()
 	const home = "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n" +
-		"[Design](specs/design.md) · [Contract](migration/plans/contract.md)\n"
+		"[Design](history/design.md) · [Contract](migration/verification/contract.md)\n"
 	const page = "# Record\n\n**Status:** active-plan\n\n> **Ownership:** test record\n"
 	writeFixture(t, root, "docs/README.md", home)
-	writeFixture(t, root, "docs/specs/design.md", page)
-	writeFixture(t, root, "docs/migration/plans/contract.md", page)
+	writeFixture(t, root, "docs/history/design.md", page)
+	writeFixture(t, root, "docs/migration/verification/contract.md", page)
 	if errs := checkRepository(root).errs; len(errs) != 0 {
-		t.Fatalf("designs and migration contracts do not require an implementation index: %v", errs)
+		t.Fatalf("archived designs and verification criteria do not require an implementation index: %v", errs)
 	}
 
-	writeFixture(t, root, "docs/README.md", home+"[Implementation](plans/plan.md)\n")
-	writeFixture(t, root, "docs/plans/plan.md", page)
+	writeFixture(t, root, "docs/README.md", home+"[Implementation](migration/plans/plan.md)\n")
+	writeFixture(t, root, "docs/migration/plans/plan.md", page)
 	got := errorsText(checkRepository(root).errs)
-	if !strings.Contains(got, "docs/plans/README.md: missing Implementation Plan Index") {
+	if !strings.Contains(got, "docs/migration/plans/README.md: missing Implementation Plan Index") {
 		t.Fatalf("missing implementation index was not diagnosed at its current path: %q", got)
 	}
 }
 
 func TestCheckRepositoryChecksHistoricalPlanSkillsWithoutIndex(t *testing.T) {
 	root := t.TempDir()
-	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plan](plans/old.md)\n")
-	writeFixture(t, root, "docs/plans/old.md", "# Old plan\n\n**Status:** historical\n\n"+
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plan](migration/plans/old.md)\n")
+	writeFixture(t, root, "docs/migration/plans/old.md", "# Old plan\n\n**Status:** historical\n\n"+
 		"> **For agentic workers:** REQUIRED SUB-SKILL: Use `$local-skill`.\n\n> **Ownership:** old plan\n")
 
 	got := errorsText(checkRepository(root).errs)
 	for _, want := range []string{
-		"docs/plans/README.md: missing Implementation Plan Index",
-		"docs/plans/old.md: historical plan must not contain a live REQUIRED SUB-SKILL instruction",
+		"docs/migration/plans/README.md: missing Implementation Plan Index",
+		"docs/migration/plans/old.md: historical plan must not contain a live REQUIRED SUB-SKILL instruction",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("errors %q do not contain %q", got, want)
@@ -229,7 +266,7 @@ func TestCheckRepositoryRejectsUnknownPlanIndexState(t *testing.T) {
 	writePlanLifecycleFixture(t, root, "Deferred pending discussion", "active-plan", "", "")
 
 	joined := errorsText(checkRepository(root).errs)
-	if !strings.Contains(joined, "docs/plans/README.md:") ||
+	if !strings.Contains(joined, "docs/migration/plans/README.md:") ||
 		!strings.Contains(joined, `unknown Implementation Plan Index state "Deferred pending discussion"`) {
 		t.Fatalf("errors %q do not contain unknown state", joined)
 	}
@@ -525,8 +562,8 @@ func TestCheckRepositoryReportsAllInvalidClosedGapDocuments(t *testing.T) {
 
 	joined := errorsText(checkRepository(root).errs)
 	for _, want := range []string{
-		"docs/migration/history/runtime/first.md",
-		"docs/migration/history/runtime/second.md",
+		"docs/history/runtime/first.md",
+		"docs/history/runtime/second.md",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("errors %q do not contain %q", joined, want)
@@ -543,8 +580,8 @@ func TestCheckRepositoryRejectsDuplicateClosedGapOwners(t *testing.T) {
 	joined := errorsText(checkRepository(root).errs)
 	for _, want := range []string{
 		"closed Gap G22 has multiple historical owners",
-		"docs/migration/history/runtime/first.md",
-		"docs/migration/history/runtime/second.md",
+		"docs/history/runtime/first.md",
+		"docs/history/runtime/second.md",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("errors %q do not contain %q", joined, want)
@@ -564,10 +601,43 @@ func TestCheckRepositoryRejectsOpenAndClosedGapOverlap(t *testing.T) {
 	}
 }
 
+func TestCheckRepositoryRejectsMisplacedClosure(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Migration](migration/README.md) · [Example](example.md)\n")
+	const sample = "# Example\n\n**Status:** current\n\n> **Ownership:** example\n\n"
+	writeFixture(t, root, "docs/example.md", sample+"```markdown\n**Closed gaps:** G2\n```\n")
+	if got := checkRepository(root).errs; len(got) != 0 {
+		t.Fatalf("fenced example should not register an owner: %v", got)
+	}
+	writeFixture(t, root, "docs/example.md", sample+"**Closed gaps:** G2\n")
+	if got := errorsText(checkRepository(root).errs); !strings.Contains(got, "docs/example.md: Closed gaps metadata belongs in docs/history/") {
+		t.Fatalf("misplaced closure went unnoticed: %q", got)
+	}
+}
+
+func TestCheckRepositoryRejectsLiveInstructionsInMergedHistory(t *testing.T) {
+	root := t.TempDir()
+	writeGapTraceabilityFixture(t, root)
+	writeGapHistoryDocument(t, root, "models/routing.md", "**Closed gaps:** G31, G36\n")
+	const path = "docs/history/models/routing.md"
+	const header = "# Routing\n\n**Status:** historical\n**Closed gaps:** G31, G36\n\n"
+	const instruction = "> **For agentic workers:** REQUIRED SUB-SKILL: Use `$write-docs`.\n"
+	const owner = "\n> **Ownership:** routing record\n"
+	writeFixture(t, root, path, header+"```markdown\n"+instruction+"```\n"+owner)
+	if got := checkRepository(root).errs; len(got) != 0 {
+		t.Fatalf("a historical example is not a live instruction: %v", got)
+	}
+	writeFixture(t, root, path, header+instruction+owner)
+	if got := errorsText(checkRepository(root).errs); !strings.Contains(got, path+": historical plan must not contain a live REQUIRED SUB-SKILL instruction") {
+		t.Fatalf("archive lost the historical plan rule: %q", got)
+	}
+}
+
 func TestCheckRepositoryDoesNotParseHistoryPolicyExamplesAsMetadata(t *testing.T) {
 	root := t.TempDir()
 	writeGapTraceabilityFixture(t, root)
-	writeFixture(t, root, "docs/migration/history/README.md", "# History\n\n**Status:** historical\n\n> **Ownership:** history index\n\nA closeout uses `**Closed gaps:** G22`; multiple IDs use `**Closed gaps:** G6, G7`.\n")
+	writeFixture(t, root, "docs/history/README.md", "# History\n\n**Status:** historical\n\n> **Ownership:** history index\n\nA closeout uses `**Closed gaps:** G22`; multiple IDs use `**Closed gaps:** G6, G7`.\n")
 
 	result := checkRepository(root)
 	if len(result.errs) != 0 {
@@ -591,21 +661,21 @@ func TestCheckRepositoryIgnoresFencedGapExamples(t *testing.T) {
 func writeGapTraceabilityFixture(t *testing.T, root string) {
 	t.Helper()
 	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Migration](migration/README.md)\n")
-	writeFixture(t, root, "docs/migration/README.md", "# Migration\n\n**Status:** current\n\n> **Ownership:** migration index\n\n[Remaining](REMAINING.md)\n[History](history/README.md)\n")
+	writeFixture(t, root, "docs/migration/README.md", "# Migration\n\n**Status:** current\n\n> **Ownership:** migration index\n\n[Remaining](REMAINING.md)\n[History](../history/README.md)\n")
 	writeFixture(t, root, "docs/migration/REMAINING.md", "# Remaining\n\n**Status:** gap-inventory\n\n> **Ownership:** unresolved gaps\n\n| Gap | State |\n|---|---|\n")
-	writeFixture(t, root, "docs/migration/history/README.md", "# History\n\n**Status:** historical\n\n> **Ownership:** history index\n")
+	writeFixture(t, root, "docs/history/README.md", "# History\n\n**Status:** historical\n\n> **Ownership:** history index\n")
 }
 
 func writeGapHistoryDocument(t *testing.T, root, relative, metadata string) {
 	t.Helper()
-	path := "docs/migration/history/" + relative
+	path := "docs/history/" + relative
 	writeFixture(t, root, path, "# Closeout\n\n**Status:** historical\n\n> **Ownership:** closeout\n"+metadata)
-	historyIndex := filepath.Join(root, "docs", "migration", "history", "README.md")
+	historyIndex := filepath.Join(root, "docs", "history", "README.md")
 	data, err := os.ReadFile(historyIndex)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, root, "docs/migration/history/README.md", string(data)+"\n[Closeout]("+relative+")\n")
+	writeFixture(t, root, "docs/history/README.md", string(data)+"\n[Closeout]("+relative+")\n")
 }
 
 func TestCheckRepositoryRejectsMissingAgentRuntimeOwnership(t *testing.T) {
@@ -828,13 +898,13 @@ func validAgentInstructions() string {
 
 func writePlanLifecycleFixture(t *testing.T, root, indexState, status, instruction, extraIndex string) {
 	t.Helper()
-	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plans](plans/README.md)\n")
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n\n[Plans](migration/plans/README.md)\n")
 	indexRow := ""
 	if indexState != "" {
 		indexRow = "| [`plan.md`](plan.md) | contract | " + indexState + " |\n"
 	}
-	writeFixture(t, root, "docs/plans/README.md", "# Implementation Plan Index\n\n**Status:** active-plan\n\n> **Ownership:** plan index\n\n| Plan | Owning accepted contract | State |\n|---|---|---|\n"+indexRow+extraIndex)
-	writeFixture(t, root, "docs/plans/plan.md", "# Plan\n\n"+instruction+"**Status:** "+status+"\n\n> **Ownership:** fixture plan\n")
+	writeFixture(t, root, "docs/migration/plans/README.md", "# Implementation Plan Index\n\n**Status:** active-plan\n\n> **Ownership:** plan index\n\n| Plan | Owning accepted contract | State |\n|---|---|---|\n"+indexRow+extraIndex)
+	writeFixture(t, root, "docs/migration/plans/plan.md", "# Plan\n\n"+instruction+"**Status:** "+status+"\n\n> **Ownership:** fixture plan\n")
 }
 
 func writeFixture(t *testing.T, root, relative, content string) {

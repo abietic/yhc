@@ -130,7 +130,7 @@ Entrypoints that construct an engine must close it. Adding a goroutine without a
 
 ## 交互式输入建议
 
-The root TUI and AppServer read the merged `prompt_suggestions` setting. For an eligible session the `yhc.prompt-suggestions` module constructs the selected `core.promptSuggestions` implementation. Both clients request a result through the same engine method. The default implementation uses the guarded model call below. [Selection example](../runtime/core-module-composition.md#替换一个会话活动) · [Request boundary](../../../engine/prompt_suggestion.go)
+The root TUI and AppServer read the merged `prompt_suggestions` setting. For an eligible session the `yhc.prompt-suggestions` module constructs the selected `core.promptSuggestions` implementation. Both clients request a result through the same engine method. The default implementation uses the guarded model call below. [Selection example](../runtime/composition.md#替换一个会话活动) · [Request boundary](../../../engine/prompt_suggestion.go)
 
 After a successful completed turn, the App runs the service's synchronous
 generation method inside a cancellable Bubble Tea command. The service applies
@@ -263,7 +263,7 @@ and [`prompt_suggestion.test.mjs`](../../../desktop/test/prompt_suggestion.test.
 
 ## 其他已接入的后台行为
 
-The TUI owns welcome-tip persistence and scheduling through [`NewPersistentTipHistory`](../../../internal/tui/welcome.go) and `NewTipScheduler`. This behavior is TUI-specific and is not part of `QueryEngine` background services.
+[欢迎页](../../../internal/tui/welcome.go)调用 [`NewPersistentTipHistory` 和 `NewTipScheduler`](../../../engine/services/tips_and_suggestions.go) 保存和调度提示。这个生命周期由 TUI 管理。
 
 `engine/cron` is reachable through the provider-free `migrate-state` command,
 but no released entrypoint constructs or starts its `Scheduler`. New cron task

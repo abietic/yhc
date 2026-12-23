@@ -7,9 +7,9 @@
 
 [验证索引](README.md) · [当前文档 · 查询引擎](../../architecture/runtime/query-engine.md)
 
-相关资料　[执行队列](../PLAN.md) · [`p24-durable-goal-lifecycle.md`](../plans/p24-durable-goal-lifecycle.md#p246-default-promotion-decision)
+相关资料　[执行队列](../PLAN.md) · [`goal.md`](../../history/sessions/goal.md#p24-从本轮结算到下一轮领取)
 
-后续记录见[P49 验证](p49-goal-default-unbudgeted.md)。
+后续记录见[P49 验证](../../history/sessions/goal.md#p49-省略预算和写零有什么不同)。
 
 [交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [复现步骤](#复现步骤)
 

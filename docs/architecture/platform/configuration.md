@@ -1,59 +1,37 @@
-# 配置来源、优先级与生效范围
+# 配置合并与首次启动
 
 **Status:** current
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
-> **Ownership:** `engine/config` 读取配置，CLI 和 ACP 入口据此解析各自需要的运行参数。
+> **Ownership:** 区分设置文件、首次启动检测，以及由入口另行解析的运行参数。
 
-设置文件合并后得到一份不含密钥的快照。它能解释哪一项配置胜出。要确认客户端选择了哪个地址、入口是否支持对应能力，还要核对[模型路由](model-providers.md)和[进程入口](entrypoints-and-transports.md)。
+`yhc config show` 里的值与设置文件不一致时，先查[来源和优先级](../../guides/models.md)。[模型路由](model-providers.md)还会处理启动参数、环境变量、凭据和别名。
 
 ## 配置优先级
 
-The default configuration selects model `default`, unlimited turns (`max_turns: 0`), standard permissions, automatic compaction and the `daybreak` light theme. A saved theme still takes precedence over this default.
+[`LoadEffectiveConfig`](../../../engine/config/config.go) 使用 `LoadConfigSources` 保留来源，先读用户的 `~/.claude/settings.json`，再读项目的 `.claude/settings.json`。缺文件可以继续，错误的 JSON 会报错。项目禁止设置的模型组合字段先被移除并生成诊断。`settings.local.json` 有独立读取函数，不在这个合并路径中。
 
-`LoadEffectiveConfig` reads `~/.claude/settings.json`, then `<project>/.claude/settings.json`. Project values override user values, and both override defaults. Missing files are valid. Malformed JSON is not.
+| 类型 | 覆盖规则 |
+|---|---|
+| 普通标量 | 通常取非零覆盖值。有存在标记的字段例外，如显式 `max_turns: 0` 仍表示不限回合 |
+| 模型别名或 MCP 映射 | 按键合并。项目值覆盖同名项 |
+| 工具与权限列表 | 非 `nil` 时覆盖整份列表 |
+| `goal` | 逐字段合并，`goal.enabled: false` 可关闭目标功能 |
 
-| Kind | Merge rule | Consequence |
-|---|---|---|
-| Scalar | non-zero overrides apply unless presence is tracked separately | an explicitly present `max_turns: 0` remains unlimited |
-| Model alias or MCP server map | merge by key | a project entry replaces only the matching key |
-| Tool or permission list | replace when non-nil | the upper layer owns the whole list |
-| `goal` fields | merge per field | `goal.enabled: false` disables Goal |
+默认模型为 `default`，标准权限，自动压缩，浅色主题 `daybreak`。已保存的主题优先。`SaveUserConfig` 新建目录和文件时分别请求 `0700` 和 `0600`，不会自动修复已有权限。[`SettingsWatcher`](../../../engine/config/settings.go) 在引擎运行时重载权限相关设置。
 
-`settings.local.json` has a loader but is outside the current two-layer `LoadEffectiveConfig` path. Treating it as a third layer would change current behavior.
+## 首次启动
 
-## 加载后的处理
+[`tui.New`](../../../internal/tui/app.go) 读取 [`CheckOnboardingNeeded`](../../../engine/onboarding/onboarding.go) 的 `IsFirstRun` 显示引导。检测器分别检查用户目录、设置文件和 Anthropic 凭据。已配好其他模型仍可能缺少最后一项。是否能发请求以所选提供方的检查为准。
 
-```mermaid
-flowchart LR
-    accTitle: Configuration from file to runtime
-    accDescr: User and project files merge into a settings snapshot. Provider and entrypoint owners resolve the later runtime choices.
-    U["user settings"] --> M["LoadEffectiveConfig"]
-    P["project settings"] --> M
-    M --> S["effective settings"]
-    S --> R["provider resolution"]
-    S --> E["entrypoint composition"]
-```
+`GetOnboardingSteps` 只提供步骤描述。以下操作需要宿主显式调用，发布版 TUI 不自动运行设置向导。
 
-Provider flags, environment variables, credential stores and aliases are resolved later. Diagnostics may name a source, but must never show a credential value. `SettingsWatcher`, owned by `QueryEngine`, reloads permission-facing settings during engine lifetime.
+| 接口 | 影响 |
+|---|---|
+| `SetupConfigDirectory`、`SetupAPIKey` | 创建用户目录，接受 `sk-ant-` 格式，写入 `credentials.json`。新文件请求 `0600`，已有文件权限不会自动修正 |
+| `SetupDefaultModel`、`SetupPermissionMode` | 持久化模型和权限模式。模式值为 `default`、`permissive` 或 `strict`，保存失败须报给调用方 |
+| `CreateClaudeMdTemplate` | 新建项目 `CLAUDE.md`，不覆盖已有文件 |
 
 ## 保存设置与启用能力的区别
 
-`SaveUserConfig` requests `0700` for a newly created directory and `0600` for a newly created settings file. Existing paths are not chmod'ed. Supported production roots enable Goal with no numeric token budget. A low-level `QueryEngine` with nil `GoalCapability` stays disabled. One-shot headless, unnegotiated ACP, child/review, administration, ephemeral and standalone MCP contexts cannot claim Goal work. ACP exposes its narrower surface only after the client negotiates its version-1 Goal extension.
-
-## 源码入口
-
-| Boundary | Code reference | Why it matters |
-|---|---|---|
-| schema and defaults | [`Config` and `DefaultConfig`](../../../engine/config/config.go) | Defines persisted fields and baseline values. |
-| layer merge | [`LoadEffectiveConfig` and `MergeConfigs`](../../../engine/config/config.go) | Implements the rules above. |
-| safe save and watcher | [`SaveUserConfig`](../../../engine/config/config.go) and [`SettingsWatcher`](../../../engine/config/settings.go) | Owns persistence and reload behavior. |
-| CLI projection | [`buildEngineConfig`](../../../cmd/yhc/cmd/root.go) | Composes runtime settings for the CLI. |
-
-```go
-cfg, err := config.LoadEffectiveConfig(cwd)
-if err != nil { return err }
-runtime, err := provider.NewRuntime(ctx, provider.RuntimeOptions{Resolution: resolveProviderInput(cfg)})
-```
-
-The first call only creates settings. The second applies provider-specific precedence and creates routes.
+[`buildEngineConfig`](../../../cmd/yhc/cmd/root_runtime.go) 决定 CLI 创建引擎时接入哪些能力。例如支持 Goal 的生产根会话默认启用，未配置额度时没有目标级 token 上限，直接构造的 `QueryEngine` 未传 `GoalCapability` 时仍禁用。普通单次请求、子会话和独立 MCP 不能自动接续目标，ACP 还须协商扩展。详见[入口差异](entrypoints-and-transports.md)。

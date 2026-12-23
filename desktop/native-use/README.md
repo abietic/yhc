@@ -13,7 +13,7 @@
 
 在 macOS 14 或更新版本打开 Desktop 对话，在 **Tools → Computer** 面板点 **Use computer**，选择应用窗口并确认。辅助功能用于读取和操作控件，屏幕录制用于窗口截图和浮窗。工作台、终端和系统认证界面不进入选择范围。可同时用 **Open preview** 或 **Use Chrome** 挂载网页。
 
-例如，在测试窗口里放一个按钮，让 Agent 读出按钮名称并按一次，然后重新观察结果。点 **Pause agent** 可接管该窗口，点 **Resume agent** 后用新回合继续。点 **Disconnect** 撤销该能力，再试同一动作时这组工具已从对话中移除。不同应用暴露的 AX 动作各异，观察结果列出当前控件可用的动作。[会话契约与工具列表](../../docs/architecture/desktop-computer-use.md)
+例如，在测试窗口里放一个按钮，让 Agent 读出按钮名称并按一次，然后重新观察结果。点 **Pause agent** 可接管该窗口，点 **Resume agent** 后用新回合继续。点 **Disconnect** 撤销该能力，再试同一动作时这组工具已从对话中移除。不同应用暴露的 AX 动作各异，观察结果列出当前控件可用的动作。[会话契约与工具列表](../../docs/architecture/desktop/computer-use.md)
 
 ## 在工作台共享一个 TextEdit 窗口
 

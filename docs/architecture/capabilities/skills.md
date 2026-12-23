@@ -1,7 +1,7 @@
 # Skill 加载、隔离与调用
 
 **Status:** current
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-23
 
 > **Ownership:** Skill 的解析、注册顺序、引擎绑定、调用和预取。
 
@@ -171,7 +171,7 @@ a skill-supplied script. `suggest: true` permits an explicitly requested
 free-text recommendation only when that argument has no choices or dynamic
 source. Skills with no declared args permit the same manual recommendation for
 their free-form tail. Popup, ghost, and keyboard behavior belong to the
-[`Structured Composer Contract`](../tui/contracts/composer.md).
+[`Structured Composer Contract`](../tui/composer.md).
 
 ```yaml
 args:
@@ -199,14 +199,10 @@ resume, while programmatic registry updates appear on the next discovery read.
 
 | Symbol | Evidence |
 |---|---|
-| registry and invocation | [`engine/skills/skills.go`](../../../engine/skills/skills.go), [`SkillRegistry.Get`](../../../engine/skills/skills.go) |
-| invocation source context | [`Skill.InvocationPrompt`](../../../engine/skills/skills.go) formats the locator shared by tool, prefetch, and explicit commands |
-| default load precedence | [`LoadDefaultSkills`](../../../engine/skills/skills.go) |
-| worktree project generation | [`SkillRegistry.ForProjectDirectory`](../../../engine/skills/skills.go), [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go) |
-| engine binding | [`engine.QueryEngineConfig.SkillRegistry`](../../../engine/engine.go), [`NewQueryEngine`](../../../engine/engine.go), [query projection](../../../engine/engine.go) |
-| query-time prefetch | [`NewSkillPrefetch`](../../../engine/round_lifecycle.go) starts discovery; [`SkillPrefetch.CollectMissing`](../../../engine/prefetch/skill.go) filters visible duplicates at the [after-tool safe point](../../../engine/round_lifecycle.go) |
-| matching and attachment construction | [`engine/prefetch/skill.go`](../../../engine/prefetch/skill.go), [`engine/prefetch/skill.go`](../../../engine/prefetch/skill.go) |
-| resume reload | [`engine/session_restore.go`](../../../engine/session_restore.go) |
+| 加载顺序、按名称查找与调用来源 | [`LoadDefaultSkills`、`SkillRegistry.Get` 和 `Skill.InvocationPrompt`](../../../engine/skills/skills.go)。工具、预取和显式命令共用调用提示 |
+| 工作树与恢复 | [`SubAgentExecutor.ExecuteAgent`](../../../engine/subagent.go) · [切换项目](../../../engine/session_restore.go) |
+| 引擎绑定 | [`NewQueryEngine` 与 `QueryEngineConfig.SkillRegistry`](../../../engine/engine.go) |
+| 查询期间的预取 | [`startAutomaticSkillPrefetch`](../../../engine/query_runtime.go) 启动发现。[`SkillPrefetch.CollectMissing`](../../../engine/prefetch/skill.go) 在[工具后的安全点](../../../engine/round_lifecycle.go)排除已显示的内容 |
 
 ## 示例
 

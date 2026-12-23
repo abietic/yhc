@@ -8,7 +8,7 @@ tasks, Agents, input, rendering, and tests
 
 > **Ownership:** 这次对照开始时，eino-agent 已经支持哪些界面行为？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[终端架构](../../../architecture/tui/README.md) · [相关交付](../../../history/tui/first-release.md)
 
 [Permissions and User Questions](#permissions-and-user-questions) · [验证策略](#验证策略) · [Architectural Risks](#architectural-risks)
 
@@ -16,7 +16,7 @@ tasks, Agents, input, rendering, and tests
 > snapshot. The resulting M0-M7 program is complete; its delivery evidence is
 > intentionally not repeated here. See
 > [`architecture/tui/README.md`](../../../architecture/tui/README.md)
-> for current architecture and [`migration/history/tui/README.md`](../../history/tui/README.md)
+> for current architecture and [`history/README.md`](../../../history/README.md#终端交互)
 > for the completed M0-M7 record.
 >
 > **Ownership follow-up (2026-07-14):** P11 proved that the alternative
@@ -169,16 +169,14 @@ The largest production files are `app.go`, `chat.go`, `markdown.go`,
 flowchart TD
     accTitle: 早期 Bubble Tea 事件路径
     accDescr: 键盘、鼠标、窗口变化和定时事件经 App 分发，更新组件和可见状态。
-    Input["Bubble Tea key, mouse, resize, tick"] --> App["App.Update and App.handleKey"]
-    Query["QueryEngine QueryEvent channel"] --> Batch["waitForEvent batching"]
-    Batch --> App
-    App --> Chat["ChatView and ChatItem cache"]
-    App --> Overlays["Permission, resume, help, task, MCP, model dialogs"]
-    App --> Runtime["QueryEngine methods and cancellation"]
-    Runtime --> Query
-    Global["Global tools runtime and AgentRunner snapshots"] --> Panels["BackgroundTasks and Teams"]
-    EngineState["Engine AppStateTaskStore"] --> TaskPanel["Ctrl+T task panel"]
-    App --> View["String View plus Lip Gloss overlays"]
+    Input["按键、鼠标 尺寸与定时事件"] --> App["App.Update handleKey"]
+    Query["引擎事件"] --> Batch["waitForEvent 批处理"] --> App
+    App --> Chat["聊天视图与缓存"]
+    App --> Overlays["权限、恢复、帮助 任务、MCP 和模型框"]
+    App --> Runtime["引擎方法与取消"] --> Query
+    Global["全局工具与 AgentRunner 快照"] --> Panels["后台任务与团队"]
+    EngineState["AppStateTaskStore"] --> TaskPanel["Ctrl+T 任务面板"]
+    App --> View["字符串 View 叠加 Lip Gloss"]
 ```
 
 There are currently several parallel state planes:

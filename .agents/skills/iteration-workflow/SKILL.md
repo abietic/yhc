@@ -24,17 +24,20 @@ valid.
 
 Use the applicable domain skill. For a behavior change, start with a failing
 test at the lowest stable boundary. For editorial changes, verify the edited
-claim, link or example directly. Run `make verify-focused` after each coherent
-step. A required blocked or failing check stops completion. Report a genuinely
-inapplicable check as `not-applicable`; never turn either state into success.
+claim, link or example directly. For Go changes, use `make fmt-check` to catch
+formatting issues before `make verify-focused`. Review any formatting diff and
+replan before testing. Run the focused checks after each coherent step.
+A required blocked or failing check stops completion. Report a genuinely
+inapplicable check as `not-applicable`.
 
 ## Commit, then verify merge evidence
 
-Format and inspect the scoped diff, commit explicit paths on a topic branch,
-then run `make verify-merge` on the clean committed tree. If formatting changes
-the tree, commit and rerun. Use `make change-evidence` to inspect status and run
-`make change-evidence-ready` as the fail-closed completion assertion before
-push.
+Commit only reviewed paths on a topic branch, then run `make verify-merge` on
+the clean committed tree. If `fmt` rewrites files, follow the
+[post-format verification steps](../../../docs/contributing/verification.md#格式化后为什么不能沿用检查结果).
+A record containing merge checks cannot carry focused results to a new commit.
+Use `make change-evidence` to inspect status and `make change-evidence-ready`
+to confirm readiness before push.
 
 ## Hand off honestly
 

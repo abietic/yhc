@@ -7,7 +7,7 @@
 
 [验证索引](README.md) · [当前文档 · 授权策略](../../architecture/capabilities/permissions.md)
 
-相关资料　[执行队列](../PLAN.md) · [`p22-auto-permission-review.md`](../plans/p22-auto-permission-review.md#p22-remaining-slice-defer-decision)
+相关资料　[执行队列](../PLAN.md) · [`reviewer.md`](../../history/permissions/reviewer.md)
 
 [交付结果](#交付结果) · [决定与兼容性](#决定与兼容性) · [复现步骤](#复现步骤)
 

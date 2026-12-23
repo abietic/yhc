@@ -1,6 +1,6 @@
 # 工作台富文本的构建与验收
 
-Electron 读取应用资源中的工作台，配对的浏览器从 AppServer 加载相同内容。Go 会嵌入已提交的[生产资源](../internal/webui/assets/rich/)。修改 TypeScript、样式、字体或 Vite 配置后，请重新构建并检查产物差异。只验证开发服务器，无法确认 Go 实际嵌入了哪些资源。
+Electron 读取应用资源中的工作台，配对的浏览器从 AppServer 加载相同内容。Go 会嵌入已提交的[生产资源](../internal/webui/assets/rich)。修改 TypeScript、样式、字体或 Vite 配置后，请重新构建并检查产物差异。只验证开发服务器，无法确认 Go 实际嵌入了哪些资源。
 
 ## 从锁文件构建
 

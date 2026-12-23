@@ -1,15 +1,14 @@
 # 会话发现、导出与恢复
 
 **Status:** current
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-23
 
-> **Ownership:** 查找会话来源、回放选择、恢复准备、目标绑定、工作板和删除范围。
+> **Ownership:** 说明只读历史、可继续的会话、分支和清理操作各自需要的证据。
 
-相关资料　[对话记录持久化与上下文重置边界](transcripts.md) · [从运行时事件到界面快照](../tui/contracts/runtime-events.md)
+会话能出现在列表里，说明找到了记录。要继续提问，还要核对来源、执行内核和关联状态。要回滚一次文件写入，直接看[工作区文件恢复](#工作区文件恢复)。命令示例见[继续、分叉、导出与删除](../../guides/sessions.md)。
 
-会话能出现在列表里，只说明找到了来源。要继续执行，还要验证记录与运行时兼容性。需要管理命令时查看[继续、分叉、导出与删除](../../guides/sessions-and-transcripts.md)。
+[准入与激活](#关键符号与调用顺序) · [存储分工](#存储分工) · [目标元数据](#根会话的目标与子会话绑定) · [各入口限制](#各入口的限制) · [读取示例](#示例)
 
-[调用关系](#关键符号与调用顺序) · [存储分工](#存储分工) · [目标元数据](#根会话的目标与子会话绑定) · [各入口限制](#各入口的限制) · [示例](#示例)
 
 ## 先按结果选入口
 
@@ -20,371 +19,155 @@
 | 仅重建历史展示 | `ReplaySnapshot` | 不调用模型或工具，不追加历史 |
 | 删除会话 | `DeleteSession` | 先删除对话记录，再清理经核验的关联文件 |
 
-例如，操作员可以导出一个旧 Session 的可见内容，也可能因 kernel pin 或恢复证据不满足而无法继续该 Session。这是预期的安全边界，导出并不等于恢复授权。
+例如，旧会话的消息仍可导出，但保存的执行内核版本可能已不受支持。这时能读出消息，仍不能继续执行。
 
-## 当前范围
+## 从列表定位到唯一来源
 
-Session creation, inspection, export, replay, resume and fork use the backend selected by `core.persistence`. See the [session backend diagram and configuration example](../runtime/core-module-composition.md).
+[`SessionService`](../../../engine/session_service.go) 使用 [`core.persistence` 选择的后端](../runtime/composition.md)。默认从 JSONL 发现会话。使用 [SQLite 后端](sqlite.md)时，数据库可重建发现所需的私有文件，即使先前的引擎已关闭或派生的对话记录丢失。
 
-`engine/session` queries the selected storage for durable sessions. With
-the default backend it discovers JSONL files. With the [installed SQLite
-backend](../runtime/installed-session-storage.md), the database restores the
-private files used for discovery, so closing the engine or losing a derived
-transcript file still allows the saved session to be found. A
-marked Session may additionally own a forward-only WorkBoard reader floor;
-partial deletion can therefore leave validated cleanup-pending artifacts after
-the transcript is gone.
-
-Session discovery and lifecycle mutation are owned by the engine's
-`SessionService`, not by a renderer.
-New default writes and the writable root catalog live under `.yhc`. The
-archived `.eino-agent` catalog is a read-only discovery source only when no
-exact catalog override is selected.
-
-A legacy row cannot enter a writable
-resume path until its recoverable transcript/WorkBoard bundle, project marker,
-user journal, and canonical catalog entry all commit and re-admit as one
-canonical source.
-`/new` durably creates a fresh empty identity and then activates it through the
-same restore boundary used by direct `/resume`.
-
-`/clear` and `/compact` retain
-the current identity and commit append-only transcript boundaries before
-changing live context. Session resume loads the active transcript projection
-and metadata, rebinds execution context, and optionally reconstructs persisted
-child Agent projections. It does **not** replay historical `QueryEvent`
-envelopes through `RuntimeStateStore.Replay`.
-
-Portable replay validation is a separate read boundary.
-`SessionService.ReplaySnapshot` returns one exact-revision
-`SessionReplaySnapshot`: every final-active-context item retains its physical
-`MessageEntryIdentity`, caller-visible messages are deep clones, and corrupt,
-duplicate, orphaned, ambiguous, unknown-outcome, or unsettled tool history
-fails as one value. It does not activate an engine or open an append writer.
-
-The opt-in provider-free `SessionService.ResumeInfoWithRecoveryProof` is a
-separate cold-recovery check after canonical administration restore. Besides
-native usage coverage and unsupported runtime state, it requires a completed
-conversation turn: pending user input, unresolved tool calls and a tool-result
-tail without the final assistant response remain `native_turn_incomplete`.
-Metadata and API-error diagnostics do not close the turn.
-
-The proof grants no
-Agent activation or spending, and ordinary resume semantics are unchanged.
-For a uniquely paired, committed tool-result suffix, the opt-in proof also
-exposes `tool_boundary`: a content-free digest, call count, tool names and a
-check that declared historical file targets stay within CWD. This observation
-does not clear `native_turn_incomplete` or restore process-local tool state.
-
-The operator-only paused bundle joins it to an externally anchored invocation
-receipt and the exact closed usage checkpoint. Its dispatch remains blocked.
-For an explicitly requested new headless turn,
-`SessionService.ResumeInfoWithColdToolHandoff` validates that native boundary
-again, verifies the retained source checkpoint, restores an isolated file-read
-guard owner and consumes a durable source-invocation claim before returning.
-
-The claim lock precedes canonical resume, so a competing or replayed launch
-cannot mutate the winner's Session. This is a separate opt-in launch gate;
-component receipts retain their original authority. The
-[tool registry owner](../capabilities/tool-registry.md) describes guard semantics.
-See the [cold-recovery guide](../../guides/workspace-session-cold-recovery.md)
-and its real-process crash fixtures for the supported subset.
-
-`/new` 建立会话起点，`/clear` 和 `/compact` 分别保存重置与压缩边界。读取这些记录时先检查会话所属目录、格式和提交状态。
-
-```mermaid
-flowchart TD
-    accTitle: 恢复前的会话校验
-    accDescr: CLI、管理命令和 ACP 先检查目标是否能恢复。旧格式需要显式导入，完成后重新校验。
-    Start["CLI 启动、sessions 管理、ACP 恢复或加载"] --> Check{"只读准入检查"}
-    Check -->|"已提交的当前格式"| Service["SessionService"]
-    Check -->|"旧格式"| Deny["legacy_session_import_required"]
-    Confirm["确认旧进程已停止"] --> Import["显式导入会话包"]
-    Import --> Check
-    UI["/sessions 与终端选择器"] --> Service
-    Fork["ACP 分叉"] --> Service
-    Service --> Catalog["会话根目录索引"]
-    Catalog --> List["QuerySessions / Inspect"]
-    ACPList["ACP 列表"] --> List
-    JSONL["transcript JSONL"] --> List
-```
-
-**恢复、回放与分叉。** 直接恢复需要重新绑定工作目录和运行配置。分阶段加载要等提交才发布会话。分叉先安全写入子记录，再考虑是否激活它。
-
-```mermaid
-flowchart TD
-    accTitle: 同一条会话记录的三种读取方式
-    accDescr: 恢复会绑定运行时，分阶段加载可以中止并清理，分叉先持久保存新记录。界面文件只用于展示。
-    Log["transcript JSONL"] --> Restore["ResumeSession"]
-    Restore --> Context["重新绑定目录、内核、权限、扩展和存储"]
-    Context --> Live["继续会话"]
-    Log --> Snapshot["不可变回放快照"]
-    ACP["ACP Load"] --> Snapshot
-    Snapshot --> Staging["暂存的 QueryEngine"]
-    Staging -->|"提交成功"| Live
-    Staging -->|"中止"| Abort["清理暂存状态"]
-    Log --> Fork["CreateFork"]
-    Fork --> Child["写入独立的子记录，不覆盖已有文件"]
-    Child --> Active["提交后可恢复子会话"]
-    View["会话的 .view.json"] --> UI["仅恢复展示状态"]
-```
+- 创建引擎或查询时登记项目工作目录与记录根目录。[`QuerySessions`](../../../engine/session/query.go) 按范围、筛选、排序和游标读取有限的文件头尾。它不解析媒体原件，用 `none`、`refs`、`record_corrupt` 或 `unknown` 和占位内容区分有附件、无媒体或证据不足。
+- 当前可写目录位于 `.yhc`。未明确覆盖目录索引时，旧 `.eino-agent` 可作为只读来源。选中一项后，[`AdmitSessionResume`](../../../engine/session/admission.go) 不刷新目录，核对工作目录与规范的 `<CWD>/.yhc/transcripts`，只接受一个精确匹配。
+- 旧记录返回 `legacy_session_import_required`，公开信息只有稳定的会话 ID。[导入前确认旧进程已停止](../../guides/sessions.md#旧版会话提示需要导入)。终端选择器和桌面 **Import and continue** 也需要明确确认，桌面只提交发现的 ID 和停止声明，不能指定源路径。
+- [导入事务](../../../engine/session/migration.go)两次核对旧记录及工作板，保留源文件，提交新文件、项目标记、用户日志和目录记录，再做准入检查。用户日志应处于 `catalog_committed`，文件清单及标记必须一致。证据缺失、歧义或损坏返回 `session_import_unsafe`，不会自动修复。显式目录覆盖不能被导入命令绕过。
 
 ## 关键符号与调用顺序
 
-| Flow | Current behavior |
-|---|---|
-| Engine creation | `NewQueryEngine` registers the current `(CWD, TranscriptDir)` in the user-level session-root catalog when `SessionCatalogPath` is configured. |
-| Resume admission | `AdmitSessionResume` derives the canonical `<CWD>/.yhc/transcripts` root itself, resolves one exact row without catalog refresh, and rejects any source whose resolved CWD/root is not that canonical pair. Legacy rows return a typed requirement carrying only the stable Session ID in public projections. If import evidence exists, admission read-only verifies a `catalog_committed` user journal, matching project marker and file manifest, and the exact canonical catalog row. Partial, missing, ambiguous, or tampered evidence returns `session_import_unsafe` without constructing an engine or writing recovery state. |
-| Legacy import | Only the TUI picker confirmation, Desktop's explicit **Import and continue** action, `yhc resume ID --confirm-legacy-stopped`, or `yhc migrate-state apply --owner session --session ID --confirm-legacy-stopped` may start an import. Desktop sends only the discovered Session ID and stopped-producer attestation to `POST /v1/durable-sessions/{session_id}/import`; it never selects a physical source path. The transaction snapshots the immutable legacy bundle twice, commits canonical files/marker/catalog under its journal, leaves legacy bytes unchanged, and then reruns canonical admission. Desktop refreshes the catalog and grants attach authority only to the newly admitted canonical row. Explicit catalog overrides disable the legacy union and cannot be bypassed by the migration command. |
-| Administration host | `NewSessionAdministrationEngine` creates the minimum `QueryEngine` ownership required by `SessionService` without provider resolution, MCP connection, plugin generation, shell hooks, long-lived settings services, or list-time Graph compilation. Resume/fork activation validates the selected durable kernel and preserves its canonical target checkpoint while skipping project runtime reload. Close adds no second target checkpoint and cannot create a synthetic source transcript. |
-| Service facade | `SessionService` owns bounded query, direct/selected-source resume, fork create/activate/compensation, metadata rename, persisted-transcript export, contained deletion, and exact acknowledged WorkBoard backup recovery. Its engine pointer reads the current configuration after new/resume rebind rather than caching a stale store. |
-| Picker/listing | `SessionService.Query` registers the current root, then `QuerySessions` scans JSONL files with bounded head/tail metadata reads, cursor pagination, scope, filter, and sort. It never resolves private blobs: bounded inspection reports durable media as `none`, `refs`, `record_corrupt`, or `unknown`, and uses a stable placeholder instead of presenting a valid rich Session as empty. |
-| ACP listing | `Agent.ListSessions` captures one immutable active-session overlay under the ACP registry lock, then calls `QuerySessions` with CWD scope and strict generation binding. The shared selector merges durable and active candidates, de-duplicates stable transcript paths, applies one page/scan bound, and rejects malformed, cross-query, durable-stale, or active-stale cursors. Only rows actually returned become process-local ACP root observations. |
-| New | `/new` writes complete session metadata followed by a file-and-parent-directory-synced `session-start` marker. Only then does the engine activate the new session through the resume service. A known pre-commit persistence failure leaves source identity and context unchanged; a filesystem sync error is reported as indeterminate and replay decides whether its bytes survived. |
-| Clear | `/clear` fsyncs a `reset-boundary`, then clears live messages, replacement state, and file-state cache. The source JSONL and identity remain intact. |
-| Compact | `/compact` builds the summary, fsyncs one `compact-boundary` containing active messages/replacements/file state, then swaps live messages. |
-| Resume | CLI startup/plain/headless/Goal, provider-free `sessions resume`, ACP Resume, and ACP Load admit an inactive source before provider/model, recorder, WorkBoard, approvals, hooks, MCP, or `QueryEngine` construction. `session.ResumeSession` then locates the admitted canonical source, calls the context-aware complete transcript reader, validates the active message projection, rebuilds metadata, applies `MaxMessages`, and returns messages. Before activation, the engine preflights the WorkBoard marker: marker absence keeps a validated legacy seed; a supported marker requires exact mode-0600 marker, v2 record, and immutable backup. Corrupt, unknown, quarantined, unsafe, or Session-mismatched artifacts fail before model/tool dispatch or transcript rewrite. Ref-backed user prompts resolve only through the source Session MediaStore and fail without partial state when the record or blob is invalid. A committed empty `session-start` or reset boundary is resumable. |
-| Immutable replay | `SessionService.ReplaySnapshot` reads the exact selected source through `LoadSessionReplaySnapshot`. It applies the same lifecycle-boundary selection as resume while retaining `MessageEntryIdentity`, revision-scoped legacy fallback, persisted logical assistant identity, validated tool pairing/outcome, and clone-on-read isolation. Cancellation or any ambiguous durable fact returns no partial snapshot. |
-| Rename | `SessionService.Rename` appends one `customTitle` metadata record and syncs before success. Missing non-active transcripts fail without creating a file; post-write sync uncertainty remains an explicit error. |
-| Export | `SessionService.Export` renders the durable active transcript through `engine/session.ExportSession` and writes Markdown with temp-file, sync, and rename. Ref-backed prompts are read through the ref-only active projection: Markdown emits stable typed placeholders and JSON emits ordered sanitized text/image/ResourceLink/embedded descriptors without resolving blobs or exposing private IDs, paths, digests, client URIs, embedded text, or bytes. The result is presentation, not a restorable archive. Text-only and legacy-inline export still omit pre-clear audit history, do not mutate the transcript, and do not use the former TUI-local renderer. |
-| Engine adoption | `QueryEngine.resumeSessionWithOptionsForTurn` checks cancellation before the activation commit, validates the pinned query-kernel version and prepared WorkBoard owner, then swaps identity/messages/recorder and the same TaskManager-bound logical-work adapter, resets session-local caches and usage state, restores execution context and selected durable metadata, creates a fresh `ResultStorage`, reloads project-bound dependencies, and restores known Agent projections. A supported root Goal is restored from its nested record and installed directly into the bounded runtime read model without synthesizing an event. Version-4 recovery preserves legacy v1–v3 semantics fail-closed: an unbudgeted legacy active record does not become active merely because current defaults are enabled, while a legacy budgeted continuation retains its identity. A child Session may restore only an inert exact-generation Goal binding. P31.1a's optional comparison observer is cleared before identity rebinding and is never restored or recreated by resume, fork, or new-session activation. |
-| Restore staging | `NewRestoreStagingQueryEngine` selects staging before restore. A successful staged restore changes only its private in-memory owner: target checkpoint, session-catalog registration, runtime-input recovery persistence, settings/MCP/worktree/long-service activation, Agent-memory initialization, and model/command execution remain deferred. `AbortRestoreStaging` is idempotent only before a prepared commit starts. `CommitRestoreStaging` commits runtime-input recovery and any required Goal normalization before activation. These are separate monotonic durable owners: a failed prepared commit enters retry-only `committing`, never claims a write-free abort, and may be retried in-process or closed without another write so the next process can reconcile it. Ordinary and administration engines retain their existing resume/close behavior. |
-| ACP load | `Agent.LoadSession` serializes against every other ACP session lifecycle transition, rejects an active target, and admits the canonical bundle before model/runtime construction. Legacy refusal uses ACP code `-32003`, message `legacy_session_import_required`, and data containing only `sessionId`. Load then validates the complete immutable replay, restores one unregistered staging engine, and delivers replay/config/mode/commands before commit. It registers and starts hooks only after commit, with no intervening fallible step. A failure before commit closes a write-free staged owner; a commit failure closes an unregistered retry-recoverable owner without another persistence write or surviving session/hook. ACP Resume remains no-replay. |
-| ACP delete targeting | Successful new, load, resume, fork, and returned list rows remember one canonical process-local root per Session ID. Close retains it. Inactive delete rejects multi-root ambiguity, otherwise delegates the observed or default-fallback transcript directory to `engine/session.DeleteSession`, then forgets only the exact successful/idempotent observation. The locator performs no filesystem mutation and is not a durable catalog. |
-| Query-kernel pin | New sessions store `project_graph/v1`, durable stage `full`, and an optional incompatibility reason in diagnostic metadata. Existing ProjectGraph stages remain pinned. Legacy, unpinned, invalid, and unsupported versions are readable but fail closed before model execution, resume mutation, or transcript rewrite. |
-| Fork | `SessionService.CreateFork` snapshots the current execution context or reads the exact selected source. A legacy source publishes no WorkBoard files. For a marked source, the lifecycle gate first clones the complete board into the child Session with a fresh BoardID and child-specific immutable backup, commits its marker, and only then publishes the child transcript. `BranchSession` binds one regular source object, exact revision, and active-message prefix. For ref-backed prompts it preflights every selected ref, copies ordinary bytes into a same-parent private staging sidecar with newly minted child IDs, installs the synced sidecar, and publishes the no-clobber child transcript. The source remains unchanged; the child shares no inode or manifest authority and survives source deletion. Plan state is rebound to the child-owned plan-file identity; an in-flight approval normalizes to Active without callback authority. Goal state and descendant Goal binding are cleared because the fork is a distinct root thread and cannot inherit the source objective or attribution. An exact operation retry reuses the same committed child; a mismatch fails closed. |
-| Manual media collection | `QueryEngine.CollectSessionMedia` runs only on the exact active saved owner. Under an exclusive media-lifecycle gate it snapshots every physical transcript ref plus all coordinator states, revalidates transcript object/revision and coordinator revision, publishes a retained manifest, then removes only unreferenced blobs. There is no automatic, offline, cross-Session, or multi-process collector. |
-| Delete | The administrative `DeleteSession` boundary preflights the transcript, exact WorkBoard marker/record/backup, optional shadow, and complete expected MediaStore tree without following links. Unknown entries, links, unsafe modes, identity mismatch, or root replacement reject before mutation. It removes the transcript first, then marker, authority, backup, shadow, and private media. A later failure returns a typed cleanup-pending result; an exact retry may finish validated owned artifacts after the transcript is absent. Deleting the active owner closes and detaches its recorder so `Close` cannot recreate the transcript. |
-| Presentation restore | `SaveSessionViewState` / `LoadSessionViewState` persist bounded drafts, cursor, scroll, follow, active thread, and detail-tab state only. Runtime queues and interactive requests are excluded. |
+```mermaid
+flowchart TD
+    accTitle: 同一份会话记录可以怎样读取
+    accDescr: 直接恢复需要重新绑定工作目录和运行配置。回放读取不可变快照。分叉先独立保存子会话。界面状态只能恢复显示。
+    Log["选定版本的记录"] --> Restore["ResumeSession"]
+    Restore --> Context["校验内核、目录和关联状态"] --> Live["激活会话"]
+    Log --> Snapshot["不可变回放快照"]
+    Snapshot --> View["只读查看"]
+    Snapshot --> Staging["ACP Load 暂存"]
+    Staging -->|"发送并提交成功"| Live
+    Log --> Fork["CreateFork"] --> Child["独立保存子会话"]
+    Child --> Active["恢复子会话"]
+    Pref["会话的 .view.json"] --> UI["仅恢复界面"]
+```
+
+### 恢复与只读回放
+
+1. CLI 启动、管理命令与 ACP 加载非活动会话时，先做来源准入。[`ResumeSession`](../../../engine/session/resume.go) 按[最近一次有效边界](transcripts.md)尽量重建当前上下文和元数据。`ValidateMessages` 开启时，消息配对等问题进入 `Warnings`，不会仅因警告而失败。`MaxMessages` 截去旧消息也会有警告。已提交的空起点或重置边界可以恢复。
+2. 激活前校验[内核版本](../../../engine/query_kernel_selection.go)和工作板。新会话记录 `project_graph/v1`、`full` 阶段。已有阶段按记录固定。缺少版本或版本不兼容时仍可读取，不能直接改写或执行。没有标记时校验旧版工作项。带标记时核对权限为 `0600` 的标记、对应记录和不可变备份，拒绝损坏、隔离中或属于其他会话的数据。
+3. [引擎](../../../engine/session_restore.go)在提交激活前再次检查取消。切换会话身份、消息、记录器和工作板适配器，重建缓存、用量与 `ResultStorage`，恢复执行上下文、项目依赖和可用的 Agent 状态。运行视图按持久事实重新构造，不重放历史 `QueryEvent`。对照用的工作板观察器不会随新建、恢复或分叉重新启用。
+
+损坏的记录要区分两种情况。[`LoadFullContext`](../../../engine/transcript/persist.go) 可跳过格式错误的旧式 JSONL 行，在 `LoadResult.Corruptions` 记录损坏位置。它不会为缺失或校验失败的私有媒体拼凑内容，此类富输入会让整次读取失败。`Warnings` 不能用来证明文件完整。
+
+只想回放时，[`LoadSessionReplaySnapshot`](../../../engine/session/replay_snapshot.go) 按同一规则选择消息，保留物理条目身份、版本、助手逻辑标识和工具配对结果。调用方读取深拷贝。损坏、重复、悬空、结果不明或未结算的工具记录，以及取消，都不能返回半份快照。此过程不激活引擎或打开追加写入器。
+
+### 暂存恢复何时可以中止
+
+`NewRestoreStagingQueryEngine` 先在私有内存中恢复。目标检查点、目录登记、待处理输入恢复写入、设置、MCP、工作树、长期服务和 Agent 记忆都推迟到提交阶段，期间不能执行模型或命令。
+
+[`AbortRestoreStaging`](../../../engine/restore_staging.go) 仅在开始实际提交前可重复执行且不改变记录和队列文件。`CommitRestoreStaging` 涉及多个分别推进的持久状态。准备后的提交失败时留在 `committing`，可以在当前进程重试，或关闭且不再写入，由下个进程核对恢复。此时不能宣称已整体回滚。
+
+### 新建、改名、导出与分叉
+
+| 操作 | 持久化顺序 | 对原会话的影响 |
+|---|---|---|
+| [`/new`](../../../engine/session_lifecycle.go) | 先写完整元数据和 `session-start`，同步文件与父目录，再激活 | 提交前明确失败时保留原状态。同步返回不确定时，需重读文件判定是否写入 |
+| `/clear` 与 `/compact` | 前者同步 `reset-boundary` 后清空消息、替换与文件状态缓存。后者同步含消息、替换和文件状态的 `compact-boundary` 后换入摘要 | 都保留原 ID 与旧记录 |
+| 改名 | 追加 `customTitle` 元数据并同步 | 不为缺失的非活动会话新建文件，同步结果不明时报告错误 |
+| [导出](../../../engine/session/export.go) | 按当前有效记录生成内容。Markdown 经临时文件、同步和重命名发布 | 不导出清空前的审计历史，也不改写对话。导出内容不能用来恢复运行时 |
+| [分叉](../../../engine/session/branch.go) | 绑定单一来源、版本和有效消息前缀。先准备工作板与媒体，再以禁止覆盖的方式发布子记录 | 同一次操作的精确重试复用已提交的子会话，身份冲突则拒绝。源记录保持不变 |
+
+带引用的导出只读取描述。Markdown 使用稳定的占位符。JSON 按顺序给出脱敏的文本、图片、资源链接或嵌入项描述，不解析二进制，也不暴露私有标识、路径、摘要、客户端 URI、嵌入原文或字节。
+
+分叉有三个独立条件。
+
+- 有工作板标记时，子会话先复制完整工作板，分配新 BoardID 和独立备份并提交标记。旧式无标记来源不发布工作板文件。
+- 校验选中的每条媒体引用，在同一父目录的私有暂存区复制内容并分配新 ID。先同步安装子存储，再发布子记录。源会话删除后，子会话仍能使用自己的文件和清单。
+- Plan 文件重新绑定到子会话。审批中的状态恢复为 Active，不继承回调授权。分叉形成新根线程，不继承 Goal 或后代绑定。
+
+### 删除时哪些内容可能留下
+
+[`DeleteSession`](../../../engine/session/delete.go) 先核对对话记录、工作板标记、数据与备份、可选对照文件、私有媒体和工作区历史。目标身份改变、链接、意外条目或不安全的权限会阻止修改。活动记录器要先释放并解除绑定，避免关闭时重建记录。
+
+默认文件后端先移除主记录，再清理运行输入与图检查点、工作板、媒体和工作区历史。后续失败可返回 `CleanupPendingError`。即使列表中已找不到主记录，也要保留原 ID 和根目录核对附属数据。成功时以[管理命令的清理结果](../../guides/sessions.md#清空上下文恢复文件和删除记录)为准。
+
+[`CollectSessionMedia`](../../../engine/media_lifecycle.go) 是单独的手动操作。仅当前已保存会话的精确拥有者可以在独占期间读取全部物理消息引用与队列状态，复核对象及版本，先发布保留清单再移除未引用的原件。不提供自动、离线或跨会话的媒体清理。
+
+
+## 工作区文件恢复
+
+恢复会话只切换对话与运行状态。修改磁盘走 [`PrepareWorkspaceRestore` 和 `ConfirmWorkspaceRestore`](../../../engine/workspace_restore.go)，当前入口限于 TUI 根会话。终端操作见[带确认的文件恢复](../../guides/files.md#预览并恢复文件)。
+
+1. 先检查文件系统、交互授权、工作区与并发状态。子会话、Plan 模式、待处理的输入、未解决的交互或仍有写入者时不能直接恢复。完整条件见 `workspaceRestoreBoundary`。
+2. [变更日志](../../../engine/filehistory/restore_plan.go)按回合或单个修订准备预览。引擎核对当前状态与允许写入的路径。已与目标相同的文件不必再次写入。
+3. 预览可以丢弃。确认与工具授权各自独立。中断后重新预览并授权，恢复成功后使受影响的旧读取凭据失效。对话内容保持不变。
+
+[终端选择与反馈](../tui/session-picker.md#文件恢复前的检查)说明用户能看到什么。[当时的范围](../../history/sessions/files.md)解释旧验证为什么不能证明支持整个工作区回滚。
 
 ## 存储分工
 
-| Durable artifact | Authority | Not authoritative for |
+默认文件后端下，表中的 `<id>` 代表会话标识。界面状态和运行队列各有独立生命周期。
+
+| 文件或目录 | 保存什么 | 不能据此推断什么 |
 |---|---|---|
-| `<session-id>.jsonl` | Append-only message audit, lifecycle-selected active context, transcript metadata including the session-pinned query-kernel version, optional versioned root Goal snapshot, or inert descendant Goal binding, replacement records, and file snapshots | Current process liveness, Goal continuation eligibility, child mutation authority, or permission authority |
-| `<session-id>.jsonl.media/` | Session-private immutable safe-raster blobs plus an opaque-ID manifest for ordinary-image and embedded-blob transcript/queue refs; the exact active QueryEngine is the only manual collection owner | Conversation order, public media identity, portable export/import, or cross-Session deduplication |
-| `session-roots.json` | Discoverable project/transcript roots | Conversation content |
-| `~/.yhc/session-imports/v1/<repository>/<session>.json` plus `<project>/.yhc/transcripts/.imports/v1/<session>.json` | Recoverable import phase, exact file manifest, canonical root/catalog identity, and project-side bundle commit | Permission to mutate legacy state, proof that an archived producer is stopped, or conversation semantics |
-| `<session-id>.view.json` | Safe TUI presentation state | Queues, permissions, tool payloads, reducer history |
-| `<session-id>.jsonl.runtime-inputs.json` | Durable pending/processing/rejected runtime input, including Goal continuation delivery state, and recovery revision | Conversation bytes, Goal lifecycle authority, or transcript entry identity |
-| `<session-id>.workboard-v2.json` | Sole Task/Todo logical-work authority after marker commit; owns exact Session ID, BoardID, revision, WorkItems, and typed compatibility projections | Agent execution, reducer/TUI replay, transcript content, or permission authority |
-| `<session-id>.workboard-authority-v1.json` | Forward-only reader-floor commit for an exact Session and minimum `workboard/v2` reader | Mutable board identity or revision |
-| `<session-id>.workboard-legacy-backup-v1.json` | Immutable exact cutover baseline used only by acknowledged local recovery | A current legacy writer or ordinary rollback target |
-| `<session-id>.workboard-shadow-v1.json` | Optional off-by-default P31.1a compatibility comparison and bounded diagnostics | Restored Task/Todo state, logical-work authority, Session compatibility floor, runtime/TUI/model projection, fork/export/compaction input |
-| Agent metadata/transcripts under the runner output directory | Restorable local Agent transcript projections | A live child process after restart |
+| `<id>.jsonl` | 消息、边界、内核版本、目标、替换和文件快照 | 进程仍存活、能够自动续跑或已获操作权限 |
+| `<id>.jsonl.media/` | 私有媒体原件及不透明 ID 清单 | 消息顺序、可移植归档或跨会话共享 |
+| `session-roots.json` | 可发现的项目和记录根目录 | 会话正文 |
+| `~/.yhc/session-imports/v1/<repository>/<session>.json` 与 `<project>/.yhc/transcripts/.imports/v1/<session>.json` | 导入阶段、文件清单、根目录和项目提交标记 | 旧进程已停止或可以改写旧文件 |
+| `<id>.view.json` | 草稿、光标、滚动、跟随、当前线程和详情标签 | 当前权限、队列或未完成的交互 |
+| `<id>.jsonl.runtime-inputs.json` | 待处理、处理中和已拒绝的输入、续跑投递与版本 | 目标生命周期或消息已写入对话 |
+| `<id>.workboard-v2.json` | 标记生效后的 Task、Todo、版本及工作项关联 | 执行实例正在运行 |
+| `<id>.workboard-authority-v1.json` | 该会话要求的最低读取版本，首次关联执行可提升到 `workboard/v3` | 当前可变的工作板版本 |
+| `<id>.workboard-legacy-backup-v1.json` | 切换时不可变的备份 | 可无损回滚到旧写入器 |
+| `<id>.workboard-shadow-v1.json` | 默认关闭的兼容性对照 | 当前真实工作项、可恢复任务或分支来源 |
+| Agent 输出目录 | 本地 Agent 元数据和子会话记录 | 重启后子进程依旧存活 |
 
-New rich state reaches these Session owners only after typed prompt admission.
-The sealed transcript/runtime writers publish refs; generic runtime-input
-enqueue cannot create inline-image records. Existing inline-image queue JSON
-remains a strict restart input and is never automatically migrated. This split
-keeps branch, export, collection, and delete behavior independent of caller
-wrappers.
+新的富输入只通过校验后的写入接口保存引用，通用队列不能写入内联图片。旧内联格式只在重启时严格解码，不自动迁移。文件布局与边界详见[会话记录](transcripts.md)和[工作项](../runtime/tasks-and-agents.md)。
 
-The runtime store may be seeded from persisted Agent snapshots during resume,
-but that reconstruction is a new bounded live read model. It is not proof that
-the original runtime event sequence was replayed.
-Restore staging reconstructs a stale runtime-input ledger in memory but defers
-its recovery write until commit. A pre-commit abort leaves transcript and
-ledger bytes unchanged. Once a prepared commit begins, multiple monotonic
-owners may advance separately; failure is retry-or-next-process recovery, not
-a falsely atomic abort.
 
 ## 根会话的目标与子会话绑定
 
-`goal_state` in `SessionMetadataFull` is currently version 4. Its optional
-continuation cursor/runtime payload is version 2, and its pending provider
-usage admission is version 2. Versions 1–3 migrate on read without granting
-new authority: an active legacy nil-budget Goal remains inert, and a legacy
-budgeted continuation preserves its existing identity.
+恢复时分别核对两种记录。它们只表达持久身份和事实，不能带回回调、模型、工具注册表、传输连接或操作权限。
 
-A v1 in-flight usage
-admission is retained verbatim and fails closed rather than matching a v2
-attempt. The record is presentation-free and contains
-only stable identity, objective, status, revision, bounded reason/blocker
-evidence, budget/accounting cursors, optional pending provider admission,
-optional continuation identity/disposition, and timestamps. It contains no
-model, callback, registry, permission, process, transport, or execution
-authority.
+| 字段 | 归属与恢复规则 |
+|---|---|
+| `SessionMetadataFull.goal_state` | 已保存的根会话。v4 保存目标及其修订、状态、阻塞证据、用量和时间，续跑游标和未结算调用各用 v2。恢复时装入 `RuntimeStateStore` 的只读快照，无须重放历史事件 |
+| `goal_binding` | 子会话。执行前绑定根目标、目标文本修订、根会话和线程、逻辑轮次及本次 Agent 代次。只有更新代次可替换绑定，冲突或损坏不能授予子任务修改根目标的权限 |
 
-Only a saved root thread may own the record. Ephemeral engines and child/review
-Agents cannot create or mutate it, and a fork starts without it. Unknown
-versions, semantically corrupt records, and malformed-but-valid nested Goal
-JSON leave the enclosing Session readable but make the Goal unavailable; the
-original nested value is retained until explicit clear. Older readers ignore
-the additive field.
+读取 v1–v3 时保留已有身份。旧活动目标缺预算时不能自动激活。旧版有额度的续跑保留原身份，未结算的 v1 调用无法冒充 v2 请求。未知版本、语义损坏或结构不合法的目标记录只让该目标不可用，外层会话仍可读。显式清除前保留原嵌套值。分叉不继承目标或绑定。
 
-P24.2a adds a separate versioned `goal_binding` only for descendant Sessions.
-It records the exact root Goal/objective revision, root Session/thread/Agent,
-logical Goal turn, and the child metadata's exact Agent generation. The binding
-is checkpointed before child executor entry and replaced only by a newer
-generation admission. Unsupported, malformed, root-owned, stale-generation,
-or conflicting bindings are ignored or rejected without granting mutation
-authority. A child fork clears the binding.
-
-The root Goal snapshot is restored directly into `RuntimeStateStore` as a
-bounded read model; Session resume still does not replay historical Goal
-events. Current v4 state validates its exact cursor against Goal, terminal,
-budget (or an intentionally absent budget), usage, root scope, and continuation
-identity. Recovery then reconciles the same deterministic item against the
-runtime-input ledger and transcript receipt without a transport wake. Legacy
-active nil-budget state is not activated by the new default. Paused, blocked,
-limited, complete, unsupported, and corrupt states are inert.
-
-P24.2b reconciles the versioned pending admission against append-only
-`goal-provider-usage` records before another provider attempt. The exact
-record advances the aggregate once; a missing, corrupt, conflicting, future,
-or unrelated record leaves the Goal `usage_limited`. Session `UsageSummary`
-remains a separate diagnostic and is never borrowed to repair Goal coverage.
-Older binaries reject the version-4 nested Goal record instead of ignoring its
-accounting or continuation disposition. An unknown runtime-item kind likewise
-fails coordinator recovery rather than becoming generic steering.
-
-The engine exposes the detached Goal read API, ordered runtime projection,
-usage coverage, pending-admission diagnostics, and the continuation item.
-Generic claims and safe points cannot consume that item, and its
-enqueue/recovery sends no generic transport signal.
-
-P24.4 adds a saved-root
-TUI capability, typed `/goal` actions, dynamic
-root-turn Goal tools, one separate Goal notification/claim/submission path,
-and reducer-owned progress rendering without changing the Session schema.
-P24.5a gives Plain the same interactive capability. P24.5b adds a distinct
-bounded process that resumes the same Session metadata and runtime-input
-ledger, then consumes only the exact dedicated Goal cursor.
-
-It adds no Session
-or queue schema. P24.5c gives a saved-root ACP Session the same engine
-capability only after private Goal v1 negotiation while the Goal capability is
-enabled (the supported composition default); ACP adds protocol methods and
-notifications, not another durable owner.
+重启后要对照续跑游标、队列、对话回执和用量账本。核对方法和各入口条件见 [Goal 的恢复和续跑](../runtime/goals.md)。
 
 ## 各入口的限制
 
-TUI, plain, and headless slash execution can use `/new`, `/clear`, `/compact`,
-canonical `/sessions`, direct `/resume [session-id]`, and `/fork [name]`
-through the engine executor. `/sessions` owns list/search/resume/rename/export.
-The old hidden `/history`, `/rename`, and `/export` shortcuts were removed at
-the P16.7b boundary. The no-argument TUI `/resume` opens a picker whose query,
-selected-source resume, and fork mode call the same service.
+| 入口 | 能做什么 | 限制 |
+|---|---|---|
+| 终端、Plain、无交互斜杠命令 | 在能力允许时新建、清空、压缩、恢复、改名、导出或分叉 | 无参数选择器属于 TUI。没有归档或删除会话的斜杠动作。详见[命令派发](../capabilities/commands.md#各入口如何展示命令) |
+| [`yhc sessions`](../../../cmd/yhc/cmd/sessions.go) | 以[管理引擎](../../../engine/session_administration.go)列出、检查恢复、改名、导出、分叉或删除，无需模型请求 | 工作板恢复需要精确会话 ID、BoardID、正版本号和 `--acknowledge-data-loss`。[历史导入](../../../cmd/yhc/cmd/sessions_history_cold.go)需要另行核对来源证明与目标绑定 |
+| ACP | 用协议操作列出、加载、恢复、分叉或[删除非活动会话](../platform/acp-adapter.md#如何确定要删除的会话) | 没有原子更换外部句柄的斜杠动作。Load 先验证回放、按序发送历史与配置再提交，Resume 不回放。`_session/export` 和 `_session/import` 返回 `MethodNotFound` |
+| 桌面与 Web | 先只读打开历史，明确发送后才绑定 | 旧版需先导入，浏览器不能任意指定本机路径。详见[激活顺序](../desktop/README.md#打开历史与激活) |
 
-Provider-free CLI administration uses
-`sessions {list,resume,rename,export,fork,delete,recover-workboard}`. It resolves
-the same durable source and service methods without opening the TUI or making a
-model call. CLI fork preserves the same commit-before-activation and
-operation-owned compensation contract. Recovery requires exact Session ID,
-BoardID, positive revision, and `--acknowledge-data-loss`; it creates a fresh
-BoardID from the immutable backup and retains the marker. Archive remains
-absent.
+普通写入失败不会推进消息游标。后续安全点通过完整检查点修复。最终仍失败时以 `persistence_error` 结束，下一轮须先修复，才能把新状态视为已保存。
 
-ACP slash execution admits `/clear`, `/compact`, `/model`, `/effort`, `/plan`,
-and `/permissions` when their contextual capability is available, but rejects
-`/sessions` plus identity-changing `/new`, `/resume`, and `/fork` at registry
-admission: ACP owns an external map keyed by the original session identity and
-has no atomic slash-command remap contract.
+### 冷恢复能否继续发送请求
 
-ACP protocol List/Load/Resume/Fork
-operations remain supported through their explicit protocol adapter. Protocol
-Fork leaves the source handle unchanged, restores the durable child into a new
-engine, and registers the child handle only after that restore succeeds. ACP
-New/Resume/Load responses also advertise current model/effort options and
-permission modes; successful control changes emit protocol configuration or
-mode updates rather than creating a second state owner.
+[`ResumeInfoWithRecoveryProof`](../../../engine/session_recovery_proof.go) 额外检查用量覆盖、运行状态和完整回合。待处理的用户输入、未完成的工具调用或缺少最后助手回复的工具结果都会留下 `native_turn_incomplete`。元数据和错误提示无法结束回合。
 
-Saved-root TUI and Plain advertise `/goal` by default in supported production
-composition roots, unless `goal.enabled: false`. Those interactive entrypoints
-and the distinct `headless-goal` process may consume a Goal continuation. A
-saved-root ACP Session may do so only after private Goal v1 negotiation and an
-explicit continue request.
+唯一配对且已提交的工具结果尾部可产生 `tool_boundary`，包括不含内容的摘要、调用数、工具名和文件目标范围核对。这个证明本身不能恢复进程内的工具状态或允许付费调用。
 
-Goal tools remain confined to the exact admitted
-root Goal turn; Headless Goal and ACP expose no slash command. Ordinary
-headless, unnegotiated or disabled ACP, child/review, ephemeral,
-administration, disabled TUI/Plain, and standalone MCP contexts expose no Goal
-command, model tool, or claim capability. The feature ships with no numeric
-default budget.
-
-ACP Load now consumes the strict snapshot and staging primitives. It advertises
-load only after validating the complete portable replay, sends replay followed
-by restored config, mode, and commands, then commits, registers, starts hooks,
-and returns.
-
-Missing sessions and active conflicts are typed; rich or ambiguous
-history and delivery failure leave no active owner. ACP List uses the bounded
-durable-plus-active selector and opaque generation-bound cursors. Bounded
-stdio MCP session setup is supported transactionally on New, Load, and Resume;
-optional HTTP, SSE, and ACP transports remain explicitly unsupported.
-
-ACP has no private Session-migration surface. The former `_session/export` and
-`_session/import` names are not recognized and return the SDK's ordinary
-MethodNotFound response without constructing an engine, registering a Session,
-or mutating the project tree. This rejected wire surface is separate from the
-retained `engine/session` export, which remains a sanitized presentation and
-not a restorable archive.
-
-Ordinary transcript failure does not silently advance the message cursor. A
-later safe point repairs it with a complete active-state checkpoint; if the
-final repair still fails, the turn closes with `persistence_error` and the next
-turn must repair before its state can be treated as durable.
-
-Archive and delete are not supported lifecycle commands. Administrative
-deletion remains available through the contained Session API and ACP
-capability; ACP selects an observed process-local project root or the default
-fallback before the shared contained delete, and it is not a slash command.
-`/branch`, `/undo`,
-`/redo`, `/rewrite`, and `/rewind` remain unavailable; durable fork does not
-provide their reversible-history semantics.
-
-## 源码入口
-
-| Symbol | Evidence |
-|---|---|
-| `ResumeSession` | [`engine/session/resume.go`](../../../engine/session/resume.go) |
-| durable `/new` creation | [`QueryEngine.startNewSessionForCommandTurn`](../../../engine/session_lifecycle.go) |
-| lifecycle command application | [`QueryEngine.applyCommandAction`](../../../engine/command_executor.go) |
-| append-only lifecycle record | [`Recorder.RecordLifecycleBoundary`](../../../engine/transcript/persist.go) |
-| query-kernel metadata | [`engine/session/branch.go`](../../../engine/session/branch.go); Go uses `QueryKernelStage`, while the historical `query_kernel_canary_stage` JSON key remains stable for transcript compatibility |
-| query-kernel restore validation | [`resumedSessionQueryKernelSelection`](../../../engine/query_kernel_selection.go) |
-| `ListSessions` and `SessionInfo` | [`engine/session/listing.go`](../../../engine/session/listing.go), [`engine/session/listing.go`](../../../engine/session/listing.go) |
-| bounded durable-plus-active query | [`QuerySessions`](../../../engine/session/query.go) |
-| `RegisterSessionRoot` | [`engine/session/catalog.go`](../../../engine/session/catalog.go) |
-| `SessionService` | [`engine/session_service.go`](../../../engine/session_service.go) |
-| immutable replay snapshot | [`LoadSessionReplaySnapshot`](../../../engine/session/replay_snapshot.go), [`SessionService.ReplaySnapshot`](../../../engine/session_service.go) |
-| restore-staging lifecycle | [`NewRestoreStagingQueryEngine`](../../../engine/engine.go), [`CommitRestoreStaging`](../../../engine/restore_staging.go), [`AbortRestoreStaging`](../../../engine/restore_staging.go) |
-| durable Goal metadata and tolerant nested decoding | [`PersistedGoalState`](../../../engine/session/branch.go), [`restorePersistedGoalState`](../../../engine/goal_persistence.go) |
-| durable Goal continuation cursor and reconciliation | [`PersistedGoalContinuation`](../../../engine/session/branch.go), [`QueryEngine.reconcileRestoredGoalContinuation`](../../../engine/goal_continuation.go) |
-| exact pending provider admission and recovery | [`PersistedGoalUsageAdmission`](../../../engine/session/branch.go), [`reconcileGoalUsageState`](../../../engine/goal_usage.go) |
-| descendant Goal attribution metadata | [`PersistedGoalBinding`](../../../engine/session/branch.go), [`restoreGoalBinding`](../../../engine/goal_binding.go) |
-| Goal checkpoint sampling | [`QueryEngine.persistSessionCheckpointMessagesLocked`](../../../engine/session_checkpoint.go) |
-| bounded saved-Goal process | [`driveHeadlessGoal`](../../../cmd/yhc/cmd/headless_goal.go) |
-| negotiated ACP Goal surface | [`Agent.handleGoalExtension`](../../../server/acp/goal_extension.go) |
-| ACP staged load and active overlay | [`Agent.LoadSession`](../../../server/acp/agent.go), [`Agent.ListSessions`](../../../server/acp/agent.go) |
-| ACP observed-root delete targeting | [`acpSessionRootLocator`](../../../server/acp/session_roots.go), [`Agent.DeleteSession`](../../../server/acp/agent.go) |
-| deferred runtime-input recovery | [`NewRuntimeInputCoordinator`](../../../engine/input_coordinator.go), [`RuntimeInputCoordinator.commitDeferredRecovery`](../../../engine/input_coordinator.go) |
-| provider-free administration host | [`engine/session_administration.go`](../../../engine/session_administration.go) |
-| sessions CLI projection | [`cmd/yhc/cmd/sessions.go`](../../../cmd/yhc/cmd/sessions.go) |
-| WorkBoard authority, marker, backup, and recovery | [`workboard.Store`](../../../engine/internal/workboard/store.go), [`workboard.LogicalWorkAdapter`](../../../engine/internal/workboard/adapter.go), [`SessionService.RecoverWorkBoard`](../../../engine/session_service.go) |
-| no-clobber text/rich fork persistence | [`BranchSession`](../../../engine/session/branch.go), [`mediastore.Store.CopyTo`](../../../engine/internal/mediastore/store.go) |
-| ref-only sanitized export | [`ExportSession`](../../../engine/session/export.go), [`Recorder.LoadRefProjection`](../../../engine/transcript/persist.go) |
-| active-owner manual media collection | [`QueryEngine.CollectSessionMedia`](../../../engine/media_lifecycle.go), [`mediastore.Store.Collect`](../../../engine/internal/mediastore/store.go) |
-| contained transcript, WorkBoard, shadow, and MediaStore deletion | [`DeleteSession`](../../../engine/session/delete.go), [`workboard.ArtifactPaths`](../../../engine/internal/workboard/secure_store.go) |
-| canonical `/sessions` parser | [`engine/commands/cmd_sessions.go`](../../../engine/commands/cmd_sessions.go) |
-| `ResumeSessionInfo` / `ForkSessionInfo` | [`engine/session_actions.go`](../../../engine/session_actions.go) |
-| ACP protocol fork | [`Agent.UnstableForkSession`](../../../server/acp/streaming.go) |
-| rejected ACP private migration methods | [`Agent.HandleExtensionMethod`](../../../server/acp/streaming.go), [`TestExtensionHandlerRemovedSessionMigrationMethodsReturnMethodNotFound`](../../../server/acp/agent_protocol_test.go) |
-| execution-context rebind and Agent projection restore | [`QueryEngine.resumeSessionWithOptionsForTurn`](../../../engine/engine.go), [`resolveResumedExecutionContext`](../../../engine/session_restore.go), [`reloadResumedExecutionContext`](../../../engine/session_restore.go), [`restoreSessionAgents`](../../../engine/session_restore.go) |
-| presentation sidecar schema | [`engine/session/view_state.go`](../../../engine/session/view_state.go) |
+[专用的新回合交接](../../../engine/session_cold_tool_handoff.go)先取得来源调用锁，再核对本地边界、来源检查点、已固定的调用回执与用量。它恢复隔离的[文件读取保护](../capabilities/tool-registry.md)，并在返回前登记来源调用已使用。暂停状态仍禁止发送，实际流程见[评测工作区恢复](../../contributing/evaluation/restore-workspace.md)。
 
 ## 示例
+
+同一份文件里，第一行和第三行是用户消息，第二行是截断的普通 JSON。普通读取可以得到两条消息，启用检查时提示连续的用户角色。严格回放会指出第 2 行损坏，不返回快照。
+
+以下 Go 片段只展示已经确认来源后如何读取。`transcriptDir` 是记录目录，传入它时直接使用该目录，不能依赖 `ProjectDir` 再做目录选择。应用入口仍须先经过准入。
 
 ```go
 resumed, err := session.ResumeSession(ctx, session.ResumeOptions{
     SessionID:        id,
     SessionDir:       transcriptDir,
-    ProjectDir:       cwd,
     ValidateMessages: true,
 })
 if err != nil {
     return err
 }
-// resumed.Messages came from JSONL. No historical QueryEvent replay occurred.
+// 消息结构问题和截断提示见 resumed.Warnings。
+// 严格回放请使用 LoadSessionReplaySnapshot，不能只检查这里的 err。
 ```

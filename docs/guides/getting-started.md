@@ -2,11 +2,11 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
 > **Ownership:** 在源码目录验证安装，在目标项目中提交一次可核对的请求。
 
-先运行不需要密钥的本地检查，再发出第一条模型请求。失败时就能判断问题出在构建、模型选择还是网络。示例使用 POSIX shell。
+先运行不需要密钥的本地检查，再决定是否发出第一条模型请求。失败时就能判断问题出在构建、模型选择还是网络。示例使用 POSIX shell。
 
 ## 1. 在 YHC 仓库检查工具链
 
@@ -42,20 +42,7 @@ yhc version --output-format json
 
 ## 3. 发送前核对端点和凭据
 
-示例选择 OpenAI。通过现有密钥管理方式向当前 shell 注入 `OPENAI_API_KEY`，避免在命令行或项目文件里写入密钥。其他模型见[提供方与优先级](configuration-and-providers.md)。
-
-```sh
-export PROV=openai
-yhc config show --output-format json
-yhc doctor
-```
-
-这两条检查都不发送模型请求。发出真实代码前，确认以下两项。
-
-- 核对 `result.provider`、`result.model` 和 `result.endpoint` 的 `value` 与 `source`，确认模型与端点符合预期。
-- 确认 `result.credential_configured.value` 是 `true`，并查看同一对象的 `source`。如果设置过 `PROV_API_KEY`，它会优先于服务专用的密钥变量。此时 `doctor` 中的 `provider.route` 和 `provider.credential` 都应通过。
-
-有一项不符，先[排查配置来源](troubleshooting.md)。本地检查通过后，仍需一次实际请求才能确认服务可用。
+按[模型配置](models.md#先做一次无网络检查)在同一个终端选好提供方、注入凭据。确认提供方、模型和端点都符合预期，`provider.route` 与 `provider.credential` 通过，再继续。只做离线验证时，到这里即可停下，也可以试[空输入用例](exec.md#先跑一条不需要密钥的失败用例)。
 
 ## 4. 用可以自己检查的问题试一次
 
@@ -68,7 +55,7 @@ yhc exec --tools Read --max-provider-calls 3 \
 
 对照 [main](../../cmd/yhc/main.go) 检查回答。入口调用 `signal.NotifyContext` 创建 `ctx`，再把它交给 `cmd.ExecuteContext`。如果三次调用内没有完成，先看错误和用量，别把部分输出当成通过。
 
-`--tools Read` 限定可见的内置工具。外部 MCP 工具和已配置的 hooks 仍需单独核对，见[权限边界](permissions-and-safety.md)。
+`--tools Read` 限定可见的内置工具。外部 MCP 工具和已配置的 hooks 仍需单独核对，见[权限边界](permissions.md)。
 
 ## 5. 回到同一段对话
 
@@ -77,4 +64,4 @@ yhc sessions list --limit 5
 yhc
 ```
 
-在交互终端输入 `/resume` 选择会话，再追问“失败时是谁设置退出码？”。没有交互终端时，用[脚本入口](automation.md)或[会话管理](sessions-and-transcripts.md)。如果找不到刚才的记录，先核对启动目录和存储设置。
+在交互终端输入 `/resume` 选择会话，再追问“失败时是谁设置退出码？”。没有交互终端时，用[脚本入口](exec.md)或[会话管理](sessions.md)。如果找不到刚才的记录，先核对启动目录和存储设置。

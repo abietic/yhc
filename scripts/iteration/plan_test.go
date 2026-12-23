@@ -236,10 +236,35 @@ func TestRepositoryPolicyClassifiesDesktopOwners(t *testing.T) {
 				changed: []ChangedPath{{Path: tc.path, Status: "M", Owner: tc.owner, Kind: tc.kind}},
 				modules: []string{tc.owner},
 				risks:   tc.risks,
-				docs:    []string{"docs/specs/2026-08-13-yhc-desktop-workbench-forward-port-design.md"},
+				docs:    []string{"docs/architecture/desktop/README.md"},
 				focused: tc.focused,
 				targets: desktopTargets(tc.risks),
 			})
+		})
+	}
+}
+
+func TestRepositoryPolicyRoutesChangesToCurrentDocs(t *testing.T) {
+	policy, err := loadPolicy(openPolicyRoot(t, "../.."), "quality/iteration.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, doc string }{
+		{"internal/nativeuse/helper.go", "docs/architecture/desktop/computer-use.md"},
+		{"internal/browserpreview/private_unix.go", "docs/architecture/desktop/computer-use.md"},
+		{"internal/identity/identity.go", "docs/architecture/state/paths.md"},
+		{"internal/statepath/paths.go", "docs/architecture/state/paths.md"},
+		{"internal/statemigration/importer.go", "docs/architecture/state/paths.md"},
+		{"scripts/publication/identity.go", "docs/contributing/release.md"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			plan, err := buildPlan(policy, testSnapshot(GitChange{Status: "M", Path: tc.path}), "linux", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(plan.OwnerDocs, []string{tc.doc}) {
+				t.Errorf("owner docs = %v, want [%s]", plan.OwnerDocs, tc.doc)
+			}
 		})
 	}
 }

@@ -2,11 +2,11 @@
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-16; `.reference/grok-build` at `b189869b7755d2b482969acf6c92da3ecfeffd36`
-**Snapshot:** 2026-07-17
+**另记日期：** 2026-07-17（原文没有给出另一组源码版本）
 
 > **Ownership:** 多个会话和异步子 Agent 如何向终端交付状态与结果？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[多会话与子任务](../../../architecture/runtime/tasks-and-agents.md) · [相关交付](../../../history/engine/child-agents.md)
 
 [研究范围](#研究范围) · [Goal Harness](#goal-harness)
 
@@ -64,24 +64,21 @@ Claims below use these labels:
 sequenceDiagram
     accTitle: Grok 的会话请求和工具返回
     accDescr: 命令经过 ACP 和会话调度进入模型采样，工具运行时回传进度与终态。
-    participant Pager as "xai-grok-pager"
-    participant ACP as "ACP/session bridge"
-    participant SessionProc as "SessionActor"
-    participant Turn as "turn and recovery"
-    participant Sampler as "model sampler"
-    participant Bridge as "ToolBridge / FinalizedToolset"
-    participant Runtime as "xai-tool-runtime"
-
-    Pager->>ACP: prompt, cancel, permission, session command
-    ACP->>SessionProc: SessionCommand
-    SessionProc->>SessionProc: queue and choose runnable task
+    participant Pager as 终端与 ACP
+    participant SessionProc as SessionActor
+    participant Turn as 回合与恢复
+    participant Sampler as 采样
+    participant Bridge as 工具桥
+    participant Runtime as 工具运行时
+    Pager->>SessionProc: SessionCommand
+    SessionProc->>SessionProc: 入队并选任务
     SessionProc->>Turn: handle_prompt
-    Turn->>Sampler: process conversation turn
-    Sampler->>Bridge: dispatch tool calls
-    Bridge->>Runtime: call_streaming with Resources
-    Runtime-->>Sampler: progress and required terminal item
-    Sampler-->>SessionProc: completion outcome
-    SessionProc-->>Pager: ordered session and chat-state updates
+    Turn->>Sampler: 处理会话
+    Sampler->>Bridge: 分发调用
+    Bridge->>Runtime: 带 Resources<br/>的流式调用
+    Runtime-->>Sampler: 进度和必需的终态
+    Sampler-->>SessionProc: 完成结果
+    SessionProc-->>Pager: 有序的会话和聊天更新
 ```
 
 Primary source map:
@@ -246,22 +243,21 @@ tool that runs another prompt.
 sequenceDiagram
     accTitle: Grok 的父子任务与界面切换
     accDescr: 父任务发起子任务，协调器接收结束结果，界面可以检查或切换子视图。
-    participant Parent as "parent model turn"
-    participant Task as "TaskTool"
-    participant Backend as "SubagentBackend"
-    participant Coord as "SubagentCoordinator"
-    participant Child as "child session"
-    participant Pager as "parent AgentView"
-
-    Parent->>Task: spawn_subagent(spec, background)
-    Task->>Backend: spawn request
-    Backend->>Coord: SubagentEvent::Spawn
-    Coord->>Coord: resolve role, persona, model, cwd, tools, context
-    Coord->>Child: create child session and run prompt
-    Child-->>Pager: child lifecycle and ACP updates
-    Child-->>Coord: completed / failed / cancelled
-    Coord-->>Parent: tool result or completion reminder
-    Pager->>Pager: replay, peek, or switch to child view
+    participant Parent as 父回合
+    participant Task as TaskTool
+    participant Backend as 子任务后端
+    participant Coord as 协调器
+    participant Child as 子会话
+    participant Pager as 父视图
+    Parent->>Task: spawn_subagent<br/>(spec, background)
+    Task->>Backend: 创建请求
+    Backend->>Coord: Spawn 事件
+    Coord->>Coord: 选角色、模型、目录<br/>工具和上下文
+    Coord->>Child: 建会话并运行
+    Child-->>Pager: 生命周期和 ACP 更新
+    Child-->>Coord: 完成、失败或取消
+    Coord-->>Parent: 工具结果或完成提醒
+    Pager->>Pager: 回放、预览<br/>或切换视图
 ```
 
 The `TaskTool` in
@@ -424,9 +420,9 @@ not adopted.
 Eino-Agent's current owners are documented in
 [`query-engine.md`](../../../architecture/runtime/query-engine.md),
 [`tasks-and-agents.md`](../../../architecture/runtime/tasks-and-agents.md),
-[`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md),
-[`sessions.md`](../../../architecture/tui/contracts/sessions.md), and
-[`terminal-lifecycle.md`](../../../architecture/tui/contracts/terminal-lifecycle.md).
+[`events.md`](../../../architecture/tui/events.md),
+[`session-picker.md`](../../../architecture/tui/session-picker.md), and
+[`terminal-lifecycle.md`](../../../architecture/tui/terminal-lifecycle.md).
 
 | Concern | Grok Build snapshot | Eino-Agent current direction | Consequence |
 |---|---|---|---|

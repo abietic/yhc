@@ -13,27 +13,26 @@
 
 ## 行为约定
 
-The benchmark numbers below are diagnostic baselines, not portable pass/fail
-thresholds. The ordinary test gate owns user-visible p95 budgets:
+下列上限取自[交互热路径测试](../../../internal/tui/performance_bench_test.go)、[稳定帧测试](../../../internal/tui/g11f2_performance_test.go)和[磁盘读取测试](../../../engine/session/inspect_performance_test.go)。每项单独取 p95，超过上限才失败。
 
-| Path | Gate |
+| 从操作到可见结果 | p95 上限 |
 |---|---:|
-| ordinary key to rendered frame | `< 50 ms` p95 |
-| cached in-memory Agent thread switch plus frame | `< 100 ms` p95 |
-| 20-Agent attention search plus picker overlay | `< 50 ms` p95 |
-| 256-message first usable Agent transcript | `< 100 ms` p95 |
-| 64 stream events reduced into a visible frame | `< 500 ms` p95 |
-| 10K disk-backed transcript initial recent view | `< 500 ms` p95 |
-| high-frequency streaming redraw | `<= 30 fps` |
-| 10K frozen-history steady dirty frame | `< 20 ms` p95 |
-| 100 live-sidebar-row steady frame | `< 50 ms` p95 |
+| 普通按键到画面更新 | 50 ms |
+| 内存中有 1 万条消息，重组可见行 | 50 ms |
+| 在 20 个已有视图的 Agent 间切换并出帧 | 100 ms |
+| 在 20 个 Agent 中搜索待处理项并显示选择框 | 50 ms |
+| 首次打开 256 条消息的子会话，显示可用内容 | 100 ms |
+| 处理一批 64 个流式事件并出帧 | 500 ms |
+| 后台事件到进度可见 | 500 ms |
+| 从磁盘上的 1 万条记录打开最近消息 | 500 ms |
+| 已冻结 1 万条历史消息，视口失效后重绘稳定帧 | 20 ms |
+| 侧栏有 100 行实时状态，绘制稳定帧 | 50 ms |
 
-The 10K in-memory transcript benchmark explicitly dirties the viewport cache on
-every iteration. It therefore measures visible-row assembly with frozen item
-caches, not the no-op cached `View()` fast path. The 20-Agent switch benchmark
-uses already materialized per-thread views, which is the product contract for
-normal navigation. Durable transcript loading has its own disk-backed recent
-projection gate.
+内存测试每次都让视口缓存失效。稳定帧还要验证预热后没有重新渲染已完成的历史项，进入缓存的数量受视口限制。切换已有视图、首次加载子会话和从磁盘读取分别计时。
+
+流式重绘另有静态检查，要求 `streamBatchWindow` 至少为 `time.Second / 30`。这个间隔无法证明实际帧率。
+
+以下数据来自 2026-07-26 的机器与测试版本。跨机器验收使用上表的上限。
 
 ## Baseline
 
@@ -114,15 +113,12 @@ hiding frozen-item re-segmentation or a full-history render.
 
 ## 复现步骤
 
-Run the benchmark command above after changes to `ChatView`, runtime selectors,
-thread view cloning, event batching, session inspection, or responsive
-rendering. Run `TestTUIHotPathPerformanceBudgets` and
-`TestG11F2SteadyFramePerformanceBudgets` in an uninstrumented
-`go test ./internal/tui` invocation; coverage instrumentation is diagnostic and
-the timing tests skip it rather than treating instrumented p95 as product
-latency.
+在仓库根目录用未插桩的测试程序复测。加覆盖率时，部分计时检查会跳过，请核对每条 p95 输出和结构断言。
 
-Keep `TestInspectRecent10KPerformanceBudget` and
-`TestG11F2SteadyFrameKeepsFrozenHistorySegmentedAndViewportBounded` in the
-normal test gate. Do not replace those p95/structural checks with
-machine-specific nanosecond assertions.
+```bash
+scripts/go-cache go test ./internal/tui ./engine/session \
+  -run '^(TestTUIHotPathPerformanceBudgets|TestG11F2SteadyFrame|TestInspectRecent10KPerformanceBudget)' \
+  -count=1 -v
+```
+
+定位耗时或分配变化时，再运行[原始基准命令](#baseline)，一并记录机器、版本、预热状态与采样次数。

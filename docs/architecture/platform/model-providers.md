@@ -1,9 +1,11 @@
 # 模型路由、账号与凭据
 
 **Status:** current
-**Last verified:** 2026-11-21
+**Last verified:** 2026-12-23
 
-> **Ownership:** `engine/provider.Runtime` 管理路由与适配器，`engine/auth` 读取凭据，`engine/model` 判断模型能力。
+> **Ownership:** 从用户设置选择模型，确定每次请求的身份、切换条件和可恢复状态。
+
+要让某个模型生效，先看[配置示例](../../guides/models.md)。已经选对模型但请求被拒绝，查[适配器怎样处理消息](model-adapters.md)。
 
 ## 从一次失败定位模型路由
 
@@ -11,897 +13,119 @@
 |---|---|---|
 | 配置的模型没有生效 | [来源与优先级](#路由解析的优先级) | [命名配置](#编译受信任的模型配置) |
 | 主模型过载后没有切换 | [重试与切换条件](#过载时的切换上限) | [推理档位](#推理强度) |
-| 模型可用却不能处理附件 | [请求能力检查](#模型请求的能力约束) | [不同适配器](#各提供方的适配器) |
+| 模型可用却不能处理附件 | [请求能力检查](model-adapters.md#模型请求的能力约束) | [不同适配器](model-adapters.md#各提供方的适配器) |
 | 重启后选择发生变化 | [持久绑定](#保存与恢复主路由) | [诊断输出](#诊断可读取的信息) |
-
-## 模型运行时
-
-The provider runtime separates source authority, deterministic route
-resolution, and client creation. `NewConfiguredRuntime` first compiles user
-and project layers into one non-secret portfolio snapshot. A selected named
-profile or the internal `legacy.main` profile is then constructed eagerly;
-other admitted routes remain lazy. CLI and ACP both inject this runtime as the
-`QueryEngine` model resolver.
-
-The runtime also exposes one detached, non-secret inventory of configured
-profiles. QueryEngine overlays the active logical binding and dispatch guard;
-commands, TUI, plain/headless startup, and ACP project that shared state.
-Manual profile changes and supported reasoning changes use one
-checkpoint-before-live-mutation transaction. Sessions persist an additive
-binding v1 and re-admit it before provider dispatch after resume. Role
-execution and overload-only failover now use the same inventory and binding
-identities.
 
 ## 路由解析的优先级
 
-Legacy resolution records safe source metadata while keeping credential
-values private. Precedence is field-specific:
+CLI 和 ACP 都用 `NewConfiguredRuntime` 编译配置。启动时构造选中的命名 profile 或内部的 `legacy.main`。独立的 MCP 服务不会创建模型运行时。旧式配置按字段分别解析。
 
-| Field | High-to-low precedence |
+| 字段 | 从高到低 |
 |---|---|
-| Provider | ranked candidates: explicit provider (rank 4), `PROV` (3), config (2); a provider-qualified or detected model carries its model source rank and can override a lower-ranked provider; if still unset, infer from the first provider-specific key, then the credential store |
-| Model | explicit model (rank 4) → `PROV_MODEL` (3) → config (2) → alias expansion; a higher-ranked conflicting provider clears it to the selected-provider default |
-| API key | explicit key → applicable `PROV_API_KEY` → provider-specific environment → config → credential store |
-| Base URL | explicit URL → applicable `PROV_BASE_URL` → config → provider-specific environment → provider default |
-| Max tokens | explicit value → config |
-| Model aliases | configured aliases, then explicit aliases override by normalized name |
+| 提供方 | 显式参数、`PROV`、设置。都缺失时还可从专用密钥环境变量及凭据库推断。 |
+| 模型 | 显式参数、`PROV_MODEL`、设置。先合并别名，同名时显式别名覆盖配置。 |
+| 密钥 | 显式密钥、适用的 `PROV_API_KEY`、提供方环境变量、设置、凭据库。 |
+| 端点 | 显式地址、适用的 `PROV_BASE_URL`、设置、提供方环境变量、默认地址。 |
+| 输出上限 | 显式值、设置。 |
 
-Generic `PROV_*` credential/URL values apply only when `PROV` is absent or
-selects the route being resolved. Provider-qualified models and aliases
-participate in conflict detection rather than forming one universal precedence
-step.
-
-Supported canonical adapters are Agentic Claude, OpenAI, Gemini, DeepSeek,
-GLM, Kimi, Qwen, and Ark. Public aliases normalize to those IDs.
+提供方和模型按来源一起比较。模型自带或能推断出的提供方沿用模型的来源等级，可覆盖低等级的提供方。高等级的提供方与模型冲突时，清除冲突的模型，使用该提供方的默认模型。通用密钥和端点只在 `PROV` 为空或与目标提供方一致时适用。跨提供方解析备用路由时，清除通用环境值。
 
 ## 编译受信任的模型配置
 
-User settings are the only authority for `provider_accounts`,
-`model_profiles`, metadata overrides, role bindings, failover definitions, and
-the default `model_profile`. Project settings may select only a user profile
-whose `project_selectable` flag is true. If a project file contains any
-forbidden portfolio definition key, the loader removes the entire project
-portfolio subset before typed decoding and emits one stable diagnostic naming
-only the keys and source path. Unrelated project settings still merge
-normally.
+用户设置定义 `provider_accounts`、`model_profiles`、元数据、角色、回退策略及默认 `model_profile`。项目只能选择用户明确标记 `project_selectable` 的 profile。若项目越权定义配置，加载器会在类型解码前移除项目的整组模型配置，诊断只列来源路径和键名。其他项目设置仍正常合并。
 
-Portfolio account authentication is one of:
+| 账号认证方式 | 客户端如何取得凭据 |
+|---|---|
+| `env` | 读取指定名称的环境变量 |
+| `credential` | 通过 [`ResolveNamedCredential`](../../../engine/auth/auth.go) 读取具名记录 |
+| `provider_default` | 查缓存前先解析到具体的提供方环境变量或凭据库来源 |
 
-- `env`, naming the exact environment variable read during client
-  construction;
-- `credential`, naming an opaque `engine/auth` record; or
-- `provider_default`, lowered to the existing concrete provider environment
-  or credential-store source before cache lookup.
+账号端点限绝对 HTTP(S) 地址，去掉写法差异后才比较。包含用户信息、查询或片段的地址会被拒绝。明文 `api_key`、自定义请求头、未知嵌套字段、同层混用命名和旧式选项、项目越权选择也不能通过校验。
 
-Plaintext `api_key`, arbitrary headers, unknown nested fields, unsafe URLs,
-mixed profile/legacy selection in one source layer, and unauthorized project
-selection fail validation. Account endpoints allow only absolute HTTP(S)
-URLs without userinfo, query, or fragment and share one canonical form.
-
-`PortfolioSnapshot` retains canonical accounts, profiles, per-field model
-metadata provenance, effective role/failover definitions, a separate
-explicit-role presence map, and a deterministic revision. The revision
-excludes credentials, credential hashes, diagnostics, source paths,
-timestamps, and map iteration order. Role execution consumes only explicit
-optional-role presence. Each logical request resolves one detached failover
-chain from the validated role policy without constructing alternate routes.
+`PortfolioSnapshot` 保存规范化账号与 profile、每个字段的来源、有效角色与回退策略，并单独标记哪些角色确实由用户配置。版本由这些事实确定，不包含凭据及其摘要、诊断、源路径、时间戳或映射的遍历顺序。
 
 ## 路由选择与回退
 
-- `NewConfiguredRuntime` is the shared CLI/ACP compiler/runtime boundary.
-- `NewRuntime` remains the direct legacy compatibility constructor.
-- `ResolveModel` resolves a model spec without network client creation.
-- `PrepareModel` resolves and creates a route, used by CLI/ACP to fail fast for
-  an explicitly configured legacy fallback.
-- `routingChatModel` examines the per-call model option, resolves its provider,
-  lazily obtains the client, rebinds current tool metadata, and forwards the
-  provider-local model name.
-- `RouteIdentity` contains provider, canonical endpoint, concrete auth
-  kind/reference, and adapter digest. Profile ID, provider-local API model,
-  resolved credential, and credential hash are excluded. Profiles sharing one
-  route reuse a client while forwarding their own API model; endpoint,
-  auth-reference, or adapter differences isolate clients.
-- `runCanonicalModelRound` owns one logical-request coordinator. Same-route
-  retry returns a typed overload result to that coordinator; the provider
-  runtime owns candidate admission, construction, and route dispatch.
-- `Runtime.InventorySnapshot` returns a detached, sorted view without
-  constructing a client. Entries contain selectors, display/provider/API-model
-  labels, effective metadata, reasoning default, and one-way route/metadata
-  digests; account, endpoint, auth, client, and health state are absent.
-- `Runtime.ResolveInventorySelector` gives exact normalized profile IDs
-  precedence. Legacy resolution uses `legacy:<selector>` unless the runtime is
-  itself legacy-bound; profile/legacy collisions therefore cannot silently
-  switch namespaces.
-- `Runtime.ResolveRoleCall` is side-effect-free. It returns one detached,
-  non-secret snapshot for fixed `main`, `explore`, `plan`, `general`, or
-  `summary` role identity, selected profile/provider/API model, revision and
-  digests, known limits, admitted dynamic requirements, and exact applied
-  effort without constructing a route.
-- `QueryEngine.ChangeModel` resolves and validates a candidate before the
-  active-turn lock, rechecks route generation and reasoning under that lock,
-  durably checkpoints the binding, and only then mutates live state. A
-  definite write failure leaves the prior binding and block unchanged. An
-  uncertain write installs a process-local dispatch block that requires
-  Session reload.
-- P30.1c rich turns are admitted only for the selected main route. Because
-  `SummaryModel` has no independent route/capability binding, proactive
-  auto-compaction remains deterministic for that live turn instead of sending
-  its ordered media to the summary route.
-- P30.3 media recovery is separate from generic overload fallback. One exact
-  logical round may retry the selected rich route once and then call at most
-  one distinct fallback only after a fresh route resolution, `supported`
-  capability result with non-empty provenance/current generation, and exact
-  ordered current-modality admission. The engine freezes that binding and
-  rechecks it immediately before the alternate call; generic fallback options
-  are disabled during the recovery sequence.
+| 调用 | 可以做什么 | 何时创建客户端 |
+|---|---|---|
+| `InventorySnapshot`、`ResolveInventorySelector` | 查看可选项并按规范化 ID 匹配。命名 profile 优先，除旧式绑定外需用 `legacy:<selector>` 明确选择旧命名空间。 | 不创建 |
+| [`ResolveModel`](../../../engine/provider/runtime.go) | 按当前策略解析模型名称，返回 `ResolvedConfig`。 | 不创建 |
+| [`ResolveRoleCall`](../../../engine/provider/role_resolver.go) | 校验角色路由，返回含配置版本、能力要求、限制和实际推理档位的 `RoleCallSnapshot`。 | 不创建 |
+| `PrepareModel` | 提前验证显式指定的旧式备用路由。 | 准备时创建 |
+| `routingChatModel` | 按本次请求的模型选客户端，重新绑定工具元数据并转交提供方使用的模型名。 | 按需创建或复用 |
 
-The former fixture-only ADK provider wrapper was retired in P13.6b.
-`runCanonicalModelRound`, its project-owned attempt coordinator,
-`CallModelWithRetry`, and `routingChatModel` are the only query-kernel attempt,
-retry, fallback, and route owners beneath the single live ProjectGraph kernel.
+客户端按 `RouteIdentity` 同步缓存。身份包含提供方、规范化端点、实际认证方式和引用、适配器摘要。profile 名、API 模型名、密钥及其摘要都不参与该键。共享客户端的 profile 仍分别传递模型名。身份相同也要[复核当前凭据及私有推理来源](model-adapters.md#何时能续接-openai-私有推理)。不使用的 profile 无需读取密钥。
 
 ## 过载时的切换上限
 
-Every admitted model round freezes the current portfolio revision, fixed role,
-primary, ordered alternates, dynamic requirements, projection policy,
-cancellation, messages, system prompt, tool schemas, and shared budgets. A
-new logical request always starts from the current primary. Same-route retry
-keeps the same attempt and retry identity; an admitted different profile
-creates the next monotonic attempt.
+每个逻辑请求从当前主路由开始。`runCanonicalModelRound` 冻结配置版本、角色、主备顺序、能力要求、展示策略、取消信号、消息、系统提示、工具定义及预算。旧式 `fallback_model` 只允许一个不同的备用模型、一次切换、最多六次提供方调用，所有尝试共用 45 秒期限。下一次请求仍从主路由开始。
 
-Before `ResolveFailoverChain`, the canonical round derives one provider-neutral
-input-fit estimate from that immutable request. Normalized messages and the
-system prompt use the existing compact message heuristic; a non-empty tool list
-uses its complete detached JSON representation, including serializable
-`ToolInfo.Extra`. Additions saturate at the platform integer maximum rather
-than wrapping. The estimate is context admission only, not provider billing or
-an output-token reservation.
+| 发生了什么 | 下一步 | 计数与输出 |
+|---|---|---|
+| 429 | 只允许同路重试 | 仍属于当前尝试，实际调用共用预算 |
+| 分类为 `overloaded` | 按顺序检查候选的身份、能力、输入模态、推理档位和上下文容量 | 不合格、重复或构造失败只记跳过，不消耗调用、尝试或切换名额 |
+| 备用路由构造成功且旧输出可撤销或未公开 | 旧尝试发出 `discarded`。如有可撤回的临时内容，再精确撤回该次展示。新尝试发出 `started`。 | 新 profile 消耗一次切换。工具绑定、推理参数、用量准入和原请求还原通过后，实际派发才计一次调用 |
+| 网络、认证、协议、持久化、未知错误或用量不明确 | 结束或按错误类别交给[恢复流程](../runtime/recovery.md)，不能用过载策略换模型 | 取消、到期和预算耗尽也不能再开尝试。未能继续的失败尝试以 `failed` 结束 |
 
-Only typed `overloaded` may switch profiles. 429 remains same-route retry.
-Transport, timeout, authentication, authorization, invalid request,
-policy/content rejection, cancellation, deadline, context overflow,
-conversion, protocol, persistence, primary route construction, ambiguous
-usage, and unknown failures cannot switch. Capability, modality, reasoning, context,
-duplicate/current-profile, and route-construction candidate rejection emits a
-bounded skip before dispatch and consumes no provider call, switch, or attempt.
+候选容量估算包含规范化消息、系统提示和工具的完整可序列化 JSON，包括 `ToolInfo.Extra`。整数加法饱和到平台上限。这个估算只判断输入能否装下，费用和输出预留见[预算](../runtime/budgets-and-limits.md)。
 
-One provider-call count, switch count, and absolute deadline span all retries
-and routes. Each actual dispatch consumes exactly one call only after tool
-binding, effort lowering, usage admission, and immutable-request restoration
-succeed. A constructable alternate is confirmed before visible TUI output is
-retracted and before a switch is consumed.
+换 profile 前只在请求副本里移除推理、签名和提供方私有元数据。失败尝试仍结算用量，归属到逻辑请求、尝试、profile 和重试。只有完整判定成功的结果才写入助手和工具历史，收集流式输出时不执行工具。
 
-Once that alternate is constructable, the failed attempt emits `discarded`
-with typed overload and `never_started` or `discarded` output disposition. An
-exact tombstone follows only for retractable TUI output; the admitted next
-attempt then emits `started` before its provider dispatch. A switched attempt
-does not also emit `failed`, which remains terminal for an attempt that cannot
-continue.
+TUI 按尝试标识撤回临时文本、思考和未提交的工具显示，在新尝试开始时提示一次。Plain、Headless、ACP 和默认库调用一旦公开助手内容就不能这样切换。Plain 和 Headless 只向 stderr 输出切换提示，ACP 用 `_session/status`，库保留类型化事件。提示只有规范化的备用 profile 和切换次数，不写入会话记录或结构化输出。
 
-Before a different profile receives history, the coordinator removes legacy
-reasoning, structured reasoning/signature parts, and message-level provider
-metadata from an attempt-local clone. Canonical public text/tool history and
-the private source history remain unchanged.
-
-Failed output remains attempt-local. Provider usage is still settled and
-attributed to the logical request, attempt, profile, and retry; ambiguity is
-terminal. The deferred model-round collector cannot execute a tool. Only a
-completely classified successful attempt enters canonical assistant/tool
-history.
-
-All DeepSeek terminal responses publish usage only when input, output, total,
-cached-input and reasoning counters are explicit, nonnegative and internally
-consistent. A completed or incomplete response keeps its content and status
-when its usage is missing or invalid, but exposes no token receipt; strict
-accounting stops before committing its tools and retains the reservation.
-
-Explicit zero counters remain known usage. Failed terminal responses retain a
-valid receipt on the typed error, and shared execution settles it while
-preserving the original failure. Reserved bounds still apply, interrupted
-streams remain unknown, and a known cost never makes a failed response
-successful.
-
-DeepSeek streaming attempts also publish bounded transport evidence into the
-optional `RunUsageRecord.Diagnostics` field. The adapter reports HTTP status,
-SHA-256 hashes of allowlisted request IDs and typed response IDs, transport
-phase, body bytes read, validated SSE event count/sequence, terminal-event and
-usage presence, and a finite termination category. An early response ID remains
-available when the stream disconnects before its terminal event. A validated
-failed response can carry authoritative usage while remaining a failure.
-
-[`providerdiag.Observer`](../../../engine/internal/providerdiag/providerdiag.go)
-owns the per-call observation; `withProviderUsageResponseObserver` in
-[`run_usage_ledger.go`](../../../engine/execution/run_usage_ledger.go) associates
-it with the admitted call. Observations cannot alter settlement, release a
-reservation, authorize retry, or mutate a settled record.
-
-The sink is
-synchronous under the observer mutex and takes only the usage-owner mutex;
-usage snapshots do not acquire the observer mutex. No raw identifiers,
-headers, endpoints, credentials, prompt, reasoning or response text enter this
-diagnostic.
-
-Non-streaming calls and adapters without a bridge omit the field.
-The observation describes the configured HTTP hop; a proxy's disconnect does
-not establish whether its upstream provider or another network hop failed.
-
-TUI attaches assistant, thinking, and uncommitted tool projection to the exact
-attempt, removes only a tombstoned attempt, and shows one bounded warning for a
-later `started` attempt. Plain and Headless write the same safe notice only to
-stderr; ACP uses `_session/status`; library callers retain typed events without
-a forced writer.
-
-Notices contain only the normalized fallback profile and
-switch count and never enter canonical assistant history, transcripts, or
-structured headless output. Plain/headless, ACP, and default library consumers
-remain non-retractable after visible assistant output. Attempt facts remain
-process-local runtime events and add no Session schema. Standalone MCP has no
-model runtime.
-
-Legacy `fallback_model` compiles into this same policy with one alternate, one
-switch, six provider calls, and a 45-second deadline. There is no hidden
-last-success route, adaptive health, Retry-After cooldown, or background probe.
-Eino v0.9.13 provider models remain dispatch leaves; its failover wrapper is
-not an owner.
+带图输入最初只准许选定路由。`media_size` 有[单独的恢复次数和重新准入条件](../runtime/recovery.md#media-size)，恢复期间关闭普通过载回退。没有独立媒体能力绑定的摘要模型也不会接收本轮媒体。
 
 ## 按 Agent 角色选择模型
 
-The root call uses its admitted P29.2 `main` binding. Explore, Plan, and other
-Agents map to `explore`, `plan`, and `general`. An explicitly configured
-optional role wins; otherwise Explore/Plan may consume a truthful trusted
-`SubagentModel` injection, and the remaining path dynamically inherits the
-current durable main binding. Project Agent-definition text and model-produced
-tool arguments are never route authority.
+根会话用 `main`。Explore、Plan 和其他子 Agent 分别映射到 `explore`、`plan`、`general`。显式角色配置优先。没有配置时，Explore 和 Plan 可使用宿主可信注入的 `SubagentModel`，其余情况继承当前主绑定。项目里的 Agent 描述和模型生成的工具参数没有改路由的权限。
 
-Child role resolution finishes after `AgentRunner` assigns exact identity and
-worktree scope but before durable execution admission. The initial Session
-writes the original Agent name/type, fixed `model_role`, and exact binding v1
-before executor entry. Record and Execute share one process-local frozen call.
-Resume re-admits the persisted binding and validates the fixed role instead of
-re-running current role policy. An old child without role/binding retains
-legacy parent inheritance and upgrades only on its next admitted execution.
+`AgentRunner` 分配身份与工作树后，在允许持久化执行前确定子角色。初始会话写入 Agent 名称、类型、`model_role` 和绑定 v1，记录和执行共用同一份已确定的调用信息。恢复时重新校验保存的角色和绑定。缺少这两项的旧子会话延续父级继承，下一次获准执行时才升级。
 
-Only an enabled root best-effort tool-use summary consumes `summary`. Child
-summaries remain disabled. Auto/manual compaction, long-session memory and
-dream, WebFetch, permission classifiers/explainers, callback progress
-summaries, and the P22 reviewer retain their existing model owners. WebFetch
-uses the default route of its own injected provider model for page summaries.
-
-For a named profile, its selector, provider and configured effort travel with
-the call so the run can reserve its cost before sending it. Raw page fetches
-skip the model call. Role
-routing changes no ProjectGraph, retry, stream/tool commitment, permission,
-worktree, cancellation, transcript, or child lifecycle owner.
+只有启用的根会话工具调用摘要使用 `summary`。子会话不启用此摘要。压缩、记忆、权限分类和解释、回调进度及下述评审各自选择模型。WebFetch 抓取原文不调用模型，页面摘要走其注入模型的默认路由，具名 profile 随调用携带选择器、提供方和推理档位，以便提前预留费用。
 
 ## 权限评审的独立路由
 
-P22.2a adds an independent provider factory for the opt-in permission-review
-shadow. [`NewApprovalReviewer`](../../../engine/provider/reviewer.go) requires
-an explicit provider, model, and positive timeout. It creates a dedicated
-client and one bounded generation call; it never reuses the actor
-`provider.Runtime`, falls back to the actor model, or performs implicit
-cross-provider routing.
+CLI 或 ACP 显式开启影子评审后，[`NewApprovalReviewer`](../../../engine/provider/reviewer.go) 要求明确的提供方、模型和正超时。它用独立客户端，在统一期限内对精简的版本化请求做一次生成，严格解析有大小上限的 JSON。结果如何影响工具见[权限裁决](../capabilities/permissions.md)。
 
-The reviewer route deliberately ignores generic actor `PROV`,
-`PROV_MODEL`, `PROV_API_KEY`, and `PROV_BASE_URL` values. An explicit reviewer
-credential or the selected provider's own environment/credential source may
-still construct that route. Initialization failures redact the exact configured
-API key and base URL.
-
-The factory accepts only the versioned, data-minimized permission-review
-request and returns a strict bounded JSON result under one absolute deadline.
-QueryEngine owns request/action/policy binding and every permission outcome;
-the provider factory cannot grant, prompt, persist, or dispatch. CLI and ACP
-construct this route only when their shadow flag is set. The independent
-standalone MCP server constructs no reviewer.
-
-## 各提供方的适配器
-
-Provider adapters remain intentionally distinct. Even when endpoints are
-OpenAI-compatible, credential variables, defaults, request metadata, thinking
-fields, tool-call chunks, and response conversion differ. `agenticChatModel`
-normalizes the Eino AgenticModel boundary without erasing provider construction
-or metadata semantics.
-
-DeepSeek uses the project-owned
-[`agenticdeepseek`](../../../engine/provider/agenticdeepseek/model.go) Eino adapter. It
-posts directly to DeepSeek's
-[Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/) with project-owned request,
-response, typed-error, and semantic-SSE types; it does not route through the
-OpenAI SDK or the former Eino OpenAI Chat Completions ACL.
-
-Responses calls are
-stateless, so the adapter sends the complete admitted history on every call and
-does not use `previous_response_id` or `store`. A stream succeeds only after a
-monotonically ordered `response.completed` or `response.incomplete` terminal
-event. `response.failed`, malformed events, a truncated stream, or the legacy
-`data: [DONE]` marker fail the attempt.
-
-[`deepseek-flash`](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
-is the current text-and-image DeepSeek API model (V4.1 Flash), with a 1M
-context window and a 384K maximum output. The
-[Models API catalog](https://api-docs.deepseek.com/api/list-models/) gives the
-exact limits as 1,048,576 context tokens and 393,216 output tokens for both
-Flash and V4 Pro, rather than decimal approximations.
-
-The exact compatibility names
-`deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` now serve current Flash;
-their metadata remains image-capable and carries a deprecation/successor notice.
-The default route, short `deepseek` alias, and curated picker use the current
-name. Explicit legacy API model identities are preserved for configured routes
-and Session resume.
-
-Rich-prompt admission reads detached exact catalog
-capabilities through `LookupExactCapabilities`, independently of picker
-membership; substring-matched custom models receive no built-in authority.
-Following the official
-[vision contract](https://api-docs.deepseek.com/zh-cn/guides/vision/), the
-adapter preserves mixed text/image order and accepts HTTP(S), supported base64
-data URLs, and DeepSeek Files API `file_id` references in user input; Responses
-tool outputs may also carry images.
-
-Image input fails locally for every other
-DeepSeek model, including V4 Pro, instead of relying on placeholder or downgrade
-behavior. Request size, per-image inline size, image count, URL scheme/length,
-MIME type, detail, and file-ID shape are bounded before dispatch. The classic
-YHC message bridge currently supplies URL and base64 images; direct Eino callers
-can use the adapter's typed file-ID block constructors. Flash and V4 Pro admit
-the exact Responses efforts `none`, `low`, `high`, and `max`; compatibility
-effort aliases that the provider would clamp remain rejected locally.
-
-The YHC DeepSeek factory enables attempt-local image transport preparation.
-For `auto` (or omitted) detail, a valid inline PNG between 256 KiB and 5 MiB
-may be replaced only in the wire request by a smaller delivery copy. The
-profile preserves aspect ratio, limits the long edge to 8192 and pixels to
-1,690,000, and uses JPEG quality 85 for opaque images or PNG for transparency.
-
-This follows the official vision guide's approximately 1300×1300 pre-model
-pixel budget instead of uploading full-resolution clipboard PNGs on every
-stateless round. A derivative must reduce bytes by at least half. Small,
-invalid, animated, already compact, and over-bound images remain unchanged;
-`high` and `original` preserve exact encoding.
-
-Canonical messages, durable
-media, input order, and explicit detail remain unchanged. There is no hidden
-Files upload, remote retention, or cross-request image cache. Direct SDK callers
-keep exact encoding unless they enable `Config.OptimizeImageTransport`.
-`TestDeepSeekLargeAutoPNGUsesBoundedTransportCopy` covers the production
-factory and classic bridge through both Generate and Stream.
-
-Transport errors keep the original cause available through `Unwrap` for
-cancellation and failure classification. Their public message exposes only a
-finite `reason` and `phase` categories, never arbitrary transport text, hostnames, URLs, or
-credentials.
-
-This does not add transport retry or cross-provider failover.
-Responses transport phases record the furthest observed trace milestone: DNS,
-connect, TLS handshake, request upload, request sent, and response headers.
-`request_sent` means upload completed but no response header byte was observed;
-`response_headers` requires `GotFirstResponseByte`.
-
-These are progress markers,
-not proof of the network fault's location. Per-request atomic trace state
-composes with the caller's trace and cannot regress because of a late parallel
-connection event.
-SSE reader failures after the HTTP response was accepted carry
-`phase=response_body`, preserving the original error identity and bounded
-reason.
-
-This identifies a body-read failure, without attributing it to a
-particular server, proxy, or network component.
-The shared model round emits a stream failure as a diagnostic attachment,
-separate from any assistant text already delivered. It cannot replace that
-text under the same message identity; the original failure remains the terminal
-cause and failed streamed tool calls remain uncommitted.
-
-When the global default is a standard `*http.Transport`, default Responses and
-Files clients share a provider-owned clone with a bounded 30-second TLS
-handshake instead of the standard 10 seconds, preserving connection reuse
-across model roles and file operations. A caller's nonstandard global transport
-is reused unchanged. Request
-timeouts and context cancellation still bound the entire call; HTTP/2 and
-certificate verification remain unchanged.
-
-An explicit `HTTPClient` remains
-authoritative and is never modified.
-`TestDeepSeekFlashRichTurnSurvivesHistorySnip` exercises typed prompt admission,
-history snipping, route resolution, max effort, and the actual Responses wire
-while preserving the current image bytes and text/image order.
-
-The same package exposes a separate project-owned DeepSeek
-[`FilesClient`](../../../engine/provider/agenticdeepseek/files.go) for image and
-document resource lifecycle. It appends `/files` to the validated API root and
-supports bounded upload, cursor listing, metadata retrieval, and deletion.
-`UploadFileParams.Purpose` defaults to `user_data`; the explicit
-`text_recognition` and `rich_layout_recognition` purposes enable the
-[document parsing API](https://api-docs.deepseek.com/guides/document_parsing/).
-
-The form sends `purpose` before the file. Uploads require the exact reader size:
-images allow 64 MiB, other `user_data` files 32 MiB, and parsed documents
-100 MiB. Large `user_data` payloads must have a supported image signature to
-use the image limit. Optional creation-anchored lifetime remains one hour to
-30 days.
-
-Direct Eino callers use `NewFileIDDocumentBlock` to send ordered
-`input_file` references; URL/base64 documents, system-role documents, non-Flash
-models, and more than 20 document references fail locally. The service validates
-actual formats, page count, parsed-text size, and account concurrency.
-
-Parsing
-can finish and be billed after a disconnect; the client never retries uploads
-automatically. This resource client shares typed, bounded, redacted API and transport
-failures with the Responses adapter but does not become conversation or Session
-state; callers remain responsible for deleting files they no longer need.
-
-The [November 13 application APIs](https://api-docs.deepseek.com/updates/)
-are adapted through the project-owned Eino boundary. On November 15, the latest
-released Eino `agenticdeepseek` was still `v0.1.1`; the inspected main snapshot
-`fa3cb9b7ad6a` also used the OpenAI Chat Completions ACL, without the new typed
-application extensions. The adoption decision is `adapt`: retain the native
-Responses adapter and existing Eino version rather than replace them with that
-less capable transport.
-
-[`ApplicationConfig`](../../../engine/provider/agenticdeepseek/application.go)
-and `WithApplicationConfig` explicitly enable `deepseek_web_search`,
-`deepseek_read_url`, `safety_check` (`low`/`high`), and conversation titles on
-Flash.
-
-An empty per-call config disables inherited application settings. These
-options also pass through `provider.NewChatModel`'s classic Eino bridge. They
-are SDK opt-ins; CLI, TUI, ACP, and Desktop settings do not automatically enable
-them, upload documents, or replace YHC's local WebSearch/WebFetch tools.
-Web search and URL reading may be enabled together alongside local Eino
-functions; only local function calls enter YHC's tool dispatcher.
-
-Generate and terminal SSE metadata retain the title, URL citations with Unicode
-code-point offsets and output/content indexes, billed search/fetch/image-search
-counts, and opaque server-tool items. These items remain metadata and never
-become locally dispatched function calls.
-
-The classic message bridge preserves
-only the DeepSeek public application metadata for JSON persistence and replay;
-`kind`, `page`, `signature`, error, and unknown server fields survive. Canonical
-text and function arguments remain authoritative. Durable DeepSeek indexes
-preserve the order of text, local calls, and server items after JSON replay.
-Local replay keeps caller order when indexes are missing or invalid. Public
-metadata cannot inject client calls or grant private continuation reuse.
-
-The application route rejects incompatible structured output, top logprobs,
-forced function choices, and reserved web-tool function names before dispatch.
-With high safety review, Stream buffers at most 32 MiB of serialized chunks
-until the terminal verdict, suppresses refused content, and releases no partial
-content on failure or truncation. Other streams retain incremental delivery.
-
-Callers abandoning a review must cancel the request context; Eino reader Close
-alone is not an HTTP cancellation hook.
-Server-tool counts are separate from model tokens and are not a monetary
-receipt. `PrepareBudgetStream` rejects enabled server tools because token-only
-admission cannot bound their extra charges or multi-step inference; explicit
-`tool_choice: "none"` disables these tools and remains admissible. Parsed-file
-fees likewise remain the explicit resource caller's responsibility.
-
-`latest_reminder` remains outside Responses. [DeepSeekMedia](../../../engine/provider/deepseek_media.go)
-provides explicit SDK calls for PCM WAV transcription, complete WAV synthesis,
-and page-by-page OCR output. Typed Eino Lambda nodes can call these methods with a
-[metered budget](../runtime/budgets-and-limits.md) for seconds, characters, or pages.
-The SDK methods are available independently of chat and Desktop controls.
-
-GLM uses the project-owned
-[`agenticglm`](../../../engine/provider/agenticglm/model.go) Eino adapter. The
-audited Eino Ext snapshot has no GLM/Zhipu/Z.ai AgenticModel, while its
-DeepSeek and Qwen adapters delegate to an OpenAI Chat Completions ACL. YHC keeps
-the familiar `Config`, `New`, `Generate`, `Stream`, callback, and per-call tool
-shape, but posts directly to GLM's documented
-[`/chat/completions`](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash)
-endpoint with project-owned wire types. This is a dedicated provider contract,
-not use of an OpenAI SDK.
-
-Only the exact `glm-5.3`, `glm-5.3-flash`, and `glm-5.3-flashx` models
-are admitted. The adapter preserves
-historical `reasoning_content`, sends `thinking.type=enabled` with
-`clear_thinking=false` by default, lowers only `low`, `high`, or `max`
-reasoning effort, and enables `tool_stream` for streaming tool calls.
-
-It accepts
-ordered text; only Flash and FlashX accept HTTP(S)/base64 images, HTTP(S)
-video, and URL/base64/`file_id` files. Images with omitted or `auto` detail
-use GLM's native image representation without a wire detail field; explicit
-quality levels remain unsupported.
-
-This preserves the neutral product-input
-default without changing canonical image metadata. The effective per-call model
-is checked before dispatch. Unsupported forced tool choice, multimodal tool results, malformed
-provider envelopes, an SSE stream without `[DONE]`, and a stream without a
-finish reason fail locally or fail the attempt rather than downgrading.
-
-GLM terminal usage is validated before conversion and published exactly once,
-after `[DONE]`, including a final usage-only event after the finish reason.
-Callers abandoning an idle SSE stream must cancel its request context as well
-as close the Eino reader; Pipe Close alone cannot interrupt an HTTP read.
-Absent usage stays nil; malformed counts cannot become known-zero accounting.
-
-Cached input and reasoning output details survive both the Eino callback and
-classic runtime bridge. Native CNY prices are not inserted into the legacy
-USD-only cost fields or presented as free access. The opt-in canary exports
-counts for the offline native-currency reporter; the reproducible workflow and
-billing exclusions are owned by the
-[provider guide](../../guides/configuration-and-providers.md).
-
-The same package exposes a bounded
-[`FilesClient`](../../../engine/provider/agenticglm/files.go) for the official
-[`/files`](https://docs.bigmodel.cn/api-reference/%E6%96%87%E4%BB%B6-api/%E4%B8%8A%E4%BC%A0%E6%96%87%E4%BB%B6)
-resource lifecycle. It implements exact-size upload up to a conservative 20
-MiB, purpose-filtered cursor listing, and explicit deletion for the official
-`agent` and `user_data` purposes.
-
-`agent` resources belong to the Agent API;
-Chat Completions `file_id` input uses `user_data` and one of that purpose's
-document formats. The upload client sends a deterministic MIME type and rejects
-purpose/extension mismatches before dispatch. Remote file IDs are caller
-resources and are not persisted as conversation or Session state.
-
-Kimi uses the project-owned
-[`agentickimi`](../../../engine/provider/agentickimi/model.go) adapter with the
-[Responses contract](https://platform.kimi.ai/docs/api/responses). The initial
-slice admits only exact `kimi-k3` text, function tools and plain reasoning.
-YHC applies a conservative 1,000,000-token context bound and a 131,072-token
-output cap; this cap is the API default, below its documented maximum. K3.1,
-K2.x, media, namespace/custom/server tools and forced tool choice are not part
-of this slice. Missing USD prices remain unknown rather than free.
-
-K3 lowers only `low/high/max`, defaults to `max`, omits fixed sampling fields,
-and explicitly requests implicit `5m` cache writes. Historical reasoning is
-replayed as `reasoning_text`, including across user turns. The current OpenAPI
-states that encrypted reasoning is null; signatures and non-null encrypted
-content are rejected. No opaque continuation authority is inferred.
-
-The SSE parser checks event type, monotonic sequence, response identity and
-terminal consistency. It streams text/reasoning and publishes function calls
-only after a completed terminal snapshot; truncation and conflicting snapshots
-fail the attempt. Redirects and hidden retries are disabled. Missing usage
-stays nil; present usage requires complete valid counts, with cache read/write
-as disjoint input subsets and reasoning as an output subset.
-
-Counts reach the
-Eino callback and classic bridge without being added twice. Cache TTL is
-retained in the native response extension and invocation call record only when
-actually returned. Explicit cache-write zero remains distinct from missing detail
-through the typed terminal receipt; failed terminal usage is retained as well.
-Abandoning an idle stream requires context cancellation and reader close.
-Offline HTTP/SSE and QueryEngine tool-loop fixtures establish this wiring;
-real-provider acceptance and a Kimi price/reservation contract remain separate.
-
-`engine/auth` supplies provider-default credentials and exact named
-credentials only at client construction. `engine/model` owns model aliases,
-context-window and deprecation metadata, profile override validation,
-per-field provenance, and exact provider effort support. Provider routing and
-the engine role resolver consume that policy but do not redefine it.
-
-The project-owned `agenticChatModel` bridge also preserves terminal-only Eino
-chunks. It extracts Claude stop reasons, OpenAI and Ark response
-status/incomplete details, Gemini finish reasons, and DeepSeek/GLM/Kimi/Qwen extension
-finish reasons into the legacy `schema.ResponseMeta.FinishReason`. The query
-execution layer classifies those raw values centrally; the bridge does not
-choose tool disposition or alter provider routes.
-
-## 模型请求的能力约束
-
-Model interaction has three separate owners. This follows the useful common
-shape in the local Pi and DeepSeek Harness references without copying either
-runtime wholesale:
-
-1. QueryEngine and Session own model-neutral request intent, such as the
-   canonical reasoning effort selected by the user. They do not construct SDK
-   options or provider JSON.
-2. Exact-model metadata owns which values may be offered. Built-in facts are
-   derived only when the catalog model and selected adapter agree; a custom
-   profile may override the field with explicit provenance. CLI and ACP read
-   this admitted set instead of maintaining their own enums.
-3. The adapter policy validates the canonical value and lowers it into a
-   provider dialect immediately before dispatch. The resulting SDK option or
-   wire fields are attempt-local and are recomputed for every failover
-   candidate.
-
-This split prevents a model catalog entry from promising a feature that its
-selected adapter cannot serialize. It also prevents an adapter-wide feature
-from being advertised for an exact model whose capability remains unknown.
-Configuration compilation rejects explicit metadata or defaults that the
-adapter cannot lower. Runtime admission intersects exact-model metadata with
-the ordered adapter vocabulary once more, so model switches, Session resume,
-roles, failover, `/effort`, and ACP use the same decision.
-
-The durable semantic identifier accepts a bounded adapter-owned name rather
-than one project-global feature enum. Adding a new value therefore requires an
-adapter policy and authoritative model metadata, but not changes to Session,
-commands, or ACP schemas. Arbitrary unvalidated provider JSON is deliberately
-not a configuration surface: new model features should extend the typed
-semantic request and adapter lowering layers while keeping credentials,
-headers, retry, and failover authority outside model profiles.
-
-## 从 Classic 转换为 Agentic 输入
-
-The wider runtime currently owns classic `schema.Message` values.
-`agenticChatModel` converts them to Eino `schema.AgenticMessage` values only at
-the selected provider boundary. System, assistant, tool-result, reasoning,
-tool-call, response-metadata, and provider-option conversion have focused
-coverage.
-
-The user-input bridge is lossless for the classic input shapes it accepts.
-An empty `UserInputMultiContent` produces the existing single text block from
-`Message.Content`. A non-empty multipart value becomes the sole ordered source,
-so the bridge neither appends `Content` again nor duplicates a prompt created by
-`newUserMessage`.
-
-| Classic input part | Agentic content block | Preserved fields |
-|---|---|---|
-| Text | `UserInputText` | Exact text, including an empty string |
-| Image | `UserInputImage` | Exactly one URL or base64 source, MIME type, and detail |
-| Audio | `UserInputAudio` | Exactly one URL or base64 source and MIME type |
-| Video | `UserInputVideo` | Exactly one URL or base64 source and MIME type |
-| File, including PDF | `UserInputFile` | Exactly one URL or base64 source, MIME type, and optional name |
-
-Every multipart part is converted in message and part order before request
-options are normalized or the inner `AgenticModel` is called. Nil messages,
-nil or mismatched typed payloads, unknown or unsupported user-part types,
-ambiguous/missing media sources, and base64 media without a MIME type return
-an `AgenticInputConversionError`. `Generate` and `Stream` make zero inner-model
-calls for a rejected request, so local conversion failures cannot trigger a
-provider retry or fallback with a reduced payload. Existing non-user
-conversion remains unchanged.
-
-Agentic OpenAI private continuation is narrower than general
-classic-to-Agentic shape conversion. The public `Message.Extra` marker remains
-untrusted. Instead, a successfully completed canonical assistant response may
-receive one transcript-private `assistant-origin-binding/v1` sidecar.
-
-It binds
-the physical entry/version, message index, internal logical assistant ID, and
-canonical complete Message SHA-256 to the actual provider, account, API family,
-API model, route digest, and opaque credential origin used by that dispatch.
-Malformed, partial, legacy, or mismatched sidecars keep the Session readable
-but are ineligible.
-
-Every dispatch re-resolves its credential before cache reuse. The route
-registry uses a monotonic resolution attempt and an account-level current
-publication so an older credential, auth source, endpoint, or RouteIdentity
-cannot be republished after a newer account resolution succeeds. Published
-clients are immutable. Immediately before conversion, the router verifies the
-captured identity publication and account publication, then issues an internal
-client-bound one-attempt proof.
-
-Only a verified sidecar whose complete origin
-matches that current dispatch receives a non-nil typed
-`AgenticResponseMeta.OpenAIExtension` marker on the cloned Agentic message.
-Caller or persisted `Message.Extra` cannot mint that marker. Every other
-Agentic OpenAI path strips legacy and structured reasoning/signature state
-before transport. Other providers keep their prior input behavior.
-
-Origin persistence occurs only after complete Stream aggregation or successful
-Generate output and before the canonical turn can claim durable settlement.
-Failed, cancelled, partial, or persistence-failed output mints no origin. Exact
-load, branch, rewrite, repair, and Resume paths rebind from a verified physical
-source; summaries and changed payloads cannot inherit.
-
-The sidecar, origin
-fields, marker, reasoning, and signature are excluded from durable public
-entries, Session export, ACP New/Load/Resume wire output, TUI, Plain, task, and
-Agent projections. Rejections expose only bounded Generate/Stream counts and a
-stable reason code. Delivery evidence and rollback scope are in
-[`P38.0 Provider Reasoning Origin`](../../migration/history/runtime/p38-0-provider-reasoning-origin.md).
-
-The bridge deliberately excludes arbitrary `Message.Extra`,
-`MessageInputPart.Extra`, deprecated media `Extra`, and project-local path
-metadata from provider-visible blocks. Its formatted errors contain only
-bounded indexes and a stable reason code; the typed error retains role and part
-type for programmatic handling without formatting user-controlled values.
-
-`SubmitMessageWithImages`, the source-compatible rich
-`EnqueueUserInput` wrapper, and ordered `UntrustedPromptInput` admission share
-one strict engine-owned image validation boundary. New generic
-`RuntimeInputCoordinator` enqueue calls do not accept inline image payloads;
-the coordinator reads that shape only for legacy restart compatibility.
-
-The
-validator accepts at most 20
-PNG/JPEG/WebP/single-frame GIF images, 5 MiB decoded bytes each, 10 MiB per
-prompt, and 25,000,000 pixels each. Base64 must be canonical and whitespace
-free; declared MIME must normalize to the detected format; format structure
-must end exactly; and both bounded configuration and complete image decode
-must succeed. SVG, animated GIF/WebP, HEIC/HEIF, TIFF, malformed, truncated,
-mismatched, trailing-payload, and over-limit input fail with an index plus
-stable redacted reason code.
-
-Direct rejection occurs synchronously before prompt hooks, turn-start/model
-events, transcript/history mutation, or model dispatch and returns
-`TerminalImageError` plus one terminal event. Durable rejection occurs before
-ledger mutation through typed admission, and recovery rejects invalid
-persisted legacy image content rather than retrying it indefinitely. Direct
-submission first copies the caller slice, so later mutation cannot change the
-admitted request.
-
-`UserImage.Name` and `UserImage.Path` remain source-compatible entrypoint
-fields but are removed before durable queue storage and never enter Eino part
-`Extra`, the transcript, provider input, or formatted errors. Once admitted,
-`newUserMessage` preserves complete-text-then-images order, exact base64 bytes,
-and normalized MIME without a silent skip.
-
-`QueryEngine.SubmitPromptInput` is the separate version-1 immediate ordered
-boundary. Callers construct an immutable closed union with
-`NewPromptTextPart` and `NewPromptImagePart`; the engine preserves the exact
-text/image interleaving and image detail. The direct API is literal and never
-dispatches slash commands or parses `@model` overrides. It is not the durable
-runtime-input shape.
-
-For any ordered prompt containing an image, admission first reuses the strict
-generic validator, then resolves the exact selected provider route through
-`ModelResolver`. A named profile uses its own effective image metadata and
-provenance; `unknown` is not support and cannot fall through to a static
-registry answer. A legacy route retains the explicit
-`PromptCapabilityResolver` path. Missing or incomplete route facts, absent
-capability ownership, provider mismatch, `unsupported`, and `unknown` all fail
-before the user-prompt Hook or durable/model-visible mutation.
-
-Provider-facing admitted images live in a cryptographically random turn-local
-media store. Opaque `MediaRef` values bind store generation, ordered part
-identity, normalized MIME/detail, selected provider/model, engine route
-generation, and capability source.
-
-For a saved Session, P30.2a additionally
-copies the accepted bytes into the Session-private durable MediaStore and
-flushes one ref-backed transcript prompt before event or provider entry. That
-durable ref never becomes a caller-supplied or provider-facing identity. The
-Hook sees only the concatenated text parts. Its non-identical rewrite is
-accepted only for exactly one text part, so it cannot silently flatten or
-reorder a rich prompt.
-
-The binding is rechecked immediately before every rich model call. Model or
-Plan phase changes, Session activation, and close advance the route
-generation. A configured or provider-requested fallback cannot cross the
-binding: the engine returns `TerminalPromptInputError` before publishing a
-fallback transition or calling another route. Media stores zero decoded bytes
-and invalidate refs on every terminal and close path.
-
-P30.1c closeout evidence is retained in
-[`Ordered Prompt And Selected-Route Admission`](../../migration/history/runtime/p30-1c-ordered-prompt-admission.md).
-The additive durable immediate-turn boundary is retained in
-[`P30.2a Durable Media Store`](../../migration/history/runtime/p30-2a-durable-media-store.md).
-The final writer split and decode-only compatibility boundary are retained in
-[`P30.6 Multimodal Program Closeout`](../../migration/history/runtime/p30-6-multimodal-program-closeout.md).
-
-P25.1 delivered this bounded `adapt` decision without changing ProjectGraph,
-classic message/transcript ownership, provider routing, retry policy, or a
-durable schema. Closeout evidence is retained in
-[`P25 Agentic Provider Input Fidelity`](../../migration/history/runtime/p25-agentic-provider-input-fidelity.md).
+评审可用专设密钥或所选提供方自己的环境变量与凭据库。它忽略执行模型的通用 `PROV`、`PROV_MODEL`、`PROV_API_KEY` 和 `PROV_BASE_URL`，不会回退到执行模型。初始化错误隐藏密钥和地址。独立 MCP 服务不会构造评审器。
 
 ## 推理强度
 
-Reasoning effort is a provider request capability, not the local continuation
-`TokenBudget`. Admission requires the selected profile metadata to list the
-exact value and the selected adapter to support exact lowering:
+`/effort` 选择提供方的推理档位。[`DefaultReasoningEfforts`](../../../engine/model/reasoning_effort.go) 用精确的模型身份和提供方判断默认能力。命名 profile 的有效元数据和适配器还必须同时支持所选值。此选项与本地续跑的 `TokenBudget` 分开。
 
-| Adapter | Explicit values | Lowering |
+| 适配器 | 可显式指定的档位 | 请求中的表示 |
 |---|---|---|
-| Agentic Claude | `low`, `medium`, `high`, `xhigh`, `max` | `output_config.effort` |
-| Agentic OpenAI Responses | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` | typed Responses reasoning |
-| Agentic Ark Responses | `minimal`, `low`, `medium`, `high` | typed Ark reasoning |
-| Agentic Gemini | `low`, `high` | typed Gemini thinking level |
-| Agentic DeepSeek V4 Pro/Flash/Vision Exp | `none`, `low`, `high`, `max` | typed DeepSeek Responses `reasoning.effort` |
-| Agentic GLM 5.3 / Flash / FlashX | `low`, `high`, `max` | native Chat Completion `reasoning_effort` with thinking enabled |
-| Agentic Qwen | none | provider default only |
+| Claude | `low`、`medium`、`high`、`xhigh`、`max` | `output_config.effort` |
+| OpenAI Responses | `none`、`minimal`、`low`、`medium`、`high`、`xhigh` | Responses 推理选项 |
+| Ark Responses | `minimal`、`low`、`medium`、`high` | Ark 推理选项 |
+| Gemini | `low`、`high` | Gemini thinking level |
+| DeepSeek Flash、V4 Pro 和兼容的 Flash 名称 | `none`、`low`、`high`、`max` | Responses `reasoning.effort`，不发旧版 thinking 字段 |
+| GLM 5.3、Flash、FlashX | `low`、`high`、`max` | 开启 thinking 并写入 `reasoning_effort` |
+| [Kimi K3](model-adapters.md#kimi-k3) | `low`、`high`、`max` | Responses `reasoning.effort`，适配器默认 `max` |
+| Qwen | 无 | 保留提供方默认值 |
 
-For DeepSeek V4, all four explicit values are emitted unchanged as Responses
-`reasoning.effort`; the old Chat Completions `thinking` and
-`reasoning_effort` fields are never sent. Compatibility aliases such as `minimal`,
-`medium`, or `xhigh` are rejected instead of silently mapped. Empty effort
-emits no provider option. A profile default applies when the Session/call has
-no override, and `/effort default` restores that profile default or provider
-default.
-
-An unsupported or unknown value fails before provider-usage admission and
-dispatch; no level is guessed, clamped, or converted to a boolean. Manually
-switching to or resuming an incompatible model clears the prior effort visibly
-rather than guessing a replacement. The exact applied effort enters binding
-v1, role snapshots, call options, and the bounded provider-usage descriptor.
-One in-flight failover request instead preserves its frozen reasoning intent:
-an alternate that cannot lower that exact effort is skipped before dispatch
-rather than receiving a cleared or guessed value.
+`/effort default` 恢复 profile 的默认值，未配置则不加调用级选项。显式值不受支持时，在用量准入和派发前拒绝。手动切换或恢复模型时，可清除不兼容的旧档位并提示用户。同一请求内切换备用模型时必须保留已确定的档位，不能满足的候选直接跳过。
 
 ## 保存与恢复主路由
 
-`SessionMetadataFull.model_binding` is an optional, independently versioned
-record. Version 1 stores logical kind/value, resolved provider/API model,
-portfolio revision, route-identity and metadata digests, known context/output
-limits, and an applied reasoning effort. It stores no account, endpoint,
-credential, header, client, or route-health state.
+`QueryEngine.ChangeModel` 先解析候选，取得活动回合锁后再核对路由代次和推理设置。先写检查点，再改运行状态。确定写入失败时保留旧绑定。写入结果不明时，当前进程阻止模型请求、压缩和再次切换，直到重新加载会话。
 
-The nested decoder is strict for v1. Invalid and unknown-version valid JSON is
-retained opaquely so automatic checkpoints and forks preserve it without
-making the enclosing Session unreadable. Such records remain inert:
-listing/export expose only `invalid` or `unsupported_version`, and resume
-installs a fail-closed provider-dispatch block. Valid projections reveal only
-state, kind, and logical value.
+`SessionMetadataFull.model_binding` 是独立版本化的可选记录。v1 保存逻辑类型和值、提供方和 API 模型、配置版本、身份与元数据摘要、已知上下文和输出上限、实际推理档位。账号、端点、密钥、请求头、客户端和健康状态不入记录。
 
-Resume resolves the current selector before activating live state. Missing
-profiles and provider/API-model or route-identity drift require explicit
-rebind. Compatible portfolio, metadata, or output-limit changes produce
-bounded warnings; incompatible required metadata blocks dispatch. A smaller
-known context installs a context-only block. The existing compaction owner may
-clear that block only after it durably checkpoints a fitting history; identity
-blocks never compact away. Unsupported persisted reasoning is cleared with a
-warning rather than replaced by a guessed value.
+| 恢复时看到的状态 | 可以继续做什么 |
+|---|---|
+| 选择器缺失、提供方或 API 模型变化、路由身份漂移 | 明确重新绑定。压缩不能解除身份阻塞 |
+| 上下文上限缩小 | 只因容量受阻时，可通过压缩并持久化符合上限的历史解除阻塞 |
+| 配置版本、元数据或输出限制变化 | 兼容时提示。缺少必需元数据时阻止派发 |
+| v1 无效或版本不支持，但外层 JSON 合法 | 保持会话可读，检查点和持久分支原样保留记录，禁止直接派发。列表与导出只显示 `invalid` 或 `unsupported_version` |
 
-Every provider attempt rechecks the active dispatch guard. Active forks sample
-the latest live binding under the engine lock; durable branch/fork copies
-opaque records exactly.
+每次调用前复核当前绑定。活动分支在引擎锁内读取最新绑定，持久分支复制保存的记录。有效绑定对外只显示状态、类型和逻辑值。
 
 ## 诊断可读取的信息
 
-`QueryEngine.DiagnosticsSnapshot` calls the injected `ModelResolver` without
-constructing a client or making a network request. It consumes the same
-`ResolvedConfig` and `ResolutionSources` as execution, but retains only safe
-facts: provider/model, per-field source, credential presence, and an endpoint
-reduced to scheme plus host. Credential values, suffixes, URL userinfo, paths,
-queries, and fragments do not enter the returned snapshot.
+`InventorySnapshot` 返回独立、排序的可选项，包括显示名、模型、元数据、推理默认值和单向摘要。`DiagnosticsSnapshot` 无需创建客户端或联网，只展示提供方、模型、字段来源、是否有密钥和仅限协议与主机的地址。
 
-`model.KnownContextWindow` reports a limit only for an explicit context suffix,
-an exact/alias table match, or the existing longest model-pattern match. The
-unknown-model default used by execution heuristics is never presented as a
-diagnostic fact. Provider connectivity remains a stable skipped doctor check;
-the explicit startup preflight owns network/auth probing.
-
-## 必须保持的行为与边界情况
-
-- A fallback must not resolve to the same provider and model as the main route.
-- Route creation is synchronized and cached per complete non-secret
-  `RouteIdentity`. Tool bindings are cloned and rebound on the selected route.
-- Named credentials are resolved only when a route needs construction; unused
-  profiles do not read their environment or credential records.
-- Project portfolio definitions never select an endpoint, credential
-  destination, metadata override, role, or failover policy.
-- Alternate-provider resolution clears generic provider environment values so
-  the main provider cannot accidentally capture the fallback route.
-- The permission reviewer is an explicit separate route: generic actor
-  `PROV_*` values and actor fallback cannot select or credential it.
-- Optional preflight runs before client creation for a route and must return
-  actionable, redacted diagnostics.
-- CLI TUI/plain/headless and ACP use the same runtime policy. The independent MCP
-  server does not create a model runtime.
-- Metadata-only terminal chunks must reach the query stream classifier; an
-  adapter may not discard a truncation merely because it contains no content
-  block.
-- A non-empty user multipart value is authoritative at the Agentic boundary;
-  `Message.Content` is not appended again.
-- Invalid user multipart input fails before option normalization and the inner
-  provider call; arbitrary project metadata is not forwarded.
-- Direct and durable public-image admission use the same strict decoded
-  format/resource predicate before model, transcript, or ledger mutation.
-- Caller image names and local paths never enter durable or model-visible
-  prompt metadata.
-- Immediate ordered rich input requires an exact supported selected route and
-  a live generation-bound media store before Hook or model entry.
-- Rich input cannot fall back to a different route; text-only fallback remains
-  unchanged.
-- Delta versus cumulative streamed ToolCall arguments are provider contracts,
-  not a heuristic. Provider adapters and `ProcessStream` must preserve the
-  declared mode rather than silently corrupting JSON.
-- Runtime model controls resolve before mutation and serialize against an
-  active engine turn; an external control cannot silently replace the route
-  owned by that turn.
-- Every provider attempt passes the canonical model-binding dispatch guard.
-  Identity blocks require an explicit rebind or reload; only a context-only
-  block can enter compaction.
-- Every logical failover request starts from its current primary. Candidate
-  admission and construction skips consume no provider call, switch, or
-  attempt; a new profile consumes one switch only after construction succeeds.
-- Failed attempt output, reasoning, and uncommitted tool projection never
-  enter canonical history. TUI retracts only the exact attempt; other
-  entrypoints cannot switch after visible output commitment.
-- Provider usage ambiguity, cancellation, deadline, and shared budget
-  exhaustion are terminal and cannot open a new attempt.
-- An uncertain model-binding checkpoint blocks provider dispatch, compaction,
-  and another model switch until Session reload establishes the durable fact.
-- Listing and export reveal only binding state, kind, and logical value; they
-  never reveal binding digests or opaque nested JSON.
+上下文窗口来自显式后缀、精确名称、别名或最长匹配模式。未知模型的运行估算不会充当已知限制。`doctor` 跳过提供方连通性，只有显式预检才发起连接或认证探测。
 
 ## 源码入口
 
@@ -911,8 +135,6 @@ the explicit startup preflight owns network/auth probing.
 | Portfolio compilation | [`CompilePortfolio`](../../../engine/config/portfolio.go) | Validates account/profile authority, metadata, roles, failover policy, and the immutable non-secret snapshot. |
 | Request capability policy | [`ResolveAdapterReasoningEffort`](../../../engine/model/reasoning_effort.go) | Separates canonical request intent, exact-model defaults, ordered adapter support, and provider wire dialects. |
 | Request lowering | [`buildProviderEffortOption`](../../../engine/execution/call.go) | Produces the final typed provider SDK option immediately before provider admission and dispatch. |
-| DeepSeek image delivery | [`optimizeResponseImages`](../../../engine/provider/agenticdeepseek/image_transport.go) | Prepares only automatic-detail wire copies while preserving canonical media, explicit detail, and ordered input. |
-| Bounded image codec | [`DeriveForTransport`](../../../engine/internal/mediaimage/transport.go) | Shares strict raster decoding and derivative construction with recovery, without changing Recovery Profile v1. |
 | Named credentials | [`ResolveNamedCredential`](../../../engine/auth/auth.go) | Resolves opaque user-owned credential references only when a selected route is constructed. |
 | Configured runtime | [`NewConfiguredRuntime`](../../../engine/provider/configured_runtime.go) | Joins source-aware configuration with the single shared CLI/ACP provider runtime. |
 | Client isolation | [`NewRouteIdentity`](../../../engine/provider/route_identity.go) | Defines the complete non-secret identity used to isolate and reuse provider clients. |
@@ -923,20 +145,8 @@ the explicit startup preflight owns network/auth probing.
 | Durable model changes | [`QueryEngine.ChangeModel`](../../../engine/execution_controls.go) | Serializes admission and checkpoint commit before changing the live main binding. |
 | Dynamic effort controls | [`QueryEngine.ReasoningEffortOptions`](../../../engine/execution_controls.go) | Projects the same exact model/adapter intersection to commands and ACP. |
 | Safe diagnostics | [`QueryEngine.DiagnosticsSnapshot`](../../../engine/diagnostics.go) | Exposes bounded runtime facts without credentials, endpoints, or opaque binding data. |
-| CLI composition | [`NewConfiguredRuntime` call](../../../cmd/yhc/cmd/root.go) | Proves the command runtime consumes the same compiled portfolio owner. |
-| ACP composition | [`NewConfiguredRuntime` call](../../../server/acp/agent.go) | Proves ACP Session construction uses the shared provider/runtime policy. |
+| 生产入口 | [CLI 的 `buildEngineConfig`](../../../cmd/yhc/cmd/root_runtime.go) · [ACP 的 `NewModelRuntime` 调用](../../../server/acp/agent.go) | 默认由[宿主工厂](../../../engine/plugins/runtime_profile.go)绑定 `provider.NewConfiguredRuntime` |
 
 ## 相关记录
 
-Future provider/API choices belong in [`PLAN.md`](../../migration/PLAN.md);
-current gaps and reference evidence belong in
-[`REMAINING.md`](../../migration/REMAINING.md) and
-[`migration/reference/`](../../migration/reference/README.md).
-The ordered, durable, recovery-safe, and cross-entrypoint multimodal program is
-retained as architecture history in
-[`P30 Cross-Entrypoint Multimodal Input`](../../migration/plans/p30-cross-entrypoint-multimodal-input.md).
-
-The current complete-footprint admission and observable failed-attempt disposal
-were delivered by
-[`P46.1`](../../migration/history/runtime/p46-1-complete-prompt-footprint.md)
-and [`P46.2`](../../migration/history/runtime/p46-2-observable-failover.md).
+[模型绑定的演变](../../history/models/routing.md) · [完整输入估算与失败尝试清理](../../history/models/failover.md) · [多模态恢复](../../history/models/multimodal.md)

@@ -10,7 +10,7 @@ interaction, and subagent architecture
 
 > **Ownership:** 以工作区为中心的布局怎样安排主对话、导航与辅助信息？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[布局与焦点](../../../architecture/tui/layout.md) · [相关交付](../../../history/tui/first-release.md)
 
 [研究范围](#研究范围) · [验证策略](#验证策略) · [成本与风险](#成本与风险) · [适用于当时项目的决定](#适用于当时项目的决定)
 
@@ -78,21 +78,19 @@ already-converged runtime would overstate the snapshot.
 flowchart TD
     accTitle: OpenCode 从输入到界面渲染
     accDescr: 终端事件进入 OpenTUI，渲染与应用状态共同更新交互组件。
-    Terminal["Terminal input / OpenTUI events"] --> Renderer["OpenTUI renderer (60fps, kitty keyboard)"]
-    Renderer --> Solid["SolidJS component tree"]
-    Solid --> Sync["SyncContext: bounded reactive read model"]
-    Legacy["Current Session V1 message/part events"] --> Bus["GlobalBus"]
-    Bus --> Transport["worker RPC or server SSE"]
-    Transport --> Sync
-    V2Runner["V2 SessionRunner"] --> EventV2["EventV2 + SQLite aggregate log"]
-    EventV2 --> Projectors["V2 projectors / workspace sync"]
-    EventV2 --> Bridge["EventV2Bridge"]
-    Bridge --> Bus
-    EventV2 -. durable sync envelope ignored by current TUI .-> Sync
-    Solid --> Session["Session route: messages, parts, composer"]
-    Session --> Prompt["Prompt component: extmark composer"]
-    Session --> Parts["Part dispatch: Text, Reasoning, Tool"]
-    Parts --> Tools["Tool renderers: Shell, Edit, Diff, Task"]
+    Terminal["终端及 OpenTUI 输入"] --> Renderer["OpenTUI 渲染器 60fps、Kitty 键盘"]
+    Renderer --> Solid["SolidJS 组件树"]
+    Solid --> Sync["SyncContext 有界响应式视图"]
+    Legacy["V1 消息和分段事件"] --> Bus["GlobalBus"]
+    Bus --> Transport["worker RPC 或 SSE"] --> Sync
+    V2Runner["V2 SessionRunner"] --> EventV2["EventV2 和 SQLite 日志"]
+    EventV2 --> Projectors["V2 投影与工作区同步"]
+    EventV2 --> Bridge["EventV2Bridge"] --> Bus
+    EventV2 -. 界面忽略持久化同步信封 .-> Sync
+    Solid --> Session["会话页"]
+    Session --> Prompt["extmark 编辑器"]
+    Session --> Parts["文本、推理与工具"]
+    Parts --> Tools["Shell、编辑、差异与任务"]
 ```
 
 The major layers are:

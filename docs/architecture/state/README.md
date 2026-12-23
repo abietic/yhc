@@ -1,8 +1,8 @@
-# 状态 · 重启后能找回什么
+# 重启后能找回什么
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
 > **Ownership:** 区分可继续的会话、历史记录、界面偏好、文件变更与长期记忆。
 
@@ -24,12 +24,13 @@ flowchart TD
 
 | 要回答的问题 | 持久来源 | 核对入口 |
 |---|---|---|
+| 读取哪个根目录 | 规范路径、覆盖变量与旧数据来源 | [目录与导入](paths.md) |
 | 哪个会话能继续 | 会话身份、执行元数据与来源 | [发现、恢复、分叉和删除](sessions.md) |
-| 清空后为何还有旧消息 | 消息、生命周期边界及媒体引用 | [对话记录](transcripts.md) · [存储后端](../runtime/installed-session-storage.md) |
+| 清空后为何还有旧消息 | 消息、生命周期边界及媒体引用 | [对话记录](transcripts.md) · [存储后端](sqlite.md) |
 | 待发送输入去了哪里 | 输入记录与实际交付记录 | [输入队列](../runtime/input-queue.md) |
 | 如何找回完整的长输出 | 会话下的独立输出文件 | [工具结果存储](large-tool-results.md) |
-| 工作区文件能否恢复 | 完整的 Write/Edit 捕获与恢复凭据 | [带确认的恢复](../tui/contracts/sessions.md#文件恢复前的检查) |
+| 工作区文件能否恢复 | 完整的 Write/Edit 捕获与恢复凭据 | [引擎的恢复准入](sessions.md#工作区文件恢复) · [终端确认](../tui/session-picker.md#文件恢复前的检查) |
 | 为什么另一个会话知道项目约定 | 项目、用户、团队或 Agent 记忆 | [记忆目录](memory-directory.md) |
-| 能否恢复滚动和界面状态 | `.view.json` 中允许保存的显示数据 | [终端恢复](../tui/contracts/sessions.md) |
+| 能否恢复滚动和界面状态 | `.view.json` 中允许保存的显示数据 | [终端恢复](../tui/session-picker.md) |
 
 不要混用输入历史、对话记录与工作区变更日志。比如 `/clear` 影响后续模型上下文，同时保留历史文件，也不会自动回滚代码。

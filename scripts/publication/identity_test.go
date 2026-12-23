@@ -49,16 +49,29 @@ var currentIdentityPaths = []string{
 	"tools/pdf.go",
 	"tools/webfetch.go",
 	"docs/README.md",
-	"docs/migration/history/runtime/2026-07-23-runtime-hardening.md",
-	"docs/migration/reference/runtime/command-surface-audit.md",
+	"docs/history/engine/hardening.md",
+	"docs/migration/reference/clients/command-surface.md",
 }
 
 func TestIdentityReviewCoversPlanIndexSeparatelyFromHistoricalPlans(t *testing.T) {
-	if !isCurrentIdentityReviewPath("docs/plans/README.md") {
+	if !isCurrentIdentityReviewPath("docs/migration/plans/README.md") {
 		t.Fatal("the implementation plan index must be reviewed as current copy")
 	}
-	if isCurrentIdentityReviewPath("docs/plans/2026-08-09-yhc-state-foundation.md") {
+	if isCurrentIdentityReviewPath("docs/history/project/public-release.md") {
 		t.Fatal("an archived implementation plan must not be classified as current copy")
+	}
+}
+
+func TestRecordIdentityPolicyFollowsTheDocumentRole(t *testing.T) {
+	for path, want := range map[string]string{
+		"docs/history/engine/hardening.md":                    identityPolicyHistory,
+		"docs/migration/reference/clients/command-surface.md": identityPolicySourceMapping,
+		"docs/guides/models.md":                               identityPolicyCurrentCopy,
+		"docs/contributing/release.md":                        identityPolicyCurrentCopy,
+	} {
+		if got := classifyLegacyIdentityLine(path, "Eino-Agent"); got != want {
+			t.Errorf("%s: got %q, want %q", path, got, want)
+		}
 	}
 }
 
@@ -263,12 +276,12 @@ func TestCompatibilityPoliciesRejectMixedCurrentCopy(t *testing.T) {
 	}{
 		{
 			name: "legacy product copy beside a state path",
-			path: "docs/guides/sessions-and-transcripts.md",
+			path: "docs/guides/sessions.md",
 			line: "Eino-Agent writes `.eino-agent/transcripts`.",
 		},
 		{
 			name: "legacy environment beside a state path",
-			path: "docs/guides/sessions-and-transcripts.md",
+			path: "docs/guides/sessions.md",
 			line: "`EINO_AGENT_UNKNOWN` selects `.eino-agent/transcripts`.",
 		},
 		{

@@ -2,11 +2,11 @@
 
 **Status:** current
 **Authority:** durable conversation history
-**Last verified:** 2026-12-02
+**Last verified:** 2026-12-23
 
 > **Ownership:** JSONL 如何追加、重写、加载与恢复，以及哪些内容会进入下一轮上下文。
 
-相关资料　[会话发现、导出与恢复](sessions.md) · [从运行时事件到界面快照](../tui/contracts/runtime-events.md)
+相关资料　[会话发现、导出与恢复](sessions.md) · [从运行时事件到界面快照](../tui/events.md)
 
 想知道清空上下文后为什么仍能导出早期消息，先看最后一条重置或压缩记录。它决定下一轮从哪里取上下文，前面的审计记录可以继续保留。
 
@@ -15,7 +15,7 @@
 ## 对话记录负责保存什么
 
 The recorder uses JSONL to encode the audit for production turns. The default
-backend persists these files directly. With the [installed SQLite backend](../runtime/installed-session-storage.md),
+backend persists these files directly. With the [installed SQLite backend](sqlite.md),
 the database holds the committed records and the host reads or writes a private
 JSONL projection inside a storage transaction. Ordinary messages,
 content replacements, file-state snapshots, and metadata append as individual
@@ -86,25 +86,21 @@ event stream.
 
 ```mermaid
 flowchart TD
-    accTitle: Transcript writers and readers
-    accDescr: Text, rich prompts, lifecycle checkpoints, and Goal usage append to JSONL that later powers resume, replay, fork, and export.
-    Submit["text-only or legacy user message"] --> Append["RecordMessages"]
-    Rich["admitted immediate rich prompt"] --> Media["Session MediaStore publish"]
-    Media --> Prompt["RecordUserPrompt + fsync"]
-    Query["assistant/tool continuation"] --> Append
-    Lifecycle["new, clear, compact, non-append repair"] --> Boundary["RecordLifecycleBoundaryWithUsage + fsync"]
-    GoalCall["Goal provider attempt"] --> GoalUsage["goal-provider-usage + fsync"]
-    Append --> JSONL
+    accTitle: 哪些记录支持会话恢复和回放
+    accDescr: 文本和工具消息追加到 JSONL。富输入先发布媒体。富输入、生命周期边界和目标用量还要同步落盘。分页会同时读取会话文件和实时状态。
+    Text["文本与工具消息"] --> Append["RecordMessages"]
+    Rich["即时富输入"] --> Media["发布媒体"] --> Prompt["同步写入富输入"]
+    Lifecycle["会话边界操作"] --> Boundary["同步写入边界和用量"]
+    GoalCall["目标模型请求"] --> GoalUsage["同步写入目标用量"]
+    Append --> JSONL["会话 JSONL"]
     Prompt --> JSONL
-    Boundary --> JSONL["<session-id>.jsonl"]
+    Boundary --> JSONL
     GoalUsage --> JSONL
-    JSONL --> Resume["session.ResumeSession"]
-    JSONL --> Replay["strict immutable replay snapshot"]
-    JSONL --> Inspect["list / inspect / export / branch"]
-    JSONL --> Page["AgentTranscriptPage bounded selector"]
-    Live["QueryEvent stream"] --> Reducer["bounded RuntimeStateStore"]
-    Reducer --> Page
-    Resume --> Continued["new live runtime"]
+    JSONL --> Resume["ResumeSession"] --> Continued["新运行实例"]
+    JSONL --> Replay["严格回放快照"]
+    JSONL --> Inspect["查阅、导出与分支"]
+    JSONL --> Page["有界分页"]
+    Live["QueryEvent"] --> Reducer["有界运行状态"] --> Page
 ```
 
 ## 记录类型
@@ -260,19 +256,7 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
 
 ## 工作板附属文件与私有目录
 
-QueryEngine's Task and Todo compatibility surfaces persist WorkBoard authority
-beside transcripts. Adapter construction performs a read-only inspection
-first. When inspection successfully identifies legacy authority, the
-mutation-capable adapter creates a missing transcript root or identity-pins an
-existing real directory and tightens it to `0700` before becoming usable.
-
-The
-adapter binds that secured directory identity into its Store; first cutover
-and artifact root-open revalidate it. Symlinks, non-directories, replacement
-between inspection and preparation, replacement before first cutover, and
-invalid committed or prepared authority fail before any WorkBoard artifact
-write. Low-level `Store.Inspect` remains non-mutating; artifact operations
-independently retain their exact `0700` directory and `0600` file checks.
+工作板和会话记录共用私有目录。`Store.Inspect` 只读检查。允许修改的适配器核对目录身份后才准备写入，后续访问继续验证目录为 `0700`、文件为 `0600`，拒绝链接与路径替换。切换条件和最低读取版本见[工作板的首次写入](../runtime/tasks-and-agents.md#从旧式记录切到工作板)，各文件含义见[会话存储分工](sessions.md#存储分工)。
 
 ## 会话私有媒体
 
@@ -295,18 +279,7 @@ predicate as initial admission. Lifecycle checkpoints and explicit transcript
 rewrites preserve ref identity and overlay the materialized message only while
 loading, so they cannot duplicate media inline.
 
-Delete owns the inverse containment contract: it preflights the complete
-expected tree without following links, rejects unknown entries or replacement
-races before mutation, removes the transcript first, then ordinary sidecars,
-then the media tree.
-
-The optional P31.1a
-`<session-id>.workboard-shadow-v1.json` is one exact regular-file sidecar:
-delete validates its identity/path object, never follows a link, and reports
-whether it was removed. The file is comparison evidence only; transcript load,
-resume, branch, compaction, and export never read or copy it. An interrupted
-delete can therefore leave only unreachable private bytes or a
-non-authoritative comparison file.
+[删除会话](sessions.md#删除时哪些内容可能留下)前要核对整棵媒体目录，不能跟随链接或接受未知条目。主记录删除后仍可能留下待清理数据。可选的工作板对照文件也要核对身份，只用于比较，加载、分叉、压缩和导出不会把它当成当前工作项。
 
 Saved rich runtime-input records reuse the same MediaStore and versioned prompt
 record. The engine stores and syncs media before committing a ref-only queue
@@ -369,44 +342,15 @@ fully empty ledger may therefore report a known zero, but
 partial/corrupt/legacy histories become stale or unavailable in diagnostics.
 No character-based token estimate or price is stored in this ledger.
 
-This cumulative Session ledger is distinct from P24.2b's append-only Goal
-provider ledger. `RecordGoalUsage` validates one positive-version record,
-appends it with a stable transcript entry identity, and syncs the file and
-parent before returning. The record contains exact Goal/objective, root and
-executing Session/thread/Agent generation, Goal turn, logical round, provider
-call, prompt/cached/completion/reasoning/total, and billable token fields.
-Billable tokens are `max(provider total, prompt + completion) - explicit
-cached prompt tokens`; missing or invalid usage is never estimated as zero.
+### Goal 计量和续跑回执
 
-The root Goal checkpoint owns the usage cursor and aggregate. It durably writes
-a pending admission before provider entry, appends the exact usage record
-after the final cumulative stream snapshot, then checkpoints the new aggregate
-and clears only that matching admission.
+会话的累计摘要与 Goal 账本各自保存。`RecordGoalUsage` 追加有稳定条目标识的记录并同步文件与父目录。字段包括目标及修订、根与执行会话、线程、Agent 代次、逻辑轮次、模型调用和各类 token 数。计费量取提供方总量与输入加输出之和中的较大者，再减明确报告的缓存输入。不能用估算或零补齐缺失用量。
 
-Duplicate identical physical records
-count once by ledger revision; conflicting duplicates, unauthorized future
-revisions, corrupt records, and a pending admission without an exact record
-fail closed. A sync error after the Goal record may be visible is
-durability-uncertain: the current process blocks later admissions and restart
-replay decides whether the exact record survived.
+同一修订的相同记录只计算一次。冲突的副本、越过当前修订的记录、无法匹配的未决项或同步结果不确定，都会阻止后续调用。重启时核对真正落盘的条目，判定见[目标用量结算](../runtime/goals.md#用量是否已经结清)。
 
-P24.3 reuses ordinary message persistence as the delivery receipt for one
-internal Goal continuation. The Goal checkpoint first owns the immutable
-continuation cursor; the adjacent runtime-input ledger owns pending,
-processing, rejected, and settled delivery state.
+续跑获准后，系统生成的用户角色消息包含 `runtime_item_id` 和类型化目标信息。`RuntimeItemDeliveryCoverage` 可据此确认投递。若在回执与 `delivered` 两次写入之间崩溃，恢复时暂停目标并结清剩余条目。用户让旧项失效时先保存拒绝，再结算[输入账本](../runtime/input-queue.md)。
 
-After the private admission
-revalidates that exact cursor, the engine records one system-generated
-user-role message carrying `runtime_item_id` and typed Goal metadata. That
-transcript commit settles the coordinator item before any provider call, then
-the Goal checkpoint advances the cursor to `delivered`.
-
-A crash between those
-two writes is safe: `RuntimeItemDeliveryCoverage` finds the transcript receipt,
-recovery pauses the Goal, settles any remaining item, and never redelivers.
-Permanent user/control supersession takes the opposite path: the Goal cursor
-is checkpointed as `rejected` before the coordinator item is durably rejected
-and settled.
+### 写入和重建
 
 The engine appends submitted user/hook messages before model execution and
 appends assistant/tool/attachment messages at safe checkpoints. Content
@@ -469,16 +413,16 @@ inert aborted replay and does not synthesize a completion.
 
 The completed immediate and queued ref-backed media-record boundaries and
 accepted lifecycle expansion are owned by
-[`P30 Cross-Entrypoint Multimodal Input`](../../migration/plans/p30-cross-entrypoint-multimodal-input.md).
+[`P30 Cross-Entrypoint Multimodal Input`](../../history/models/multimodal.md).
 
 The original legal-writer/oversized-reader mismatch and complete persistence
 owner map remain reproduced in
-[`P30.0 multimodal characterization`](../../migration/verification/p30-0-multimodal-characterization.md);
+[`P30.0 multimodal characterization`](../../history/models/multimodal.md);
 valid legacy transcript and runtime-input records may still contain inline image
 bytes, but new saved rich writers are ref-only.
 
 P30.6 completion evidence and the owner source gate are retained in
-[`P30.6 multimodal program closeout`](../../migration/history/runtime/p30-6-multimodal-program-closeout.md).
+[`P30.6 multimodal program closeout`](../../history/models/multimodal.md).
 P30.1b validates legacy image bytes before transcript mutation and omits caller
 `Name`/`Path` provenance from multipart `Extra`; it does not introduce media
 refs or change the record envelope.

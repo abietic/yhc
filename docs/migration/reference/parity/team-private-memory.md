@@ -6,9 +6,7 @@
 
 > **Ownership:** 没有托管后台时，项目共享记忆和个人私有记忆应怎样分开保存？
 
-[对照研究](../README.md) · [当前文档 · 记忆目录](../../../architecture/state/memory-directory.md)
-
-相关资料　[P1–P8 早期迁移记录](../../history/runtime/p1-p8.md)
+[对照研究](../README.md) · 现行说明　[共享和个人记忆](../../../architecture/state/memory-directory.md) · [相关交付](../../../history/engine/first-release.md)
 
 [要核实的行为](#要核实的行为) · [Reference Contract](#reference-contract) · [Go State at the Assessment Boundary](#go-state-at-the-assessment-boundary) · [验收条件](#验收条件)
 

@@ -11,7 +11,7 @@ coherent modern multi-Agent TUI while retaining the Go/Eino/Bubble Tea runtime
 
 > **Ownership:** 在相同的输入、浏览和状态提示任务下，各客户端做出了哪些不同选择？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[终端架构](../../../architecture/tui/README.md) · [相关交付](../../../history/tui/first-release.md)
 
 [当时的决定](#当时的决定) · [Comparative Findings](#comparative-findings) · [Acceptance Metrics](#acceptance-metrics) · [Historical Non-Goals for the First Releases](#historical-non-goals-for-the-first-releases)
 
@@ -655,7 +655,7 @@ the multi-project parity harness.
 
 At the 2026-07-12 decision boundary, current source and the OpenCode audit
 supported the following next phase. P9-P10 are now complete; closeout evidence
-lives in [`migration/history/runtime/post-parity.md`](../../history/runtime/post-parity.md).
+lives in [`history/engine/early-changes.md`](../../../history/engine/early-changes.md).
 
 1. **Completed P9.1:** the engine-owned repeated-identical-tool circuit breaker
    runs before hooks, permissions, or execution and projects its one-shot
@@ -786,6 +786,6 @@ navigation/composer redesign.
 ## Execution Trackers
 
 The current actionable queue is [`migration/PLAN.md`](../../PLAN.md). The completed M0-M7
-checklist remains in [`migration/history/tui/m0-m7-refinement-plan.md`](../../history/tui/m0-m7-refinement-plan.md),
+checklist remains in [`history/tui/first-release.md`](../../../history/tui/first-release.md),
 and current TUI architecture is documented in
 [`architecture/tui/README.md`](../../../architecture/tui/README.md).

@@ -1,7 +1,7 @@
 # 工具注册与模型可见性
 
 **Status:** current
-**Last verified:** 2026-12-01
+**Last verified:** 2026-12-23
 
 > **Ownership:** `tools.Registry` 负责派发，`QueryEngine` 与 `AssembleToolPool` 决定模型能看到哪些工具。
 
@@ -11,19 +11,62 @@
 
 ## 工具调用经过哪些检查
 
-即使外部调用方直接构造 Bash 请求，也要先从注册表解析工具，再核对参数、Plan 限制、Hook 和权限。
+注册表保存执行器和元数据，每轮发给模型的清单只包含其中一部分。即使调用方直接构造了 Bash 请求，也要解析注册项，核对参数、Plan 与重复调用限制、Hook 和[权限](permissions.md)。从模型清单隐藏一项工具不能代替拒绝规则。
 
-The runtime tool registry and the model-visible tool list are deliberately
-different objects:
+## 内置工具组
 
-- The registry is the complete dispatch inventory. It retains executable
-  implementations and metadata needed to validate and execute a tool call.
-- The model-visible pool is a filtered projection passed to the model for the
-  current query iteration.
+每个受信 Go 宿主都编译同一份工具目录。`plugin_profile.modules` 选择目录中的内置能力组，第三方工具仍由其自己的模块注册。
 
-Hiding a tool from the model is not authorization. The execution path still
-resolves the registry entry and applies validation, plan/repeated guards, hooks,
-and permissions.
+```json
+{
+  "plugin_profile": {
+    "version": 1,
+    "modules": {
+      "yhc.tools.web": false,
+      "yhc.tools.mcp": false
+    }
+  }
+}
+```
+
+省略所有 `yhc.tools.*` 选择时，目录保持当前完整顺序。`yhc.tools: false` 是总开关，会同时关闭各组。组开关不改变权限裁决或 `hideTools`，它们只决定内置行是否注册。
+
+可通过 `yhc plugins disable yhc.tools.web` 或 `enable` 修改没有同名历史包的组。旧配置若已安装同名包，CLI 保持包优先。此时在 `plugin_profile.modules` 中显式写入 `"yhc.tools.web": false` 才是该内置组的配置入口。
+
+```mermaid
+flowchart TD
+  accTitle: 工具目录的装配与共享
+  accDescr: 主会话和子代理共享注册表，独立 MCP 服务从自己的注册表中选取允许导出的工具。
+  S[plugin_profile.modules] --> P[RuntimeProfile]
+  P --> C[受信内置目录]
+  C --> R[主会话和子代理 Registry]
+  C --> M[独立 MCP Registry]
+  X[第三方模块工具] --> R
+  X --> M
+  M --> L[固定 MCP 导出范围]
+```
+
+| 组 | 代表工具 |
+| --- | --- |
+| `workspace` | Read, Edit, Write, Grep, Glob, LSP, Skill |
+| `shell` | Bash, BashOutput, KillShell |
+| `web` | WebFetch, WebSearch |
+| `agents` | Agent, Task, TaskOutput, TaskStop, TeamCreate |
+| `tasks` | TaskCreate, TaskGet, TaskUpdate, TaskList, TodoWrite |
+| `interaction` | AskUserQuestion |
+| `plan` | EnterPlanMode, ExitPlanMode |
+| `runtime` | Monitor, Sleep, ToolSearch |
+| `scheduling` | ScheduleCron, ScheduleWakeup |
+| `mcp` | mcp_tool, ListMcpResourcesTool, ReadMcpResourceTool, McpAuth |
+| `session` | Brief, Config, get_goal, update_goal |
+
+| 配置动作 | 新会话中的效果 |
+|---|---|
+| 关闭 `yhc.tools.shell` | 内置 Bash 从注册表移除，主会话、子代理、ToolSearch 都无法使用它。 |
+| 通过 `hideTools` 隐藏 Bash | 执行器已注册，模型的工具列表与 ToolSearch 省略 Bash。 |
+| 通过 `denyTools` 拒绝 Bash | Bash 可以出现在列表中，实际调用经权限裁决拒绝。 |
+
+[目录定义](../../../tools/registry.go) · [模块装配](../../../engine/plugins/runtime_profile_selection.go) · [会话与恢复测试](../../../engine/builtin_tool_groups_test.go)
 
 ## 构建工具池
 
@@ -39,7 +82,7 @@ and permissions.
 
 A selected predicate also scopes the conversation's built-in `ToolSearch` to
 that round's advertised names. The default keeps the original registry-wide
-search. Standalone MCP owns its published inventory. [Configuration and examples](../runtime/core-module-composition.md)
+search. Standalone MCP owns its published inventory. [Configuration and examples](../runtime/composition.md)
 
 For each selected tool, `AssembleToolPool` includes host-owned `ToolImpl.Prompt`
 instructions in that tool's model-visible description. It evaluates callbacks
@@ -63,7 +106,7 @@ QueryEngine restricts the assembly name scope for Plan Mode, unavailable
 built-ins, and Goal visibility before tool instructions are evaluated. Child
 prompt assembly also applies Plan filtering first. While Plan is Active, the
 model sees only the explicit exploration and clarification allowlist,
-TodoWrite for process-local planning state, Write/Edit for the plan-file
+TodoWrite for the current Session and Agent, Write/Edit for the plan-file
 capability, and Exit.
 
 Bash, Agent/background, ordinary project mutators,
@@ -106,7 +149,7 @@ observations.
 Source timestamps are not reused as evidence. Ordinary filesystem
 tools retain their existing external-actor race boundary between validation and
 mutation; this does not make writes descriptor-pinned transactions. See the
-[cold-recovery guide](../../guides/workspace-session-cold-recovery.md) for the
+[cold-recovery guide](../../contributing/evaluation/restore-workspace.md) for the
 explicit launch and authority boundaries.
 
 ## 工具装配与职责分工
@@ -318,20 +361,7 @@ write tools verify the file against that evidence before modifying it. This path
 ranges stay process-local and must be collected again after restore. A
 workspace restore retains complete coverage for matching, unaffected paths.
 
-`DefaultPermissionAllowed` is not a read-only claim or a general Auto escape:
-QueryEngine accepts it only for a declared built-in process-local action.
-TodoWrite uses it because it changes only process-local Session/Agent task
-state and requires no ordinary interactive prompt, while an explicit deny or
-ask rule remains authoritative. Plan capability admission does not trust
-either that flag or `IsReadOnly`: the central allowlist is explicit, so an
-unknown tool with permissive metadata still fails closed. Metadata changes
-advance the registry generation and remain observable behavior changes.
-
-The independent MCP server additionally rejects every
-`IsPlanModeTransition` implementation before registration. That server has no
-QueryEngine phase, exact-file identity, reviewed-byte settlement, or
-interactive resume owner, so even a custom executable alias carrying the
-transition marker cannot expose Enter/Exit through standalone MCP.
+`DefaultPermissionAllowed` 表示该内置动作符合[默认许可条件](permissions.md#必须保持的行为与边界情况)。工具仍可能改变持久状态，明确的拒绝或询问规则仍然有效。修改元数据会推进注册代次。Plan 单独执行工具清单检查，独立 MCP 还要核对[服务的注册范围](mcp.md#独立对外提供服务)。
 
 ## 共享的 Config 工具
 
@@ -364,7 +394,7 @@ Config does not read, migrate, delete or redirect to that store or its old
 `YHC_CONFIG_DIR` override. The explicit `SettingsMigrationSpec` retains its
 historical serialized format, not an automatic runtime-defaults migration.
 Examples and recovery guidance are in the
-[configuration guide](../../guides/configuration-and-providers.md#用-config-工具修改设置).
+[configuration guide](../../guides/models.md#用-config-工具修改设置).
 
 ## 必须保持的行为与边界情况
 
@@ -397,9 +427,7 @@ Examples and recovery guidance are in the
   The generic Write/Edit tools do not yet use descriptor-relative no-follow
   opens, so this does not claim to eliminate a hostile same-user change after
   the dispatch linearization point.
-- TodoWrite derives its process-local state key from the trusted SessionID and
-  AgentID injected by `QueryEngine.toolExecutor`; model input cannot select
-  another Session or Agent. Leader and child lists therefore remain distinct.
+- `TodoWrite` 由宿主注入可信的会话与 Agent 身份。父子清单分开，模型不能自行选择分区。持久化与独立服务的差异见[任务状态的归属](../runtime/tasks-and-agents.md#任务与执行状态由谁维护)。
 
 ## 源码入口
 

@@ -7,7 +7,7 @@
 
 [验证索引](README.md) · [当前文档 · 模型路由](../../architecture/platform/model-providers.md)
 
-相关资料　[`P29.5 Defer Decision`](../plans/p29-model-portfolio-routing.md#p295-defer-decision)
+相关资料　[`P29.5 Defer Decision`](../../history/models/routing.md)
 
 [结果](#结果) · [证据范围](#证据范围) · [复现步骤](#复现步骤) · [Limitations](#limitations)
 
@@ -49,7 +49,7 @@ cooldown, half-open behavior, and P29.6 remain outside executable scope.
 
 The current runtime contract explicitly states that attempt events and
 tombstones are process-local and are not reconstructed after restart; see
-[`runtime-events.md`](../../architecture/tui/contracts/runtime-events.md).
+[`events.md`](../../architecture/tui/events.md).
 
 ## 复现步骤
 

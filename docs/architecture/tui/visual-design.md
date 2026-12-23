@@ -1,552 +1,89 @@
-# 终端文字、颜色与动态效果
+# 终端文字、选区与动态效果
 
 **Status:** current
+**Last verified:** 2026-12-23
 
-**Last verified:** 2026-12-20
+> **Ownership:** 从最终画面追踪文字宽度、选择和复制，核对颜色、身份标记和动效。
 
-> **Ownership:** 说明如何把语义样式映射为可读、可选择的终端内容。
+先固定对话和窗口尺寸。拖选、鼠标点击和渲染错位时先比对同一帧的文字与坐标。颜色或图案易混淆时，切换[无色和低动效模式](accessibility.md)，核对仍然可读的文字。
 
-同一段对话要在窄屏、无色模式和正常彩色终端中保持可读。先对照[终端事件流](README.md)，确认问题出在消息内容、布局计算还是最终画面。用相同的会话和终端宽度复现，一次只改变一个条件。
-
-| 现象 | 先查哪一层 |
+| 现象 | 从哪里查 |
 |---|---|
-| 拖选文本与复制内容不同 | [最终画面与选区](#final-frame-chat-selection-projection) |
-| 关闭颜色后看不出消息来源 | [语义色](#semantic-color-boundary) · [用户消息面板](#user-message-panel) · [无障碍约定](contracts/accessibility.md) |
-| 切换输入模式后提示不清楚 | [输入框边框](#composer-mode-border) |
-| Markdown 表格在中文或 emoji 处错位 | [表格显示宽度](#markdown-table-display-cell-boundary) · [响应式布局](contracts/responsive-layout.md) |
-| 等待动画在低动效模式仍刷新 | [等待动画](#加载动画) · [角色图案](#吉祥物) |
+| 会话切换后新旧主题混在一起 | [主题和缓存](#主题配置) · [Markdown 渲染](#markdown-渲染) |
+| 中文表格在流式输出时错位 | [显示宽度](#表格与显示宽度) · [响应式布局](layout.md) |
+| 选中的字和复制出来的不一样 | [最终画面的选区](#最终画面与选区) · [剪贴板回执](#怎样确认复制结果) |
+| 模式或消息来源难以辨认 | [颜色和文字](#身份标记) · [输入框边框](#输入框边框) |
+| 等待动画不停止 | [加载动画](#加载动画) · [欢迎页角色](#吉祥物) |
 
 ## 主题配置
 
-Startup resolution is `EINO_THEME` → config → terminal capability. Canonical
-IDs and the one-release `dark`/`light` aliases retain their existing behavior.
-The explicit startup-only compatibility allowlist maps `dark-daltonized` to
-Polar Night and `light-daltonized` to Daybreak, preserving requested polarity
-without claiming parity with either reference palette. No prefix or substring
-inference is used.
+启动时，[`resolveStartupThemeForCapabilities`](../../../internal/tui/theme.go)按 `EINO_THEME`、配置、终端能力依次选择。无效值会产生一次经过转义的警告，并尝试下一来源。未选到有效主题时，真彩或 ANSI-256 用 `daybreak`，颜色能力更低时用 `light-ansi`。
 
-An unsupported value is recorded as a typed source-specific startup issue. An
-invalid environment value falls through to config; an invalid config value
-falls through to Daybreak on truecolor and ANSI-256 terminals or Light ANSI
-on lower-color terminals. `App.Init` delivers
-the bounded, escaped issues once, and `App.Update` projects them through the
-existing warning-notification lifecycle.
-
-Control bytes are quoted rather than
-written to the terminal. Runtime `/theme` remains a distinct explicit path: it
-does not consult startup sources or accept startup-only compatibility names.
-After validation, `App.propagateStyles` updates every component that captured
-`Styles`, every active/inactive thread chat and search view, and the style
-source used by future thread views. `ChatView` requires construct-time style
-injection; it never selects a theme independently.
-
-`polar-night` and `daybreak` are the canonical truecolor IDs. The string inputs
-`dark` and `light` remain aliases for one release and canonicalize on startup
-and explicit paths; `dark-ansi`, `light-ansi`, `snowy`, and `aubergine` retain
-their IDs. The ANSI palettes contain only ANSI-16 values.
-
-`App` owns one immutable
-[`RenderEnvironment`](../../../internal/tui/render_environment.go) snapshot.
-Each live theme application replaces that value and advances only its theme
-generation; each real terminal-size change advances only its geometry
-generation. Per-item and viewport render-cache entries, including frozen
-finished messages and stale streaming entries while scrolled away, are
-reusable only for the exact environment identity and width. Theme changes
-therefore preserve semantic history and scroll state while forcing the next
-render to use the new styles.
-
-The same environment is also projected into every G11.E1-E4 migrated
-interactive component. Plan, permission, MCP approval/settings, resume,
-question, Agent wizard, background/detail, Team monitor/peek, CommandPalette,
-ModelPicker, AgentThreadPicker, Help, search, and rewrite-selection surfaces
-render their final rows through the App-selected profile.
-
-Centered components
-publish only transient presentation geometry from the exact frame returned to
-App; Ctrl+T uses the existing full-screen layout rectangle directly. Hints,
-active-thread labels, and chat/expanded selection use the same profile for
-display-cell/source conversion.
-
-Text selection stores item/line plus terminal-cell columns and binds them to
-the exact content generation, render environment, render width, and endpoint
-item cache identities that gave those coordinates meaning. Copy conversion
-uses renderer-published semantic spans, resolves cell boundaries to complete
-graphemes under the selected profile, and never splits a wide, combining,
-Indic, variation-selector, ZWJ, or flag cluster. Search byte ranges and
-Bubbles editor/cursor geometry remain semantic/library owners rather than
-alternate final-frame width policies.
-
-### Final-frame chat selection projection
-
-[`ChatView.Render`](../../../internal/tui/chat.go) publishes one immutable,
-viewport-bounded row projection beside the exact returned frame. Every final
-row is classified as empty, sticky, padding, transcript, inter-item gap, or
-jump-pill overlay; only transcript rows carry item/line identity. The frame and
-projection share environment, width, height, frame generation, and content
-generation identity, so a dirty, missing, resized, reflowed, or otherwise
-incompatible projection fails closed instead of reconstructing an offset.
-
-Forward hit testing, inverse highlight lookup, drag clamping, edge-scroll
-bounds, jump-pill ownership, Agent-detail link resolution, and extraction all
-consume that published projection. A drag that starts on transcript content
-clamps across chrome to the nearest visible transcript row, while chrome
-cannot start a selection. Pill presses precede selection routing; a non-empty
-selection suppresses a same-release Agent action, but an ordinary no-selection
-click still opens Agent detail.
-
-Each selectable built-in produces its normal visible rows and zero-cell
-semantic annotations in one renderer invocation. `ChatView` strips and parses
-those annotations before installing the cache entry, then publishes immutable
-cell-to-semantic-byte spans and soft/hard boundary kinds beside the unchanged
-visible rows.
-
-Soft wraps contribute no byte; semantic hard and inter-item
-boundaries contribute exactly one newline; represented spaces and tabs,
-including logical-line trailing whitespace, survive. Gutters, bullets,
-identity glyphs, indentation, table borders and padding, layout fill, and
-terminal controls remain presentation-only. A malformed or incomplete row
-fails closed as non-selectable without regenerating `Raw` or transcript text.
-
-Double click selects a Unicode word or one punctuation grapheme, triple click
-selects one semantic logical line without its terminator, and forward/reverse
-drags normalize to the same half-open range. Scroll-only frames may retain
-item-local endpoints under the same content identity. Width, environment,
-profile, item replacement/mutation, expansion, collapse, truncation, or reset
-clears stale selection before highlight, extraction, copy, or release-action
-fallthrough.
-
-Edge drag applies one immediate row of scroll, then uses a generation-fenced
-50 ms Bubble Tea tick for one row per tick. Release, clear, stale identity,
-modal/state ownership change, or a viewport that cannot move stops the owner;
-delayed ticks from an older generation are inert.
-
-P27.3 adds one TUI-local typed clipboard owner. The composition root injects
-the exact `TerminalOutput` already used by Bubble Tea, so renderer frames and
-the complete OSC 52 packet share one synchronously acknowledged serializer;
-there is no raw `os.Stdout` fallback or second terminal writer. `App` admits
-at most one request, binds its monotonic ID to one of the four callers, and
-accepts only the matching typed result. Selected text stays in the Bubble Tea
-command closure and never enters QueryEngine, transcript, runtime reducer, or
-durable state.
-
-Input validation rejects empty, invalid UTF-8, and source payloads above
-262,144 bytes before transport. Direct, tmux, and screen OSC 52 bytes are
-exact; native routing is snapshotted once for macOS, Wayland/X11, Windows,
-SSH, and unavailable environments, uses fixed argv/stdin without a shell,
-and has one two-second deadline. A `TerminalOutput` admission fence
-linearizes native start against output failure and close; a later terminal
-failure cancels the in-flight helper and retains the existing kill, drain,
-restore, and close lifecycle.
-
-Only native exit zero produces ordinary “copied” feedback. OSC-only delivery
-states that a terminal request was written without acknowledgement; busy,
-oversized, unavailable, timeout, cancellation, partial output, closed output,
-and failure paths never claim success. Mouse and expand-view copy retain the
-visible selection, while keyboard copy clears only after validation and
-admission.
-
-The theme schema owns `AuroraSky`, `Selection`, `EnoBody`, and `EnoOutline` in
-`Styles`. Every supported palette now supplies project-owned values, including
-ANSI-16-safe fallbacks.
-
-The welcome mascot consumes `EnoBody` and `EnoOutline`
-as foreground-only tones; its eyes and nose deliberately use an empty style,
-so the terminal owns both sides of their contrast. Polar Night and Daybreak
-accent/inactive foregrounds are checked
-against the documented `bg0` design swatches at ≥4.5:1. This is a palette
-design gate, not a claim about the user's terminal foreground/background,
-which the TUI does not paint.
-
-### Semantic color boundary
-
-[`theme.go`](../../../internal/tui/theme.go) is the only production TUI source
-allowed to declare a literal hex color or construct a `lipgloss.Color` from a
-string literal. [`styles.go`](../../../internal/tui/styles.go) defines the
-semantic `Styles` shape, while `defaultStyles` is only a compatibility alias
-for `StylesForTheme(ThemeDaybreak)`; it does not carry a second palette.
-A recursive source test enforces this boundary across `internal/tui`,
-including nested production packages.
-
-Renderers receive immutable styles from their owning `App` or component.
-Errors select brand/info, warning, or error tokens by severity; shell, Plan,
-and bypass badges select warning, sky, and error respectively; running tools
-use brand teal. Amber is therefore warning-only. Dialog controls, picker
-metadata, search/selection surfaces, permission risk badges, and Markdown
-syntax highlighting reuse the same semantic tokens instead of constructing
-independent colors. `ScrollThumb` and `ScrollTrack` derive from inactive and
-subtle-border palette values, so ANSI themes do not leak truecolor.
-
-Plan feedback cursor colors are stored in the pre-reversal form expected by
-Bubbles, so the final focused cell receives the semantic brand background.
-`App` also passes its terminal color capability into `PlanDialog`. In
-`ColorNone`, a width-reserved render-only textarea clone inserts one literal
-caret before final-frame ANSI stripping; the authoritative draft, rune cursor,
-undo stack, focus, viewport, and runtime state remain unchanged. Final-cell
-terminal emulation and real color/no-color PTY capture own this visible
-contract.
-
-This boundary changes presentation only. It does not move runtime state,
-interaction, permission, transcript, replay, clock, or cache ownership.
-
-### Composer mode border
-
-[`App.renderEditor`](../../../internal/tui/app.go) selects the rounded composer
-border foreground from the current presentation projection on every render:
-
-| Visible mode | Semantic foreground |
+| 名称 | 生效范围 |
 |---|---|
-| Default | `AssistantPrefix` brand teal |
-| Plan | `AuroraSky` |
-| Shell input | `Warning` amber |
-| Bypass permissions | `Error` red |
+| `polar-night`、`daybreak`、`snowy`、`aubergine` | 真彩主题 |
+| `dark-ansi`、`light-ansi` | 只使用 ANSI-16 值 |
+| `dark`、`light` | 分别归一为 `polar-night` 和 `daybreak` |
+| `dark-daltonized`、`light-daltonized` | 仅用于兼容启动配置，分别映射至深色和浅色默认主题。运行中的 `/theme` 不接受这两个名字 |
 
-Shell input takes precedence over the permission mode, matching the existing
-header badge when both facts are present. Permission mode still comes from
-`App.permissionMode`, so an attached engine remains authoritative; the border
-does not copy or cache that state. A mode change is therefore visible on the
-next Bubble Tea frame without a new event, clock, or widget-local owner.
+显式切换后，`App.propagateStyles` 更新当前、未激活及以后打开的线程和搜索视图。组件接收样式，不能各自再选主题。[`RenderEnvironment`](../../../internal/tui/render_environment.go) 保存主题、尺寸代次和显示规则。换主题只推进主题代次，真正改变窗口只推进几何代次。冻结的历史消息、离开底部的流式片段和视口缓存都要核对完整环境与精确宽度。样式变化不会重置历史或滚动位置。
 
-The renderer changes only `EditorBorder`'s semantic foreground before applying
-the existing width and padding. Compact, standard, and wide editor geometry is
-unchanged, and the full App layout benchmark retains its previous allocation
-count. Polar Night, Daybreak, and dark-ANSI exact border SGR output is pinned
-by the composer-border golden.
+## 表格与显示宽度
 
-### User-message panel
+[`DisplayCellProfile`](../../../internal/tui/display_cell.go) 由 App 创建时选定。默认使用 Unicode 17、UAX #29、`displaywidth v0.11`，歧义宽度按窄字符处理，制表位间隔 4 格。单个区域指示符占 1 格，配对旗帜占 2 格。按所在矩形的列起点测量制表符。每条规则都参与版本化的配置标识，`/terminal` 可查看实际策略。
 
-[`UserMessage.Render`](../../../internal/tui/chat.go) renders every visible row
-with the project-owned `▎` edge through `UserPrefix`. Polar Night, Daybreak,
-Snowy, and Aubergine place the full row on the theme-owned
-`UserMessageBlock`/`userBg` surface; ANSI themes deliberately keep the same
-brand edge without painting a background.
+例如两列表格里同时有 `目录` 和 `👩‍💻`。用同一份 Markdown 分别做一次完整渲染和分段输入。输入尚未结束时末段可能暂显示源码。等到下一个同级块或 `Finalize` 后，再比较两次渲染的列边界和复制出的单元格内容。
 
-The bar and text are rendered as separate runs that both inherit
-`UserMessageBlock`. This explicitly restores the background after the bar's
-foreground reset, so the text cannot punch a terminal-default hole through
-the panel. The scrolled sticky-prompt projection uses the same bar and surface
-while retaining its existing one-row budget and truncation behavior.
+1. [表格提取与拼接](../../../internal/tui/table_render.go)用 Goldmark GFM 解析准备好的片段，记录原文范围、对齐、行、行内内容和完成状态。临时标记保留外层引用与列表的缩进，避免每行重复列表符号。标记丢失或重复时显示清理后的原文。
+2. 最后一个仍在变化的顶层块中的表格先显示安全的文本行。已稳定的顶层、引用、列表和嵌套表格由同一个渲染器测量、折行、填充、画边框和处理窄屏。计算不改写原文和字节偏移。
+3. 文字中的危险控制符和无效字节不能成为终端操作。链接目标须是有效 UTF-8 且无控制符或终止字节。SGR 和 OSC 只来自可信样式或链接元数据，每个物理行结束时恢复状态。
+4. [固定大小内容](../../../internal/tui/content_fixed_box.go)按实际内边界对齐。放不下的单个字形簇整体省略，不拆开，也不撑宽容器。[弹窗几何](../../../internal/tui/modal_geometry.go)、正文、侧栏和跳转按钮都使用最终绘制的行和列。
 
-The existing `width-4` content budget remains the wrapping owner, and every
-row still occupies the established rendered width. `RenderRaw` returns the
-original content without decorative glyphs or ANSI. Finished-item cache keys,
-theme-generation invalidation, selection, follow/offset transitions, and
-non-user message renderers are unchanged. Exact Polar Night, Daybreak, and
-dark-ANSI runs plus compact/standard/wide normalized layouts are pinned by the
-user-panel and product-state goldens.
+宽度规则约束逻辑单元格。实机字体要另验，见[物理显示与 PTY](accessibility.md#适用范围)。历史测量见[整帧测试](../../history/tui/frame.md)和[固定区域](../../history/tui/rendering.md#p411-同一次计算产出文字与位置)。
 
-### Welcome wordmark
+## 最终画面与选区
 
-[`renderWelcomeWordmark`](../../../internal/tui/welcome.go) renders the static
-`YHC` identity from the current App-owned `Styles` snapshot. When the
-App's immutable terminal capability advertises truecolor, it interpolates each
-title cell from `Header` brand teal through `AuroraSky` to `DialogTitle`'s
-permission violet. A live `/theme` change therefore affects the next welcome
-render without a package-global theme, cached title, environment re-read, or
-second palette owner.
+[`ChatView.Render`](../../../internal/tui/chat.go) 同时产出画面和视口内每行的来源。只有对话正文有条目及行身份。固定提示、空白、条目间隙和跳转按钮可以显示或接收自己的操作，不能作为选区起点。
 
-ANSI, reduced-color, and no-color capabilities do not enter interpolation.
-They reuse the flat semantic `Header`; the final no-color frame is stripped by
-the existing App output boundary. The title's established Header padding and
-visible width are preserved in compact-text, condensed-mascot, full-bordered,
-and wide full-bordered layouts. Reduced motion does not suppress the gradient
-because the wordmark is static and schedules no animation.
+- [选择与拖动](../../../internal/tui/selection.go)从正文开始，越过装饰区时停在最近的可选行。双击选 Unicode 单词或一个标点字形簇，三击选一个逻辑行，不含末尾换行。正向和反向选择归一为相同的半开区间。
+- [语义标记](../../../internal/tui/selection_annotations.go)随渲染生成。软换行不增加字节，逻辑硬换行和条目边界各给一个换行。保留有意义的空格与制表符。装饰、列表标识、边框、填充和终端控制序列不进入复制结果。
+- [坐标换算](../../../internal/tui/selection_geometry.go)使用同一帧的列和语义字节范围。只有滚动、内容身份未变时可以保留端点。宽度、环境、消息、展开状态或历史变化会使旧坐标失效。跳转按钮优先处理点击，有选区时释放鼠标不能顺带打开 Agent 详情。
+- 拖到边缘立即滚一行，之后每 50 ms 最多滚一行。松开、无法继续、切换交互所有者或旧代次失效就停止。旧计时消息不会接管新选区。
 
-Exact Polar Night and Daybreak SGR runs, flat ANSI/reduced-color behavior,
-no-color output, runtime restyling, and all four welcome layouts are pinned by
-the welcome-wordmark and responsive-welcome tests. The normalized welcome
-golden remains unchanged, and the full App layout benchmark continues to cover
-this path.
+## 怎样确认复制结果
 
-### Markdown theme boundary
+[剪贴板服务](../../../internal/tui/clipboard.go)一次只接收一个请求，按 ID 核对结果。空文本、无效 UTF-8 或超过 256 KiB 的原文在发送前拒绝。内容只在 TUI 命令中传递，不写入引擎、对话记录或持久状态。
 
-[`Styles`](../../../internal/tui/styles.go) also carries the private
-canonical theme identity and an independent `Element` surface. Finalized
-assistant output, compatibility streaming output, and the Plan dialog receive
-the App-owned `RenderEnvironment`; Markdown never reads environment/config
-state and does not own a mutable process-global theme.
+| 结果 | 能确认什么 |
+|---|---|
+| 本机辅助程序退出码为零 | 可显示复制成功。程序使用固定参数、标准输入和 2 秒时限 |
+| 仅写出 OSC 52 | 只能确认请求已交给终端。直连、tmux 和 screen 都由 Bubble Tea 使用的同一个 `TerminalOutput` 串行写入 |
+| 忙碌、超时、取消、不可用或输出不完整 | 不报告成功。终端输出失败会取消进行中的辅助程序 |
 
-[`getRendererWithEnvironment`](../../../internal/tui/markdown.go) acquires one
-atomic renderer-and-mutex entry from the `RenderEnvironment` pool. `App` owns a
-private capacity-32 strict-LRU pool and preserves its pointer across theme and
-geometry projection; zero-value compatibility streams retain independent
-private pools. No process-global renderer or lock index remains.
-
-The exact key retains wrap width, color profile, immutable semantic palette,
-theme generation, geometry generation, selected display-cell profile, and
-selection mode. Pool lookup and insertion are serialized, while rendering
-holds only the entry mutex. Eviction removes index ownership without resetting
-an in-flight entry, so an old holder finishes and a later lookup may safely
-construct a distinct entry.
-
-Construction failures are not cached and retain
-the safe literal fallback. `StreamingMarkdown` binds stable-prefix and full
-output to the same identity plus source, width, and completeness, preserving
-the canonical finalized-source lifecycle. P41.2 completion evidence is
-[`p41-2-bounded-markdown-renderer-pool.md`](../../migration/history/tui/p41-2-bounded-markdown-renderer-pool.md).
-
-H1 uses brand teal, H2 sky, H3 permission violet, H4-H5 inactive, and H6
-subtle. Inline code uses sky on `Element`; quote content is inactive behind a
-brand `▎`; horizontal rules use the subtle-border token. Truecolor Chroma
-syntax maps keywords, functions, strings, diagnostics, and related token
-classes onto the same semantic palette rather than a separate literal color
-table.
-
-Each truecolor palette has its own named code style so switching themes also
-updates fenced code. ANSI themes construct the renderer with the ANSI-16 profile and disable
-the custom Chroma path because that formatter emits terminal256 escapes
-independently of the renderer profile. No interaction, layout, clock, table,
-or streaming-boundary owner changes at this boundary.
-
-### Markdown table display-cell boundary
-
-[`DisplayCellProfile`](../../../internal/tui/display_cell.go) is the
-immutable display-cell service selected once for an App. Its deterministic
-default pins Unicode 17 / UAX #29 / `displaywidth v0.11`,
-ambiguous-width-narrow, Unicode emoji presentation, four-cell tab stops,
-7-bit ANSI/OSC handling, and the project-specific Indic/lone-RI/bare-label
-rules.
-
-Every policy field contributes to a versioned SHA-256 identity.
-[`App.New`](../../../internal/tui/app.go) copies a valid constructor-
-injected profile or the default, exposes no mutation path, and reports the
-identity and policy through `/terminal` without inferring terminal/font fit.
-
-G11.D1 projects the App-selected profile through active, inactive, restored,
-future, and durable-reset thread views, `HistoryRenderContext`, finalized and
-compatibility-streaming assistant messages, and the Plan dialog. The custom
-table renderer receives that selected value for min/ideal sizing, word/hard
-wrap, padding, overflow, borders, and narrow fallback.
-
-Renderer, stable/full
-fragment, frozen-item, and viewport caches require the exact profile and
-theme/geometry generations; frozen items no longer use a `±2` width tolerance.
-The short-lived `widthProfile` and `defaultWidthProfile` compatibility names
-are deleted. Profile-only constructors remain test seams, while production
-Markdown receives the exact App environment. No Glamour post-render table
-repair remains.
-
-G11.D2 extends that same value through every non-pill final composition
-boundary: generic and Assistant chat rows, sticky prompts, vertical bands,
-main/sidebar fitting, wide-sidebar content, status-hook output, and the App
-finalizer. Each rectangle passes its owning start column for tab expansion.
-
-The finalizer balances SGR/OSC state per physical row, clips to the selected
-terminal width, and can report the profile plus the first overflowing row to
-development/tests without mutating `App` or adding visible chrome. The
-wide-sidebar separator now remains at the allocated profile-cell X even beside
-semantic tables whose clusters disagree with `x/ansi`.
-
-G11.D3 extends the selected profile through the jump-to-bottom pill. One
-package-private `ChatView` geometry result caches the styled run, final
-chat-relative row, inclusive start/exclusive end cells, action, rectangle, and
-exact render-environment identity. Centering expands tabs from the selected
-start cell. `ChatView.Render` places that published run, while
-`App.pillClickHits` invokes the same result's hit test after modal, expanded,
-and sidebar routing has retained precedence. Theme, resize, and profile changes
-recompute presentation without changing follow or unseen-message semantics.
-
-G11.E1 extends the same environment through the six production modal
-components: Plan, permission, MCP approval/settings, resume, and question.
-[`modal_geometry.go`](../../../internal/tui/modal_geometry.go) owns bounded
-profile-cell row projection, EGC-safe ellipsis/path truncation, per-row
-SGR/OSC balance, top/bottom placement, and origin-aware centering of the final
-outer box including border and padding.
-
-Plan review, action, and feedback
-pointer rectangles are published from the same projected rows that render;
-the other modals remain keyboard-only and the App modal non-leakage boundary
-is unchanged. The disconnected compatibility `PermissionPrompt` is not an App
-modal and remains outside this boundary.
-
-The profile never mutates canonical Markdown or normalizes Unicode. It never
-splits an extended grapheme or supported control sequence. SGR and OSC 8 state
-is closed before each physical-line border and replayed on the continuation,
-so styling and links cannot leak across cells or rows. The profile also owns
-the project-specific Indic-conjunct, lone-regional-indicator, and bare-label
-terminal geometry pinned by the independent G9 oracle. G11.F1 deleted the
-separately named `terminalLayoutSafetyWidth` heuristic and its historical
-assertions after every production owner had migrated.
-
-The profile also owns rectangle-origin-aware cluster iteration, measurement,
-tab expansion, ANSI-aware truncation/wrapping, alignment/padding, and per-line
-control balancing. Typed semantic runs are concatenated before EGC
-segmentation; the run containing a cluster's first visible scalar owns its
-style and link metadata.
-
-The measured cluster keeps source bytes separate from
-its terminal projection, so tab expansion and later ANSI emission cannot split
-the cluster. These operations now own Markdown/table, final-frame, pill,
-modal, Agent/task, content, picker, hint/search, and selection
-render/interaction geometry.
-
-G11.F1 has deleted the compatibility owners and
-installed one type-aware Go AST gate across the supported Linux amd64, Darwin
-amd64/arm64, and Windows amd64 production builds. Direct Lip Gloss,
-`x/ansi`, Glamour ANSI, Uniseg, and rune-count selectors—including chained
-methods, method values, and method expressions—are rejected unless the
-classification records a semantic/editor/library owner and an explicit
-removal condition.
-
-P41.1 later removed the final fixed-size exception. The compatibility helpers
-keep their body-width contract, but
-[`contentProjectFixedBox`](../../../internal/tui/content_fixed_box.go) now
-returns rendered rows with local inner and outer `layoutRect` values.
-
-It keeps
-tabs semantic until the aligned inner origin is known, wraps and truncates at
-whole grapheme boundaries, fits natural or fixed height, emits padding and
-border cells under the selected profile, then applies a Lip Gloss style with
-all geometry-changing fields removed. A single impossible cluster is omitted
-whole instead of widening the box.
-
-Normal and annotated user messages consume the same fixed projection. Chat
-selection metadata is built from those exact rendered rows, and modal
-placement measures the same returned rows through `DisplayCellProfile`; no
-interaction publisher asks Lip Gloss for a second rectangle. Source and
-fixture gates keep Width, Height, MaxWidth, MaxHeight, margins, inline mode,
-and transforms outside this boundary.
-
-The Unicode/control matrix covers
-origin-sensitive tabs, Indic conjuncts, variation selectors, ZWJ emoji,
-regional indicators, combining-only input, narrow/wide ambiguous policy,
-one-sided/full borders, every alignment, SGR/OSC8 balancing, unsafe controls,
-selection extraction, pointer bounds, modal placement, and PTY lifecycle.
-G25 is closed; completion evidence is
-[`p41-1-fixed-size-geometry-owner.md`](../../migration/history/tui/p41-1-fixed-size-geometry-owner.md).
-
-G11.F2 closes the frame-integrity program without changing production
-behavior. The 32/40/48/72/80/120/150/180 PTY union covers semantic tables;
-one real alternate-screen Bubble Tea session traverses every normal-layout
-width while streaming and verifies sticky headers, status, live Agent rows,
-shared pill rendering/hit testing, primary SGR mouse clicks, theme/no-color
-reprojection, repaint, and ordered terminal restoration.
-
-PTY capture proves
-emitted bytes and lifecycle, not glyph pixels or font fallback. `/terminal`
-therefore continues to report `Terminal/font: not inferred`; a separately
-labelled cursor-position diagnostic can make a claim only for an explicitly
-named terminal/version/font/fallback combination.
-
-Structural counters prove a
-steady 10K frozen-history frame neither re-segments completed items nor
-renders the full transcript, and portable p95 budgets cover that path plus 100
-live sidebar rows. Reproduction and measured baselines live in
-[`g11-f2-terminal-program-closeout.md`](../../migration/verification/g11-f2-terminal-program-closeout.md).
-
-[`extractTableIslands`](../../../internal/tui/table_render.go) parses each
-prepared fragment once with Goldmark GFM and derives source ranges,
-alignments, normalized rows, semantic inline runs, and final-top-level
-completeness from its AST. Every table is replaced by a collision-free short
-fenced-text sentinel before Glamour renders surrounding Markdown.
-
-The
-sentinel's exact rendered line projects only the blockquote/list continuation
-prefix; [`spliceTableIslands`](../../../internal/tui/table_render.go) removes
-the fixed two-cell code margin and prefixes each physical semantic-table line
-without repeating list markers. A missing or duplicate sentinel fails closed
-to sanitized literal source.
-
-Completed top-level, stable-prefix, blockquote, list, and nested
-blockquote-list tables therefore share the custom semantic renderer.
-Only tables descended from the active final top-level streaming block are
-spliced as literal/deferred source rows. Those rows replace literal C0/C1 and
-invalid UTF-8, expand tabs, hard-wrap through the selected `WidthProfile`, and
-cannot execute ANSI/OSC from model text. A following sibling proves the block
-stable; `Finalize` proves the terminal block complete. Either transition
-reflows the canonical source through the semantic owner.
-
-The custom renderer introduces SGR/OSC only from trusted metadata. Decoded or
-literal terminal controls are replaced before rendering; OSC 8 destinations
-must be valid UTF-8 and contain no terminal control or terminator bytes. The
-narrow same-byte parse view for code-span pipes never mutates canonical source
-or its byte offsets. `renderMarkdownFragment` now sends Glamour output directly
-to semantic-island splicing, so grammar, streaming, nested-container, cache,
-and final table geometry each have one owner.
+鼠标和展开视图复制保留选区。键盘复制通过校验且请求已被接收才清除选区。核对[编码和结果](../../../internal/tui/clipboard_test.go)与[终端写入顺序](../../../internal/tui/clipboard_pty_unix_test.go)时，分别观察请求、返回值和终端字节。
 
 ## 身份标记
 
-[`styles.go`](../../../internal/tui/styles.go) owns the two project identity
-glyph constants: outline `✧` for system voice and filled `✦` for agent voice.
-[`chat.go`](../../../internal/tui/chat.go) applies the outline star through
-`SystemMessage` and the filled star through `AssistantPrefix` for finalized
-assistant output.
+[`Styles`](../../../internal/tui/styles.go) 将 `✧` 用于系统消息，`✦` 用于助手。[流式内容](../../../internal/tui/streaming.go)、最终回答和状态栏的模型标识采用同样的助手符号。状态栏左右两侧按相同的宽度规则截断和填充，空间不足时保留左侧信息。
 
-[`streaming.go`](../../../internal/tui/streaming.go) uses the
-same filled-star semantic for its compatibility streaming renderer, while
-[`app.go`](../../../internal/tui/app.go) uses it for the status model identity.
-The mapping is project-owned; user-message and tool-state semantics remain
-separate contracts. Spinner motion reuses the filled identity glyph but keeps
-its own renderer contract below.
+用户消息用 `▎` 和 `UserPrefix` 标出来源。真彩主题会铺设 `UserMessageBlock` 背景，ANSI 保留边缘标记。正文按 `width-4` 折行，滚动后固定提示仍只占一行。原始记录没有这些装饰。
 
-Status composition measures, truncates, and pads both sides with the exact
-App-selected profile, including externally supplied status-hook ANSI/OSC text.
-Crowded output retains the existing left-side fallback while the complete
-frame closes controls and enforces the terminal rectangle. Renderer tests
-preserve the exact mapping, semantic ANSI brand style, continuation
-indentation, and bounded status width; normalized chat/status goldens preserve
-the visible text contract.
+### 输入框边框
+
+[`App.renderEditor`](../../../internal/tui/app.go) 每帧读取当前模式。默认使用 `AssistantPrefix`，Plan 使用 `AuroraSky`，绕过权限使用 `Error`。Shell 输入使用 `Warning`，且显示优先级更高。颜色只表达模式，标记变化没有修改执行权限。
+
+### Markdown 渲染
+
+[`getRendererWithEnvironment`](../../../internal/tui/markdown.go) 按宽度、颜色能力、环境代次、显示策略和片段完成状态判断缓存能否复用。构造失败不会缓存错误。真彩主题各有代码配色，ANSI 下停用会额外发出 256 色序列的自定义 Chroma 路径。复用条件见[渲染器交付记录](../../history/tui/rendering.md#p412-哪些渲染器可以复用)。
 
 ## 加载动画
 
-[`spinner.go`](../../../internal/tui/spinner.go) owns one project-native
-eight-tick breathing sequence. The existing 120ms activity tick is the only
-clock, so tick eight repeats tick zero after 960ms and no second timer or
-runtime state owner exists. The glyph is always the centralized filled
-identity star `✦`; the animation changes only its semantic foreground.
+[等待图标](../../../internal/tui/spinner.go)始终是 `✦`。已有的 120 ms 节拍驱动 8 步呼吸周期，共 960 ms。真彩在低亮色和目标色间插值，ANSI 在两种现有颜色间选择，低动效显示静态目标色。
 
-Truecolor themes interpolate from `Subtle` to the peak style selected by the
-caller. The main spinner uses `AssistantPrefix`; stalled and inline running
-task/tool icons preserve their existing semantic peak styles. ANSI themes
-choose between those same two palette colors instead of synthesizing a
-truecolor escape. Reduced motion renders the peak style statically while the
-existing functional polling chain remains active and the animation counter
-stays frozen.
-
-[`App.renderSpinner`](../../../internal/tui/app.go) retains ownership of verb,
-classifier/advisory-reviewer/hook override, effort, elapsed time, provider token
-usage, waiting text, and ordering. Classifier status takes precedence over the
-process-local advisory reviewer status, which takes precedence over hook
-status.
-
-The reviewer label is presentation only: it creates no dialog,
-settlement, replay, or permission authority. Its normal-motion verb keeps the established positional
-three-cell glimmer and computes one 2.4-second sine phase for thinking,
-responding, and tool-use modes.
-
-The highlight interpolates from
-`AssistantPrefix` through `AuroraSky` to the permission-violet foreground;
-the base verb remains the brand foreground. ANSI themes collapse both sides
-to their flat cyan `SpinnerShimmer` semantic without a truecolor escape.
-Reduced motion bypasses segmentation and renders the full verb through
-`AssistantPrefix`.
-
-After the existing 30-second quiet threshold, the first half of the waiting
-ramp uses `AuroraSky` and the second half uses `SpinnerStalled`. The icon still
-passes that caller-owned peak through the P19.2.1 pulse, so the color change
-does not create a second glyph or clock owner. Text, effort/elapsed/token
-suffixes, the three-second thinking delay, layout, and runtime state remain
-unchanged.
+`App.renderSpinner` 按分类器、旁路评审、Hook 的次序选择状态说明。旁路评审文字不能代替授权。普通动效下动词有 2.4 秒的高亮周期。安静 30 秒后等待提示先用 `AuroraSky`，再转到 `SpinnerStalled`。关闭动画不会停止真实时间和用量更新。
 
 ## 吉祥物
 
-[`mascot.go`](../../../internal/tui/mascot.go) owns Eno's seven fixed 15×6
-poses, tone-to-glyph mapping, click/idle frame sequences, and click-over-idle
-ownership rule.
-[`welcome.go`](../../../internal/tui/welcome.go) owns responsive placement,
-the fixed six-row viewport, hit testing, and the reduced-motion interaction
-gate. It also owns the single injected 3–5 second idle-delay chain and its
-generation token. The too-small and compact-text tiers intentionally hide the
-mascot; condensed and full-bordered tiers preserve it without changing editor
-or status availability.
+[Eno](../../../internal/tui/mascot.go) 有 7 种 15×6 的姿态。身体和轮廓从主题取色，脸部使用终端默认样式。[欢迎页](../../../internal/tui/welcome.go)按空间决定是否显示。最小和紧凑文字布局隐藏角色，其他支持的布局保留六行。静态 `YHC` 标识的配色不需要动画时钟。
 
-Face glyphs have no palette token, foreground, or background fill. Each
-colored body/outline run is reset before a face glyph, leaving the glyph in the
-terminal-default style on dark, light, and otherwise unknown backgrounds.
-Idle scheduling exists only while a mascot-bearing welcome tier is visible and
-motion is allowed.
-
-A resize, click, or transition to chat invalidates the
-pending generation because Bubble Tea ticks cannot be cancelled. A click may
-replace an idle sequence and reuse its pending frame tick; idle never replaces
-a click. Hidden, chat, and reduced-motion states neither accept stale idle
-messages nor rearm the chain.
+只有允许动效且可见时才安排 3 到 5 秒的空闲动作。点击优先，空闲不能打断点击序列。调整大小、点击或进入对话都会使前一次等待失效。对照[当时的设计稿与差异](../../history/tui/revontuli/README.md)时，以这里的终端行为为准。

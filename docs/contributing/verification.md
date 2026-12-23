@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
 > **Ownership:** 说明哪些检查随差异变化，怎样验证即将推送的提交，以及检查失败后从哪里继续。
 
@@ -30,7 +30,11 @@ make change-plan
 
 ### 2. 验证差异并提交
 
-文档改动先按[文档检查](#检查文档改动)试跑示例，代码改动按[测试策略](testing-strategy.md)补回归。核对范围后执行以下命令。
+文档改动先按[文档检查](#检查文档改动)试跑示例，代码改动按[测试策略](testing-strategy.md)补回归。
+
+改到 Go 文件时，建议在 `make verify-focused` 前先运行 `make fmt-check`。它只列出需要格式化的文件。确认工作树没有无关改动后，可用 `make fmt` 统一格式，检查 `git diff` 后回到第 1 步。这样能在提交前发现对齐问题，避免[格式化使提交后的验证中断](#格式化后为什么不能沿用检查结果)。
+
+核对范围后执行以下命令。
 
 ```sh
 make verify-focused
@@ -41,12 +45,12 @@ git diff --cached --check
 确认 `verify-focused` 成功后，逐项审阅 `git diff` 和 `git diff --cached`。下面假设只改了已有的脚本指南，实际提交时替换为本次审阅过的路径和说明。
 
 ```sh
-git add -- docs/guides/automation.md
-git diff --cached -- docs/guides/automation.md
-git commit -m "docs: clarify how to read exec results" -- docs/guides/automation.md
+git add -- docs/guides/exec.md
+git diff --cached -- docs/guides/exec.md
+git commit -m "docs: clarify how to read exec results" -- docs/guides/exec.md
 ```
 
-如果又修改了内容，回到第 1 步。单纯把相同内容暂存并提交，可以沿用刚通过的 focused 检查。
+如果又修改了内容，回到第 1 步。如果只是暂存并提交同一份内容，且原记录只有通过或不适用的 focused 检查，就可以在干净的主题分支上沿用。
 
 ### 3. 验证已提交的内容
 
@@ -58,7 +62,7 @@ make change-evidence
 make change-evidence-ready
 ```
 
-`verify-merge` 先运行 `fmt` 并重新规划。全部适用检查通过后，状态从 `merge_verified` 进入 `evidence_ready`。后两条命令分别用于查看记录和断言当前提交已通过，都不会补跑检查。`fail` 或必需项 `blocked` 时，验证命令仍输出结果并以非零状态退出。
+`verify-merge` 先核对 focused 结果和工作树，再运行 `fmt` 并重新规划。全部适用检查通过后，状态从 `merge_verified` 进入 `evidence_ready`。后两条命令分别用于查看记录和断言当前提交已通过，都不会补跑检查。`fail` 或必需项 `blocked` 时，验证命令仍输出结果并以非零状态退出。
 
 ```mermaid
 flowchart TD
@@ -81,8 +85,9 @@ flowchart TD
 | 改了什么 | 怎样核对 | 应当看到什么 |
 |---|---|---|
 | 指南、架构或索引 | `make docs-check-ci`，有本地参考树时再跑 `make docs-check` | [文档规则](documentation-policy.md)、队列、清单和迭代策略均通过。前者用 `check-ledger` 核对仓内账目，后者用 `check` 对照参考树 |
+| 仓库技能及其参考页 | 在 Git 工作树执行 `make docs-check-ci` | 同时校验 Git 跟踪的 `.agents/skills/` Markdown 内的本地链接和锚点。本机未跟踪的技能不参与，技能链接也不算文档导航。无 Git 索引的源码归档跳过这一项 |
 | 首页、贡献入口或安全政策 | 运行下方公开仓库检查 | 公开文件、固定链接和必要声明都在。两个文档目标都没有执行这条 Go 测试 |
-| 移动含长路径或模拟数据的示例 | `make publication-scan-expression PUBLICATION_ROOT=.` | 没有新增或失效的命中。遇到报告时按[发布审查](../publication/README.md#隐私与依赖检查)逐条核对 |
+| 移动含长路径或模拟数据的示例 | `make publication-scan-expression PUBLICATION_ROOT=.` | 没有新增或失效的命中。遇到报告时按[发布审查](release.md#隐私与依赖检查)逐条核对 |
 | 命令、输出或图示 | 以文中前提重跑成功与失败示例，渲染图示 | 退出码、输出字段、分支条件互相吻合。链接检查无法证明这些行为 |
 
 ```sh
@@ -109,11 +114,19 @@ scripts/go-cache go test ./scripts/docs_check -run '^TestPublicGovernanceFilesAn
 
 | 现象 | 接下来做什么 |
 |---|---|
-| `fmt` 改写了文件 | 检查格式差异，重新规划、验证并提交。`fmt` 和 `fmt-check` 共用 `GO_FORMAT_DIRS`，排除 `build/` 和本地参考树。新增源码根目录要更新列表，格式工具本身报错也会失败 |
+| `fmt` 改写了文件 | 检查格式差异与 `head-tree-clean`。如果已记录 merge 检查，见[格式化后如何重新验证](#格式化后为什么不能沿用检查结果) |
 | 测试断言失败 | 留下首条命令和随机种子，定位实现或预期值的问题，按[缺陷复现步骤](testing-strategy.md#把缺陷变成回归测试)修复并复测 |
 | 找不到缓存或缓存不可写 | 核对 [Go 缓存](#使用共享缓存)，确认进程有权限。分清命令未能启动和用例已经失败 |
 | 等待时间过长或主机争用 | 查看 `logs/test-events.jsonl` 里的实时 Go 测试事件，先排除已有的断言失败。下方预算仅适用于迭代验证中的全量 `test` |
 | 验证锁被占用 | 核实同一 worktree 上是否仍有验证、深度检查或重启操作。慢任务不能据此判定为死锁 |
+
+### 格式化后为什么不能沿用检查结果
+
+如果 `fmt` 通过，`head-tree-clean` 却受阻，先看 `git diff`。例如把 Go 测试中的文档路径改短，`gofumpt` 会重新对齐同组字符串。即使 `git diff -w` 看不出差别，文件字节和差异摘要仍然变了。`fmt` 和 `fmt-check` 都按 [`GO_FORMAT_DIRS`](../../Makefile) 选择目录。
+
+[验证器](../../scripts/iteration/verify.go)在新摘要下记录 `merge/fmt` 和工作树检查。此时即使重跑 focused 成功，再提交也可能收到 `focused promotion cannot carry failed, blocked, or merge evidence`。[记录迁移检查](../../scripts/iteration/store.go)只接受纯 focused 结果，单独修改提交号无法消除已有的 merge 记录。
+
+保留原记录并审阅格式差异。有其他必要修正时，按最终差异从第 1 步重新验证。若要原样复核已提交的同一版本，可在独立、干净的主题工作树核对同一基点、提交和所需参考树，依次运行 `make change-plan`、`make verify-focused` 和[提交后的检查](#3-验证已提交的内容)。证据保存在执行验证的工作树里。不要把过期记录当作超时重启。
 
 ### 环境恢复后重新验证
 
@@ -162,6 +175,6 @@ scripts/go-cache make verify-focused
 
 关掉 hooks 仍可手动执行本页流程。推送前检查和 `$skill-runtime` 约定照常适用。用 `bash .codex/hooks/iteration_test.sh` 验证有无配置的两种路径，无需读取真实会话。另见 [Codex hooks 说明](https://learn.chatgpt.com/docs/hooks)。
 
-**追溯设计时**，可查[迭代质量设计](../specs/2026-08-08-iteration-quality-kernel-design.md)、
-[策略与计划生成](../plans/2026-08-08-iteration-quality-s1-policy-planner.md)和
-[缺陷与模块边界](../plans/2026-08-08-iteration-quality-s4-defect-boundaries.md)。边界检查落地只证明检查工具可用。S4 的产品模块验收仍需已接受的 `Ready` 任务在实际模块上以测试证明行为保持，不能据此把 P44 视为可执行任务。
+**追溯设计时**，可查[迭代质量设计](../history/project/verification.md)、
+[策略与计划生成](../history/project/verification.md)和
+[缺陷与模块边界](../history/project/verification.md)。边界检查落地只证明检查工具可用。S4 的产品模块验收仍需已接受的 `Ready` 任务在实际模块上以测试证明行为保持，不能据此把 P44 视为可执行任务。
