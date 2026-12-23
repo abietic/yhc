@@ -33,7 +33,7 @@ test('composer capability bar keeps mounted conversation controls reachable', as
   ]) {
     assert.match(
       html,
-      new RegExp(`<details class="capability" id="${capability}">[\\s\\S]*?<section id="${control}"`),
+      new RegExp(`<details class="capability" name="composer-tools" id="${capability}">[\\s\\S]*?<section id="${control}"`),
       `${control} must stay inside a collapsed native disclosure`,
     );
   }
@@ -47,7 +47,8 @@ test('composer capability bar keeps mounted conversation controls reachable', as
   }
 
   assert.match(css, /\.capability > summary\s*\{[\s\S]*?min-height:\s*28px/);
-  assert.match(css, /@media \(max-width:\s*759px\)[\s\S]*?\.capability-bar\s*\{/);
+  assert.match(css, /\.capability-bar\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.capability\[open\]::details-content\s*\{\s*display:\s*contents/);
   for (const source of [browser, computer, goal, takeover]) {
     assert.match(source, /capabilityState\.textContent/, 'collapsed controls need a concise state');
   }
