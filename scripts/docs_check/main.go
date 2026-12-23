@@ -3,17 +3,20 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -98,11 +101,21 @@ func checkRepository(root string) checkResult {
 		filepath.Join(root, "README.md"),
 		filepath.Join(root, "AGENTS.md"),
 		filepath.Join(root, "PROJECT_DIRECTION.md"),
+		filepath.Join(root, "CONTRIBUTING.md"),
 	} {
 		if info, statErr := os.Stat(extra); statErr == nil && !info.IsDir() {
 			allFiles = append(allFiles, extra)
 		}
 	}
+
+	// A skill may point into the manual, but cannot stand in for its navigation.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	skillFiles, err := trackedSkillMarkdown(ctx, root)
+	cancel()
+	if err != nil {
+		return checkResult{errs: []error{err}}
+	}
+	allFiles = append(allFiles, skillFiles...)
 
 	graph := make(map[string]map[string]struct{}, len(docFiles))
 	for _, file := range docFiles {
@@ -175,7 +188,7 @@ func checkRepository(root string) checkResult {
 }
 
 func validateImplementationPlans(root string, docFiles []string, contentCache map[string][]byte) []error {
-	indexPath := filepath.Join(root, "docs", "plans", "README.md")
+	indexPath := filepath.Join(root, "docs", "migration", "plans", "README.md")
 	plansRoot := filepath.Dir(indexPath) + string(filepath.Separator)
 	var planFiles []string
 	for _, path := range docFiles {
@@ -320,8 +333,11 @@ func normalizePlanLifecycle(state string) (planLifecycle, bool) {
 func validateRequiredProjectSkills(root string, planFiles []string, contentCache map[string][]byte, entries map[string][]planIndexEntry) []error {
 	var errs []error
 	for _, path := range planFiles {
-		instruction := firstRequiredSubSkillBlock(contentCache[path])
 		status := statusRE.FindStringSubmatch(firstDocumentLines(contentCache[path]))
+		if status != nil && strings.TrimSpace(status[1]) == "historical" {
+			continue // validateDocumentMetadata checks archived plans, including merged records.
+		}
+		instruction := firstRequiredSubSkillBlock(contentCache[path])
 		requiresInstruction := len(entries[path]) == 1 &&
 			entries[path][0].requiresRequiredSkill &&
 			status != nil && strings.TrimSpace(status[1]) == "active-plan"
@@ -329,10 +345,6 @@ func validateRequiredProjectSkills(root string, planFiles []string, contentCache
 			if requiresInstruction {
 				errs = append(errs, fmt.Errorf("%s: accepted plan requires REQUIRED SUB-SKILL in its first top-level blockquote", displayPath(root, path)))
 			}
-			continue
-		}
-		if status != nil && strings.TrimSpace(status[1]) == "historical" {
-			errs = append(errs, fmt.Errorf("%s: historical plan must not contain a live REQUIRED SUB-SKILL instruction", displayPath(root, path)))
 			continue
 		}
 		names, valid, legacy := requiredSkillNames(root, instruction)
@@ -494,6 +506,9 @@ func validateDocumentMetadata(root, path string, data []byte) []error {
 	} else if _, ok := allowedStatuses[strings.TrimSpace(status[1])]; !ok {
 		errs = append(errs, fmt.Errorf("%s: invalid Status %q", displayPath(root, path), strings.TrimSpace(status[1])))
 	}
+	if status != nil && strings.TrimSpace(status[1]) == "historical" && firstRequiredSubSkillBlock(data) != "" {
+		errs = append(errs, fmt.Errorf("%s: historical plan must not contain a live REQUIRED SUB-SKILL instruction", displayPath(root, path)))
+	}
 	if !ownershipRE.MatchString(prefix) {
 		errs = append(errs, fmt.Errorf("%s: missing Ownership metadata in first 30 lines", displayPath(root, path)))
 	}
@@ -567,7 +582,7 @@ func markdownFence(line string) (byte, int, string, bool) {
 }
 
 func isHistoryMarkdown(root, path string) bool {
-	rel, err := filepath.Rel(filepath.Join(root, "docs", "migration", "history"), path)
+	rel, err := filepath.Rel(filepath.Join(root, "docs", "history"), path)
 	return err == nil && rel != "." && rel != ".." &&
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
 		strings.EqualFold(filepath.Ext(path), ".md")
@@ -648,12 +663,16 @@ func validateClosedGapTraceability(root string, docFiles []string, contentCache 
 	ownersByID := make(map[string][]closedGapOwner)
 	var errs []error
 	for _, path := range docFiles {
-		if !isHistoryMarkdown(root, path) {
+		if !closedGapAnyRE.Match(contentCache[path]) {
 			continue
 		}
 		owners, err := parseClosedGapMetadata(root, path, contentCache[path])
 		if err != nil {
 			errs = append(errs, err)
+			continue
+		}
+		if len(owners) > 0 && !isHistoryMarkdown(root, path) {
+			errs = append(errs, fmt.Errorf("%s: Closed gaps metadata belongs in docs/history/", displayPath(root, path)))
 			continue
 		}
 		for _, owner := range owners {
@@ -800,6 +819,41 @@ func validateLocalLinkLabels(root, source string, data []byte) []error {
 			displayPath(root, source), line, label, displayPath(root, target)))
 	}
 	return errs
+}
+
+func trackedSkillMarkdown(ctx context.Context, root string) ([]string, error) {
+	// Source archives have no index. Walking .agents would include private
+	// installations whose links are unrelated to the repository.
+	if _, err := os.Lstat(filepath.Join(root, ".git")); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--", ".agents/skills")
+	cmd.Dir = root
+	// A hook may have exported the index or worktree of another checkout.
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE":
+			return true
+		}
+		return false
+	})
+	out, err := cmd.Output()
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		return nil, fmt.Errorf("list tracked skill Markdown: %w", err)
+	}
+	var files []string
+	for name := range bytes.SplitSeq(out, []byte{0}) {
+		if strings.EqualFold(filepath.Ext(string(name)), ".md") {
+			files = append(files, filepath.Join(root, filepath.FromSlash(string(name))))
+		}
+	}
+	return files, nil
 }
 
 func collectMarkdown(root string) ([]string, error) {

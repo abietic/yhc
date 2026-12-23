@@ -1,0 +1,60 @@
+# Goal 为什么没有继续
+
+**Status:** current
+**Last verified:** 2026-12-23
+
+> **Ownership:** 解释已保存根会话的目标控制、续跑、预算核算和重启判定。
+
+先确认**入口能领取、目标仍处于活动状态、上一轮已经结算**。一次查询返回 `completed` 只代表这一轮结束。目标状态持久化为 `complete` 才算完成。操作步骤见[终端和脚本](../../guides/terminal.md#继续已有-goal)或[桌面工作台](../../guides/desktop.md#让目标持续执行)。
+
+## 哪些入口能继续
+
+`goal.enabled` 在支持的生产配置中默认开启。引擎还要核对会话 ID、线程 ID、根身份和可保存的对话路径。临时会话、管理操作、子 Agent、独立 MCP、普通 `exec` 与 `-p` 都不能领取。直接构造引擎而未设置 `GoalCapability` 也不会启用。
+
+| 入口 | 用户如何控制 | 何时领取 |
+|---|---|---|
+| TUI | `/goal`，状态由事件归并后展示 | 空闲时处理专用通知。用户输入和权限恢复优先 |
+| Plain | `/goal`，输入只由一个读取者分发 | 先排空完整输入，再看权限等待者，领取前再查输入。EOF、`/exit` 或取消会停止自动工作并暂停活动目标 |
+| 桌面 AppServer | 已连接并持有会话的工作台使用 **Tools → Goal**。仅查看状态不会接管会话 | 空闲时先处理用户输入。目标已保存但启动失败时返回 `goal_start_failed`，重新加载后再继续，避免重复创建 |
+| `yhc goal run` | 选择一个已有会话，必须给正的 `--max-continuations`，不接收新提示 | 只领匹配的持久项。每轮读完事件后重读目标，只有持久化为 `complete` 才退出 `0` |
+| ACP | 先[协商 Goal v1](../platform/acp-adapter.md#goal-扩展怎样协商)，首选 `yhc.goal`。通过扩展方法读取或控制，不发布 `/goal` | 按协商的命名空间显式继续指定的一项。请求和通知 ID 只用于关联，不能授权重放 |
+
+## 先看保存状态
+
+一个根线程最多有一个未完成的目标。活动或等待审批的 Plan 与活动 Goal 互斥。引擎在修改前核对身份和修订，将候选状态随完整会话检查点写入成功后再发布。激活和恢复还须先排除无关的后台模型调用，再按 `planMu → goalMu → QueryEngine.mu` 顺序取锁。
+
+| 看到什么 | 应当核对什么 |
+|---|---|
+| `active` 但静止 | 有无待处理输入、权限或 Plan，是否存在匹配的续跑项。老记录缺少预算时还要查[保存版本](../state/sessions.md#根会话的目标与子会话绑定) |
+| `paused`、`blocked` | 暂停或阻塞后不会自动领取。同一个标准化阻塞原因须在三个不同的逻辑轮次出现。同轮重复不累计，换原因、用户介入、修改目标或恢复会重置计数 |
+| `budget_limited` | 对照累计用量与目标的正额度。后加额度也要扣除已提交的用量 |
+| `usage_limited` | 检查是否可能已经发出请求却缺少可信的最终用量。增加额度无法补齐证据 |
+| `complete` | 核对匹配的终态和检查点。历史事件、一次工具输出或页面文字单独都不足以证明完成 |
+
+仅在当前根目标轮次内且不受 Plan 限制时，模型才会看到目标工具。`update_goal` 提供完成或阻塞证据，最终判定在引擎。完成必须匹配目标 ID、目标文本修订和逻辑轮次，等待模型计量、前台子任务、所需交互和先到的用户输入结清，再写入完成检查点。
+
+## 一次续跑怎样避免重复投递
+
+1. 若因权限返回 `waiting_input`，本次查询已经结束，但目标的逻辑轮次保留。针对该中断的决定可以恢复同一轮。等待人工或前台子任务的时间不计入 `RootActiveTimeMillis`。终态检查点写失败产生 `persistence_error`，不会推进目标终态游标。
+2. 匹配的查询正常完成且目标可继续时，先写入对话、目标修订和续跑游标，再向[输入队列](input-queue.md)写入确定身份的条目。普通队列通知和安全点不能消费它。
+3. `ClaimNextGoalContinuation` 领取后，`SubmitGoalContinuation` 重新核对目标和修订、前一轮终态、账目、预算、权限、Plan、取消和新输入。暂停、编辑或用户抢先提交时，先持久化对旧项的拒绝，再结算队列。
+4. 通过后先写入对话回执，结算条目并记录 `delivered`，之后才能调用模型。重启核对游标、队列和回执，最多重建同一待处理项。已投递、已拒绝、证据冲突或损坏的项不能再次执行。
+
+## 用量是否已经结清
+
+显式预算和 `goal.default_token_budget` 都省略时没有目标级 token 上限，显式零无效。仍要核算实际用量。[进程限制](budgets-and-limits.md)与持久目标的预算分别生效。
+
+根请求与绑定到同一目标的子任务共用一个准入名额。主调用、重试、备用模型，以及受该目标约束的压缩和辅助调用都要核对请求身份。派发前保存未决项，包含根和执行会话、逻辑请求、模型尝试 ID 与序号、模型配置及重试序号。
+
+收到最终累计用量后，将归一化记录追加到 `goal-provider-usage` 并同步到磁盘，再更新总量、账本修订和预算状态，清除未决项。能证明未派发才可直接释放。可能已发出时，恢复只应用完全匹配的持久记录一次。证据缺失、冲突或持久性不确定会阻止后续根与子请求，不能用会话的 `UsageSummary` 补账。
+
+## 源码入口
+
+| 排查点 | 代码与测试 |
+|---|---|
+| 能力和控制 | [入口条件](../../../engine/goal_capability.go) · [状态变更](../../../engine/goal_state.go) · [ApplyGoalControl](../../../engine/goal_control.go) · [配置](../../../engine/config/goal_test.go) |
+| 入口差异 | [Plain](../../../cmd/yhc/cmd/plain_input.go) · [桌面控制](../../../server/appserver/goal.go)与[队列](../../../server/appserver/runtime_queue.go) · [桌面测试](../../../server/appserver/goal_test.go) · [专用进程](../../../cmd/yhc/cmd/headless_goal.go) · [ACP](../../../server/acp/goal_extension.go) |
+| 终态与重启 | [GoalSnapshot](../../../engine/goal_runtime.go) · [绑定](../../../engine/goal_binding.go) · [保存与恢复](../../../engine/goal_persistence.go) · [目标工具与阻塞测试](../../../engine/goal_workflow_test.go) |
+| 投递与用量 | [领取](../../../engine/queued_input.go) · [提交](../../../engine/input_sources.go) · [续跑游标](../../../engine/goal_continuation.go) · [用量结算](../../../engine/goal_usage.go) · [恢复测试](../../../engine/goal_usage_test.go) |
+
+[返回查询流程](query-engine.md) · [追溯默认开启与预算变更](../../history/sessions/goal.md)

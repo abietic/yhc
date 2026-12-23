@@ -6,7 +6,7 @@
 
 > **Ownership:** 说明终端怎样展示模型尝试、任务状态和待决定的权限请求。
 
-排查“任务还在转，按键却没有反应”时，先找[运行时事件](contracts/runtime-events.md)和当前选择的任务，再检查是否有等待输入的交互。动画仍在播放只能说明界面正在刷新。判断执行是否有进展，要看对应任务有没有新事件。
+排查“任务还在转，按键却没有反应”时，先找[运行时事件](events.md)和当前选择的任务，再检查是否有等待输入的交互。动画仍在播放只能说明界面正在刷新。判断执行是否有进展，要看对应任务有没有新事件。
 
 - 请求重试后显示了旧状态，查[模型尝试](#model-attempt-projection)的身份和生命周期。
 - 任务列表有结果但详情为空，查[任务视图](#current-task-facing-surfaces)所选的逻辑任务、执行代次与分页位置。
@@ -252,7 +252,7 @@ The previous-mode action is first
 and duplicate accept-edits/bypass targets are omitted. Resize and theme
 propagation preserve focus, selection, and offset and clamp only to new
 rendered bounds. G24 delivery evidence is in
-[`g24-plan-confirmation-input-isolation.md`](../../migration/history/tui/g24-plan-confirmation-input-isolation.md).
+[`plan-review.md`](../../history/permissions/plan-review.md#g24-防止输入穿过确认框).
 
 Feedback focus owns an independent multiline textarea built from the same
 bounded construction, cursor snapshot/restore, and undo helpers as the main

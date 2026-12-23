@@ -1,7 +1,7 @@
 # MCP 客户端与独立服务
 
 **Status:** current
-**Last verified:** 2026-12-03
+**Last verified:** 2026-12-23
 
 > **Ownership:** 引擎管理会话内的 MCP 客户端，`server/mcp` 负责独立服务的启动与工具接入。
 
@@ -9,20 +9,10 @@
 
 ## MCP 的两种角色
 
-例如，项目配置的 MCP server 会由会话中的 `MCPToolManager` 连接并投影为
-`mcp__server__tool`。同名的 `yhc serve mcp` 不复用那条连接，它在 stdio 上只暴露
-本地可执行工具。连接失败应在 client 路径报告，不能把 server 路径描述成降级替代。
-
-There are two distinct MCP roles:
-
-1. The coding-agent runtime is an MCP **client**. QueryEngine owns or borrows an
-   `MCPToolManager`, which loads configured servers, connects clients, discovers
-   tools, and registers first-class `mcp__server__tool` entries in the runtime
-   registry.
-2. `yhc serve mcp` is an independent MCP **server**. It exposes directly
-   executable registry tools over stdio.
-
-These paths share tool implementations but not policy ownership.
+| 入口 | 从哪里得到工具 | 谁做最后判断 |
+|---|---|---|
+| 会话连接项目或客户端提供的 MCP 服务 | `MCPToolManager` 发现工具，在注册表发布带前缀的名字 | 引擎检查工具、权限及本次调用所绑定的连接代次 |
+| [`yhc serve mcp`](#独立对外提供服务) | 仅从注册表选取独立服务明确允许的 Task 和 Todo 工具 | 服务端检查自身的读写策略和宿主权限模块 |
 
 ## 恢复会话时谁持有连接？
 
@@ -136,24 +126,11 @@ are a filtered projection assembled at safe query/turn boundaries; see
 
 ## 独立对外提供服务
 
-`server/mcp.Serve` creates a fresh default registry and excludes hidden,
-non-executable, and `IsPlanModeTransition` entries before registering tools
-with the MCP SDK. The Plan exclusion is independent of names, so a custom
-executable alias cannot fabricate an interactive Enter/Exit approval on a
-surface with no QueryEngine.
+每次 `Serve` 先解析一次 `MCP_PERMISSION_MODE`。空值和小写 `open` 选用开放策略，小写 `strict` 只接受 `IsReadOnly`。其他取值，包括大小写变体和前后空格，在构造注册表和启动传输前报错。每个工具使用本次服务启动时的同一份策略。
 
-A registered call applies only the server-local
-permission policy, pre/post hook interface, and direct execution.
-`server/mcp.Serve` reads `MCP_PERMISSION_MODE` exactly once before registry
-construction. Empty and exact lowercase `open` select the open typed policy;
-exact lowercase `strict` selects the read-only typed policy. Every other value,
-including case variants and surrounding whitespace, returns a safely quoted
-configuration error before registry or transport startup. One immutable typed
-value is captured by every tool closure for that `Serve` invocation.
+服务只注册[八个 Task 与 Todo 工具](../../guides/permissions.md#独立的-mcp-工具服务)中可直接执行的项。隐藏项、需要 QueryEngine 的工具和 Plan 转换都不能注册。每次启动有自己的临时 Task 和 Todo 状态，不读取对话记录或持久工作板。
 
-It bypasses QueryEngine policy: no project permission rules, scoped approvals,
-repeated-call guard, query hooks, recovery cascade, runtime reducer, transcript,
-or model-visible pool. Treat it as a separate security boundary.
+调用时依次检查服务读写策略、宿主权限模块、参数和 Hook。`strict` 下拒绝写操作发生在读取请求内容和调用 Hook 之前。若宿主提供了 `PermissionProvider`，还要核对注册身份，宿主可以否决。这里不复用项目的会话授权、QueryEngine 交互、重复调用检测、模型工具清单或恢复流程。[服务实现](../../../server/mcp/server.go) · [注册范围与权限测试](../../../server/mcp/server_test.go)
 
 ## 必须保持的行为与边界情况
 
@@ -219,11 +196,11 @@ resolution before registration.
 - [`server/mcp.parseStandalonePermissionPolicy`](../../../server/mcp/server.go)
 - [`server/mcp.Serve`](../../../server/mcp/server.go)
 - [`server/mcp.standaloneMCPToolExposable`](../../../server/mcp/server.go)
-- [`server/mcp.executeTool`](../../../server/mcp/server.go)
+- [`server/mcp.executeRegisteredTool`](../../../server/mcp/server.go)
 
 ## 相关记录
 
 Transport-specific parity evidence belongs in
 [`migration/reference/`](../../migration/reference/README.md). Completed P33.1
 delivery evidence is in
-[`p33-1-mcp-live-tool-generation.md`](../../migration/history/runtime/p33-1-mcp-live-tool-generation.md).
+[`mcp.md`](../../history/protocols/mcp.md#p331-重连不能借用旧连接的批准).

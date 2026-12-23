@@ -76,7 +76,7 @@ Freeze the contract for:
 - `continue=false`;
 - user-prompt and post-tool branches.
 
-Use the [P4 delivery record](../../../docs/migration/history/runtime/p1-p8.md#p4-hook-and-service-lifecycle-depth)
+Use the [P4 hook and service history](../../../docs/history/engine/first-release.md)
 for historical context. Verify each current claim against its production path.
 
 ## Verification

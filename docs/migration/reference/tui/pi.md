@@ -2,11 +2,11 @@
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-16; `.reference/pi` at `c6d8371521fc8357958bb21fd43552c15f46c7f4`
-**Snapshot:** 2026-07-17
+**另记日期：** 2026-07-17（原文没有给出另一组源码版本）
 
 > **Ownership:** 精简的命令式内核如何把每轮事件交给界面，并安排工具执行？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[查询和工具调用](../../../architecture/runtime/query-engine.md) · [相关交付](../../../history/engine/project-graph.md)
 
 [研究范围](#研究范围) · [Subagent Boundary](#subagent-boundary) · [Adoption Decisions](#adoption-decisions)
 
@@ -63,23 +63,21 @@ Claims below use these labels:
 sequenceDiagram
     accTitle: Pi 的交互与模型事件
     accDescr: 交互模式把请求交给会话，Agent 循环从模型流取得响应并按顺序回传事件。
-    participant Main as "coding-agent main"
-    participant Runtime as "AgentSessionRuntime"
-    participant UI as "InteractiveMode"
-    participant Session as "AgentSession"
-    participant Agent as "Agent"
-    participant RunCycle as "runAgentLoop"
-    participant Models as "pi-ai Models"
-
-    Main->>Runtime: create cwd-bound session runtime
-    Main->>UI: run interactive mode with runtime
-    UI->>Session: prompt / steer / followUp / compact / branch
-    Session->>Agent: configure and start one active run
-    Agent->>RunCycle: run loop with queue pollers and tools
-    RunCycle->>Models: stream model response through ModelRuntime
-    Models-->>RunCycle: normalized assistant stream
-    RunCycle-->>Session: ordered message and tool events
-    Session-->>UI: coding-agent session events
+    participant Main as 启动入口
+    participant UI as 交互界面
+    participant Session as AgentSession
+    participant Agent as Agent
+    participant RunCycle as 循环
+    participant Models as pi-ai
+    Main->>Main: 按工作目录创建<br/>会话运行时
+    Main->>UI: 启动交互模式
+    UI->>Session: 提问、引导、<br/>续轮、压缩或分支
+    Session->>Agent: 配置单次运行
+    Agent->>RunCycle: 队列轮询与工具
+    RunCycle->>Models: 流式请求
+    Models-->>RunCycle: 规范化助手流
+    RunCycle-->>Session: 有序的消息和工具事件
+    Session-->>UI: 会话事件
 ```
 
 **Verified:** `AgentSessionRuntime` owns replacement and rebinding of the
@@ -331,7 +329,7 @@ Eino-Agent's current owners are documented in
 [`query-engine.md`](../../../architecture/runtime/query-engine.md),
 [`model-and-tool-execution.md`](../../../architecture/runtime/model-and-tool-execution.md),
 [`sessions.md`](../../../architecture/state/sessions.md), and
-[`runtime-events.md`](../../../architecture/tui/contracts/runtime-events.md).
+[`events.md`](../../../architecture/tui/events.md).
 
 | Concern | Pi snapshot | Eino-Agent current direction | Consequence |
 |---|---|---|---|

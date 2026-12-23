@@ -6,9 +6,7 @@
 
 > **Ownership:** 复制项目记忆时只成功了一部分，还能写入同步完成标记吗？
 
-[对照研究](../README.md) · [当前文档 · 记忆目录](../../../architecture/state/memory-directory.md)
-
-相关资料　[P1–P8 早期迁移记录](../../history/runtime/p1-p8.md)
+[对照研究](../README.md) · 现行说明　[记忆目录](../../../architecture/state/memory-directory.md) · [相关交付](../../../history/engine/first-release.md)
 
 [要核实的行为](#要核实的行为) · [Reference Contract](#reference-contract) · [验收条件](#验收条件) · [不在本次范围内的事项](#不在本次范围内的事项)
 

@@ -8,7 +8,7 @@ composer, sessions, permissions, tool renderers, and Agent tool presentation
 
 > **Ownership:** Bubble Tea 客户端如何在对话、弹窗和输入状态之间切换？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[终端交互](../../../architecture/tui/README.md) · [相关交付](../../../history/tui/interface-map.md)
 
 [研究范围](#研究范围) · [验证策略](#验证策略) · [成本与风险](#成本与风险) · [适用于当时项目的决定](#适用于当时项目的决定)
 

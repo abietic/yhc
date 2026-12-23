@@ -1,7 +1,7 @@
 # 工具调用如何获得授权
 
 **Status:** current
-**Last verified:** 2026-12-11
+**Last verified:** 2026-12-23
 
 > **Ownership:** `QueryEngine` 协调权限请求，`engine/permission` 提供规则判断。
 
@@ -11,383 +11,75 @@
 
 ## 工具权限的判断流程
 
-典型路径是模型提出工具调用，pre-tool hook 可重写输入，协调器按规则和模式做决定，
-获准后才执行。一个在 Tool Pool 中可见的工具仍可能被项目规则拒绝，或者在交互入口
-等待用户确认。恢复、ACP 和 TUI 只投影这一决定，不能自行放行。
+判断同一个动作要分三次。模型请求中的工具清单决定能提出什么，`QueryEngine.evaluateInvocationPolicy` 决定本次调用是否获准，执行前还要确认工具、参数和文件路径没有变化。用户如何操作见[权限模式与示例](../../guides/permissions.md)。
 
-Permissions are invocation policy, not merely tool visibility. QueryEngine
-wraps the transport callback and coordinates rules, modes, scoped approvals,
-working-directory access, auto classification, and interactive prompting. The
-canonical check occurs after pre-tool hooks and before execution.
-
-Plan phase has a stricter owner than the generic permission modes.
-`QueryEngine.PlanState` is authoritative for Inactive, Active, and
-AwaitingApproval state, exact plan identity, return-mode context, live approval
-request, initial exact-byte digest, and revision. Active-turn `ToolUseContext`,
-session metadata, runtime reducer state, ACP, and TUI are snapshots or
-projections. Tool and external transitions use the same serialized engine
-path; an external change fails without mutation while a turn or
-AwaitingApproval owns the boundary.
+生产入口提供交互或拒绝回调。嵌入方若未安装 `CanUseTool` 和 `PermissionPrompt`，需要自己负责调用授权。`NoInvocationPolicyInstalled` 表示没有这一层策略，不能把它记成一次 `Allow`。独立 MCP 使用[服务自己的策略](mcp.md#独立对外提供服务)。
 
 ## 判断顺序
 
-1. Reject tools excluded by explicit built-in selection.
-2. Enforce the central Plan capability boundary. Explicit allow rules, bypass,
-   approvals, safe-path shortcuts, and a misleading `IsReadOnly` flag cannot
-   admit a capability that Active Plan Mode excludes.
-3. Route Active `ExitPlanMode` through one exact typed approval before generic
-   rules, grants, hook/yolo shortcuts, or positive permission coalescing.
-4. Evaluate explicit rule denials. A registered Write/Edit alias also checks
-   the canonical tool-name denial; neither spelling can bypass a deny.
-5. Allow a runtime-validated exact Plan-file Write/Edit capability. This
-   typed decision is issued only after active phase, canonical registered tool
-   identity, absolute clean exact session/Agent path, and symlink containment
-   succeed. It bypasses ordinary allow/ask, modes, grants, prompting,
-   classifier, coalescing, and denial tracking.
-6. Before any positive rule, grant, Bypass, classifier, reviewer, or
-   coalescing authority, recognize the narrow literal critical Bash subset.
-   A match requires a fresh engine-owned `AllowOnce`; DontAsk denies it
-   without prompting. Explicit deny remains authoritative ahead of this guard.
-7. Evaluate ordinary explicit `ask` and `allow` rules for non-capability
-   operations. Outside Auto, existing allow compatibility remains. In Auto, an
-   allow can become deterministic authority only when the winning local/user
-   rule is exact for the canonical action and input; project, tool-wide, or
-   wildcard allows fall through. This is explicit human authority, not the
-   P51.2 automatic proof-bound path, and it never receives that admission
-   marker.
-8. Apply bypass mode behavior for non-critical invocations.
-9. Auto-allow a registry contract explicitly marked safe from interactive
-   permission, currently TodoWrite's built-in host-owned runtime-state update.
-10. Apply don't-ask behavior to every still-unmatched invocation.
-11. Check typed root-session approvals. Auto accepts exact command/path/input
-    identity or a contained Read/Grep/Glob root scope, not broad text matching.
-12. Apply safe memory/working-directory reads and the bounded memory,
-    accept-edits, and plan-file write contracts.
-13. In Default or Auto, admit an exact non-critical canonical built-in Bash
-    action when it carries the complete available Darwin Seatbelt Guest proof.
-    The Linux bubblewrap Guest proof is intentionally excluded until absent
-    protected-path creation can be fenced. This path skips only the ordinary
-    permission prompt and classifier.
-14. In Auto, route remaining missing capability facts, MCP/app/dynamic origins, Agent/
-    child, network, user-interaction, and incompletely represented shell
-    actions to a person before classifier work. Without an interactive adapter,
-    this is a stable denial.
-15. Run the existing primary-model classifier only for a remaining complete
-    built-in action while denial limits permit.
-16. On supported entrypoints, prompt through the shared coordinator or use the
-    installed fail-closed callback when interaction is unavailable.
+`PreToolUse` 可改写输入，停止和否决先于工具执行。引擎对实际输入做验证并构造独立的动作描述。Hook 表示允许也不能越过明确拒绝。按下表自上而下检查，遇到终局决定就不再向下放宽。
 
-The execution boundary adapts this result through `permission.Checker` and
-turns any unresolved `ask` into a denial. A pre-tool hook `allow` can skip the
-interactive prompt but cannot bypass explicit deny rules. Pre-tool
-stop/deny/permission-deny runs before capability use. Hook input is validated
-before policy.
+| 顺序 | 核对什么 | 结果 |
+|---|---|---|
+| 1 | 注册身份、工具选择、Plan 范围、宿主的 `PermissionProvider` | 选择范围外或被 Plan 排除即拒绝。宿主可以进一步否决，不能扩大范围 |
+| 2 | 活动 Plan 的 `ExitPlanMode` | 直接进入[对应版本的审批](#plan-的审批入口)。普通规则、历史授权和自动模式都不能代签 |
+| 3 | 明确的 `deny` | 拒绝。Write、Edit 的别名还要检查规范名称。AppServer 的 `EnterPlanMode` 通过这里后可进入更严格的规划流程 |
+| 4 | 少量按字面识别的高风险 Bash 动作 | 匹配的 `rm` 或 `rmdir` 需要一次新的 `AllowOnce`。无法询问或处于 `dontAsk` 时拒绝 |
+| 5 | 当前 Plan 的精确文件能力 | 只准规范 Write、Edit 操作该会话或 Agent 的计划文件，核对绝对规范路径与符号链接范围。通过后跳过普通询问和分类 |
+| 6 | 其他操作的 `ask`、`allow` | 询问或按模式检查允许规则。Auto 只接受来自本地或用户设置且工具和输入均精确匹配的允许规则 |
+| 7 | Bypass、注册表的默认许可、`dontAsk` | 先处理绕过模式，再处理内置状态更新的默认许可。仍未命中时 `dontAsk` 拒绝 |
+| 8 | 根会话授权、工作目录、记忆目录与允许编辑的范围 | 核对命令、路径或输入指纹。Read、Grep、Glob 可按明确的目录范围授权。Auto 与 `acceptEdits` 可按范围放行 Write、Edit |
+| 9 | [隔离证明和 Auto 分类](#default-与-auto-的放行条件) | 符合条件的 Bash 可直接通过。Auto 先排除必须交给人的操作，再考虑模型分类 |
+| 10 | 仍需确认 | 由交互入口询问。执行层 `Checker` 对最终未解决的 `ask` 拒绝执行 |
 
-One permission result may replace input once; QueryEngine then
-rebuilds the registered descriptor and rechecks selection, validation, Plan,
-deny, rules, grants, mode, and Auto before committing an exact session/always
-grant. Only the final canonical JSON is accounted and dispatched.
-If an interactive result rewrites an ordinary Bash request into the critical
-corpus, settlement denies it before committing a session or persistent grant;
-the critical final invocation needs a new live constrained request.
+### 确认后为什么还会被拒绝
 
-Critical requests carry an additive `allow_once_only` decision constraint.
-ProjectGraph includes it in request/decision identity and durable replay;
-Plain, TUI, ACP, and AppServer/Desktop project only permitted choices, while
-their adapter settlement and engine settlement independently reject a forged
-persistent result. AppServer includes the constraint in its callback/event
-request digest, exposes only `allow_once` to the Desktop renderer, and rejects
-session/always resolutions before they reach the engine. The zero constraint
-preserves all pre-P51.2 requests.
+授权绑定请求名与规范工具、注册代次、最终输入、解析后的路径与根、工作目录、会话、Agent、入口、Plan 和有效策略。交互最多改写一次参数。改写后重建动作并重新检查，若变成需要单次授权的命令，则在写入会话或永久授权前拒绝，须重新发起受限请求。
 
-The settled descriptor binds requested/canonical tool identity, registry
-capability generation, detached input, resolved path/root facts, CWD and
-working roots, session/Agent/entrypoint, Plan identity, and effective-policy
-identity. Policy or action drift rejects settlement. Resolved-path drift,
-including a symlink ancestor replacement, rejects dispatch. A registry read
-lease linearizes the final canonical/generation check with dispatch so a
-concurrent disable, unregister, or implementation replacement cannot cross the
-authorized boundary.
-
-ProjectGraph resumes ordinary decisions from one immutable base policy
-revision through a batch-local settlement chain. The batch serializes action
-rebuild and settlement. After the live revision check, the rebuilt action must
-still carry the chain's current revision before settlement can persist a grant;
-a mismatch invalidates the batch.
-
-The chain then advances only to the exact
-post-policy revision owned by a successful settled action. This lets distinct
-exact `allow_always` decisions reach the existing settings writer without
-accepting an arbitrary policy change. External or unexplained revision drift
-expires the current and remaining decisions; Plan approval remains bound to
-its original revision. Final action/path/registry validation still occurs
-after the chain.
-
-The fail-closed statement above is an entrypoint contract, not a zero-config
-library guarantee. A caller that constructs `QueryEngineConfig` with both
-`CanUseTool` and `PermissionPrompt` unset installs no invocation-level
-permission check; embedded callers must supply an explicit policy callback.
-P22.1a records this as the `NoInvocationPolicyInstalled` caller-authoritative
-boundary, outside authorization decisions; it is not an implicit allow.
-
-The internal QueryEngine seam now projects the existing branches without
-changing their result or order:
-
-| Decision | Existing branch family |
-|---|---|
-| `Allow` | Exact Plan-file capability, explicit allow, bypass, registry safe defaults, scoped grants, contained reads/writes, and current Auto safe fast paths. |
-| `Deny` | Tool selection, Plan hard denial, explicit deny, and non-interactive `dontAsk` refusal. |
-| `RequireHuman` | Exact Exit approval, explicit ask, and otherwise unmatched prompt or external-callback handling. |
-| `Review` | The existing Auto classifier-eligible path, including its current allow, deny, and error-to-prompt behavior. |
-
-Pre-tool stop, `DenyReason`, and hook permission denial remain outer execution
-guards before this seam. `wrapCanUseTool` still exposes the same bool/reason
-callback, so the projection adds no new authority and no user-visible outcome.
-
-QueryEngine also freezes one deterministic effective-policy snapshot for
-ProjectGraph drift detection. Its identity covers rules with provenance,
-canonical scoped grants, effective mode, Plan phase/revision/file identity,
-root session, CWD and additional roots, and tool selection. Capability
-generation, reviewer-policy version, and child scope use a fixed
-omitted/unpopulated representation.
-
-The canonical encoding preserves the
-pre-P22.1a ProjectGraph revision bytes for unchanged policy, so pending
-persisted HITL decisions remain valid across the upgrade. ProjectGraph derives
-its policy revision from this snapshot instead of maintaining a second hash
-owner.
+ProjectGraph 恢复一批决定时，从同一个策略修订开始，逐个重建并结算。只有本批成功授权产生的修订才能推进这条链。外部变更使当前及后续决定失效。设置文件只在进程内串行读改写。派发前再次核对实际路径、能力代次和注册表读取租约，祖先路径变为符号链接或实现被替换都可能使旧许可失效。隔离工作树中的子任务以自己的工作目录为权限根，父会话提供交互也不会扩展其文件范围。
 
 ## 权限模式
 
-| Mode | Unmatched invocation behavior |
+| 用户选择 | 影响哪些分支 |
 |---|---|
-| `default` | Apply deterministic safe paths, including the complete Darwin Guest-proof Bash path; prompt when no safe path applies. |
-| `plan` | Only the explicit exploration/clarification capability set, TodoWrite, exact session/Agent plan-file Write/Edit, and Exit are admitted. |
-| `acceptEdits` | Write/Edit inside allowed roots are auto-approved. Bash has no command-name fast path and returns to the existing interactive prompt or fail-closed callback boundary. |
-| `bypassPermissions` | Auto-allow after explicit rule handling, except the narrow critical Bash subset still requires live `AllowOnce`. |
-| `dontAsk` | Deny instead of prompting. |
-| `auto` | Apply exact user authority and typed contained/default-safe paths; ordinary canonical Bash may also use the complete Darwin Guest-proof path. Remaining incomplete shell, Agent/child, network, MCP/app/dynamic, and user-interaction actions require a person. Complete built-ins may use the primary model classifier. Model error/uncertainty and denial thresholds fall back to prompting. G14 limits the current reviewer claim. |
-| `bubble` | Surface child-agent prompts to the parent interaction. |
+| `default` | 采用确定的允许路径，剩下的询问用户 |
+| `plan` | 只开放明确列出的探索和澄清工具、TodoWrite、指定计划文件的 Write 或 Edit，以及审批出口 |
+| `acceptEdits` | 允许指定根内的文件编辑。不会按命令名放行 Bash |
+| `bypassPermissions` | 普通操作可跳过交互。明确拒绝和高风险命令的单次确认仍有效 |
+| `dontAsk` | 不进入普通交互兜底 |
+| `auto` | 先核对精确授权和可判定的安全范围，再按动作选择人工询问或分类 |
 
-`bubble` is an internal child-to-parent coordination mode and is not accepted
-as a user-selected mode. `auto` is addressable through settings, the runtime
-flag value, session restore, and the typed slash command even though the
-legacy `ValidModes` helper/comment still describes it as internal. The
-canonical runtime control schema is:
+`bubble` 只供子任务把询问交给父级。`auto` 可经配置、启动参数、会话恢复和 `/permissions mode` 选择。进入绕过模式需要显式确认，普通模式设置和 ACP 模式选择不能代替确认。`/mode`、顶层 `/bypass` 与 `/yolo` 不可用。[命令定义](../../../engine/commands/cmd_permissions.go)校验一条带引号的规则和写入范围，拒绝未知选项。
 
-```text
-/permissions
-/permissions mode <default|plan|acceptEdits|dontAsk|auto>
-/permissions bypass confirm
-/permissions rules list
-/permissions rules add <allow|ask|deny> <rule> [--local|--project|--user]
-/permissions rules remove <allow|ask|deny> <rule> [--local|--project|--user]
-```
-
-`/mode`, top-level `/bypass`, and `/yolo` remain hidden and unavailable. Bypass
-requires the exact confirmation token; `SetPermissionMode`, ACP protocol mode
-selection, and malformed slash commands cannot enter it. The TUI confirmation
-dialog and the command executor use the same explicitly confirmed engine
-method. Direct TUI/ACP transitions fail without mutation while a turn owns the
-serialized boundary, while the admitted slash command may mutate only for its
-exact owning command turn. ACP projects successful transitions as a current
-mode update.
-
-Entering Plan preserves the complete previous non-Plan mode, including
-user-addressable `auto` and internal `bubble` contexts. An explicit idle user
-abandon restores that exact mode; the requested external target cannot smuggle
-a different post-Plan permission mode. Model-initiated Exit remains a typed
-approval.
-
-TUI, Plain, headless, bounded headless Goal, and ACP production composition
-roots install a prompt or fail-closed callback, so Default reaches the same
-proof-bound Bash decision at their invocation boundary. A low-level embedded
-`QueryEngineConfig` with both permission callbacks unset remains the existing
-caller-authoritative `NoInvocationPolicyInstalled` boundary; selecting Default
-does not silently install a new policy owner there. Explicit Auto retains its
-existing supported-entrypoint fail-closed installation behavior.
-
-The TUI's Shift+Tab interaction is a separate user execution-control path:
-Default enters Plan; Plan opens the bypass-risk dialog without leaving Plan;
-an explicit confirmation commits `user_confirmed` Plan → Bypass; cancel keeps
-Plan; and Bypass returns to Default. The confirmed path still loses to an
-active turn or AwaitingApproval owner. It cannot be invoked by a model tool and
-does not replace reviewed-byte `ExitPlanMode` approval.
+TUI 的 Shift+Tab 从 Default 进入 Plan，再次按下显示风险确认。确认后才切换至 Bypass，取消保持 Plan，Bypass 再切回 Default。活动轮次和等待审批可阻止切换。主动放弃 Plan 会恢复进入前的模式。用户切换和模型请求审批是两条路径。
 
 ## Default 与 Auto 的放行条件
 
-The action construction and proof-bound Bash path remain synchronous and use
-the exact turn context in both Default and Auto. Other Auto branches retain
-their existing mode-specific behavior:
+### Bash 还要核对隔离证明
 
-1. QueryEngine parses and validates one detached input, resolves the canonical
-   registry identity, and constructs the host-owned action/capability
-   descriptor before deterministic policy.
-2. In Auto, exact local/user rules, exact typed session grants, contained
-   Read/Grep/Glob, contained Write/Edit, and explicitly declared built-in
-   internal-state defaults may admit their bounded action. An exact local/user
-   rule is independent explicit authority; it does not assert or receive
-   proof-bound admission. Duplicate name-only production allowlists no longer
-   authorize Auto.
-3. In Default or Auto, a non-critical canonical built-in Bash action skips the
-   ordinary prompt through P51.2's automatic path only when its exact
-   descriptor carries the complete available Darwin Guest proof. P51.3 adds a
-   Linux bubblewrap Guest proof for prompt-approved execution, but that proof
-   deliberately fails this automatic admission check because absent protected
-   paths cannot yet be reserved against later creation. Incomplete,
-   unavailable, or Linux proof falls through; aggregate `degraded` state alone
-   is not authority.
-4. The narrow literal critical `rm`/`rmdir` corpus always requires one fresh
-   `AllowOnce`. Exact rules, session/always responses, grants, Bypass,
-   classifier, reviewer, and coalescing cannot authorize it; DontAsk denies.
-5. In Auto, other incomplete shell actions, Agent/child, WebFetch/WebSearch,
-   MCP/app/dynamic, network, and user-interaction actions require a person
-   unless exact user authority covers the current action.
-6. Only in Auto, a remaining complete built-in reaches the same primary
-   `ChatModel`, which
-   receives raw tool input and the last five non-empty message contents,
-   including assistant or tool-role prose. The call has a 256-token output
-   budget but no reviewer-specific model route or deadline.
-7. After complete or unterminated thinking sections are stripped, exactly one
-   detectable `<allow/>` or `<block/>` tag selects allow or deny. Empty,
-   malformed, or ambiguous output denies.
-8. Model error or `ask` clears classifier status and reaches the existing
-   prompt. After 3 consecutive or 20 total denials, interactive Auto falls back
-   to prompting; a prompt-unavailable entrypoint denies.
+`allow_once_only` 同时进入请求身份和持久化决定。TUI、Plain、ACP、AppServer 只应展示许可范围内的选项。适配器和引擎分别拒绝伪造的长期授权。高风险识别范围有限，未命中仍须走正常判断。
 
-P22.2a adds a second, explicitly opt-in shadow beside that path:
+对普通内置 Bash，Default 或 Auto 只有在完整的 Darwin Seatbelt Guest 证明下，才能**依据隔离结果**跳过常规询问。要求受限工作区可用、网络被拒绝、工具和参数验证完整，且适配器、执行策略、绑定摘要、能力代次、根目录身份与各项约束完全相符。仅看到 `degraded` 不足以判定。执行前证明变化会返回 `sandbox_binding_expired`。
 
-1. Only a remaining complete main-agent built-in that reaches the legacy
-   classifier is eligible. Human-required shell, Agent/child, network,
-   MCP/app/dynamic, direct-interaction, and ProjectGraph-probe paths do not
-   start a reviewer.
-2. QueryEngine projects one `permission_review_v1` request from the detached
-   canonical action, host policy facts, and at most the last three process-local
-   public user-submission presence records owned by QueryEngine. User text is
-   never forwarded. Typed action leaves retain only bounded shape, byte-count,
-   relative/root path labels, or a secret-redaction marker;
-   historical/synthetic user-role messages, assistant, tool, repository, web,
-   MCP, and child evidence are excluded.
-3. A provider-owned factory constructs the explicitly named reviewer
-   provider/model with its own deadline. It does not fall back to the actor
-   model or consume generic actor `PROV_*` routing values.
-4. The reviewer must return one strict bounded JSON result. QueryEngine accepts
-   it only while request, tool call, nonce, canonical action, action digest,
-   effective policy, registry generation, roots, runtime identity, and
-   data-boundary version still match a freshly rebuilt descriptor.
-5. Checking, completed, and unavailable events carry bounded status only.
-   Pending requests and results are process-local and are cancelled and joined
-   at engine close; they are neither checkpointed nor replayed.
+Linux 的 bubblewrap 不能阻止后来创建原本不存在的受保护路径，无法凭这项证明自动放行。精确规则等显式授权另行判断。权限模式不会扩大 Bash 的系统隔离范围，Shell Hook 和配置的 stdio MCP 也不继承这份证明。详见[进程隔离](../platform/runtime-services.md)和[各平台的实测边界](../../history/permissions/guest-isolation.md)。
 
-The shadow never changes deterministic policy, the legacy classifier result,
-prompting, grant/rule persistence, denial accounting, or dispatch. TUI, plain,
-headless, and ACP project only bounded advisory status; none presents reviewer
-approval controls.
+### Auto 何时使用模型
 
-P22.2b adds a separately opted-in local measurement consumer:
+1. 仍未获授权且能力信息不全、来自 MCP 或动态扩展、涉及网络、子 Agent、直接交互，或不能完整描述的 Shell 动作，需要人来判断。没有交互入口就拒绝。
+2. 剩余符合条件的内置操作才可能进入 `ClassifyToolUse`。它使用当前对话模型，输入包含工具参数和末尾最多五条消息中的非空内容。空消息不会向前补齐。每条去除首尾空白，超过 500 字节时只取前 500 字节并追加 `...`。输出最多 256 个 token。去掉思考片段后须能唯一识别 `<allow/>` 或 `<block/>`。空白、畸形或歧义结果按拒绝处理。
+3. 调用出错、结果要求询问、连续拒绝 3 次或累计拒绝 20 次时，转回交互路径。拒绝如何跨轮保存见[会话计数](#权限拒绝记录属于哪个会话)。
 
-1. QueryEngine creates a fresh 32-hex audit event ID after one exact action
-   becomes reviewer-eligible. The request ID, tool-call ID, binding nonce,
-   action/policy digest, raw input, absolute path, rationale, credentials,
-   transcript, Session, Agent, and CWD remain process-local or absent.
-2. Typed `eligible`, `attempt`, `terminal`, comparison, and dispatcher
-   diagnostic records correlate the validated shadow lifecycle. Each
-   QueryEngine with an audit sink owns one capacity-128 single-writer queue;
-   permission and reviewer paths only attempt a non-blocking enqueue. Queue
-   pressure, sink latency, errors, and panics cannot delay or change a
-   permission result.
-3. A human label is recorded only for the direct structured adapter response
-   on the same unchanged settled action. Coalesced, context, invalid-response,
-   fail-closed rewrite, binding-drift, and changed-input paths are excluded.
-   The runtime can record the comparable legacy classifier result but never
-   fabricates versioned-corpus truth.
-4. CLI, plain, headless, and ACP runtime flags reuse one secure local store per
-   runtime owner. ACP shares one Agent-owned store across sessions. Standalone
-   MCP and child reviewers remain outside P22.
-5. The store uses a pinned `0700` directory root, identity-checked `0600`
-   segment and coordination-file handles, and an OS-locked O_EXCL sentinel with
-   bounded stale recovery. It owns 1 MiB segments, eight retained segment
-   names, size-window rotation, strict non-null typed JSONL decoding, visible
-   corruption/partial-tail counters, and typed tail recovery. It makes no
-   age-retention claim.
-6. Engine close first cancels and joins reviewer producers, closes audit
-   admission, and waits at most 250ms for that queue to drain. A sink that
-   ignores context may leave its one writer goroutine blocked after engine
-   close, because Go cannot forcibly stop it; it cannot hold permission or
-   engine shutdown. Full-queue drops, sink failures, flush expiry, and
-   enqueue-after-close attempts remain available in the dispatcher in-memory
-   snapshot. The writer coalesces typed deltas into the same journal when the
-   sink can recover, but no durable record is claimed when that sink remains
-   unavailable.
-7. The provider-free administration command reports `no_data`,
-   `retained_window`, or `partial`, separate source denominators, nearest-rank
-   p50/p95 latency, unavailable/escalation/disagreement totals, and every
-   retained false allow. Reviewer latency admits only retained event groups
-   that contain both an `attempt` and a `terminal` record.
+### 独立评审只提供观察结果
 
-   A terminal-only
-   setup or projection failure remains an outcome and lifecycle diagnostic but
-   contributes no latency sample; with no retained pair, latency is unavailable
-   and the percentile fields are omitted. Any retained dispatcher diagnostic
-   makes the report partial without reconstructing missing lifecycle records.
-   Delete requires explicit confirmation and removes only owned segment names
-   without revealing the configured path.
+需要单独启用旁路评审。只有主 Agent 中本会进入分类器的合格内置动作才可提交，图的交互探测不会发起评审。`permission_review_v1` 投影限制字段形状、字节数和相对路径信息。最近三次公开用户提交只记录是否出现，不转发用户原文、工具返回、仓库内容或历史合成消息。
 
-The measurement store is not a transcript, approval ledger, telemetry
-uploader, policy input, or enforcement gate. Missing, corrupt, rotated, or
-disabled evidence is reported as unavailable/partial retained-window evidence,
-never as a zero-error claim.
+评审使用独立指定的提供方、模型和超时。结果必须是有界的严格 JSON，且请求、调用、随机标识、动作摘要、策略、注册代次、根及运行时身份仍然匹配。状态只在本进程展示，关闭时取消并等待评审结束。它不会改变授权、分类、提示、拒绝计数或派发。要判断能否参与正式裁决，查[尚未解决的 G14](../../migration/REMAINING.md)。
 
-The authoritative path still has useful fail-closed output parsing and
-lifecycle events, but Auto is not yet a separated model-review enforcement
-boundary:
+本地审计另行启用。每次合格事件生成独立标识，记录资格、尝试、终态、对照和写入诊断。只有同一未变更动作的直接结构化回答可作人工标签。合并请求、改写和绑定漂移都不能充当标注。审计不保存会话原文、凭据、绝对路径或动作摘要。
 
-- P22.H0 closed G13 by deleting the prefix-only Bash fast path from both
-  `acceptEdits` and `auto`.
-- P22.1b closed the missing canonical-action, capability, rewrite, exact-grant,
-  and dispatch-binding boundaries.
-- P22.2a supplies a minimized versioned projection, separately routed reviewer,
-  strict result/deadline, and exact process-local shadow binding.
-- P22.2b supplies bounded local redacted measurement and deterministic
-  aggregation, but deliberately adds no enforcement, measured promotion
-  threshold, promoted default, or classifier replacement, so G14 remains
-  open.
-- The package's `Evaluator`, `ToolRiskClassifier`, speculative classifier, and
-  cache primitives are not the production authority and do not close G14.
-- Selecting Default or Auto does not establish or broaden an OS sandbox. P51.1 separately
-  defaults Darwin Guest Bash to a real Seatbelt `workspace-write` binding for
-  every permission mode, including bypass. Shell hooks and configured stdio
-  MCP remain ambient; unsupported or failed Guest enforcement fails before
-  spawn. P51.2 Core lets Default and Auto consume only the complete exact Guest
-  proof for ordinary canonical Bash; it does not infer safety from the
-  `degraded` aggregate.
-
-The accepted policy-first target and ordered repair are
-[`P22 Auto Permission Review`](../../migration/plans/p22-auto-permission-review.md);
-the dated cross-agent evidence is the
-[`Auto Permission audit`](../../migration/reference/runtime/auto-permission-review-audit.md).
-P22.H0 removed the command-prefix Bash bypass.
-
-P51.2 adds a different,
-proof-bound automatic path: canonical input, registry generation,
-policy/binding digest, adapter generation, exact adapter/runtime axes, and root
-identity are compared again immediately before acquisition and submission.
-Drift returns `sandbox_binding_expired`. Unknown shell syntax is a
-critical-classifier non-match and follows the ordinary proof/fallback path
-rather than becoming a new denial.
-
-Exact local/user rules remain a separate
-explicit authorization path; critical Bash is the deliberate exception and
-cannot use them.
-P22.1a delivery evidence is retained in the
-[`permission decision snapshot record`](../../migration/history/runtime/p22-1a-permission-decision-snapshot.md).
-P22.1b delivery evidence is retained in the
-[`canonical action policy record`](../../migration/history/runtime/p22-1b-canonical-action-policy.md).
-
-P22.2a delivery evidence is retained in the
-[`permission reviewer shadow record`](../../migration/history/runtime/p22-2a-permission-review-shadow.md).
-P22.2b delivery evidence is retained in the
-[`permission review audit record`](../../migration/history/runtime/p22-2b-permission-review-audit.md).
+- 每个带审计的引擎有一个容量 128 的队列，非阻塞写入，由单个写入者消费。关闭时最多等 250 ms 排空。若接收方不响应取消，写入者可能仍然阻塞，无法据此认定数据已落盘。
+- ACP 的多个会话共享同一 Agent 的存储。目录权限 `0700`，分段与协调文件 `0600`，核对身份并加锁。每段 1 MiB，最多保留 8 段，按大小轮换。独立 MCP 和子评审不参与。
+- [审计报告](../../guides/permissions.md#检查或删除审计记录)区分没有数据、保留窗口和部分记录。只有尝试与终态成对出现才进入延迟分位数。孤立终态仍计入结果。丢弃、损坏或写入异常不能当成零错误。确认删除仅移除所属分段。
 
 ## 权限拒绝记录属于哪个会话？
 
@@ -402,148 +94,35 @@ P22.2b delivery evidence is retained in the
 
 ## Plan 的审批入口
 
-All conversation entrypoints share the ProjectGraph interrupt and engine
-settlement owner. Engine request/revision/path/digest checks remain canonical,
-and every interactive adapter now supplies explicit two-step bypass evidence:
+`QueryEngine.PlanState` 持有阶段、计划身份、修订、进入前的模式和待处理请求。进入审批前从 `Active` 转到 `AwaitingApproval`。每个终局选择都会回到 `Active`，只有已获准且工具执行成功的退出才能提交 `Inactive`。下一轮才刷新模型看到的工具。
 
-| Entry point | Plan interaction contract |
+引擎记录初始文件摘要 `InitialPlanDigest`，入口回报实际展示的 `ReviewedPlanDigest`。结算时重读同一路径，核对 `sha256:<小写十六进制>`、修订、请求、工具调用和目标模式。`Approve`、`Revise`、`Cancel` 都是意图。只有精确结算能生成本次可用的能力。要求修改保留反馈，不计为普通拒绝。取消不授予执行权限。`allowedPrompts` 也不会变成持久规则。
+
+| 入口 | 能证明用户看过什么、选了什么 |
 |---|---|
-| TUI | `EventPermissionRequest` enters the owner-thread `PlanDialog`; only a submitted terminal Plan result becomes the targeted permission `RuntimeItem`. Bypass selection renders a distinct risk frame with explicit No/Yes choices and defaults to No; only a second explicit Yes sets `Confirmed=true`. No/Esc returns to Actions with selection, viewport, draft, cursor, and undo intact; Actions/Review Esc and force-close emit typed `Cancel` with empty feedback. The resumed Graph then revalidates request, revision, exact file, reviewed digest, target, and confirmation. |
-| Plain REPL | The event driver renders the same exact Plan bytes, exposes one action per previous/accept-edits/bypass target, and continues the same turn after targeted settlement. Every bypass target—including a previous bypass mode—opens a second prompt; only exact `BYPASS` confirms it, a negative answer returns to targets, and input loss emits typed `Cancel`. A resumed pending request is handled before a new prompt. |
-| Headless `exec` / `--print` | No interactive prompt is installed. A Plan exit that needs interaction ends at `waiting_input`/fail-closed handling; bypass mode cannot fabricate approval. |
-| ACP | The first protocol request exposes unique target modes. Selecting any bypass target issues a second Confirm/Back request; Back reissues the original targets. Initial choice, Back retry, and bypass confirmation all reuse the engine `ToolUseID` already visible in the invocation's start and single terminal update. All rounds reuse one absolute deadline, while Plan RequestID/revision/reviewed digest remain distinct engine identities. A blank Plan tool ID fails before snapshot I/O or client permission I/O. Timeout, cancellation, transport loss, missing connection, unknown response, and incomplete confirmation emit typed `Cancel`/deny without a single-action fallback; the targeted item resumes the same Graph turn only after settlement. |
-| Standalone MCP server | This surface has no QueryEngine or interactive Plan owner, so tools marked `IsPlanModeTransition` are not registered. |
+| TUI | 单独的绕过风险确认框默认选 No。只有再次明确选 Yes 才报告 `Confirmed=true`。返回操作列表保留视口、草稿、光标和撤销状态。退出审批发出取消 |
+| Plain | 展示准确内容。任何绕过目标都要再次输入 `BYPASS`，包括恢复到先前的绕过模式。否定返回目标列表，丢失输入取消 |
+| ACP | 各轮使用同一工具调用 ID 和截止时间，选择绕过后再询问 Confirm 或 Back。返回时重发原选项，超时或不完整响应不能批准 |
+| 桌面 AppServer | 经[审核内容接口](../../../server/appserver/interaction_routes_test.go)交付文件。服务端核对已交付的修订与摘要，确认位必须与批准的模式相符，拒绝由渲染端自行指定的身份 |
+| 普通无头入口 | 没有人工审批。需要决定时进入等待或拒绝流程，绕过模式也不能代签 |
+| 独立 MCP | 不注册需要 Plan 转换的工具 |
 
-Adapters emit `Approve`, `Revise`, or `Cancel` intent. Exact engine settlement
-alone adds the process-local, request-bound capability consumed by
-`ExitPlanMode`; raw typed data, replayed JSON, a generic allow, and a decision
-for another tool-use ID cannot pass the execution gate. Non-bypass adapters
-keep `Confirmed=false`; only the completed second bypass action sets it true.
-
-G10 is closed after final-cell cursor repair plus the consolidated
-cross-entrypoint, recovery, permission-race, and repeated external-editor PTY
-matrix; see the
-[`P20 closeout`](../../migration/history/runtime/p20-r3-plan-interaction-closeout.md).
-The deprecated `Approved` field remains accepted only as a one-release legacy
-input for unchanged initial bytes. Current adapters never emit it,
-normalization clears it, and serialized canonical results omit it. Plan
-outcomes never create session or always-allow grants.
+重放 JSON、旧的工具调用 ID、普通允许或合并询问都不能批准退出。兼容字段 `Approved` 只接受初始字节未变的旧输入，规范化后会清除。审批不会创建会话或永久许可。故障复现和回退条件见 [Plan 审批记录](../../history/permissions/plan-review.md)。
 
 ## 必须保持的行为与边界情况
 
-- Approvals are scoped by tool plus exact command/path/input fingerprint and
-  root session; contained Read/Grep/Glob may retain an explicit recursive root
-  scope. A bare tool name is not a persistent invocation approval in Auto.
-- Settings-file rule add/remove operations serialize their process-local
-  read-merge-write cycle, so writers that reach it merge distinct rules.
-  ProjectGraph additionally serializes one resume batch's action rebuilds and
-  requires each rebuilt action to retain the chain's checked revision before
-  settlement. It advances only through grant-owned policy revisions; external
-  drift expires the current and later decisions. This is not a global policy
-  lock or cross-process file-lock claim.
-- Permission input may be changed by a pre-tool hook or interactive decision;
-  the encoded input executed by the tool must reflect that update. The
-  permission result may rewrite once, and the final descriptor re-enters the
-  complete policy cycle before an exact grant is committed.
-- Plan projection may expose Write/Edit while Active, but projection never
-  issues an execution capability. Only the runtime decision for the exact
-  current Plan identity carries that class.
-- Path checks resolve roots and symlinks; do not replace them with string-prefix
-  checks. The resolved representations and containment result remain bound
-  through dispatch, so replacing an approved ancestor with a symlink fails
-  closed.
-- A worktree-isolated child loads project rules from its worktree CWD and uses
-  that worktree as `PermissionProjectRoot`. The parent prompt adapter and root
-  session identity may be shared, but they do not widen child filesystem
-  containment back to the source checkout.
-- Semantic `allowedPrompts` on Exit are requested implementation descriptions,
-  not permission rules or durable grants.
-- Exit approval is a typed request/revision exchange. Active becomes
-  AwaitingApproval before presentation; every terminal claim returns to Active.
-  The canonical outcomes are Approve, Revise, and Cancel. Only Approve whose
-  target and reviewed bytes validate, and whose bypass target is explicitly
-  confirmed, may let the canonical Tool result later commit Inactive. Revise
-  returns feedback while Plan remains Active; Cancel carries no implementation
-  authority.
-- An active `ExitPlanMode` prompt is routed directly to typed Plan settlement.
-  Revise feedback does not append generic denial history or increment generic
-  tool-denial counters; those records describe ordinary permission rejection,
-  not a request to continue planning.
-- The request snapshots `InitialPlanDigest`, and each supported adapter reports
-  `ReviewedPlanDigest` for the exact bytes it rendered or reloaded. Both use
-  `sha256:<lowercase hex>`. Settlement re-reads the exact path and rejects a
-  mismatch as stale. TUI, plain, ACP, ProjectGraph HITL, runtime replay, and
-  the additive version-1 checkpoint preserve the same request identity.
-- Generic allow/session/always decisions cannot approve Exit, and Plan requests
-  are not positive-coalescing candidates. Raw `Approve` is adapter intent, not
-  execution authority; engine settlement binds the capability to the exact
-  request. A legacy bool approval can approve only unchanged initial bytes
-  during its compatibility window.
-- [`PlanApprovalTargetModes`](../../../engine/permission_interaction.go)
-  is the shared unique-target owner for TUI, plain, and ACP. It does not grant
-  a mode; each adapter still has to produce an explicit terminal Plan result.
-- A successful Enter/Exit changes the authoritative Plan phase only after its
-  canonical Tool result is accepted. Its typed state event is published after
-  that result, and the next model-visible surface refresh occurs only between
-  completed rounds.
-- Failed, denied, cancelled, repeated, stale-owner, or losing external tool
-  transitions do not leave Plan Mode. Approval request/result transitions do
-  advance the revision while returning the phase to Active; they never grant
-  the eventual Exit by themselves.
-- Headless mode has no interactive prompt. Explicit allow rules, scoped
-  approvals, safe read/write paths, and mode-specific fast paths still apply;
-  only an invocation that reaches the prompt-required fallback is denied.
-- TodoWrite is explicitly default-allowed but is not read-only: QueryEngine
-  routes its trusted `(SessionID, AgentID)` partition to the durable WorkBoard
-  runtime-state owner. Default admission requires declared built-in capability
-  metadata and the registry's explicit default-allow contract. Explicit deny
-  and ask rules still win, and the independent MCP server's strict read-only
-  mode still rejects it.
-- The independent MCP server has its own `MCP_PERMISSION_MODE` and bypasses this
-  coordinator; see [`mcp.md`](mcp.md).
-- Rule mutations validate one quote-aware rule value and one explicit scope
-  before persistence; unknown option-looking arguments are rejected rather
-  than treated as rule text.
+- 权限判定区分 `Allow`、`Deny`、`RequireHuman` 和 `Review`。可见工具列表、只读标记与交互选择都不能独立决定最后执行的动作。
+- `DefaultPermissionAllowed` 只对明确声明能力且标记默认许可的内置进程或运行时状态更新生效。当前包括 `TodoWrite` 和 `update_goal`。显式询问和拒绝仍优先。前者使用[会话与 Agent 对应的工作板](../runtime/tasks-and-agents.md)，后者还要核对[根目标轮次](../runtime/goals.md)。
+- 规则、授权、模式、Plan 身份、根会话、工作目录、附加根与工具选择构成有效策略快照。动作身份还包含注册与执行信息。恢复和派发必须分别核对，不能只比较策略摘要。
 
 ## 源码入口
 
-- [`QueryEngine.wrapCanUseTool`](../../../engine/engine.go)
-- [Canonical permission action](../../../engine/permission_action.go)
-- [Registry capability and execution lease](../../../tools/registry.go)
-- [`PlanState` and serialized transitions](../../../engine/plan_state.go)
-- [Exact Plan review digest](../../../engine/plan_digest.go)
-- [Central Plan tool policy](../../../engine/plan_tool_policy.go)
-- [`QueryEngine.promptForTool`](../../../engine/engine.go)
-- [`normalizePlanApprovalDecision`](../../../engine/plan_state.go)
-- [`planApprovalAllowsExit`](../../../engine/tool_execution.go)
-- [Plain ProjectGraph event driver](../../../cmd/yhc/cmd/root.go)
-- [ACP ProjectGraph permission resolver](../../../server/acp/agent.go)
-- [ACP Plan permission identity adapter](../../../server/acp/agent.go)
-- [`permissionPromptRequest`](../../../server/appserver/session.go) maps the engine constraint into AppServer request identity
-- [`projectInteraction`](../../../server/appserver/permission_broker.go) projects and validates Desktop permission choices
-- [ProjectGraph permission settlement chain](../../../engine/graph_hitl.go)
-- [`Mode`](../../../engine/permission/mode.go)
-- [`RulesEngine.EvaluateMatch`](../../../engine/permission/rules.go)
-- [`PersistPermissionRules`](../../../engine/permission/persist.go)
-- [`ApprovalTracker.IsApprovedInvocation`](../../../engine/permission/approvals.go)
-- [`Checker.Check`](../../../engine/permission/check.go)
-- [`AcceptEditsCheck`](../../../engine/permission/accept_edits.go)
-- [`ClassifyToolUse`](../../../engine/permission/classifier.go)
-- [`extractRecentContext`](../../../engine/permission/classifier.go)
-- [Reviewer request, projection, and result contract](../../../engine/permission/reviewer.go)
-- [QueryEngine reviewer shadow owner](../../../engine/permission_review.go)
-- [Separate reviewer provider factory](../../../engine/provider/reviewer.go)
-- [`DenialTrackingState.ShouldFallbackToPrompting`](../../../engine/permission/denial_tracking.go)
-- [`executeToolCall` permission seam](../../../engine/tool_execution.go)
-- [`TodoWriteTool` scoped state](../../../tools/todo_write.go)
-- [`SubAgentExecutor.ExecuteAgent` worktree permission root](../../../engine/subagent.go)
-- [Guest execution binding matrix](../../../engine/execution_policy.go)
-- [Immutable containment binding and proof](../../../engine/containment/binding.go)
-- [`QueryEngine.SetPermissionModeConfirmed`](../../../engine/execution_controls.go)
-- [Typed `/permissions` schema](../../../engine/commands/cmd_permissions.go)
-- [ACP mode and configuration projection](../../../server/acp/agent.go)
+| 责任 | 代码 |
+|---|---|
+| 判定、策略版本和改写 | [evaluateInvocationPolicy](../../../engine/engine.go) · [动作](../../../engine/permission_action.go) · [策略快照](../../../engine/permission_policy.go) · [执行](../../../engine/tool_execution.go) · [图恢复](../../../engine/graph_hitl.go) |
+| 规则与批准 | [规则](../../../engine/permission/rules.go) · [写入](../../../engine/permission/persist.go) · [作用域](../../../engine/permission/approvals.go) · [最终检查](../../../engine/permission/check.go) · [模式切换](../../../engine/execution_controls.go) |
+| 工具身份与隔离 | [注册表](../../../tools/registry.go) · [执行策略](../../../engine/execution_policy.go) · [隔离绑定](../../../engine/containment/binding.go) · [改写与派发测试](../../../engine/permission_action_test.go) |
+| Plan | [工具范围](../../../engine/plan_tool_policy.go) · [状态](../../../engine/plan_state.go) · [文件摘要](../../../engine/plan_digest.go) · [目标模式](../../../engine/permission_interaction.go) · [桌面结算](../../../server/appserver/permission_broker.go) |
+| 模型与观测 | [分类器](../../../engine/permission/classifier.go) · [上下文截取测试](../../../engine/permission/classifier_edge_test.go) · [拒绝计数](../../../engine/permission/denial_tracking.go) · [评审](../../../engine/permission_review.go) · [评审路由](../../../engine/provider/reviewer.go) · [审计队列](../../../engine/permission_review_audit_dispatcher.go) · [本地报告](../../../engine/permission/review_audit_report.go) |
 
-## 相关记录
-
-Keep migration decisions in [`PLAN.md`](../../migration/PLAN.md) and reference
-evidence in [`migration/reference/`](../../migration/reference/README.md).
+[评审设计和交付](../../history/permissions/reviewer.md) · [对照研究](../../migration/reference/engine/auto-permission-review.md)

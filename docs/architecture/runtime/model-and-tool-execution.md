@@ -1,7 +1,7 @@
 # 从模型输出到工具调用
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-23
 
 > **Ownership:** `runCanonicalModelRound` 处理模型响应，`runCanonicalToolRound` 负责工具执行。
 
@@ -57,44 +57,12 @@ Detailed behavior:
 
 ## 模型请求路径
 
-`runCanonicalModelRound` is the single production ProjectGraph model boundary.
-It applies the stateful content-replacement budget,
-prepends user context, normalizes API messages, freezes the current
-model-visible tool projection, system prompt, provider options, and
-process-local reasoning intent.
+1. `runCanonicalModelRound` 先应用内容替换预算，加入用户上下文，规范化消息，再冻结本次请求的工具视图、系统提示、提供方选项和推理意图。
+2. `CallModelWithRetry` 处理同路重试。只有明确的过载错误才能交回调度器选择备用路由。哪些输出可撤回、何时跳过候选、怎样计算调用次数，见[过载时的切换上限](../platform/model-providers.md#过载时的切换上限)。
+3. `CallModel` 把系统消息放在最前面，绑定本轮可用工具，映射 Eino 选项并调用 `BaseChatModel.Stream`。`ProcessStream` 和累积器合并增量文本与工具参数快照。原始事件如何转换，见[各提供方的适配器](../platform/model-adapters.md#各提供方的适配器)。
+4. 流结束时和 Agentic 回放时，结构化输出都交给 `schema.ConcatMessages` 按索引拼接。保留分段类型、`StreamingMeta.Index`、`Extra` 与推理签名，`Content` 和 `ReasoningContent` 的原始字节也不裁剪。拼接失败时，回放保留原分段。
 
-Before route construction, the attempt
-coordinator estimates the complete immutable prompt footprint: normalized
-messages, system prompt, and the detached JSON form of every tool schema,
-including serializable `ToolInfo.Extra`. This estimate is only context
-admission; it is neither billing nor output-token reservation.
-
-`CallModelWithRetry` owns same-route retry. Only a typed overload may return to
-the project attempt coordinator and select a constructable admitted alternate.
-The exact reasoning intent remains frozen; an alternate that cannot lower that
-effort is skipped before dispatch instead of receiving a cleared or guessed
-value.
-
-Once an alternate is constructable, the old attempt emits `discarded`,
-an exact tombstone follows only for offered retractable TUI output, and the
-next attempt emits `started` before provider dispatch. The switched attempt
-does not also emit terminal `failed`. Full route, budget, visibility, and
-privacy rules are owned by
-[`model-providers.md`](../platform/model-providers.md#过载时的切换上限).
-
-`CallModel` prepends the system message, binds the projected tools, maps Eino
-model options, and calls `BaseChatModel.Stream`. `ProcessStream` and the stream
-accumulator merge partial text and cumulative tool-call argument snapshots.
-These helpers remain mechanics; the shared project runner owns their ordering,
-event projection, and terminal mapping.
-
-Structured assistant output remains provider metadata rather than display text.
-Stream finalization and the Agentic replay bridge delegate indexed output-part
-concatenation to Eino's public `schema.ConcatMessages` contract, which preserves
-part type, `StreamingMeta.Index`, `Extra`, and reasoning signatures. Canonical
-`Content` and `ReasoningContent` bytes are not trimmed or whitespace-normalized;
-if structural concatenation fails, replay retains the original parts instead of
-inventing a second merge rule.
+结构化输出属于提供方元数据。界面可以显示尚未提交的文本，工具能否执行取决于下面的整轮判定。
 
 ## 流式输出何时提交
 
@@ -159,8 +127,8 @@ started are rejected without crossing the side-effect boundary; running
 `cancel` tools receive synthetic interruption results, while running `block`
 tools settle naturally according to registry metadata. Only cloned Tool
 messages, terminal reason, and tagged branch values enter or leave Graph local
-state. Eino v0.9.12's error-only after-tool hook is neither modified nor used
-for control flow.
+state. The [tool executor](../../../engine/tool_execution.go) chooses the success
+or failure Hook before returning the typed result.
 
 ## Plan 阶段何时切换
 

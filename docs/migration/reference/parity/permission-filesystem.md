@@ -8,7 +8,7 @@ permission matching, and when is cached state invalidated?
 
 > **Ownership:** 路径规则怎样处理别名、符号链接与已经缓存的授权决定？
 
-[对照研究](../README.md) · [当前文档 · 授权策略](../../../architecture/capabilities/permissions.md)
+[对照研究](../README.md) · 现行说明　[文件权限](../../../architecture/capabilities/permissions.md) · [相关交付](../../../history/engine/first-release.md)
 
 [适用范围](#适用范围) · [Parity Matrix](#parity-matrix) · [Focused Acceptance Tests](#focused-acceptance-tests)
 

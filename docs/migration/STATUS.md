@@ -2,21 +2,21 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
 > **Ownership:** 给出有日期和统计口径的代码规模、参考清单与关键行为依据。
 
-以下统计来自提交 `ec37240b` 及对应的仓库清单。比较新版本时，请使用同一套计数规则。这里记录能从本地源码、测试和扫描结果核对的事实。远程 CI、真实模型计费和物理终端显示需要各自的验收记录。
+以下统计来自提交 `76dffba9` 及对应的仓库清单。比较新版本时，请使用同一套计数规则。这里记录能从本地源码、测试和扫描结果核对的事实。远程 CI、真实模型计费和物理终端显示需要各自的验收记录。
 
 ## 从用户行为追到实现
 
 | 观察到的行为 | 先核对 | 容易误判之处 |
 |---|---|---|
 | 一次请求触发多轮工具调用 | [查询引擎](../architecture/runtime/query-engine.md) · [模型与工具](../architecture/runtime/model-and-tool-execution.md) | `exec` 的 JSONL 事件只表示进展，需读到末尾的结果 |
-| 切换或恢复一个会话 | [持久化](../architecture/state/sessions.md) · [桌面](../architecture/desktop-workbench.md) | 桌面选中历史和激活运行时是两个阶段。恢复会话不会自动还原代码 |
-| 允许某项操作 | [权限](../architecture/capabilities/permissions.md) · [进程隔离](../guides/permissions-and-safety.md) | 工具对模型可见、请求获准、子进程获得隔离是三个判断 |
+| 切换或恢复一个会话 | [持久化](../architecture/state/sessions.md) · [桌面](../architecture/desktop/README.md) | 桌面选中历史和激活运行时是两个阶段。恢复会话不会自动还原代码 |
+| 允许某项操作 | [权限](../architecture/capabilities/permissions.md) · [进程隔离](../guides/permissions.md) | 工具对模型可见、请求获准、子进程获得隔离是三个判断 |
 | 任务显示完成 | [任务和执行代次](../architecture/runtime/tasks-and-agents.md) · [终端投影](../architecture/tui/README.md) | 逻辑任务和一次运行各有身份，旧运行的输出不能归给新一代 |
-| 从另一个客户端接入 | [协议与入口](../architecture/platform/entrypoints-and-transports.md) · [模型适配](../architecture/platform/model-providers.md) | CLI、ACP、MCP 和 AppServer 的发现、权限和回放接口不同 |
+| 从另一个客户端接入 | [协议与入口](../architecture/platform/entrypoints-and-transports.md) · [模型适配](../architecture/platform/model-adapters.md) | CLI、ACP、MCP 和 AppServer 的发现、权限和回放接口不同 |
 
 [已复现的缺口](REMAINING.md)与[已采纳的执行顺序](PLAN.md#execution-topology)分别维护。要复查旧结论，先确定[当时使用的场景和环境](verification/README.md)。
 
@@ -49,4 +49,4 @@ awk '/^      scope:/{s=$2} /^      status:/{print s,$2}' docs/migration/manifest
   sort | uniq -c
 ```
 
-该命令适用于当前清单的缩进和字段顺序。要校验类型、路径和数量，准备好[本地参考树](../guides/reference-sync.md)后运行 `go run ./scripts/migration_manifest.go check`。范围定义见[验收规则](GUIDELINE.md)。
+该命令适用于当前清单的缩进和字段顺序。要校验类型、路径和数量，准备好[本地参考树](../contributing/reference-sync.md)后运行 `go run ./scripts/migration_manifest.go check`。范围定义见[验收规则](GUIDELINE.md)。

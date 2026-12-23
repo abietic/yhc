@@ -1,11 +1,11 @@
 # ACP 会话与协议适配
 
 **Status:** current
-**Last verified:** 2026-11-21
+**Last verified:** 2026-12-23
 
 > **Ownership:** stdio 入口如何建立会话、转换工具事件及回放记录。
 
-设计与交付　[P23 适配器契约](../../migration/plans/p23-acp-adapter-hardening.md) · [早期对照](../../migration/reference/runtime/acp-adapter-conformance-audit.md) · [图文接入](../../migration/history/runtime/p30-5a-acp-rich-ingress.md) · [图文回放](../../migration/history/runtime/p30-5b-acp-rich-load-replay.md) · [多模态验收](../../migration/history/runtime/p30-6-multimodal-program-closeout.md) · [助手消息回放](../../migration/history/runtime/p36-1-acp-rich-assistant-replay.md) · [P48 后续修复](../../migration/plans/p48-acp-boundary-remediation.md)
+设计与交付　[P23 适配器契约](../../history/protocols/acp.md) · [早期对照](../../migration/reference/clients/acp-adapter-conformance.md) · [图文接入](../../history/models/multimodal.md) · [图文回放](../../history/models/multimodal.md) · [多模态验收](../../history/models/multimodal.md) · [助手消息回放](../../history/protocols/acp-media.md) · [P48 后续修复](../../history/protocols/acp-corrections.md)
 
 通过 `yhc serve acp` 连接后，每个会话对应自己的 `QueryEngine`。排查事件缺失时，先比较协议消息与引擎事件，涉及历史加载时再检查持久化记录。
 
@@ -31,23 +31,17 @@ persistence continue. ACP starts long-session services by default.
 
 ```mermaid
 flowchart TD
-    accTitle: ACP adapter ownership
-    accDescr: The ACP SDK delegates each session to QueryEngine, which owns MCP processes, runtime events, transcripts, and strict replay data.
-    Client["ACP client"] <--> SDK["coder/acp-go-sdk v0.20.0"]
+    accTitle: ACP 客户端怎样接入会话
+    accDescr: SDK 负责协议，Agent 处理会话列表，每个会话的 QueryEngine 管理 MCP、事件和持久化记录。实时事件和严格回放各用一条返回路径。
+    Client["ACP 客户端"] <--> SDK["acp-go-sdk"]
     SDK <--> Agent["server/acp.Agent"]
-    Agent --> Session["ACP session"]
-    Session --> Engine["QueryEngine"]
-    Engine --> MCP["session MCP manager"]
-    MCP --> Registry["shared tool registry"]
-    MCP --> Processes["owned stdio process trees"]
-    Engine --> Events["engine.Event stream"]
-    Events --> Projector["Agent.streamEvent"]
-    Projector --> SDK
-    Engine --> Transcript["engine transcript/session owners"]
-    Transcript --> Replay["strict ACP replay projector"]
-    Replay --> SDK
-    Agent --> Listing["bounded durable + active selector"]
-    Listing --> SDK
+    Agent --> Session["ACP 会话"] --> Engine["QueryEngine"]
+    Engine --> MCP["会话 MCP"]
+    MCP --> Registry["共享工具注册表"]
+    MCP --> Processes["stdio 进程树"]
+    Engine --> Events["engine.Event"] --> Projector["streamEvent"] --> SDK
+    Engine --> Transcript["会话记录"] --> Replay["严格回放"] --> SDK
+    Agent --> Listing["受限列表 活跃及持久化会话"] --> SDK
 ```
 
 The adapter currently uses ACP protocol v1. Its reusable runtime behavior
@@ -91,17 +85,29 @@ Generic requests can be cancelled while they wait, and a request can proceed
 when an earlier notification handler is waiting for the peer. See the
 [upstream v0.20.0 source](https://github.com/coder/acp-go-sdk/tree/v0.20.0).
 
-The private `eino-agent.goal` capability is negotiated independently inside
-`clientCapabilities._meta`. A client must offer a bounded version list
-containing version 1 plus notification support.
+### Goal 扩展怎样协商
 
-The first successful
-Initialize freezes that connection result; missing, malformed, unsupported, or
-late offers advertise nothing and every Goal extension returns MethodNotFound.
-New, Load, and Resume copy the negotiated bit into their QueryEngine together
-with the enabled-by-default Goal configuration. Negotiation remains an
-independent requirement: configuration default-on does not grant Goal authority
-to an unnegotiated ACP client.
+首次成功的 `Initialize` 固定该连接选用的命名空间。客户端在 `clientCapabilities._meta` 中发送能力。最小示例如下，`versions` 是客户端支持的版本列表，服务端选定后返回单个 `version`。
+
+```json
+{
+  "yhc.goal": {
+    "versions": [1],
+    "notifications": true
+  }
+}
+```
+
+| 协商结果 | 读取 | 控制 | 显式续跑 | 更新通知 |
+|---|---|---|---|---|
+| `yhc.goal` v1 | `_yhc/goal/get` | `_yhc/goal/control` | `_yhc/goal/continue` | `_yhc/goal/updated` |
+| 兼容 `eino-agent.goal` v1 | `_eino/goal/get` | `_eino/goal/control` | `_eino/goal/continue` | `_eino/goal/updated` |
+
+- 每项只能有表中示例的两个字段，必须支持通知。版本列表长度为 1 到 8，每个版本都是 1 到 65535 的整数，当前支持 v1。只提供一项但格式不符或不含 v1 时，连接不会获得 Goal 扩展。
+- 同时提供两项且都支持 v1 时选择 `yhc.goal`。任一格式错误、只有一方支持 v1，或双方都不支持 v1 且规范化后的版本列表不同，初始化会返回 `InvalidParams`。双方都不支持且列表一致时不协商此扩展。
+- 连接成功后不能追加协商或混用两行方法。未选中命名空间的方法返回 `MethodNotFound`。New、Load 和 Resume 还要检查引擎是否启用 Goal。仅有配置无法跳过协商。
+
+[解析与分派](../../../server/acp/goal_extension.go) · [双命名空间、重复初始化和连接隔离测试](../../../server/acp/goal_extension_test.go) · [根会话的续跑条件](../runtime/goals.md)
 
 ## 客户端能观察到的行为
 
@@ -115,7 +121,7 @@ to an unnegotiated ACP client.
 | Model fallback | A safe later `started` model-attempt event produces one private `_session/status` update containing only the normalized profile and switch count. | It is not assistant content or portable ACP core behavior. Failed output, prompt data, credentials, and provider responses never enter the notice. |
 | Commands | Engine dispatch and ACP discovery share `engine/commands.Registry`, live `CommandContext`, visibility filtering, and order. Session setup sends one complete `available_commands_update`; later config, mode, and settled-prompt boundaries send a replacement only when the complete projected-row digest changes. | ACP maps registry-owned rows without filtering or inventing text. Failed notification delivery leaves the last delivered digest unchanged for retry. `YHC_DISABLE_ACP_COMMAND_UPDATES=1` disables only notifications; dispatch remains authoritative. |
 | Permission | Uses ACP permission requests and enqueues the typed engine decision only after the referenced tool start is client-visible. One `ExitPlanMode` keeps the engine `ToolUseID` across start, initial Plan choice, every Back retry or bypass confirmation, and its single terminal update. | QueryEngine remains the authorization owner; ACP owns ordering and delivery, not policy. Plan request/revision identity and the shared interaction deadline remain separate. A blank Plan tool identity fails before Plan snapshot I/O or any client permission request. |
-| Negotiated Goal | After version-1 negotiation and Goal capability enablement (default-on unless `goal.enabled: false`), `_eino/goal/get` reads detached truth, `_eino/goal/control` maps strict typed user intent to the QueryEngine transition service, and explicit `_eino/goal/continue` alone claims one exact durable cursor. `_eino/goal/updated` follows durable control or turn settlement. | Every request binds Session and bounded request identity; mutations bind Goal revision, and continuation also binds objective revision plus ordinal. Slash discovery, server-originated prompts, generic claims, model-created Goals, and unnegotiated clients remain unchanged. |
+| [Goal 扩展](#goal-扩展怎样协商) | 读取独立快照，按类型化意图控制目标。只有显式继续才能领取一项。控制持久化或轮次结算后发布更新 | 请求携带会话和请求 ID，变更核对目标修订，继续还要核对目标文本修订与序号。没有 `/goal` 或服务端自动续跑 |
 | Cancellation | Ordinary Prompt cancels only its captured context. An active Goal continuation first records the engine-owned durable Goal stop while Session ownership is held, then cancels the same context; request cancellation, delivery failure, and Session close converge on that boundary and join the event drain. | A late cancellation cannot stop the next turn. Missing final usage may still fail closed as `usage_limited`; cancellation never authorizes replay. |
 | Session setup | New/load/resume/list/close are wired to engine-owned session behavior. A validated non-empty stdio MCP set is prepared transactionally before session visibility or replay delivery, published through one manager/registry generation, and owned by that engine. Load rejects an active target, replays durable portable history through a non-persisting staging engine, and registers only after replay, restored state, commands, and prepared MCP adoption succeed. | Only stdio is supported. HTTP, SSE, ACP transport, malformed descriptors, collisions, and exceeded bounds fail before session mutation. Descriptors and setup fingerprints remain process-local. ACP admission, fingerprinting, and process overlay share OS-aware environment-key identity: Windows folds names to uppercase; non-Windows keeps exact spelling. Original admitted keys and values remain unchanged. |
 | Rejected private Session migration | `_session/export` and `_session/import` are not recognized extension methods. They return the SDK's ordinary MethodNotFound response with a nil result. | Dispatch performs no engine construction, Session registration, filesystem mutation, or compatibility alias. The retained `engine/session` export is a separate sanitized presentation API, not a restorable ACP migration surface. |
@@ -129,10 +135,7 @@ to an unnegotiated ACP client.
 Private `_session/status` remains unadvertised and carries bounded
 non-conversation diagnostics, including a safe model-fallback notice; it never
 synthesizes an assistant chunk. The former `_session/export` and
-`_session/import` names are ordinary unknown methods. The separate
-`eino-agent.goal` private capability is advertised only after compatible
-negotiation. Neither private surface is a portable ACP core feature or a
-replacement for standard session updates.
+`_session/import` names are ordinary unknown methods. [Goal 扩展](#goal-扩展怎样协商)需单独协商。私有扩展不能取代标准会话更新。
 
 ## 如何确定要删除的会话
 

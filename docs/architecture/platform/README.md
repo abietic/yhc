@@ -1,31 +1,17 @@
-# 平台 · 从进程入口查依赖
+# 入口、配置和外部服务
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-23
 
-> **Ownership:** 按进程查找配置、模型、首次启动、通知和后台服务的创建位置。
+> **Ownership:** 区分进程启动时的选择、服务运行中的状态和适配器可以执行的操作。
 
-先按入口检查实际创建的对象。比如 `doctor` 可以解析配置，`serve mcp` 可以调度一组工具，两者都无需执行模型请求。
+先用[入口对照表](entrypoints-and-transports.md)判断这条命令会不会启动查询。`doctor` 可以检查配置，独立 [MCP 服务](../capabilities/mcp.md)可以运行工具，二者都不需要向模型提问。
 
-```mermaid
-flowchart LR
-    accTitle: 各类入口启动哪些服务
-    accDescr: 会话入口连接模型运行时和引擎。检查命令读取本地配置。独立 MCP 入口直接提供工具。
-    E["入口"] -->|"对话"| R["模型路由"]
-    R --> Q["QueryEngine"]
-    E -->|"配置检查"| D["本地诊断"]
-    E -->|"独立 MCP"| T["工具服务"]
-```
-
-## 按入口追踪依赖
-
-| Change | Start here | Required cross-check |
-|---|---|---|
-| Settings precedence or filesystem locations | [configuration](configuration.md) | affected runtime/capability owner |
-| Model aliases, credentials, routing, fallback | [model providers](model-providers.md) | [model and tool execution](../runtime/model-and-tool-execution.md), [budgets and limits](../runtime/budgets-and-limits.md) |
-| TUI/plain/headless/ACP/MCP process composition | [entrypoints and transports](entrypoints-and-transports.md) | [runtime services](runtime-services.md), [query engine](../runtime/query-engine.md) |
-| Goal exposure in TUI, Plain, dedicated headless, or ACP | [entrypoints and transports](entrypoints-and-transports.md) | [query engine](../runtime/query-engine.md), [ACP adapter](acp-adapter.md) |
-| ACP negotiation, projection, replay, or client behavior | [ACP adapter](acp-adapter.md) | [entrypoints and transports](entrypoints-and-transports.md), [sessions](../state/sessions.md), [commands](../capabilities/commands.md) |
-| First-run behavior | [onboarding](onboarding.md) | [configuration](configuration.md) |
-| Desktop/terminal notifications | [notifications](notifications.md) | [TUI architecture](../tui/README.md), owning entrypoint |
-| Background memory, shutdown, resume rebinding | [runtime services](runtime-services.md) | [sessions](../state/sessions.md), [memory directory](../state/memory-directory.md) |
+| 你在查什么 | 从哪里开始 |
+|---|---|
+| 明明有配置，首次启动仍提示设置 | [首次运行检测](configuration.md#首次启动)与[配置优先级](configuration.md#配置优先级) |
+| 模型别名、账号、凭据或回退路线 | [模型与路由](model-providers.md)。提交后切换模型另查[恢复](../runtime/recovery.md) |
+| 图片被拒绝、响应截断或用量缺失 | [输入转换与提供方适配器](model-adapters.md) |
+| ACP 客户端看到的更新与回放不一致 | [会话、消息与工具事件](acp-adapter.md) |
+| 命令退出后还有进程，或 Bash 被隔离策略拒绝 | [服务生命周期与执行策略](runtime-services.md) |
+| 引擎已发送通知但界面没有显示 | [通知投递](notifications.md)与[终端显示时限](../tui/README.md#通知生命周期) |

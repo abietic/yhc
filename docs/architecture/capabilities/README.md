@@ -1,35 +1,18 @@
-# 能力 · 从声明到执行
+# 命令、工具与扩展
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-23
 
-> **Ownership:** 按工具、命令、权限、Hook、Skill、插件和 MCP 定位行为。
+> **Ownership:** 从发现、可见性和授权分别排查一项能力。
 
-同一工具为什么在某个入口可用，换一个入口却找不到？按顺序检查是否发现声明、能否解析、是否对模型可见，以及调用时策略是否允许执行。
+例如，模型没有调用 Bash。先检查[内置工具组](tool-registry.md#内置工具组)，再看这一轮模型收到的工具清单。前两步都通过，才有必要追到[执行路径](../runtime/model-and-tool-execution.md)。
 
-```mermaid
-flowchart TD
-    accTitle: 能力从声明到执行的边界
-    accDescr: 注册表提供完整执行清单，模型只看到过滤后的投影，调用仍经策略和执行者校验。
-    D["声明或配置"] --> R["tools.Registry"]
-    R --> P["模型可见 Tool Pool"]
-    P --> C["模型工具调用"]
-    C --> G["参数、Hook 与权限闸"]
-    G --> X["执行者与结果"]
-```
+| 现象 | 应核对的事实 |
+|---|---|
+| `/help` 里没有命令 | [命令注册和入口过滤](commands.md)，以及[插件](plugins.md)是否成功加载 |
+| 文件存在，Skill 没有被选用 | [发现、隔离和调用](skills.md)。自动预取另看[预取策略](../runtime/prefetch.md) |
+| 工具已注册却没有发给模型 | [可见工具池](tool-registry.md)，包括分组、隐藏规则和当次策略 |
+| 请求参数变了，或工具没有执行 | [Hook](hooks.md) 能阻断或重写。核对[权限判断](permissions.md)实际收到的最终动作 |
+| 工具来自 MCP | 区分[会话作为客户端和独立服务](mcp.md)，分别检查连接、工具代次和授权 |
 
-## 按改动查入口
-
-| Change | Start here | Required cross-check |
-|---|---|---|
-| Built-in tool set, precedence, model-visible filtering | [tool registry](tool-registry.md) | [model and tool execution](../runtime/model-and-tool-execution.md) |
-| Allow/deny/ask behavior or approval lifetime | [permissions](permissions.md) | [tool registry](tool-registry.md), [TUI README](../tui/README.md) |
-| Pre/post tool hooks or async hooks | [hooks](hooks.md) | [query engine](../runtime/query-engine.md), [runtime services](../platform/runtime-services.md) |
-| Slash commands and command lifecycle | [commands](commands.md) | [query engine](../runtime/query-engine.md) |
-| Skill discovery, loading, activation | [skills](skills.md) | [context assembly](../runtime/context-assembly.md), [prefetch](../runtime/prefetch.md) |
-| Plugin roots and contributed features | [plugins](plugins.md) | the owning capability doc for each contribution |
-| Agent-side MCP or standalone MCP server | [MCP](mcp.md) | [entrypoints and transports](../platform/entrypoints-and-transports.md) |
-
-## 改动时先沿着四个边界检查
-
-For every capability change, identify all four boundaries: declaration, resolution, model-visible projection, and execution. If one is missing, label the feature partially wired instead of inferring behavior from package reachability.
+新增能力时，先保留一条失败用例。例如只隐藏工具时仍要验证显式构造的调用会进入执行权限检查。

@@ -9,7 +9,7 @@
 
 ## 压缩由谁发起
 
-The host selects preparation and compaction independently through `core.context` and `core.compaction`. See the [configuration examples and execution diagram](core-module-composition.md).
+The host selects preparation and compaction independently through `core.context` and `core.compaction`. See the [configuration examples and execution diagram](composition.md).
 
 Compaction is a set of bounded message transformations used before a model call
 and during overflow recovery. `engine/compact` supplies the transformations;

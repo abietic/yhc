@@ -30,8 +30,8 @@ var legacyEnvironmentAliasesByPath = map[string]map[string]struct{}{
 }
 
 var legacyEnvironmentPrefixesByPath = map[string]string{
-	"docs/guides/configuration-and-providers.md": "`EINO_AGENT_`",
-	"internal/identity/env.go":                   `"EINO_AGENT_"`,
+	"docs/guides/models.md":    "`EINO_AGENT_`",
+	"internal/identity/env.go": `"EINO_AGENT_"`,
 }
 
 func buildCurrentIdentityPathSet(ctx context.Context, inventory Inventory) ([]string, error) {
@@ -63,7 +63,7 @@ func encodeNULPaths(paths []string) []byte {
 
 func isCurrentIdentityReviewPath(name string) bool {
 	switch name {
-	case "README.md", "PROJECT_DIRECTION.md", "AGENTS.md", "docs/plans/README.md":
+	case "README.md", "PROJECT_DIRECTION.md", "AGENTS.md", "docs/migration/plans/README.md":
 		return true
 	}
 	for _, prefix := range []string{
@@ -95,7 +95,7 @@ func hasLegacyIdentityLine(line string) bool {
 
 func classifyLegacyIdentityLine(name, line string) string {
 	switch {
-	case strings.HasPrefix(name, "docs/migration/history/"):
+	case strings.HasPrefix(name, "docs/history/"):
 		return identityPolicyHistory
 	case strings.HasPrefix(name, "docs/migration/reference/"):
 		return identityPolicySourceMapping

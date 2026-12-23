@@ -2,184 +2,86 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
 > **Ownership:** 分开核对安装目录、前后端版本、窗口生命周期和故障收尾。
 
-日常使用从[桌面工作台](../guides/desktop-workbench.md)启动。验证打包版时，请使用目标平台的主机和图形会话，并装好开发依赖。先运行 `make desktop-check`，再按平台验证解包后的应用目录。涉及进程终止的测试使用专用配置和本次创建的进程。
+日常使用从[桌面工作台](../guides/desktop.md)启动。验证打包版时，请使用目标平台的主机和图形会话，并装好开发依赖。先运行 `make desktop-check`，再按平台验证解包后的应用目录。涉及进程终止的测试使用专用配置和本次创建的进程。
 
-| 检查目标 | 证据 |
-|---|---|
-| 宿主与后端是否来自同一次构建 | 资源路径、后端版本和进程身份 |
-| 正常退出或后端中断后是否有残留 | 原进程是否退出、离线状态、是否意外启动替代进程 |
-| 共享 Chrome 或原生窗口 | [交互验收](../../desktop/browser-use/acceptance/README.md)与[原生窗口测试](../../desktop/native-use/README.md) |
+| 想验证什么 | 运行环境 | 能据此判断什么 |
+|---|---|---|
+| 程序与资源是否配套 | [本机打包](#构建本机产物) | 清单、版本、可执行权限和许可 |
+| 后端退出时能否保留生成中的消息 | [Linux x64](#linux-x64) | 进程、未完成文本、控制项和请求数 |
+| 关闭最后一个窗口后能否恢复 | [macOS](#macos) | 主进程与后端保持原身份，新窗口重新接入 |
+| 故障清理会不会误杀别的进程 | [Windows x64](#windows-x64) | 终止前复核进程树，身份不明时停止 |
+| 能否操作共享 Chrome 或本机窗口 | 对应的交互环境 | 分别按[浏览器验收](../../desktop/browser-use/acceptance/README.md)和[原生窗口测试](../../desktop/native-use/README.md)执行 |
 
-打包检查、真实窗口交互、签名与公证需要分别验证。产物留在本地构建目录。
+## 打包测试提示 Go 版本过旧
 
-[Linux x64](#linux-x64) · [macOS](#macos) · [Windows x64](#windows-x64)
+如果 `go version` 已满足 [go.mod](../../go.mod)，但打包测试报 `go.mod requires go ... GOTOOLCHAIN=local`，先在仓库根目录比较两次结果。第一条允许 Go 按项目选择工具链，第二条只看 `PATH` 中的本地版本。
+
+```sh
+go version
+GOTOOLCHAIN=local go version
+```
+
+[生成许可证测试数据的脚本](../../desktop/test/chroma_fixture.cjs)在临时目录使用本地工具链。在 macOS 或 Linux 上，若只有第二条版本过低，可让本次检查优先使用项目选中的工具链。
+
+```sh
+scripts/go-cache env PATH="$(go env GOROOT)/bin:$PATH" make desktop-check
+```
+
+这只调整当前命令。检查通过后，仍须按目标平台验证实际产物。
 
 ## 构建本机产物
 
-```bash
+```sh
 make desktop-package
 ```
 
-The package command creates a local artifact under `desktop/dist/`.
-`app.asar` must match the host entry list in [the packaging manifest](../../desktop/package.json). The WebUI
-tree and platform backend under `resources/` must match the staged source bytes
-exactly. Unix backends must remain executable.
+在 `desktop/dist/` 查本地产物。按[打包清单](../../desktop/package.json)核对 `app.asar` 的宿主入口，逐字节比较 `resources/` 中的 WebUI 和后端与暂存内容。Unix 后端还要保留执行位。`resources/licenses/` 需包含 YHC、Marked、所用 Electron 和 Chromium 第三方声明，以及[后端的许可与来源](release.md#原生依赖的许可声明)。
 
-`resources/licenses/` retains
-the YHC and Marked material plus the license and Chromium third-party
-collection from the exact pinned Electron runtime. Packaging fails when any of
-these contracts is incomplete, unsafe, or divergent. CI repeats the unpacked
-assembly for Linux x64 without uploading it as a release artifact. The output
-is still ignored QA evidence, not proof of code signing, notarization, or
-release readiness.
+桌面版本来自 `desktop/package.json`，不带 `v` 前缀。构建时注入后端，连接时拒绝格式错误或不一致的身份。侧栏页脚显示版本、短提交和适用时的 `dirty` 标志。这能发现错配，二进制真伪需另验签名。
 
-CI also assembles, verifies, and launches native unpacked outputs on macOS
-Intel, macOS Apple Silicon, and Windows x64 runners. All three rows verify
-bounded bootstrap, preload, bundled-backend identity, and graceful shutdown;
-both macOS rows additionally verify last-window restoration. None of these rows
-creates, signs, uploads, or validates final installer media.
-
-`desktop/package.json` is the Desktop version source. Its canonical version has
-no `v` prefix. The supported Desktop Make targets depend on that manifest and
-inject its version into the staged Go backend; on startup, Electron rejects a
-backend that reports a different or malformed identity. Once connected, the
-sidebar footer shows the accepted version, short commit, and `dirty` marker
-when applicable. This is an accidental-mismatch guard, not proof that a binary
-is authentic or signed.
+[CI](../../.github/workflows/ci.yml)在下列平台运行[解包应用测试](../../desktop/scripts/unpacked_lifecycle_smoke.cjs)。各自使用隔离的用户目录，等待渲染器经 preload 确认随包后端。正常退出需要核实应用和原后端都已消失。故障用例只终止已核实的后端，检查离线提示、入口禁用和 11 秒内没有替代后端，再关闭应用。身份复核与发信号之间仍有进程号复用窗口。
 
 ## Linux x64
 
-On a Linux x64 host with `xvfb-run`, the normal-shutdown unpacked lifecycle gate
-is:
+安装 `xvfb-run` 后，按要观察的场景选择命令。三条依次检查正常退出、后端意外退出和生成过程中后端退出。
 
-```bash
+```sh
 make desktop-unpacked-lifecycle-smoke-linux-amd64
-```
-
-It uses a fresh HOME/XDG profile with no inherited provider credentials,
-launches the packaged renderer, crosses preload IPC to identify the bundled
-backend, closes the window, and requires both the app and that backend process
-to exit. To exercise the packaged Linux unexpected-exit path separately, run:
-
-```bash
 make desktop-unpacked-crash-containment-smoke-linux-amd64
-```
-
-The crash target verifies the backend executable and Linux process start time,
-immediately rechecks that identity, and only then sends `SIGKILL` to that PID.
-This is a best-effort pre-signal guard, not an atomic pidfd guarantee. It
-requires Electron and the renderer to remain alive, the fixed restart guidance
-and checked entry controls to stay disabled, and `app:get-info` to return no
-accepted bootstrap throughout an 11-second observation window.
-
-The app must
-then close normally without accepting a replacement bootstrap during that
-window. All local Linux lifecycle targets keep Chromium's sandbox enabled. The
-hosted Linux CI job uses their dedicated `-ci` variants, which opt into
-`--no-sandbox`; those runs therefore do not validate the production OS
-sandbox or physical UI behavior.
-
-To exercise the same unexpected exit while a real attached turn has emitted
-unfinished assistant text, run:
-
-```bash
 make desktop-unpacked-active-turn-crash-smoke-linux-amd64
 ```
 
-This gate starts a smoke-owned loopback Responses provider, uses the packaged
-backend to create one canonical completed session inside an isolated HOME and
-workspace, then launches Desktop with only that fixture provider environment.
-Desktop discovers the saved session through its normal catalog, and the first
-new prompt uses the production attach path.
+故障注入在 `SIGKILL` 前复核可执行文件和进程开始时间。Electron 与渲染器应保持存活，`app:get-info` 不再返回已接受的启动信息。本地保留 Chromium 沙箱。托管 Linux CI 的 `-ci` 变体使用 `--no-sandbox`，不能证明生产沙箱或真实显示效果。
 
-The gate waits until the provider
-has opened the second stream and the public app snapshot reports a non-empty
-AppServer active turn plus exactly one sentinel assistant message with its own
-non-empty runtime turn ID and `completed: false`. It then applies the same
-identity-checked backend kill and requires the partial assistant text,
-session labels, and submitted prompt to remain visible while interactions and
-backend-dependent controls stay unavailable.
-
-No `terminal` or `turn.finished`
-event may appear, the loopback provider must receive exactly one seed and one
-active request, and the 11-second no-restart observation still applies. The
-fixture does not read host provider credentials or claim compatibility with an
-arbitrary OpenAI-compatible endpoint.
+最后一个用例使用本机模拟的 Responses 服务，不继承宿主凭据。先在隔离目录创建一个已完成会话，再通过正常目录发现、接入并发送提示。第二条流开启后，快照须有 AppServer 活动轮次，恰好一条带运行时轮次 ID 的指定消息，且 `completed: false`。随后终止后端，检查会话标签、输入和部分回答仍可见，未出现 `terminal` 或 `turn.finished`，模拟服务只收到初始化和活动请求各一次。
 
 ## macOS
 
-On an Intel macOS host with an unlocked GUI session, run:
+在已解锁的图形会话里，按 Intel 或 Apple Silicon 选一条。两条都覆盖重开窗口和后端故障。
 
-```bash
-make desktop-unpacked-lifecycle-smoke-darwin-amd64
+```sh
+make desktop-unpacked-native-smokes-darwin-amd64
+make desktop-unpacked-native-smokes-darwin-arm64
 ```
 
-On an Apple Silicon macOS host, the corresponding unsigned unpacked-app gate
-is:
+启动 `YHC.app/Contents/MacOS/YHC`，使用独立 `--user-data-dir`。关闭最后一个窗口时，旧渲染目标消失，原应用和后端继续运行。再次启动同一应用，第二进程正常退出，主进程只出现一个新目标，重新完成启动。最后通过浏览器协议退出整个应用。进程身份依据 `ps` 的 PID、进程组、开始时间、状态和命令路径判断。
 
-```bash
-make desktop-unpacked-lifecycle-smoke-darwin-arm64
-```
-
-It starts the exact `YHC.app/Contents/MacOS/YHC` executable with a fresh
-`--user-data-dir`, verifies the packaged renderer and frozen preload bridge,
-and observes the bundled backend in the app's isolated process group. It then
-uses the browser-level graceful-close command and requires both the app and the
-original backend process to disappear normally. Darwin process identity is a
-best-effort `ps` observation of PID, process group, start time, state, and
-resolved command path; it is not an atomic kernel ownership guarantee. A locked
-or unavailable GUI session cannot satisfy this gate.
-
-The stronger macOS window-restoration gates used by both native CI rows are:
-
-```bash
-make desktop-unpacked-window-reopen-smoke-darwin-amd64
-make desktop-unpacked-window-reopen-smoke-darwin-arm64
-```
-
-It first closes only the last renderer window and confirms that renderer target
-is gone while the original app and backend stay alive. It then launches the
-same app again, requires the short-lived second process to exit normally, and
-requires the primary process to expose one newly bootstrapped renderer with a
-different target identity. A final browser-level close must still end the
-original app and backend normally.
-
-Both macOS rows remain automation evidence: they do not exercise Finder/Dock
-launch, foreground focus, native picker interaction, secure-storage prompts,
-signing, notarization, or a physical display acceptance scenario.
+只排查单项时，用上面相同的架构后缀，把 `native-smokes` 换成 `lifecycle-smoke`、`window-reopen-smoke` 或 `crash-containment-smoke`。Apple Silicon 另有 `make desktop-unpacked-shared-settings-smoke-darwin-arm64`，检查[共享设置](../architecture/desktop/settings.md)和重载后的后端身份。
 
 ## Windows x64
-
-On a Windows x64 host, run both native unpacked lifecycle gates with:
 
 ```powershell
 make desktop-unpacked-native-smokes-windows-amd64
 ```
 
-It starts the exact `desktop/dist/win-unpacked/YHC.exe` with an isolated user
-profile, verifies the packaged renderer, frozen preload bridge, and bundled
-`resources\bin\yhc.exe` process identity, then uses the browser-level graceful
-close and requires both original process identities to retire.
+从独立配置启动 `desktop/dist/win-unpacked/YHC.exe`，核对 `resources\bin\yhc.exe` 身份并正常关闭。第二次启动时复核 PID、UTC 创建时间和规范化路径，终止后端后只能收到一次退出通知。
 
-A second launch
-rechecks that backend's PID, UTC creation time, and normalized executable before
-terminating only the backend. It requires one backend-exit notification, fixed
-Offline guidance, disabled controls, no replacement backend for 11 seconds,
-and a normal Electron close. Failure cleanup
-queries fresh `Win32_Process` PID, UTC creation time, executable path, and the
-visible parent-child tree before invoking `taskkill /PID ... /T /F`.
+失败清理前重新用 `Win32_Process` 核对可见父子树、创建时间和可执行路径，确认后才可调用 `taskkill /PID ... /T /F`。身份变化、未知后代或无法确认归属时停止。此项不覆盖 macOS 的窗口恢复。
 
-Missing or
-changed identity, an unknown descendant executable, or an unowned backend fails
-closed. The final identity checks and `taskkill` operations remain separate, so
-these are best-effort PID-reuse guards rather than an atomic Windows
-process-handle or Job Object ownership guarantee.
+## 哪些结果仍需单独验收
 
-The Windows row is native automation evidence, not proof of Start-menu launch,
-foreground focus, file-picker interaction, installer behavior, Authenticode,
-SmartScreen reputation, or physical UI acceptance. It does not exercise macOS
-window restoration.
+保留各平台的构建标识和日志。上述检查只覆盖解包应用。Finder、Dock 或开始菜单启动、前台焦点、系统文件选择器、安全存储提示、显示器实测、安装包、签名、公证以及 SmartScreen 信誉都需要各自的证据。

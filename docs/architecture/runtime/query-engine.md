@@ -1,632 +1,104 @@
-# QueryEngine 与生产查询路径
+# QueryEngine 怎样完成一轮查询
 
 **Status:** current
-**Last verified:** 2026-10-14
+**Last verified:** 2026-12-23
 
-> **Ownership:** `QueryEngine` 管理会话、内核校验、Plan、Goal 和检查点。`projectGraphQueryKernel` 负责唯一的生产遍历，以及中断与恢复时的状态衔接。
+> **Ownership:** 说明会话、ProjectGraph 遍历、工具调度与中断恢复的职责，以及每种终态能够证明什么。
 
-一个会话可以接收多次输入。每次提交都要核对已保存的内核标记，再决定能否开始新的一轮。下表从可观察的结果定位实际执行点。
+`QueryEngine` 管理一段对话。每次 `SubmitMessage` 提交一条输入，返回事件流和终态。一轮可能包含多次模型请求和工具调用。支持的生产入口共用 `projectGraphQueryKernel`，并按保存的会话身份、当前策略和本轮输入决定下一步。
 
-[验证行为](#怎样验证查询行为) · [持久目标](#goal-的保存与展示) · [执行流程](#查询流程) · [查询图](#projectgraph-内核的职责) · [异常与约束](#必须保持的行为与边界情况)
-
-## 快速定位
-
-| 你在找什么 | 先读哪里 | 失败时的结果 |
-|---|---|---|
-| 一条根消息如何开始 | 本页“Which boundary owns a conversation” | 不支持的 kernel pin 在模型或工具前失败 |
-| 工具、模型和事件的顺序 | [model and tool execution](model-and-tool-execution.md) | 以终态和持久化记录为准 |
-| 已保存会话如何继续 | [sessions](../state/sessions.md) | 准入或恢复失败时不重写 transcript |
-| 输入排队或取消 | [input queue](input-queue.md) | 不把旧的投影当成新的提交 |
+| 遇到的问题 | 先核对 |
+|---|---|
+| 刚恢复就失败，尚未请求模型 | [会话的内核和阶段](#谁负责一段对话) · [恢复时切换的资源](recovery.md) |
+| 模型已返回调用，工具没有运行 | [完整响应与调度](#projectgraph-内核的职责) · [当前权限](../capabilities/permissions.md) |
+| 交互停在 `waiting_input` | [中断身份和持久决定](#中断怎样恢复) · [输入队列](input-queue.md) |
+| 看到了 `completed`，任务仍未完成 | [终态与测试结果](#完成条件与评测范围) · [目标续跑](goals.md) |
 
 ## 谁负责一段对话
 
-`QueryEngine` 保存跨轮状态，`SubmitMessage` 为一次输入建立事件流。根会话固定使用 `project_graph/v1` 的 `full` 阶段，恢复前验证持久化标记。旧 `legacy/v1` 和缺少标记的记录可检查或导出，继续请求会在执行模型、调用工具或改写记录前被拒绝。
+新会话写入 `project_graph/v1` 和内核阶段。后续请求保留会话的历史、权限状态、运行时视图与记录归属。恢复时先核对旧标记，不能把当前默认值套到旧会话上。
 
-| 执行入口 | 阶段 | 如何继续 |
+| 入口或记录 | 阶段 | 准入要求 |
 |---|---|---|
-| TUI、Plain、Headless、ACP 和工作台的根会话 | `full` | 使用原来的会话标记 |
-| `RunAgent` | `foreground_child` | `SendMessage` 保留该子会话的标记 |
-| `RunAgentBackground` | `background_child` | 只接受受支持的子会话标记 |
+| 新根会话，包括 TUI、Plain、无头、ACP 和工作台 | `full` | 每轮刷新可见工具，仍须检查实际调用权限 |
+| 早期保存的 ProjectGraph 根会话 | `no_tools`、`read_only` 或 `local_tools` | 每次请求前检查可见工具。超出原范围即拒绝 |
+| `RunAgent` 和 `RunAgentBackground` | 分别为 `foreground_child` 和 `background_child` | 只能从对应的子任务入口建立。继续执行还须核对原身份、父子关系和代次 |
 
-子会话的阶段由宿主选择。直接调用 `Query` 也使用运行时配置中的遍历实现。详见[模块选择与时序](core-module-composition.md)。
-
-## 怎样验证查询行为
-
-Default CLI identity and the built-in `general-purpose` and `verification`
-child prompts share the behavior-verification policy owned by
-[`prompt_builder.go`](../../../engine/context/prompt_builder.go). For changes
-to behavior, it asks for requirement-to-check mapping, supported non-default
-configuration checks, intermediate-state and progress checks for concurrency,
-and explicit verified/failed/unverified reporting.
-
-Checks derive expected
-results from the user contract rather than the changed implementation.
-This guides model behavior; it does not mechanically prove task completion,
-automatically start another model, or override custom root prompts. Existing
-tool permissions and invocation budgets still govern any selected checks.
-
-## 完成条件与评测范围
-
-The normal ProjectGraph completion boundary applies Stop hooks and configured
-token continuation before returning `TerminalCompleted`. It does not launch an
-automatic checker, change reasoning effort, require a second model report, or
-maintain a separate verification cursor. Task verification remains part of the
-solver's normal tool workflow. `SubmitMessageWithMetadata` preserves the admitted
-user task; historical checker metadata has no execution authority.
-
-The headless and Harbor entrypoints use this same solver path. Harbor may set
-explicit invocation budgets and resume an existing Session with a finite grant;
-it does not add a completion gate or feed grader results back into the solver.
-The task verifier determines benchmark reward independently of YHC's runtime
-terminal reason. A completed query is not a guarantee that tests or a benchmark
-will pass. Existing permissions, cancellation, Goal, and Session recovery
-remain authoritative.
-
-The former independent-check configuration and CLI flags are removed. Old
-Session history and metadata are retained but do not restore that execution
-policy. Resume uses an explicit ordinary user request.
-
-## Goal 的保存与展示
-
-P24.1 added one internal `QueryEngine` Goal transition owner. It serializes
-create, edit, pause, resume, budget, and clear with the existing Plan boundary
-in the fixed order `planMu -> goalMu -> QueryEngine.mu`. A transition builds a
-detached candidate, writes and flushes the complete Session checkpoint, and
-only then publishes the new live Goal. A failed checkpoint leaves the previous
-live revision unchanged.
-
-One saved root thread may own at most one unfinished Goal. Ephemeral engines,
-child/review Agents, and administration-only hosts cannot mutate it; a Session
-fork clears the source Goal. An active Goal blocks entry into Plan, while
-active or awaiting-approval Plan state blocks Goal creation and resume. Neither
-mode silently pauses, resumes, exits, or approves the other.
-
-P24.2a added an engine-only read boundary without making Goal executable.
-`GoalSnapshot` returns a defensive lifecycle snapshot, while
-`EventGoalLifecycle` and `RuntimeStateStore` provide one ordered bounded
-projection. Every Goal-bound event carries the exact Goal/objective revision,
-root Session/thread/Agent, logical Goal turn, and child Agent generation where
-applicable. The reducer rejects stale revisions, conflicting lineage,
-incomplete blocker/completion evidence, and a `turn_finished` record that does
-not bind the immediately following terminal sequence.
-
-One logical Goal turn may cross several ProjectGraph query turns while waiting
-for permission. The waiting terminal remains the final publication for that
-query turn but retains the Goal turn and its excluded wait interval; the
-targeted permission decision rebinds the same Goal identity without counting
-as steering.
-
-A successful or failed final terminal checkpoints
-`RootActiveTimeMillis`, emits `turn_finished` immediately before terminal, and
-then releases process-local ownership. Foreground child waits and human
-permission waits do not accrue root time. A terminal checkpoint failure emits
-`persistence_error`, advances no Goal terminal cursor, and releases only the
-process-local turn.
-
-Completion and blocker updates bind the exact Goal ID, objective revision, and
-distinct Goal turn. P24.4 exposes those two evidence transitions through
-root-only `update_goal`; QueryEngine remains the final validator. Completion
-commits only at the matching completed terminal after provider accounting,
-required waits, foreground child work, and earlier queued user steering are
-clear and the complete checkpoint succeeds. The same normalized blocker key
-must appear in three distinct Goal turns; duplicates are no-ops, while key
-change, user steering, objective change, and resume reset the streak.
-
-Child launch freezes the root Goal identity for one exact Agent generation.
-The child Session persists only an inert versioned binding and can emit
-attributed runtime events. P24.2b gives a live exact generation only a narrow
-in-memory provider-usage reporter bound to that immutable launch/resume
-identity; it still cannot mutate Goal state or budget. Generation restart
-updates both bindings before executor entry, and revocation prevents a stale
-generation from charging later calls. Forks clear both root state and child
-binding.
-
-P24.2b adds one root-scoped provider admission and aggregation service. Root
-and bound-child attempts share a capacity-one gate. Before the provider
-stream, the engine checkpoints one pending admission containing exact
-Goal/objective, root and executing Session/thread/Agent generation, logical
-Goal turn/round, logical request ID, model attempt ID and index, model profile,
-retry index, and provider-call identity. Settlement matches that complete v2
-identity exactly.
-
-The provider call ID is also the Claude request correlation
-ID. A final cumulative provider usage snapshot is
-normalized once, appended and fsynced in the Goal transcript ledger, then
-applied to `TokensUsed`, `UsageLedgerRevision`, coverage, and any
-`budget_limited` transition before the pending admission is cleared.
-
-A proven pre-dispatch failure may release the admission. Once dispatch may
-have occurred, missing or invalid usage, corrupt/conflicting recovery
-evidence, or uncertain ledger durability makes the Goal `usage_limited` and
-blocks every later root or child admission. Recovery applies an exact flushed
-record once or fails closed on an unresolved pending admission.
-
-The main
-round, retry/fallback seam, compaction, permission classifier/explainer, tool
-summary, and WebFetch AI helper use the same capability. The advisory
-permission reviewer and long-session background models do not run under an
-unfinished Goal; a provider boundary also prevents a pre-Goal queued
-background call from crossing Goal activation.
-
-P24.3 added a versioned continuation lifecycle. An eligible `completed`
-terminal has an active Goal, a token budget that is either absent or has
-remaining capacity, settled provider accounting, no pending
-completion intent, and no human or child wait. Terminal aftercare writes one
-immutable continuation cursor in the complete Goal checkpoint, then
-idempotently enqueues the matching deterministic
-`RuntimeItemGoalContinuation` at `PriorityLater`.
-
-The cursor binds the exact
-Goal, objective and state revisions, root scope, predecessor turn and
-terminal, budget and usage ledger, continuation ordinal, runtime revision, and
-checkpoint/next-turn identity. A checkpoint failure creates neither cursor nor
-item; an item-write failure leaves the one cursor recoverable without
-advancing another ordinal.
-
-Generic idle and safe-point claims still skip the item, its enqueue/recovery
-publishes no generic transport signal, and public `SubmitRuntimeItem` cannot
-turn it into a prompt. P24.4 adds a separate coalesced Goal notification plus
-gated `QueryEngine` claim/submission methods. P24.5a extends the same
-capability from saved-root TUI to saved-root Plain without changing the
-generic selectors.
-
-P24.5b adds the only headless consumer through its distinct
-bounded `headless-goal` composition identity. P24.5c adds an ACP consumer only
-when the connection negotiates private Goal version 1 and the Goal capability
-is enabled. Production composition roots default that capability to enabled
-with no default token budget; `goal.enabled: false` is the configuration kill
-switch. Ordinary headless, unnegotiated or disabled ACP,
-children, review Agents, ephemeral/administration engines, disabled
-interactive entrypoints, and standalone MCP neither claim nor wake for it.
-
-Before that internal seam becomes a turn, QueryEngine revalidates the cursor,
-current Goal and objective, exact terminal/accounting/runtime identity,
-budget eligibility (an absent budget is unlimited), Plan and permission
-exclusion, cancellation, and pending
-user input. Pause, edit, clear, budget change, cancellation, or explicit user
-input checkpoints a permanent rejection before the coordinator item is
-rejected and settled.
-
-A transcript receipt settles an admitted item before any
-provider call; the Goal cursor then records `delivered`. Recovery uses the
-cursor, queue ledger, rejection, and transcript receipt together: an exact
-pending or admitting cursor recreates at most the same item, while delivered,
-rejected, stale, conflicting, corrupt, or unsupported evidence cannot
-redeliver.
-
-Goal persistence is now version 4, with a version-2 continuation cursor and
-version-2 pending usage admission. Versions 1–3 remain compatible and
-fail-closed: a legacy active Goal with no budget is not newly activated, and a
-legacy budgeted continuation retains its identity. A legacy v1 in-flight usage
-admission is preserved verbatim and cannot be settled as a v2 admission.
-Unknown, malformed, or semantically corrupt state stays inert and can only be
-preserved or cleared.
-
-P24.4 adds the saved-root TUI capability without changing the persisted
-schema; P24.5a projects the same engine authority into Plain. P24.5b adds a
-separate bounded `goal run` process for an existing saved Goal. `/goal` actions
-remain TUI/Plain-only and enter the existing command executor and transition
-service; bare `/goal` is read-only. `get_goal` and `update_goal` are
-dynamically projected only during an active root Goal turn and never grant
-create, edit, pause, resume, clear, or budget authority to the model.
-
-P24.5c exports `ApplyGoalControl` as a typed optimistic adapter over that same
-transition service. ACP supplies exact expected Goal identity and revision;
-the adapter serializes with TUI/Plain controls and returns only detached state.
-
-An exact `_eino/goal/continue` request uses the existing dedicated
-claim/submission APIs and canonical ACP event/permission driver. It drains the
-producer before reading durable truth and never calls `SubmitMessage`.
-Request IDs and notification event IDs are transport correlation only; Goal
-revision plus durable continuation receipt/rejection remain replay authority.
-
-The TUI consumes the dedicated wake only while idle and renders reducer-owned
-status. Plain instead owns one process-lifetime `plainInputBroker`: it is the
-only `ReadString` caller, and both idle input plus permission/Plan interaction
-consume its typed line/EOF results.
-
-The Plain idle driver drains completed
-input, then checks exact ProjectGraph permission ownership, then rechecks
-input immediately before the dedicated Goal claim. It prints a bounded
-`[Goal continuation]` attribution and lifecycle progress through one writer;
-the internal continuation prompt is never presented as user input.
-
-EOF,
-`/exit`, or context cancellation calls the existing engine stop owner, which
-durably pauses an active Goal and retires an unadmitted cursor before exit.
-Supported production composition roots enable the feature by default and leave
-the numeric budget absent. A direct low-level `QueryEngine` embedding that
-leaves `GoalCapability` nil remains disabled.
-
-The dedicated `headless-goal` entrypoint resumes one exact saved Session,
-inspects durable Goal state, and consumes only
-`ClaimNextGoalContinuation`/`SubmitGoalContinuation`. It drains a whole
-canonical turn, then re-reads `GoalSnapshot`; a completed query turn is never
-treated as Goal completion.
-
-A required positive continuation bound limits
-process work, while the existing Goal token budget and provider ledger remain
-the execution authority. The process emits one versioned text or JSON result
-and exits `0` only for durable `complete`. Ordinary `exec` and `-p` remain
-one-shot and cannot claim Goal work.
+没有标记、`legacy/v1`、未知版本或不合法阶段的会话不能继续。拒绝发生在发模型请求、运行工具或改写历史之前。保留的历史可用于检查。直接调用 `Query` 也走[运行时装配](composition.md)选定的遍历，图执行失败不会再换内核重放。
 
 ## 查询流程
 
+`NewQueryEngine` 建立会话依赖。每次 `queryWithKernel` 为本次调用创建运行时上下文，随后进入同一个已编译的 Eino 图。
+
 ```mermaid
-sequenceDiagram
-    accTitle: ProjectGraph conversation lifecycle
-    accDescr: A supported transport enters QueryEngine, validates its durable ProjectGraph kernel, runs canonical model and tool rounds, and publishes reduced events; unresolved interaction pauses and resumes at the exact Graph boundary.
-    participant C as Transport consumer
-    participant E as QueryEngine
-    participant M as turnEventEmitter
-    participant S as durable kernel validation
-    participant K as ProjectGraph
-    participant R as canonical round lifecycle
-    C->>E: SubmitMessage
-    E->>M: create turn emitter
-    E->>S: validate project_graph/v1 and durable stage
-    S-->>E: ProjectGraph or fail closed
-    E->>K: queryWithKernel(params, emitter.Emit)
-    K->>R: prepare / model / reconcile / tool / reconcile
-    R->>M: committed model events
-    alt unresolved permission, question, or Plan approval
-        K->>K: StatefulInterrupt + opaque checkpoint
-        K-->>E: waiting_input
-        C->>E: targeted durable RuntimeItem decision
-        E->>K: ResumeWithData
-        K->>R: revalidate live authority before dispatch
-    end
-    K->>M: QueryEvent
-    M->>E: decorate + reduce runtime state
-    M-->>C: publish event
+flowchart TD
+    accTitle: 一轮查询的分支与中断
+    accDescr: 准备完成后调用模型。完整响应交由图判断，按需执行工具并再次判断。等待交互时须携带对应决定恢复。
+    A["核对内核和输入"] --> B["冻结本轮数据"]
+    B --> C["准备上下文、压缩与限额"]
+    C -->|可请求| D["模型调用与流式收集"]
+    D --> E{"核对本轮结果"}
+    E -->|有工具调用| F["核对调用、权限与调度"]
+    F -->|需要交互| G["保存中断，返回 waiting_input"]
+    G -->|匹配决定，重查策略| F
+    F -->|提交工具结果| E
+    E -->|继续| C
+    E -->|结束| H["收尾并发布终态"]
+    C -->|已到限制| H
 ```
 
-`NewQueryEngine` supplies defaults, assigns session/thread identity, owns or
-borrows managers, loads permission and hook configuration, and wires sub-agent
-execution. `Close` is the lifecycle boundary for watchers, async hooks,
-background services, MCP connections, and owned agent runners.
+### 中断怎样恢复
 
-`queryWithKernel` initializes the query-local repeated-call guard and
-dependencies, calls ProjectGraph, then emits completed command-lifecycle events
-after the terminal decision. Public `Query` and `QueryEngine` both resolve the
-selected traversal provider, which defaults to the shared compiled `projectGraphQueryKernel`.
+普通权限询问、`AskUserQuestion` 和对应修订的 Plan 审批可以触发 `StatefulInterrupt`。精确参数与图检查点字节保存在原子写入的 `0600` 伴随文件中。会话元数据和事件只携带经过筛选的身份。对话记录和完整会话检查点仍负责恢复执行上下文。
 
-The deleted imperative traversal has
-no compatibility executor.
-`runCanonicalRoundPreparation`,
-`runCanonicalModelRound`, `runCanonicalAfterModelRound`,
-`runCanonicalToolRound`, and `runCanonicalAfterToolRound` own compact/context
-preparation, provider execution and commit classification, recovery/stop
-decisions, canonical tool execution, runtime-input safe points, attachment/prefetch
-reinjection, and next-turn state. `canonicalQueryRuntime` constructs the live
-per-invocation hooks, coordinator access, budgets, cancellation, recovery, and event
-owners used by Graph traversal.
+1. 入口把决定作为指向具体中断的持久 `RuntimeItem` 提交。版本不支持、内容损坏、身份不符、目标不明或已无等待者时拒绝恢复。需要人工交互的无头请求不能默认放行。
+2. `ResumeWithData` 恢复原图位置，不追加一条给模型看的用户消息，也无须为该决定重发模型请求。派发前重新核对工具选择、参数、模式、规则、授权、作用域、Hook 和 Plan 约束。同一批所需的决定收齐后才能启动工具。
+3. 完成时先提交对话与会话检查点，再移除图的伴随文件。工具已产生外部副作用而进程在清理前崩溃时，重启可能遇到没有归属的文件。此时拒绝继续，不能承诺外部操作恰好一次。
 
-The canonical model node also owns one process-local model-attempt coordinator.
-It freezes complete-request admission and reasoning intent, classifies
-same-route retry versus overload-only profile switching, and emits bounded
-attempt events.
-
-A successful switch disposes the old attempt as `discarded`,
-optionally retracts only its exact TUI projection, then starts the admitted
-alternate. These events are reduced runtime facts, not Compose state, Session
-metadata, transcript history, or another traversal owner. See the
-[`provider failover contract`](../platform/model-providers.md#过载时的切换上限).
+`PermissionPromptFn` 选择引擎管理的结构化交互。只提供旧式 `CanUseToolFn` 时，实际工具边界对该次决定调用一次外部回调。持久意图不能替代它。内部子 Agent 仍经 `PermissionCoordinator` 同步询问，不能靠父会话图检查点恢复子任务交互。
 
 ## Eino 负责哪些步骤
 
-Current query execution is **Eino-based at the orchestration control plane**, not
-an Eino ADK agent with project behavior attached as middleware. The distinction
-is intentional: Eino supplies graph traversal, typed branching, local state,
-checkpoint, interrupt/resume, model, schema, and stream primitives; the project
-continues to own every externally observable coding-agent policy.
+Eino Compose 把节点、分支和中断恢复编译成可复用的 `compose.Runnable`。项目定义每个节点做什么、怎样判定结果以及何时可以写入。生产图没有把模型和工具循环交给 `adk.ChatModelAgent`、`adk.Runner` 或 `compose.ToolsNode`。
 
-```mermaid
-flowchart TB
-    accTitle: Eino control plane and project policy ownership
-    accDescr: QueryEngine invokes an Eino Compose Graph while project-owned preparation, model classification, tool scheduling, execution policy, and runtime state remain outside framework ownership.
-    subgraph Entry["Project entry and session plane"]
-        QE["QueryEngine / Query"]
-        PIN["kernel pin + session validation"]
-        RT["canonicalQueryRuntime 管理钩子、预算、取消、输入与事件"]
-    end
-
-    subgraph Eino["Eino control plane"]
-        INV["compose.Runnable.Invoke"]
-        F["freeze"]
-        P["prepare"]
-        M["model"]
-        R["reconcile"]
-        T["tool"]
-        Z["finalize"]
-        CP["检查点存储 StatefulInterrupt / ResumeWithData"]
-        INV --> F --> P
-        P --> M --> R
-        R --> T --> R
-        R --> Z
-        CP -. targeted resume .-> T
-    end
-
-    subgraph Project["Project-owned policy and data plane"]
-        PREP["回合准备 · 压缩、安全点、限制"]
-        MODEL["模型调用 · 路由、重试、流式提交"]
-        SCHED["toolSchedule 稳定分批并保留标识"]
-        EXEC["executeToolCall 核对策略、权限与钩子后派发"]
-        STATE["QueryState + Transcript + QueryEvent"]
-    end
-
-    QE --> PIN --> INV
-    QE --> RT
-    RT -. invocation context .-> P
-    RT -. invocation context .-> M
-    RT -. invocation context .-> T
-    P --> PREP
-    M --> MODEL
-    T --> SCHED --> EXEC
-    PREP --> STATE
-    MODEL --> STATE
-    EXEC --> STATE
-```
-
-| Eino SDK/framework primitive | Project integration | What Eino owns here | What remains project-owned |
-|---|---|---|---|
-| `compose.NewGraph`, Lambda nodes, edges, and typed branches | `buildProjectGraphKernel` compiles `freeze → prepare → model → reconcile → tool/finalize`. | Traversal mechanics, branch dispatch, node triggering, and run-step protection. | Branch meanings, terminal taxonomy, round limits, compact/recovery, safe points, and cleanup. |
-| `compose.Runnable.Invoke` and invocation options | `projectGraphQueryKernel.run` creates one `canonicalQueryRuntime`, attaches checkpoint identity, invokes the Graph, and translates the result to `Terminal`. | One Graph invocation and framework error/interrupt transport. | Session/kernel admission, cancellation classification, event emission, and fail-closed behavior. |
-| `compose.WithGenLocalState` and `compose.ProcessState` | `projectGraphKernelState` carries cloned input, calls, messages, decisions, counters, and trace values. | Per-invocation typed local-state lifecycle. | Live hooks, registries, coordinators, contexts, permission owners, and rich tool outcomes; these remain in `canonicalQueryRuntime` or the node stack and are never checkpoint payloads. |
-| Checkpoint store, `compose.StatefulInterrupt`, `compose.ExtractInterruptInfo`, and `compose.ResumeWithData` | `graph_hitl.go` adds an atomic protected `0600` envelope containing the opaque Compose checkpoint and a versioned interrupt request; `projectGraphQueryKernel.run` accepts only a targeted `RuntimePermissionDecision`. | Opaque Graph position plus interrupt and resume protocol. | Envelope/scope validation, sanitized Session and event projections, invocation and policy digest revalidation, permission authority, and the decision-to-event projection. |
-| `components/model.BaseChatModel`, `schema.Message`, and `schema.StreamReader` | The canonical model round calls the provider through `BaseChatModel`; `ProcessStream` classifies the complete stream before tool execution. | Provider-neutral model and streaming types. | Provider routing/fallback, request options, complete-stream commit barrier, error mapping, transcript, and runtime events. |
-| Eino-ext `model.AgenticModel` provider adapters | `agenticChatModel` converts classic `schema.Message` to/from `schema.AgenticMessage` while the wider runtime remains on the classic message contract. Ordered user text/image/audio/video/file parts become typed Agentic blocks; invalid or unsupported parts fail before the inner provider call. | Provider-specific Agentic API integration and content-block response types. | Conversion fidelity, redacted typed admission failures, tool-call accumulation, message history compatibility, provider selection, and observable output contracts. |
-
-The production Graph does not use `adk.ChatModelAgent`, `adk.Runner`,
-`adk.TurnLoop`, or `compose.ToolsNode`. This describes the current production
-owner, not a permanent framework boundary. The stable extension points can host
-complete-stream commit, per-call stable batching, permission/hook ordering,
-runtime-input safe points, recovery and event projection through project
-adapters. The reviewed target and equivalence requirements are documented in
-[`p12-p21-eino-lossless-replacement-design.md`](../../migration/reference/runtime/p12-p21-eino-lossless-replacement-design.md).
-
-## 旧 Query Loop 的职责去向
-
-P13 changed the traversal owner without rewriting the hard-won lifecycle
-semantics. The table maps the previous imperative/experimental owners to the
-current production path. “Moved” means the old responsibility now runs under a
-Graph node; it does not mean Eino owns the policy.
-
-| Retired or earlier logic | Previous responsibility | Current production owner | Change in observable behavior |
-|---|---|---|---|
-| Imperative `queryLoop` outer loop | Ordered each prepare/model/tool iteration and selected terminal exit. | `buildProjectGraphKernel` topology plus `reconcileProjectGraphQueryRound`; the five canonical lifecycle functions supply decisions. | Traversal is typed and checkpoint-capable; terminal and event semantics are preserved by project code. |
-| Pre-model block inside the loop | Runtime-input drain, compact/context preparation, hooks, limits, and provider request setup. | `runCanonicalRoundPreparation`, called by the Graph prepare node. | One production path; safe-point ordering remains project-owned. |
-| Direct model call and stream handling | Retry/fallback, stream accumulation, assistant commit, and tool-call detection. | `runCanonicalModelRound` plus `ProcessStream`, called by the Graph model node. | A complete stream is classified before any committed call reaches the tool node. |
-| Retired immediate streamed-tool execution branch | Could execute a committed tool while processing the model round. | P26 deleted the unreachable branch, its selectable flag, and its fallback/abort state. `runCanonicalModelRound` now has one classification-only deferred collector; `runCanonicalToolRound` is the sole committed-call execution owner. | Model and tool phases remain separated, with no request, event, transcript, permission, hook, terminal, or side-effect change. |
-| Post-model `continue`/`return`/recovery logic | Interpreted stream result, stop controls, recovery, token budget, and next action. | `runCanonicalAfterModelRound`, then `reconcileProjectGraphQueryRound`. | Decisions are explicit typed Graph branches instead of loop control statements. |
-| Ad hoc tool-call iteration | Chose order/parallelism and dispatched tool calls. | `newToolSchedule`, `runCanonicalToolRound`, `StreamingToolExecutor`, and canonical `executeToolCall`. | Stable safe batches, serial barriers, model-order/result identity, and one committed execution owner are validated. |
-| Post-tool continuation logic | Merged tool messages/context and decided whether to ask the model again. | `runCanonicalAfterToolRound` and the typed complete-round decision. | All committed outcomes are reconciled before continue, successful return, or interrupt. |
-| Callback-only live permission pause | Waited in-process for a permission result. | Eino `StatefulInterrupt` plus the project sidecar, targeted `RuntimeItem`, and live-policy revalidation. | Supported root sessions can resume a precise tool boundary after restart; persisted intent never becomes permission authority. |
-| `queue.Manager` live-input path | Buffered process-local follow-up input around loop iterations. | Durable `RuntimeInputCoordinator`, reached at canonical safe points. | Input is versioned, session-scoped, persisted before injection, and settled only after transcript commit. |
-| `legacyQueryKernel` and ADK proof adapters | Kept alternate traversal or shadow compatibility paths. | Deleted; `productionQueryKernel` resolves one process-shared `projectGraphQueryKernel`. | Unsupported or unpinned durable kernels fail closed; no same-turn fallback or shadow model/tool execution remains. |
-
-The historical decision and cutover evidence is retained in
-[`query-engine-eino-convergence-audit.md`](../../migration/reference/runtime/query-engine-eino-convergence-audit.md)
-and [`p13-project-graph-kernel.md`](../../migration/plans/p13-project-graph-kernel.md).
-A dated implementation assessment and its unaccepted framework-adoption
-recommendations are retained in
-[`query-loop-eino-implementation-review.md`](../../migration/reference/runtime/query-loop-eino-implementation-review.md);
-that reference snapshot does not override current source or the accepted plan.
+图内局部状态只存复制过的消息、调用、决策标签、计数和输入修订。每次调用的 `canonicalQueryRuntime` 持有现场依赖。工具注册表、Hook、权限、取消、调度和详细结果不能在并发调用之间共享可变状态。会话级输入由同一个 `RuntimeInputCoordinator` 串行管理。
 
 ## ProjectGraph 内核的职责
 
-The project-owned Compose Graph is the only production traversal. Earlier ADK
-capability proofs and the Legacy imperative loop have been retired:
-
-| Boundary | Current behavior | Production status |
+| 阶段 | 可以提交什么 | 排查入口 |
 |---|---|---|
-| Kernel validation | New root Sessions pin `project_graph/v1` with `full`; direct `Query` uses the same owner. Existing supported Graph metadata wins across resume. `legacy/v1`, missing versions, invalid stages, and unknown versions fail closed without model/tool execution, session mutation, or transcript rewrite. | Active through all `QueryEngine` entrypoints. There is no environment, CLI, public, `QueryEngineConfig`, or test-only stage selector. The historical durable JSON key is parsed into the neutral ProjectGraph stage type for transcript compatibility. |
-| Typed project Graph | The default process-shared compiled internal `compose.Runnable` owns `freeze → prepare → model → reconcile → tool/reconcile → finalize`. Prepare and reconcile return typed branch decisions; finalization cancels the live round and flushes its transcript. | Active for direct `Query`, all supported root Sessions, child Sessions, and deterministic fixtures. |
-| Shared live runtime | `canonicalQueryRuntime` is constructed once per invocation and stays in the invocation context. The durable session-scoped `RuntimeInputCoordinator` is reached only through that context; Compose local state stores its plain revision, never the live owner. Compose local state otherwise contains only cloned input, calls, messages, branch tags, counters, and trace values. | Concurrent Runnable invocations do not share hooks, budgets, cancellation, recovery, or mutable state; the coordinator serializes one session's durable input ledger. |
-| Canonical lifecycle | Five functions own preparation, model, after-model, tool, and after-tool policy. Compact/recovery, stop controls, runtime-input safe points, context reinjection, max-turn decisions, and terminal cleanup therefore have one execution path. | Active beneath the single ProjectGraph traversal; `queryLoop` and `legacyQueryKernel` are deleted. |
-| Canonical model round | `runCanonicalModelRound` owns immutable request preparation, complete-footprint route admission, reasoning intent, retry/fallback attempt coordination, `ProcessStream`, and model-error mapping. Its only `StreamingToolExecutor` is structurally deferred: it classifies and commits or rejects the complete stream, then is discarded without a dispatch callback. | One model-facing owner; attempt events are process-local projection, not Graph or transcript state. No shadow request, kernel replay, selectable immediate mode, permission/hook callback, or tool execution exists in this boundary. |
-| Canonical Graph tool round | `runCanonicalToolRound` validates the committed set through the invocation-local `toolSchedule`, commits it once through the existing `StreamingToolExecutor`, dispatches canonical `executeToolCall`, retains rich outcomes by call ID, and feeds `decideAfterToolRound`. Registry interrupt metadata controls running cancel/block settlement; queued calls never start after cancellation. | Active for every supported Session and direct call. Compose state contains cloned calls/messages and tagged decisions, never registries, callbacks, contexts, functions, or rich live outcomes. |
-| Tool projection | The complete registry is projected at session selection and refreshed between rounds. New `full` Sessions accept the complete model-visible surface, including MCP. Older persisted Graph stages retain their historical `no_tools`, `read_only`, or `local_tools` restrictions and are revalidated before each provider call. | Dynamic drift outside an older pinned stage fails before the next model request and never switches kernels. |
-| Complete-round decision | A typed validator consumes every model-ordered canonical outcome and selects continue, successful return, or interrupt. | Active in the ProjectGraph tool node. Eino v0.9.12's error-only after-tool hook is not modified or used for control flow. |
-| Durable Graph HITL | The compiled Runnable uses the public Eino checkpoint store, `StatefulInterrupt`, root interrupt extraction, and targeted `ResumeWithData`. Exact arguments and opaque Compose bytes live only in an atomic `0600` sidecar; Session metadata and runtime events contain sanitized stable identity. | Active for ordinary permission, `AskUserQuestion`, and exact-revision Plan approval in ProjectGraph sessions. TUI, plain, and ACP answer a live or same-process pending request through one durable decision `RuntimeItem`; headless remains fail closed when interaction is required. |
-| Child Graph kernel | `RunAgent` and `RunAgentBackground` carry mutually exclusive process-local markers into `SubAgentExecutor`. New child admission reserves the transcript without replacement and commits the initial message seed, exact lineage/worktree CWD, generation-1 admission, `project_graph/v1` pin, internal foreground/background stage, and `session-start` before constructing the child `QueryEngine`. Session metadata, not Agent option JSON, restores the kernel. `AgentRunner` still owns launch, later generations, transcript checkpoints, worktree cleanup, cancellation, join accounting, and terminal state. | Active for new foreground and background child Sessions. Root selection cannot choose either stage. Async continuation preserves a supported ProjectGraph stage; historical Legacy and unpinned children fail admission without execution or rewrite. Resume attaches live only when durable and runner identity/scope/generation match exactly; otherwise it installs an inert replay-only projection. |
-| Durable child replay | Resume scans only the newest bounded regular-file set in the runner-owned child transcript store, follows exact parent Session/thread/Agent lineage from the selected root, and reconciles the result with Agent JSON. Completed, failed, and aborted generations project idempotently; cold running generations normalize to aborted. A committed child Session with missing Agent JSON becomes `project_graph_orphan` and is never continuation-registered. | Restore does not call executor, model, tool, queue, permission, or child control. Incomplete/corrupt JSON, unsupported generation, conflicting lineage, every duplicate-identity candidate, symlinks, and non-regular evidence fail closed with warnings. Presentation and terminal-delivery cursors remain later slices. |
-| Child attention | Internal child Graph tool rounds deliberately omit Graph durable-HITL execution context. Their structured prompts continue synchronously through the project `PermissionCoordinator`; the independently supervised background executor remains live while it waits. | No hidden child checkpoint or new TUI surface is created. Ordinary ProjectGraph Sessions retain durable HITL unchanged. |
-| Resume authority | Before scheduler dispatch, the tool round reconstructs live owners and re-evaluates current selection, schema, Plan containment, rules, grants, mode, scope, hooks, and execution prerequisites. Every required decision in a committed multi-tool round is collected before any tool starts. | Changed invocation/policy/schema, corrupt or unsupported state, missing ownership, and Session/sidecar identity mismatch fail closed. A decision is intent, never durable permission authority. |
+| `freeze → prepare` | 固定输入，处理压缩、恢复、安全点、停止信号和轮次上限。按判定进入模型、再次准备或结束 | [图节点和分支](../../../engine/graph.go) · [准备和收尾](../../../engine/round_lifecycle.go) |
+| `model` | 固定完整请求，核对路由，处理流、重试与备用模型。收集器只能提交或拒绝调用集，不能在流内派发工具 | [模型轮次](../../../engine/model_round.go) · [流式处理](../../../engine/execution/stream_processor.go) |
+| `reconcile → tool` | 核对轮次摘要、调用 ID、名称、参数和模型顺序，建立本轮 `toolSchedule`。只执行已提交的调用，截断的调用保留错误并经过工具后安全点 | [调度](../../../engine/tool_schedule.go) · [工具轮次](../../../engine/tool_round.go) |
+| `reconcile → finalize` | 按模型顺序核对整批结果，决定继续、返回或中断。收尾时取消本轮上下文并刷新对话记录 | [图内核](../../../engine/graph_query_kernel.go) · [事件发布](../../../engine/runtime_events.go) |
 
-The selected Graph does not call `ChatModelAgent`, `Runner`, or `ToolsNode`.
-The live stable-batch schedule and typed after-tool decision now use
-project-owned names and contain no ADK construction, middleware, retry,
-normalizer, resume, or checkpoint fallback.
-
-`runCanonicalModelRound` contains no tool-dispatch, permission, hook, progress,
-scheduling, or interrupt callback. Its one stream collector uses the model
-cancellation context with `DeferExecution: true`; `ProcessStream` finishes the
-provider-neutral terminal classification before the collector is discarded.
-Only a committed call set is cloned into Graph state and admitted by
-`runCanonicalToolRound`.
-
-`TestP26CanonicalModelRoundHasOnlyDeferredCollector` freezes that local
-boundary. `TestP26ProjectGraphRemainsOnlyModelDerivedToolDispatchOwner` scans
-all production files in the engine package, admits only the two ProjectGraph
-model/tool adapters, and proves that committed dispatch remains in
-`runCanonicalToolRound`. P26 delivery and rollback evidence is retained in
-[`P26 Canonical Model-Round Owner Cleanup`](../../migration/history/runtime/p26-canonical-model-round-owner-cleanup.md).
+模型切换成功后，旧尝试标为 `discarded`。只能撤回这次尝试对应的临时展示。已有工具副作用不能随着界面一起撤销。详见[模型与工具执行](model-and-tool-execution.md)和[过载切换上限](../platform/model-providers.md#过载时的切换上限)。
 
 ## 必须保持的行为与边界情况
 
-- One `QueryEngine` represents one conversation; submitted turns share its
-  history, approvals, runtime read model, transcript ownership, and pinned query
-  kernel.
-- Goal activation/restore serializes the non-Goal background-provider boundary
-  before `planMu -> goalMu -> QueryEngine.mu`. Other Goal mutations retain the
-  existing Plan/Goal/engine order. The
-  detached candidate is flushed in the complete Session checkpoint before the
-  live Goal changes, so a checkpoint failure cannot publish an uncommitted
-  revision.
-- An active Goal and an active or awaiting-approval Plan are mutually
-  exclusive. Only an enabled saved-root TUI or Plain runtime gets `/goal`.
-  TUI, Plain, the explicit `headless-goal` entrypoint, and a saved-root ACP
-  session with private Goal v1 negotiated may receive dynamic Goal tools during
-  an exact root Goal turn and consume the dedicated continuation. ACP exposes
-  extension methods, not the slash command. Generic runtime-item paths,
-  ordinary headless, unnegotiated or disabled ACP, and other unsupported
-  entrypoints retain their prior exclusion.
-- Kernel selection occurs only for a new session or at an explicit resume
-  boundary. A fresh root pins `full`; resume validates the durable version and
-  stage without reinterpreting it through current defaults.
-- A new child requires a non-empty Agent identity and fails before the model
-  otherwise. Foreground and background stages are internal durable metadata,
-  not environment rollout values or durable Agent-option fields.
-- `SubAgentExecutor` admission creates the initial child message seed and
-  commits complete parent lineage, including parent tool causation, before the
-  executor/model entrypoint. Concurrent creation of the same child Session
-  fails without replacing the winner. Later `AgentRunner` optimistic and
-  terminal snapshots append lifecycle checkpoints so QueryEngine Session
-  metadata and the child kernel pin are not overwritten.
-- A message-only child transcript cannot prove Agent, parent lineage, or CWD
-  ownership and therefore fails new background admission without transcript or
-  model mutation.
-- A process loss after the Session admission but before the separate
-  AgentRunner JSON commit can leave a non-executed pinned Session. Restart
-  discovers that exact reachable regular-file admission and projects one
-  aborted `project_graph_orphan` without registering continuation, mutating
-  the transcript, selecting another kernel, or replaying model/tool work. P18.2
-  durable worktree evidence remains projection-only until explicit cleanup.
-- Live child attachment requires the current runner snapshot and durable Agent
-  JSON to agree on Agent/Session/thread identity, full parent lineage,
-  worktree/CWD scope, transcript, and positive generation. A mismatch uses the
-  durable replay-only projection and emits a deterministic warning.
-- Foreground parent-turn cancellation translates the framework's wrapped
-  context error back to the existing project `aborted_streaming` or
-  `aborted_tools` terminal. Background launch removes only parent-turn
-  cancellation; targeted abort and an owning runner's Close still cancel it.
-  A join deadline ends only that wait attempt: the executor's eventual return
-  owns the generation's single terminal and join release.
-- Existing sessions without kernel metadata, retired Legacy versions, unknown
-  versions, and invalid persisted Graph stages fail before model execution,
-  session mutation, or transcript rewrite.
-- If a ProjectGraph session's model-visible tool surface leaves its pinned
-  cohort, the turn fails before a model request. If the Graph itself fails,
-  the same turn is never replayed through another kernel.
-- `MaxTurns == 0` is unlimited; a negative value is rejected by composition
-  roots and panics at the low-level `Query` contract.
-- Transport consumers must drain the event channel. When the channel is full,
-  the engine reduces tool progress snapshots, including the final preview, and
-  skips their publication. Lossless events including canonical tool start,
-  input, and terminal outcomes wait for the consumer.
-- Runtime events are reduced before publication; inspect `RuntimeStateError` for
-  an internal reducer rejection.
-- The ProjectGraph model node defers every committed tool to its tool node.
-  Rejected truncated calls still traverse the after-tool safe point with their
-  exact error results but never execute. The tool node reuses project
-  admission/execution and typed decision contracts for every supported Session
-  and public `Query`.
-- Graph local state freezes calls and messages as plain cloned data. Registry,
-  hook, permission, executor, cancellation, and rich-outcome owners remain on
-  the invocation context/node stack and cannot leak across concurrent Runnable
-  invocations.
-- The versioned `RuntimeInputCoordinator` is the only live-input owner. It
-  persists typed items before injection, orders explicit priority then FIFO,
-  records only a plain revision in Graph state, and settles delivery only after
-  transcript persistence. Corrupt ledger content, version, or owner scope
-  blocks model execution. If no ledger can exist because its transcript parent
-  is temporarily unavailable, the empty coordinator may preserve the existing
-  transcript-repair turn, but every runtime-input mutation fails without
-  changing memory; there is no process-local fallback queue.
-- Public image admission uses one strict bounded decoder for direct submission,
-  durable enqueue, and recovery. It accepts only PNG, JPEG, WebP, and
-  single-frame GIF within the 20-image, 5 MiB-per-image, 10 MiB aggregate, and
-  25,000,000-pixel ceilings. Canonical base64, detected/declared MIME equality,
-  exact terminal structure, bounded configuration, and complete decode are
-  mandatory.
-- Direct image submission copies the caller snapshot and rejects
-  synchronously before hooks, events, transcript/history mutation, and model
-  dispatch except for its single terminal event. Durable runtime input applies
-  the same predicate before enqueue and during recovery, so an invalid image
-  never enters the ledger or a retry loop.
-- Image `Name`/`Path` provenance is cleared before durable queue storage and is
-  absent from model-visible parts, transcripts, providers, and formatted
-  errors.
-- Model-visible snapshots are immutable relative to later registry or caller
-  mutation; the complete registry remains the dispatch authority.
-- `toolSchedule` is invocation-local and validates the stable-batch shape,
-  round digest, call/name/argument identity, and model order before execution
-  or a typed decision. It is not a durable checkpoint.
-- The transcript and Session checkpoint remain canonical conversation and
-  execution-context truth. The Graph sidecar owns only opaque mid-turn
-  traversal plus the current sanitized interrupt identity; it never replaces
-  Session, Plan, permission rules/grants, or runtime reducers.
-- A Graph decision is a versioned targeted `RuntimeItem`. Resume does not append
-  a user/model-visible decision message or repeat the provider request.
-  Completion deletes the Graph sidecar only after transcript and Session
-  checkpoints commit.
-- `PermissionPromptFn` selects the structured engine-owned interaction path.
-  When it is absent, `CanUseToolFn` remains the legacy live external decision
-  owner, is called exactly once by the actual tool boundary, and is neither
-  converted to a Graph interrupt nor bypassed by persisted intent.
-- Unsupported checkpoint versions, corrupt/trailing JSON, scope or metadata
-  mismatch, missing interrupt ownership, and untargeted decisions fail closed.
-  A crash after a later Graph-node checkpoint but before terminal cleanup can
-  leave an ownerless sidecar; restart refuses it rather than claiming
-  transactional exactly-once behavior across an external tool crash window.
-- A tool endpoint error or panic is an abort, not a settled result. A canonical
-  tool error represented inside a normal result remains eligible for the typed
-  complete-round decision.
-- A checkpointed approval result is not authority. Any future resume must
-  reconstruct the invocation and re-evaluate current project policy.
+- **输入。** [队列](input-queue.md)先落盘再注入，同优先级先进先出，对话回执持久化后才结算。账本损坏、版本或归属错误会阻止模型执行。父目录暂时不可用且还没有账本时，可以保留修复对话记录的机会，但不能退回内存队列接受修改。
+- **图片。** [准入](../../../engine/user_image_admission.go)对直接提交、入队和恢复使用同一套校验。每次最多 20 张，单张 5 MiB、合计 10 MiB、单图 2500 万像素。只接受 PNG、JPEG、WebP 和单帧 GIF。要求规范的 base64、声明与探测类型一致、结构完整且能解码。非法输入在 Hook、记录和模型之前失败，只报告终态。持久化和模型看不到来源文件名或路径。
+- **工具。** 可见清单是快照，实际派发仍查注册表。取消后未启动的调用不能开始。执行端返回错误或发生 panic 要中止。正常结果里携带的工具错误仍由整批判定处理。
+- **事件。** 消费者要读完通道。归并发生在发布前，内部拒绝见 `RuntimeStateError`。通道已满时工具进度预览可能被合并或丢弃，调用开始、输入与终态等必要事件会等待消费者。
+- **子任务。** 启动前独占写入初始消息和父子关系，不能覆盖并发创建的胜者。只剩子会话而没有运行记录时，恢复最多投影为 `project_graph_orphan`，不再执行。前台取消保留 `aborted_streaming` 或 `aborted_tools`，后台仍能定向取消。等待超时只结束那次等待。代次和回收见[任务与子代理](tasks-and-agents.md)。
+- **释放。** `MaxTurns == 0` 表示无限制，负值在入口应被拒绝，底层 `Query` 会 panic。宿主结束对话时调用 `Close`，按所有权清理会话资源。
+
+## Goal 的保存与展示
+
+目标可能跨越多次查询。排查时查[入口与续跑](goals.md)、[根会话与子任务绑定](../state/sessions.md#根会话的目标与子会话绑定)和[进程预算](budgets-and-limits.md)。启动、暂停或完成都要以匹配的持久修订为准。
+
+## 怎样验证查询行为
+
+从用户要求推导预期，列出默认配置、支持的非默认配置、失败路径和并发中间状态。分别记录已通过、失败和未执行的检查。[默认提示词](../../../engine/context/prompt_builder.go)给 CLI、`general-purpose` 和 `verification` 子代理这项指导。它不会替换自定义根提示词，也不会自动启动第二个模型。所选检查仍受工具权限和调用预算约束。
+
+## 完成条件与评测范围
+
+普通查询在处理 Stop Hook 和配置的 token 续跑后才能返回 `TerminalCompleted`。主流程没有独立的自动复核步骤。`SubmitMessageWithMetadata` 保留已接收的用户任务，历史复核元数据无法重新启用已移除的配置或参数。
+
+无头和 Harbor 共用求解路径。Harbor 可以限定单次预算并分段恢复，但任务评测器另行判分，分数不回传给求解器。核实测试是否通过或任务是否得分，要查[实际执行结果与评测记录](../../contributing/evaluation/README.md)。
 
 ## 源码入口
 
-- [`QueryEngine` and `QueryEngineConfig`](../../../engine/engine.go)
-- [`NewQueryEngine`](../../../engine/engine.go)
-- [`goalService`](../../../engine/goal_state.go)
-- [`GoalSnapshot` and Goal turn ownership](../../../engine/goal_runtime.go)
-- [`goalExecutionIdentity` persistence boundary](../../../engine/goal_binding.go)
-- [`persistedGoalState`](../../../engine/goal_persistence.go)
-- [`goalContinuationCursor` and Goal admission](../../../engine/goal_continuation.go)
-- [`persistSessionCheckpointMessagesLocked`](../../../engine/session_checkpoint.go)
-- [`newForegroundChildQueryEngine`](../../../engine/engine.go)
-- [`SubmitMessage`](../../../engine/engine.go)
-- [`Query`](../../../engine/query.go)
-- [`queryKernel` and `productionQueryKernel`](../../../engine/query_kernel.go)
-- [`queryKernelForTurn`](../../../engine/query_kernel_selection.go)
-- [`initialSessionQueryKernelSelection`](../../../engine/query_kernel_selection.go)
-- [`initialForegroundChildSessionQueryKernelSelection`](../../../engine/query_kernel_selection.go)
-- [`persistedSessionQueryKernelSelection`](../../../engine/query_kernel_selection.go)
-- [`canonicalQueryRuntime`](../../../engine/query_runtime.go)
-- [`buildProjectGraphKernel`](../../../engine/graph.go)
-- [`runCanonicalRoundPreparation`](../../../engine/round_lifecycle.go)
-- [`runCanonicalModelRound`](../../../engine/model_round.go)
-- [`newModelAttemptCoordinator`](../../../engine/model_failover.go)
-- [`runCanonicalAfterModelRound`](../../../engine/round_lifecycle.go)
-- [`bindProjectGraphCanonicalModelRound`](../../../engine/graph.go)
-- [`runCanonicalToolRound`](../../../engine/tool_round.go)
-- [`runCanonicalAfterToolRound`](../../../engine/round_lifecycle.go)
-- [`bindProjectGraphCanonicalToolRound`](../../../engine/graph.go)
-- [`newProjectGraphQueryKernel`](../../../engine/graph_query_kernel.go)
-- [`projectGraphCheckpointStore`](../../../engine/graph_hitl.go)
-- [`resolveProjectGraphHITLPermission`](../../../engine/graph_hitl.go)
-- [`PendingProjectGraphPermissionRequest`](../../../engine/graph_hitl.go)
-- [`reconcileProjectGraphQueryRound`](../../../engine/graph_query_kernel.go)
-- [`finalizeProjectGraphQuery`](../../../engine/graph_query_kernel.go)
-- [`ProcessStream`](../../../engine/execution/stream_processor.go)
-- [`messagesToAgentic`](../../../engine/provider/provider.go)
-- [`agenticToMessage`](../../../engine/provider/provider.go)
-- [`validateUserImages`](../../../engine/user_image_admission.go)
-- [`QueryEngine.SubmitMessageWithImages`](../../../engine/engine.go)
-- [`RuntimeInputCoordinator.validateItem`](../../../engine/input_coordinator.go)
-- [`RuntimeInputCoordinator.enqueueDormantGoalContinuation`](../../../engine/input_coordinator.go)
-- [`plainInputBroker`](../../../cmd/yhc/cmd/plain_input.go)
-- [`drivePlainREPL`](../../../cmd/yhc/cmd/plain_repl.go)
-- [`driveHeadlessGoal`](../../../cmd/yhc/cmd/headless_goal.go)
-- [`newToolSchedule`](../../../engine/tool_schedule.go)
-- [`validateToolSchedule`](../../../engine/tool_schedule.go)
-- [`decideAfterToolRound`](../../../engine/tool_schedule.go)
-- [`turnEventEmitter.Emit`](../../../engine/runtime_events.go)
-- [`QueryEngine.Close`](../../../engine/engine.go)
+[会话和提交](../../../engine/engine.go) · [内核选择](../../../engine/query_kernel_selection.go) · [查询调用](../../../engine/query.go) · [本次调用的依赖](../../../engine/query_runtime.go) · [中断和恢复](../../../engine/graph_hitl.go) · [模型节点边界测试](../../../engine/model_round_owner_test.go)
 
-## 相关记录
-
-Use [`migration/PLAN.md`](../../migration/PLAN.md) for accepted architecture changes and
-[`migration/REMAINING.md`](../../migration/REMAINING.md) for unresolved gaps.
+旧循环的职责变迁见 [ProjectGraph 交付记录](../../history/engine/project-graph.md)。研究当时的备选路径可对照 [Eino 收敛分析](../../migration/reference/engine/query-engine-eino-convergence.md)、[替换条件](../../migration/reference/engine/p12-p21-eino-lossless-replacement-design.md)和[实现复核](../../migration/reference/engine/query-loop-eino-implementation-review.md)。

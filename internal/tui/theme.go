@@ -167,7 +167,7 @@ type colorPalette struct {
 
 // polarNightPalette is the dark theme (truecolor). Values come from
 // the Polar Night token set in
-// docs/migration/plans/p19-tui-revontuli-design/demo/themes.html.
+// docs/history/tui/revontuli/demo/themes.html.
 var polarNightPalette = colorPalette{
 	brand:       lipgloss.Color("#4FE3C1"), // auroraTeal
 	permission:  lipgloss.Color("#A78BFA"), // auroraViolet
@@ -201,7 +201,7 @@ var polarNightPalette = colorPalette{
 
 // daybreakPalette is for light terminal backgrounds (truecolor). Values come
 // from the Daybreak token set in
-// docs/migration/plans/p19-tui-revontuli-design/demo/themes.html.
+// docs/history/tui/revontuli/demo/themes.html.
 var daybreakPalette = colorPalette{
 	brand:       lipgloss.Color("#087A66"), // auroraTeal
 	permission:  lipgloss.Color("#6845D4"), // auroraViolet

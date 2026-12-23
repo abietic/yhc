@@ -8,17 +8,9 @@
 
 终端显示一条工具调用时，先从引擎事件核对权限结果与执行状态。`RuntimeStateStore` 按顺序更新快照，`App` 根据快照和本地交互状态显示结果。光标、选区、弹窗和草稿可以由界面持有。重绘或切换任务不能改变一次工具调用的结果。
 
-| 用户看到的现象 | 排查路径 |
-|---|---|
-| 同一条事件重复出现，或者重放后顺序不同 | [事件归并与回放](contracts/runtime-events.md) → [任务与权限展示](activity-and-permissions.md) |
-| 忙碌时提交了第二条消息 | [草稿与提交](contracts/composer.md) → [队列接收和取消](contracts/busy-queue.md) |
-| 重新进入后显示旧状态 | [会话恢复](contracts/sessions.md) → [通知生命周期](#通知生命周期) |
-| 文字、颜色或选区错位 | [窗口布局](#渲染与布局) → [主题默认值、样式与动效](visual-design.md) |
-| 退出后光标或输入模式异常 | [终端生命周期](contracts/terminal-lifecycle.md) |
+## 从启动到画面
 
-## 设计原则
-
-CLI 启动或恢复交互会话时选择终端应用，默认使用 Bubble Tea。链接进来的模块可以包装它的模型，宿主仍负责引擎和终端清理。参见[界面职责与示例](../runtime/core-module-composition.md#切换终端和桌面界面)。
+CLI 启动或恢复交互会话时选择终端应用，默认使用 Bubble Tea。链接进来的模块可以包装它的模型，宿主仍负责引擎和终端清理。参见[界面职责与示例](../runtime/composition.md#切换终端和桌面界面)。
 
 气泡、弹窗、缓存和排队预览随时可能被替换。要判断一个动作有没有执行、谁在等待授权、消息有没有送达，必须回到引擎记录。界面只保存显示与交互所需的状态。
 
@@ -26,14 +18,15 @@ CLI 启动或恢复交互会话时选择终端应用，默认使用 Bubble Tea�
 
 | 想核对什么 | 契约 |
 |---|---|
-| 一条事件如何标识、归并、回放和投递 | [运行时事件](contracts/runtime-events.md) |
-| 文本、图片、引用和粘贴内容如何形成一次提交 | [输入框与附件](contracts/composer.md) |
-| 如何撤销、搜索、调用外部编辑器或保留各线程草稿 | [编辑](contracts/editing.md) |
-| 主任务或子任务忙碌时，谁接收新输入 | [输入队列](contracts/busy-queue.md) |
-| 恢复、分叉和重放能重建哪些信息 | [会话与附属状态](contracts/sessions.md) |
-| 宽度变化时如何选择布局和滚动范围 | [自适应布局](contracts/responsive-layout.md) |
-| 如何检测终端能力并处理焦点、挂起、退出和清理 | [终端生命周期](contracts/terminal-lifecycle.md) |
-| 如何处理无色、低动效、原始历史、Unicode 和操作提示 | [无障碍](contracts/accessibility.md) |
+| 一条事件如何标识、归并、回放和投递 | [运行时事件](events.md) · [进度与权限](activity-and-permissions.md) |
+| 文本、图片、引用和粘贴内容如何形成一次提交 | [输入框与附件](composer.md) |
+| 如何撤销、搜索、调用外部编辑器或保留各线程草稿 | [编辑](editor.md) |
+| 主任务或子任务忙碌时，谁接收新输入 | [输入队列](follow-ups.md) |
+| 恢复、分叉和重放能重建哪些信息 | [会话与附属状态](session-picker.md) |
+| 宽度变化时如何选择布局和滚动范围 | [自适应布局](layout.md) |
+| 怎样定位表格错位、选区偏移或复制无回执 | [文字、选区与动态效果](visual-design.md) · [复制结果](visual-design.md#怎样确认复制结果) |
+| 如何检测终端能力并处理焦点、挂起、退出和清理 | [终端生命周期](terminal-lifecycle.md) |
+| 如何处理无色、低动效、原始历史、Unicode 和操作提示 | [无障碍](accessibility.md) |
 
 ```mermaid
 flowchart TD
@@ -80,7 +73,7 @@ flowchart TD
 - **重放时**不会派发待处理输入。空闲 TUI 可领取它并开始新回合。ACP 和逐行模式要等下一次允许接收输入的时机。
 - **已保存的根会话启用 Goal 时**，App 还会监听独立的 Goal 信号。普通用户输入和运行时输入优先。只有空闲 TUI 可以领取对应的续跑请求并提交给 QueryEngine。状态栏读取归并器的 Goal 快照，无权决定目标完成或是否可续跑。
 
-相关契约包括[草稿](contracts/composer.md)、[编辑](contracts/editing.md)和[队列](contracts/busy-queue.md)。
+相关契约包括[草稿](composer.md)、[编辑](editor.md)和[队列](follow-ups.md)。
 
 ## 渲染与布局
 
@@ -130,9 +123,9 @@ sequenceDiagram
 
 ## 会话与终端边界
 
-恢复时重建持久消息和执行上下文，后续入口满足条件时才会启动新回合。历史工具调用和过期的交互回调不会重新执行。排队输入从独立记录恢复，需等领取后才能派发。界面的附属文件只恢复安全的子集。详见[会话](contracts/sessions.md)。
+恢复时重建持久消息和执行上下文，后续入口满足条件时才会启动新回合。历史工具调用和过期的交互回调不会重新执行。排队输入从独立记录恢复，需等领取后才能派发。界面的附属文件只恢复安全的子集。详见[会话](session-picker.md)。
 
-[终端生命周期](contracts/terminal-lifecycle.md)覆盖 Bubble Tea 的正常退出、EOF、挂起与恢复，以及 panic 时的延迟清理。App 为每次请求创建取消上下文。目前无法保证 CLI 根上下文的取消会传递到 App 发起的每个请求。
+[终端生命周期](terminal-lifecycle.md)覆盖 Bubble Tea 的正常退出、EOF、挂起与恢复，以及 panic 时的延迟清理。App 为每次请求创建取消上下文。目前无法保证 CLI 根上下文的取消会传递到 App 发起的每个请求。
 
 ## 修改时要保留的约束
 

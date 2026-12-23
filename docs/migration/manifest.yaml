@@ -2626,7 +2626,7 @@ files:
         - internal/tui/table_semantic_test.go
       entrypoints:
         - tui
-      notes: Reference React/Ink component remains excluded as a file-level port. G9.A pinned independent failure evidence; G9.B routes table geometry through one project-owned immutable WidthProfile. G9.C uses Goldmark GFM AST nodes instead of raw pipe splitting for top-level complete tables and retains semantic inline runs for project-owned rendering. Nested/stable/final renderer convergence, cache identity, and heuristic deletion remain in G9.D-G9.E under docs/migration/plans/g9-markdown-display-cell-geometry.md.
+      notes: Reference React/Ink component remains excluded as a file-level port. G9.A pinned independent failure evidence; G9.B routes table geometry through one project-owned immutable WidthProfile. G9.C uses Goldmark GFM AST nodes instead of raw pipe splitting for top-level complete tables and retains semantic inline runs for project-owned rendering. See G9.D-G9.E in docs/history/tui/tables.md for nested, stable and final rendering, cache identity and removal of heuristics.
     - path: src/components/MemoryUsageIndicator.tsx
       domain: components
       scope: excluded

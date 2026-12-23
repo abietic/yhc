@@ -1,0 +1,558 @@
+# 冷恢复工作区、会话与用量
+
+**Status:** current
+
+**Last verified:** 2026-12-23
+
+> **Ownership:** 检查一组捕获材料能否一起恢复，核对恢复结果能否用于下一次显式调度。
+
+如果只要回到本机上次对话，使用[会话管理](../../guides/sessions.md)。评测维护者需要同时恢复工作区和用量时，先备齐容器、服务快照与独立的计量记录。即使各组件分别通过验证，能否发起新请求仍需[另行判断](dispatch.md)。
+
+```mermaid
+flowchart TD
+    accTitle: 验证冷恢复与启动新请求的分界
+    accDescr: 协作服务、工作区和用量共同通过核验后得到恢复凭据。还要独立完成授权和重新检查才能启动新请求。
+    A["静止服务及其时钟"] --> D["核对同一份捕获的身份"]
+    B["工作区和原生会话"] --> D
+    C["历史计量记录"] --> D
+    D --> E["restored_components_verified"]
+    E --> F{"新额度与调度前检查通过"}
+    F -->|"否"| Stop["停在已验证状态"]
+    F -->|"是"| Start["显式提交新请求"]
+```
+
+`restored_components_verified` 只表示各部分已核实。回执中的 `can_resume_agent` 仍为 `false`。恢复过程不会自动发出模型请求。
+
+| 手头的材料 | 从这里开始 |
+|---|---|
+| 有原始服务和容器 | [检查捕获前提](#检查捕获前提) → [验证原生加载](#验证实际加载路径) |
+| 有已关闭的历史目录 | [导入历史](#导入已结束会话的工作区历史) |
+| 已具备完整输入 | [绑定捕获](#将关联状态打包) → [核验回执](#恢复组件并核对汇总回执) |
+| 准备重新调度 | [核对停止点与用量](#将工具暂停点与已结算用量对应起来) → [新请求与授权](dispatch.md) |
+| 只想验证协议 | [离线复现](#不调用付费模型的复现方法) |
+
+## 检查捕获前提
+
+Start with a fresh [cooperative service snapshot](restore-service.md).
+Its original services must remain quiescent while the workspace is captured.
+The coordinator probes their actual state both before and after collecting
+files; matching names or an old retained-container report are insufficient.
+
+The workspace must be one explicitly owned passive container with:
+
+- An immutable image containing the current YHC binary at `/opt/yhc/yhc` and
+  [`workspace_io.py`](../../../scripts/terminal_bench/workspace_io.py) at
+  `/opt/checkpoint/workspace_io.py`, with `/usr/local/bin/python3` available.
+- A `/bin/sleep infinity` keeper and no other running process. An active Agent,
+  background command or arbitrary process heap is not checkpointed.
+- Read-only root storage, dropped capabilities, private PID/IPC state, no
+  networking or published ports, and one exclusive, owned local data volume.
+- Labels `io.yhc.workspace-role=idle-native-workspace` and
+  `io.yhc.workspace-cohort=COHORT_UUID`. Fresh targets also carry
+  `io.yhc.restore-attempt=ATTEMPT_UUID`.
+
+The data volume contains the entire workspace, including canonical
+`.yhc/transcripts` state. The workspace path, image, numeric user identity and
+Docker daemon must match on source and target; container and volume identities
+must differ. Global state outside the workspace and path remapping are
+unsupported in this version.
+
+Files are bounded to 4 MiB each, 64 MiB total and 4096 tree entries. Bytes,
+ordinary permission bits, executable bits, empty directories and modification
+times are preserved. Links, special files, extended attributes, special mode
+bits and mixed owners are rejected. New inodes and creation/change times are
+not preserved. The host stores numbered opaque blobs; it never extracts task
+paths or executes workspace programs.
+
+## 验证实际加载路径
+
+For a local, explicitly selected Session, the opt-in command is:
+
+```bash
+yhc sessions resume SESSION_ID --recovery-proof --output-format json
+```
+
+It uses the same canonical admission and `SessionService.ResumeInfo` path as
+ordinary Session administration. The new field contains a fingerprint of
+actual loaded engine messages, the restored native usage summary, identity,
+loader nonce and finite blockers. It contains no prompt or response text.
+Without the flag, the existing output is unchanged.
+
+This is a real restore and may persist canonical recovery state; it is not a
+read-only JSON inspection. The bundle runs it only inside its isolated owned
+container. It rejects warnings, unknown usage coverage, Goal or graph-interrupt
+state, pending inputs/callbacks, child lineage and external workspace state
+that this version cannot completely verify. Passive file retention never
+replaces this load test.
+
+An existing workspace history must also pass its owner's filesystem identity
+checks. A journal that cannot be opened or revalidated reports
+`workspace_history_unavailable`. Once the journal opens, an unreadable,
+malformed restore operation reports `workspace_restore_state_unverified`.
+
+Closed history and terminal file-restore operations require the separate
+history proof and import below. Incomplete file or transaction facts report
+`workspace_history_state_unverified`.
+Absent history is not created by inspection. These blockers stop bundle
+restoration before service activation, dispatch claims or new budget allocation.
+
+Local journal validity is not a portability proof: a destroyed volume's
+device/inode may be reused by another volume. History-bearing captures use
+bundle v3 and always perform an explicit import, even when source and target
+filesystem identities happen to match. History-free v1/v2 remain compatible.
+Legacy history-bearing bundles are rejected with
+`workspace_history_cold_migration_unverified` before restore claims or target
+RPC; they cannot be upgraded by editing their version field.
+
+The opt-in proof also requires a closed native conversation turn. A transcript
+ending at a user prompt, an unresolved tool call, or matched tool results without
+a final assistant response reports `native_turn_incomplete`, even when all
+reported usage so far is known. Metadata and API-error diagnostics do not
+substitute for that final response. This stricter proof does not change
+ordinary Session resume.
+
+The optional `tool_boundary` is an observation of a committed tool-result
+suffix, with a digest rather than arguments or output text. It rejects missing,
+orphaned or reused tool identities, including unresolved earlier rounds.
+`workspace_local` requires all historical calls to be `Read`, `Write` or `Edit`
+with declared targets inside the captured root. File transport independently
+rejects links and external mounts. This is evidence of declared file targets
+and committed results; it does not attest to a past filesystem resolution or
+restore process-local guards.
+
+Native transcript usage and invocation usage have different coverage. Both
+must retain their original facts; their totals are not forced equal. The
+provider-free loader is not appended as another paid invocation.
+
+## 导入已结束会话的工作区历史
+
+The native proof's optional `workspace_history` binds the original journal,
+restore operation and origin file hashes, lengths, frame count and a logical
+state digest. The history owner rereads actual files, checks closed turns,
+bounded tool counts, completed effects, current file bytes/modes and transaction
+receipts. It does not repair missing facts to make a source eligible.
+
+| Retained state | Cold import policy |
+|---|---|
+| Closed history, no restore operation | Verify current tracked files and migrate. |
+| `completed` or `rolled_back` restore | Verify path receipts and sibling cleanup, preserve terminal state and migrate. |
+| Active turn, unfinished effect, unbounded tools or interactions | Block capture/export. |
+| `applying`, `partial`, malformed operation, unknown or leftover staging files | Block export/import and preserve all evidence. |
+| Changed tracked bytes, missing archive, damaged imported prefix or origin | Block cold proof; invalid provenance also blocks ordinary admission and appends. |
+| Pending import marker, including an absent active directory | Block native proof, Query and effectful command admission. |
+
+The trusted coordinator restores the exact tree first, then calls the
+provider-free public administration operation inside the passive target:
+
+```bash
+yhc sessions recover-history SESSION_ID \
+  --source-sha256 SOURCE_PROOF_CANONICAL_SHA256 \
+  --migration-id RESTORE_ATTEMPT_UUID \
+  --binding-sha256 TARGET_GENERATION_SHA256 \
+  --output-format json < /private/control/source-history-proof.json
+```
+
+The input is only the source `workspace_history` object. Its canonical digest
+must be retained outside the task. The target binding covers the anchored
+bundle, restore attempt and complete admitted workspace runtime inventory.
+The launcher computes it; copying a digest from the target's own files is
+insufficient. This operation requires a canonical Session inside the captured
+workspace, the same logical root path and the caller's already admitted
+quiescent keeper. It does not pause arbitrary host Sessions or establish a
+lease against other host actors.
+
+The filehistory owner publishes and syncs a pending marker, stages new
+target-bound frames and a terminal operation, then atomically exchanges the
+active and staging directories on Linux/Darwin. The original raw files remain
+byte-for-byte at
+`SESSION_ID.workspace-history.cold-source-RESTORE_ATTEMPT_UUID`. The new
+`cold-origin.json` binds that archive, normalized hashes and target generation.
+Keep the archive with the Session; later checks and migrations require it.
+
+Normalization changes physical root bindings, adds the migration UUID to frames
+and recomputes the root-dependent restore plan digest. Logical comparison
+excludes only those fields. Record IDs, ordering, timestamps, captured bytes,
+turn eligibility, path statuses and confirmation diagnostics remain bound;
+original physical bytes are separately archived and hashed. Stored confirmation
+never authorizes another restore or starts an Agent.
+
+Ordinary history opens and subsequent writes validate the immutable imported
+prefix, restore baseline and archive chain. Later file-tool turns append through
+the existing owner. A fresh ordinary workspace-restore preview and confirmation
+may start another transaction, including when the imported source had no
+operation. No archived bytes, imported prefix or prior grant is rewritten.
+
+Once imported restore state changes, the
+[restore store](../../../engine/filehistory/restore_evolution.go) publishes a v2
+envelope containing both current operation and its root-independent metadata
+evolution. Each step binds the previous summary, immutable plan and actual
+journal revision; direction and progress transitions are checked. The existing
+temporary-file fsync, atomic rename and directory fsync publish them together.
+Unchanged imported operations and native v1 files remain compatible. Terminal
+diagnostics cannot change, and a terminal exact no-op preserves its bytes.
+
+An interrupted operation needs a fresh process-local preview and new confirmation
+before manual retry or rollback. It cannot be cold-exported while applying or
+partial. Unpublished temporary state remains blocked and preserved; inspection
+does not repair it. Missing receipts, owned siblings, damaged evolution or a
+missing origin also block cold proof. Metadata capacity is checked before file
+effects: exhausting the bounded chain preserves existing progress and requires
+operator intervention, rather than dropping older provenance.
+
+A terminal label alone also cannot admit an ordinary model turn or an effectful
+command. Reconciliation validates the operation/path/state binding of every
+existing receipt ID. A missing non-noop receipt requires matching actual file
+bytes and mode; logical-record and exact encoded-frame capacity are checked for
+the whole missing set before publishing any fact. Remaining restore-owned
+backups or temporary siblings block admission and are preserved. Reconciliation
+never replays transitions or cleans those files automatically.
+
+Once receipts and cleanup are complete, later ordinary editing remains allowed.
+A rollback's net receipt derives from immutable operation intent and verified
+forward receipts of that same operation, rather than later writes to the path.
+Native, cold and evolved-history verification share that binding rule.
+
+A later cold capture exports the newly advanced state, including its evolution;
+reusing an older import receipt cannot reset it. Normalization preserves that
+logical chain across another volume migration. Provenance is bounded to sixteen
+imports, 64 MiB of archived metadata and 512 restore evolution steps within the
+existing 12 MiB operation-file limit.
+
+An interrupted import remains blocked. An explicit exact retry can converge
+before or after exchange only when the full source, staging files, target
+identity and original request still match. An unknown partial stage is preserved
+and rejected. A completed exact replay reads the same receipt without rewriting
+files. A different request or advanced history cannot reset progress. The outer
+bundle restore claim remains single use: import retry does not authorize
+retrying a quarantined bundle or paid task.
+
+After import, the launcher obtains a fresh native proof, verifies actual origin
+and target-local history, compares logical state with the captured source and
+rechecks closed cumulative usage. Services and advancing clocks activate only
+after those checks. Explicit dispatch repeats joined checks before claims and
+reservations.
+
+The cold tool handoff adopts the same verified read-guard owner;
+paths backed by verified restore facts lose prior read credit and retain the
+generic instruction to reread changed files. Original snapshot schema is checked
+before discarding any credit; retained paths still require exact current bytes.
+This permits a real operator restore to change a previously read file without
+granting permission to edit it from stale observations. Unrelated read scopes
+stay blocked.
+
+## 将关联状态打包
+
+Use private host directories and the same trusted control registry as the
+service snapshot. Supply the complete original invocation history as private
+JSON with `version: 1`, `session_id`, ordered `segment_ids`, and `segments`.
+Each segment has its one-based `ordinal`, the same `session_id`, and its raw
+`usage` receipt with a single invocation `call_ledger`.
+
+In this bundle protocol, `SESSION_ID` is the exact native Session name: 1–128
+ASCII letters, digits, underscores, dots or hyphens, beginning with a letter or
+digit. The shared [`session_identity`](../../../scripts/terminal_bench/workspace_io.py)
+validator accepts both production `session-<Unix-nanoseconds>` names and UUID
+names; no layer renames, trims or normalizes them. Cohort, restore-attempt,
+dispatch, reservation, invocation-segment and call identities remain canonical
+UUIDs. A valid Session name never substitutes for any of those identities.
+
+```bash
+python3 -m scripts.terminal_bench.recovery_bundle capture \
+  --service-contract /absolute/private-dir/service-contract.json \
+  --service-definition /absolute/private-dir/source-services.json \
+  --service-project source-project \
+  --service-snapshot /absolute/private-dir/service-snapshot \
+  --service-sha256 SERVICE_CAPTURE_SHA256 \
+  --workspace-container SOURCE_CONTAINER_ID --cwd /workspace \
+  --cohort-id COHORT_UUID --session-id SESSION_ID \
+  --usage-history /absolute/private-dir/usage-history.json \
+  --snapshot /absolute/private-dir/bundle \
+  --control-dir /absolute/private-control-dir
+```
+
+Retain the returned `bundle_sha256` independently. The sealed bundle binds the
+service snapshot digest, cohort/barrier, source workspace generation, every
+file, actual native-load proof and complete supplied history. Its authority is
+the external digest and private capture record, rather than a self-rewritten
+manifest. Original monetary currencies, price snapshots and reservations are
+retained; no new price or remaining allowance is inferred.
+
+Missing, reordered or repeated invocation identities, duplicate call IDs and
+cross-Session segments fail validation. Valid unknown/in-flight usage or
+retained reservations can still be preserved in a capture, but restoration is
+blocked before any target mutation. Invalid receipts remain at their original
+source; capture never overwrites historical logs or frees reservations.
+
+## 恢复组件并核对汇总回执
+
+After preserving the sealed capture, remove the source containers. Provision
+fresh service and workspace targets with one shared attempt ID and independent
+storage. The workspace volume must be empty.
+
+```bash
+python3 -m scripts.terminal_bench.recovery_bundle restore \
+  --service-contract /absolute/private-dir/service-contract.json \
+  --service-definition /absolute/private-dir/target-services.json \
+  --service-project target-project \
+  --service-snapshot /absolute/private-dir/service-snapshot \
+  --workspace-container TARGET_CONTAINER_ID --cwd /workspace \
+  --cohort-id COHORT_UUID --attempt-id ATTEMPT_UUID \
+  --snapshot /absolute/private-dir/bundle --bundle-sha256 BUNDLE_SHA256 \
+  --control-dir /absolute/private-control-dir
+```
+
+The coordinator restores and checks the full file tree first, then runs a new
+native loader and compares its semantic fingerprint and native usage to the
+capture. User files must remain unchanged. Canonical state writes inside
+`.yhc` receive a separate post-load tree digest. Only after file, native and
+financial coverage checks pass are services restored and activated.
+
+The durable combined receipt is `bundle-receipt.BUNDLE_SHA256.json` in the
+control registry. It ties the target generations, workspace digests, actual
+native proof, cumulative usage and service state/clocks to the same cohort,
+barrier and attempt. Both its `can_resume_agent` and the accounting record's
+`new_spending_authorized` remain false.
+
+A partial import, loader failure, proof mismatch or publication failure stops
+only the admitted target groups and leaves the single-use claim consumed.
+This is quarantine, not rollback. Retain the capture and history, inspect the
+failure, and explicitly reconcile the attempt; do not clear claims or
+automatically retry a budget- or infrastructure-stopped task.
+
+## 将工具暂停点与已结算用量对应起来
+
+The opt-in v2 bundle can preserve and verify a budget pause after a committed
+workspace file-tool round. The native proof itself still reports
+`native_turn_incomplete`. The joint protocol accepts that one blocker only
+when an externally recorded invocation receipt and the exact checkpoint agree.
+Every other native blocker remains fatal.
+
+The trusted launcher must record the terminal JSON result and a subsequent
+provider-free native proof outside the task workspace. Assemble one private
+JSON record with these fields, then retain its SHA-256 independently:
+
+| Field | Required source |
+|---|---|
+| `version`, `scope` | `1`, `yhc-operator-tool-pause-v1` |
+| `session_id` | Exact expected native Session name from the launcher, using the Session-name contract above |
+| `segment_id` | Exact invocation UUID from that terminal receipt |
+| `checkpoint_path` | Relative path under `.yhc/usage-checkpoints/` captured in the workspace |
+| `terminal` | Original `yhc exec --output-format json` result, including raw `usage` |
+| `native_proof` | Original `sessions resume --recovery-proof` result's `recovery_proof` field |
+
+The native messages, native usage and tool-boundary digest must match a fresh
+source load. The terminal result must be a `run_budget_exceeded` failure with a
+real denied admission and at least one known call. Its usage must be the last
+segment of the complete supplied history.
+
+The immutable image's `yhc usage
+inspect` then reads the expected segment: admission must be closed, phase
+`sealed`, tokens and cost complete, and all reservations reconciled. The
+terminal persistence sequence must match. The receipt and stored snapshot bind
+every field apart from the later terminal elapsed time, its persistence-status
+wrapper, and an unspecified route effort's documented `""` to `"unknown"`
+representation. Native and invocation token totals still retain their different
+coverage.
+
+Add these arguments to the capture command above:
+
+```bash
+  --pause-record /absolute/private-dir/operator-pause.json \
+  --pause-sha256 PAUSE_RECORD_SHA256
+```
+
+The digest uses the same canonical JSON encoding as
+[`service_snapshot.digest`](../../../scripts/terminal_bench/service_snapshot.py).
+This external record is a trusted operator assertion of which invocation
+belongs to which Session. Checkpoint checksums alone do not authenticate that
+relationship. Do not generate it from task-authored JSON or infer it by matching
+token totals. Existing v1 captures are not upgraded.
+
+Capture seals both checkpoint files, the host record, source native observation
+and joint proof with the workspace/service bundle. Restore uses the same command
+as v1. After importing the files it repeats the actual native load and checkpoint
+inspection in fresh processes, compares the exact joint proof, and activates
+services last. A mismatch quarantines both target groups and consumes the same
+single-use restore claim. An open-but-fully-priced checkpoint remains rejected.
+
+The receipt's `paused_joint_proof` verifies this component boundary, not a
+ready-to-run Agent. It keeps `tool_runtime_restored: false`,
+`can_resume_agent: false` and `new_spending_authorized: false`; the outer receipt
+also reports `tool_runtime_state_not_integrated`. In particular, the
+[`file-read guard`](../../../tools/read_state.go) is process-local and is not
+restored by loading messages alone.
+
+The explicit launch below rehydrates a
+separately captured, verified owner in the dispatch process. Shell, Agent and MCP state, external file targets,
+arbitrary interrupted side effects, unknown charges and a new spending grant
+remain outside this proof. Ordinary resume is unchanged. No capture, restore
+or proof inspection starts a model request or reopens the old checkpoint writer.
+
+## 不调用付费模型的复现方法
+
+```bash
+python3 -m unittest scripts.terminal_bench.test_recovery_bundle.HistoryTests
+python3 -m unittest scripts.terminal_bench.test_recovery_bundle.SessionIdentityTests
+python3 -m unittest scripts.terminal_bench.test_paused_recovery
+python3 -m unittest scripts.terminal_bench.test_cohort_admission
+python3 -m unittest scripts.terminal_bench.test_history_state
+go test -race ./engine/filehistory \
+  -run '^Test(ColdHistory|RestoreReceipt|RestoreRollbackReceipt)'
+go test ./engine/session ./engine ./cmd/yhc/cmd \
+  -run 'Test(ValidateHistory|ResumeInfoWithRecoveryProof|RecoveryProof|SessionsResumeRecoveryProof|ColdHistory|ExecColdToolHandoff)'
+```
+
+The file-transport tests use Linux extended-attribute APIs. On a macOS host,
+the real Docker round trip supplies that evidence. Build a Linux YHC binary
+and the owned `testdata/native_session_seed` fixture for the cached image's
+architecture, then set `YHC_NATIVE_RECOVERY_BINARY`, `YHC_NATIVE_RECOVERY_SEED`
+and `YHC_NATIVE_RECOVERY_DOCKER_TEST=1` before running
+`python3 -m unittest scripts.terminal_bench.test_recovery_bundle_docker`.
+
+The default cached fixture is `yhc-generic-concurrency:20261020-arm64`; override
+`YHC_NATIVE_RECOVERY_BASE` only with an already cached matching Git/Python image.
+The test installs no packages and pulls no images.
+
+For the host-pipe proof, set both `YHC_NATIVE_RECOVERY_DOCKER_TEST=1` and
+`YHC_HOST_GATEWAY_PIPE_DOCKER_TEST=1` and run
+`python3 -m unittest scripts.terminal_bench.test_host_gateway_pipe_docker`.
+It reuses the same cached image, Linux binaries and private evidence-directory
+variables. The host requires POSIX descriptors. The module selects only its
+host-pipe cases, rather than rerunning inherited native-only cases. Pure
+framing, deadline, endpoint and disconnect checks run with
+`python3 -m unittest scripts.terminal_bench.test_host_gateway_pipe` and are part
+of `make test-provider-costs`.
+
+For the production transport, use the same cached image/binary/proof-directory
+setup with `YHC_NATIVE_RECOVERY_DOCKER_TEST=1` and
+`YHC_HOST_GATEWAY_TRANSPORT_DOCKER_TEST=1`, then run
+`python3 -m unittest scripts.terminal_bench.test_host_gateway_transport_docker`.
+
+These cases use the actual optional launcher path without an injected RPC
+wrapper, with known settlement, truncated unknown usage, budget denial,
+unready gateway, killed-helper quarantine, terminal restore migration and legacy
+history rejection. Another case imports once, performs a fresh real restore of
+a file covered by the paused read snapshot, captures a new service/clock/native/
+closed-usage bundle, destroys that target and imports into another fresh volume.
+
+The public cold dispatch must Read the restored bytes before Edit, retain the
+original closed usage and reject claim reuse. Fake host-key canaries are
+checked against restored workspace files. Pure framing, admission, fault and
+process-cleanup checks run through
+`python3 -m unittest scripts.terminal_bench.test_host_gateway_transport` and
+`make test-provider-costs`. This proves offline wiring, not real funding,
+provider billing, benchmark reward or model quality.
+
+For terminal-save crash admission, also compile `engine/filehistory` as a Linux
+test binary matching the cached image and set
+`YHC_TERMINAL_RESTORE_TEST_BINARY` to it. With the native recovery binary/seed,
+private proof directory and `YHC_NATIVE_RECOVERY_DOCKER_TEST=1`, set
+`YHC_TERMINAL_RESTORE_DOCKER_TEST=1` and run
+`python3 -m unittest scripts.terminal_bench.test_terminal_restore_admission_docker`.
+
+The owned test process exits after actual terminal intent publication, before
+receipts and sibling cleanup. A fresh ordinary public CLI must make zero
+synthetic provider requests; old cold dispatch proof must also fail. Source
+usage, user files, artifacts and cooperative service state stay preserved.
+
+The positive fixture destroys original containers and volumes, checks Git
+staged/unstaged state and file metadata, loads committed tool history without
+replaying its effect, and independently queries restored service state. A
+damaged native record must quarantine both target groups before service
+activation. These fixtures establish recovery mechanics, not a benchmark
+reward or live-provider reliability claim.
+
+Additional launcher cases obtain a default Session ID from the production
+QueryEngine constructor, rather than a test-authored UUID. They exercise a
+closed cumulative settlement and ledger reopen after cold dispatch, as well as
+unknown-usage retention and shared-budget exhaustion with progress preserved.
+UUID-based cases remain as compatibility coverage. These checks do not make
+an old capture with incomplete state or accounting eligible for continuation.
+
+### 离线验证恢复后的第一个生产轮次
+
+The same opt-in Docker module also runs the public `yhc exec --resume` command
+after destroying the source and restoring its workspace, native Session,
+services and usage history. Its immutable fixture starts a deterministic
+provider on the target container's loopback interface. The container keeps
+`network_mode: none`; the child CLI receives only an allowlisted environment
+and a literal fake credential. No real provider, host key or workspace program
+is used.
+
+The fake provider compares the exact ordered native history plus one new
+prompt, including message roles and tool arguments/results. The fixture
+separately validates the leading invocation-budget and date/CWD/platform
+reminders, and the Responses bridge's exact blank assistant placeholder.
+Leading system/developer context is outside the transcript projection; extra
+or reordered conversation items are rejected.
+
+The tests independently check unchanged user files and Git state, no repeated tool effect,
+the persisted native usage increment, and assembly of the actual new invocation
+receipt with the original ordered history. That combined test receipt is
+written to a private control file and revalidated in a new trusted process
+against its expected digest, bundle and attempt. This verifies fixture receipt
+readback, not a production cumulative-ledger write transaction.
+
+Service
+memory, durable state, random state and advancing logical clocks are queried
+again after the CLI exits. Appending the same new receipt twice must fail.
+
+The cases distinguish execution from financial admission:
+
+| Case | Required observation |
+|---|---|
+| Known usage | One synthetic request completes; native and invocation usage each gain their own reported increment. |
+| New tool round | Two synthetic requests create one new file after cold restore; committed old effects stay unchanged and each new admission is read from the production usage checkpoint before HTTP response. |
+| Unknown usage | One synthetic 503 response stops without a retry; the financial reservation remains retained and coverage stays incomplete. |
+| Reservation denied | No provider request occurs; earlier work and accounting survive the budget stop. |
+| Missing model identity | Component loading alone cannot identify a pricing route; execution stops with zero requests and `run_usage_unknown`. |
+| Crash before response | The fixture SIGKILLs the CLI after durable admission; the full outstanding reservation and unfinished native user turn survive. |
+| Crash after tool result | A new file and its native tool result commit once; SIGKILL during the following request leaves that request reserved and the native turn incomplete. The old restore claim cannot be reused. |
+
+Use the binary, seed and Docker opt-in variables above with
+`python3 -m unittest scripts.terminal_bench.test_recovery_bundle_docker`.
+`YHC_NATIVE_RECOVERY_PROOF_DIR` optionally writes separate component and
+offline-execution receipts; it must name an existing private, host-owned
+absolute directory. This is checked before Docker provisioning. The history oracle can also be calibrated without
+Docker using `python3 -m unittest scripts.terminal_bench.test_native_handoff_fixture`.
+
+The new-tool fixture explicitly seeds edit permission in its owned Session;
+it does not broaden restore permissions. It checks the exact new call/result
+suffix in the second request, original files and Git state, the new native
+usage increment, and a closed production invocation checkpoint with the same
+call ledger and cost facts as the terminal receipt. See
+[Invocation usage checkpoints](../../guides/usage.md) for the opt-in
+storage contract and failure handling. The earlier cumulative history readback
+remains a fixture receipt, not a production cumulative-ledger transaction.
+
+This proves controlled text and tool turns through the existing production
+entrypoint. It does not integrate an automatic bundle dispatcher, reconcile
+an interrupted provider call, authorize real spending or validate
+arbitrary pending runtime state. The bundle and offline receipts continue to
+report `can_resume_agent: false`; their histories and original claims are
+retained. An old stopped benchmark is not automatically resumed.
+
+The crash cases use a real killed CLI process, not a fabricated error receipt.
+They inspect production accounting and reload the native Session in a fresh
+process. Their deliberately incomplete history remains blocked; knowing an
+earlier response's token count never proves that a later request or the current
+turn finished. They do not establish reconciliation of unknown provider charges
+or interruption in the middle of an arbitrary tool's external side effect.
+
+The paused Docker cases run a real public CLI to its call-budget stop, inspect
+its closed checkpoint, and destroy the original containers and volumes. They
+restore its exact tool history, single file effect, accounting and service
+state/clocks without dispatching again. A separate fault reopens the imported
+checkpoint while retaining known usage; it must quarantine before services
+activate. These are offline recovery checks and supply no benchmark reward
+or paid-provider evidence.
+
+The cold-launch cases additionally recreate the same synthetic model endpoint
+after source destruction, restore the guards inside the real CLI process and
+perform an Edit without another Read or replayed Write. They verify rejection
+of changed bytes, open source accounting and a changed model route; budget
+denial, unknown usage and SIGKILL retain the appropriate claims and liability.
+
+A competing process runs while the winner is blocked in its first provider
+request; the loser must leave the winner's transcript and claim byte-for-byte
+unchanged. Traffic stays on the isolated container's loopback interface.

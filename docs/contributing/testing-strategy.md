@@ -104,7 +104,7 @@ sequenceDiagram
 ### 什么时候需要额外诊断
 
 - `make verify-deep` 按风险选择 `test-fault-injection`、`test-fuzz-deep`、`test-e2e-deep` 和 `test-pty-deep`。平台不适用时继续检查。遇到首个失败或必需项阻塞时停止，将裁剪后的记录保存为 `build/iteration/<diff-digest>/deep-intake.json`。相同差异再次运行会回放原平台、顺序和结果，不会覆盖首份记录。
-- `make eval-baseline` 用本地脚本模拟模型，在固定的 `localized-write-fix/v1` 仓库任务上检查 headless 结果、写入范围、清理和用量。它独立于 `verify`、必跑 CI 和发布构建。结论不覆盖真实模型、其他入口、恢复行为或操作系统级隔离。更多方法见[离线诊断](offline-testing.md)。
+- `make eval-baseline` 用本地脚本模拟模型，在固定的 `localized-write-fix/v1` 仓库任务上检查 headless 结果、写入范围、清理和用量。它独立于 `verify`、必跑 CI 和发布构建。结论不覆盖真实模型、其他入口、恢复行为或操作系统级隔离。更多方法见[离线诊断](evaluation/diagnostics.md)。
 
 评测报告禁止覆盖。再次评测前，选一个尚不存在、归本次测试所有的路径，例如下方路径。遇到重名时换路径，保留已有报告。
 

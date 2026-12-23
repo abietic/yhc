@@ -8,7 +8,7 @@ composer, resume/fork, approvals, and multi-agent thread navigation
 
 > **Ownership:** 怎样划分消息历史、输入区和交互层的职责？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
+[对照研究](../README.md) · 现行说明　[终端交互](../../../architecture/tui/README.md) · [相关交付](../../../history/tui/interface-map.md)
 
 [研究范围](#研究范围) · [App-Server Boundary and Typed Events](#app-server-boundary-and-typed-events) · [验证策略](#验证策略) · [适用于当时项目的决定](#适用于当时项目的决定)
 

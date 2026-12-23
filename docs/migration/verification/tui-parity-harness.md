@@ -1,102 +1,65 @@
 # 四个终端客户端的交互对照
 
 **Status:** verification
-**Last verified:** 2026-07-16
+**Last verified:** 2026-12-23
 **Acceptance:** M7.4
 **Build tag:** `parity`
-**Implementation:** `internal/tui/parity/`
 
-> **Ownership:** 在真实伪终端中运行程序，用 VT 模拟器读取画面并等待语义内容稳定。结果仅覆盖脚本实际走过的交互。
+> **Ownership:** 用真实伪终端和 VT 模拟器采集画面。先核对实际运行的客户端和场景，再比较交互结果。
 
-[验证索引](README.md) · [当前文档 · 终端界面](../../architecture/tui/README.md)
+[验证索引](README.md) · [终端界面](../../architecture/tui/README.md) · [2026-07-16 原记录](https://github.com/abietic/yhc/blob/76dffba97af90ccf07ae41e7d5866dff31d84e6c/docs/migration/verification/tui-parity-harness.md)
 
-[Invocation Matrix](#invocation-matrix) · [执行命令](#执行命令)
+## 选择场景
 
-## Purpose
+仓库有六个场景。[`welcome_screen`](../../../internal/tui/parity/testdata/scenarios/welcome_screen.yaml)、[`prompt_input`](../../../internal/tui/parity/testdata/scenarios/prompt_input.yaml)、[`command_hint`](../../../internal/tui/parity/testdata/scenarios/command_hint.yaml)、[`help_command`](../../../internal/tui/parity/testdata/scenarios/help_command.yaml)、[`multiline_input`](../../../internal/tui/parity/testdata/scenarios/multiline_input.yaml)、[`window_resize`](../../../internal/tui/parity/testdata/scenarios/window_resize.yaml)。[对照规则](../../../internal/tui/parity/parity.go)限定哪些场景可参与比较。普通测试和 `make test-pty` 都不会自动完成这组跨客户端对照。
 
-The harness executes terminal applications in a real PTY, feeds their output to
-a VT emulator, waits on semantic text/stability conditions, captures normalized
-frames, and emits pairwise structural diffs. It is comparison and compatibility
-evidence, not product truth. Claude Code Ripe provides the broadest workflow
-baseline in this fixture; Crush and Codex provide alternative UX and
-architecture evidence. Adoption decisions remain governed by
-[`PROJECT_DIRECTION.md`](../../../PROJECT_DIRECTION.md).
+| `PARITY_PROJECT` | 可比较的场景 | [测试入口](../../../internal/tui/parity/parity_test.go)怎样启动 |
+|---|---|---|
+| `yhc` | 六项 | 依次查 `-yhc-bin`、`PARITY_YHC_BIN`、仓库内的 `build/linux-amd64/yhc`。禁用鼠标，使用测试密钥和 `agenticopenai` |
+| `crush` | 六项 | 用 `PARITY_CRUSH_BIN` 指定二进制 |
+| `claude-code-ripe` | 六项 | 在 `PARITY_CLAUDE_DIR` 下运行 `bun scripts/dev-cli.ts`，关闭自动更新和遥测 |
+| `codex` | 仅 `welcome_screen` | 依次查 `-codex-bin`、`PARITY_CODEX_BIN` 和 `PATH`，用临时 `CODEX_HOME` 启动 |
 
-## Invocation Matrix
+## 单独采集 YHC 欢迎页
 
-| Project | Default invocation | Isolation | Deterministic scope |
-|---|---|---|---|
-| `eino-agent` | built binary plus `--yolo` | fixed provider env and terminal size | all six scenarios |
-| `claude-code-ripe` | `bun scripts/dev-cli.ts` | updater/telemetry disabled | all six scenarios |
-| `crush` | local reference binary | fixed terminal size | all six scenarios |
-| `codex` | installed CLI, `--no-alt-screen` | fresh `CODEX_HOME`, inherited API keys removed, startup update check disabled | logged-out `welcome_screen` only |
-
-The Codex boundary is deliberate. An authenticated prompt/tool scenario would
-depend on user credentials, remote model output, account feature flags, and
-network timing. Those are not visual parity fixtures. `SupportsScenario`
-therefore excludes Codex from prompt/help/command/multiline scenarios until a
-deterministic local app-server/model fixture exists.
-
-## Codex Determinism
-
-`getCodexConfigWithHome` supplies:
-
-```text
-codex --no-alt-screen -c check_for_update_on_startup=false -C <project-root>
-```
-
-The driver removes `OPENAI_API_KEY`, `CODEX_API_KEY`, and `OPENAI_BASE_URL`
-before applying an isolated `CODEX_HOME`. `NO_COLOR=1` and a fixed
-`xterm-256color` identity reduce style variance. The deterministic test launches
-Codex twice with separate homes and requires identical normalized captures. The
-current captured surface is the three-choice sign-in/API-key onboarding screen;
-no credential is submitted and no model request is made.
-
-This implementation follows the local Codex source evidence:
-
-- onboarding explicitly detects `OPENAI_API_KEY`;
-- startup update behavior is controlled by `check_for_update_on_startup`;
-- `CODEX_HOME` owns user config/auth state;
-- `--no-alt-screen` is a supported CLI/TUI mode.
-
-## Ordering and Normalization
-
-- inherited environment removal happens before explicit overrides;
-- projects and capture IDs are sorted before pairwise comparison so report order
-  is deterministic;
-- ANSI is stripped and trailing whitespace is normalized;
-- project branding, including Codex, is replaced only for structural diffs;
-- raw and plain captures remain available for debugging.
-
-## 执行命令
-
-Verify the deterministic Codex boundary:
+测试会给 YHC 传 `--yolo`。只在隔离的测试环境运行，别在有真实凭据或待处理文件的目录里提交输入。下面的命令从仓库根目录构建临时测试程序，切到空目录，用临时主目录和本机回环地址启动。
 
 ```bash
-go test -tags=parity ./internal/tui/parity \
-  -run 'TestCodex(InvocationDeterministic|ParityEnvironment)' -count=1 -v
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  mkdir "$work/home" "$work/run"
+  scripts/go-cache go build -o "$work/yhc" ./cmd/yhc
+  scripts/go-cache go test -tags=parity -c ./internal/tui/parity -o "$work/parity.test"
+  cd "$work/run"
+  env -i HOME="$work/home" PATH=/usr/bin:/bin LANG=en_US.UTF-8 \
+    PARITY_PROJECT=yhc PARITY_YHC_BIN="$work/yhc" PROV_BASE_URL=http://127.0.0.1:1 \
+    PARITY_SCENARIO=welcome_screen "$work/parity.test" \
+    -test.v -test.run '^TestCaptureSingle$' -test.timeout 40s
+)
 ```
 
-Inspect the captured Codex startup frame:
+核对输出里的 `welcome_screen / initial [yhc]` 和实际画面。`TestCaptureSingle` 遇到未知项目名也会启动 YHC，且不会调用 `SupportsScenario`。看到一帧画面只能说明该场景采集成功。
+
+## 复核 Codex 启动条件
+
+先检查默认项目名和凭据环境处理。下面两项不启动 Codex。
 
 ```bash
-PARITY_PROJECT=codex PARITY_SCENARIO=welcome_screen \
-  go test -tags=parity ./internal/tui/parity \
-  -run TestCaptureSingle -count=1 -v
+scripts/go-cache go test -tags=parity ./internal/tui/parity \
+  -run '^(TestYHCIdentityDefaults|TestCodexParityEnvironmentRemovesInheritedAuth)$' -count=1 -v
 ```
 
-Override the binary without using the user's auth state:
+已安装 Codex 时可再运行启动测试。
 
 ```bash
-go test -tags=parity ./internal/tui/parity \
-  -run TestCodexInvocationDeterministic \
-  -codex-bin /path/to/codex -count=1 -v
+scripts/go-cache go test -tags=parity ./internal/tui/parity \
+  -run '^TestCodexInvocationDeterministic$' -count=1 -v
 ```
 
-## Extension Rule
+两次启动各用独立主目录，去掉继承的 `OPENAI_API_KEY`、`CODEX_API_KEY` 和 `OPENAI_BASE_URL`，关闭启动更新检查和备用屏幕。断言要求两次各采到一帧，规范化后相同且含 `codex`。登录选项的个数、认证成功和模型响应都不在断言内。扩大场景范围前要先隔离模型与网络依赖，再验证两次采集稳定。
 
-Do not expand Codex's supported scenario set merely because an authenticated
-local CLI happens to pass. First provide an isolated deterministic transport or
-model fixture, prove two-run normalized stability, prevent inherited secrets and
-network-dependent update behavior, then update `SupportsScenario` and this
-contract together.
+## 阅读对照结果
+
+`TestGenerateParityReport` 需要指定 `PARITY_REPORT_OUTPUT` 或 `-report-output`。缺少程序可能导致整个测试跳过。单个场景失败时，测试会记日志并继续写其余结果。逐项检查 `SKIP`、失败日志和报告中的客户端组合。结构比较会处理 ANSI、行尾空白和品牌名，有疑问时回看原画面。

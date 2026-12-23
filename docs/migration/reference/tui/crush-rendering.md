@@ -7,9 +7,7 @@
 
 > **Ownership:** 同样用 Go 构建终端界面时，布局和渲染可以在哪些位置分开？
 
-[对照研究](../README.md) · [当前文档 · 终端界面](../../../architecture/tui/README.md)
-
-相关资料　[终端结构与交互改造的历史分工](../../history/tui/workstreams.md) · [实现状态](../../STATUS.md)
+[对照研究](../README.md) · 现行说明　[布局和滚动](../../../architecture/tui/layout.md) · [相关交付](../../../history/tui/frame.md)
 
 [1. Crush Overview](#1-crush-overview) · [8. Logic Mapping to Eino-Agent](#8-logic-mapping-to-eino-agent)
 

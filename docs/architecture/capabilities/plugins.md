@@ -175,7 +175,7 @@ build need separate checks.
 Installed packages may provide graph step limits, tool denials, JSONL sync
 policies and external tools through `coreProviders` and `mcpServers`. A package
 manifest never embeds arbitrary Go execution. For package manifests, linked Go
-implementations and `plugin_profile.core`, see [Core module composition · 配置示例与时序图](../runtime/core-module-composition.md).
+implementations and `plugin_profile.core`, see [Core module composition · 配置示例与时序图](../runtime/composition.md).
 
 The CLI reads `~/.claude/plugin-profile.json`. With no profile it installs the
 usual modules and discovers the usual command directories. Configuration is

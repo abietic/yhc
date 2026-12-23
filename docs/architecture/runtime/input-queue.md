@@ -1,11 +1,11 @@
 # 运行中的输入何时生效
 
 **Status:** current
-**Last verified:** 2026-08-07
+**Last verified:** 2026-12-23
 
 > **Ownership:** 每个会话用一个 `engine.RuntimeInputCoordinator` 管理查询期间收到的输入。
 
-用户在工具运行期间补一句“先别修改”，当前工具仍会执行到安全点。定位这条输入何时生效，要分别查接收、领取和写入对话的记录。具体交互见[忙碌时的输入选择](../tui/contracts/busy-queue.md)。
+用户在工具运行期间补一句“先别修改”，当前工具仍会执行到安全点。定位这条输入何时生效，要分别查接收、领取和写入对话的记录。具体交互见[忙碌时的输入选择](../tui/follow-ups.md)。
 
 ## 输入从接收到交付
 
@@ -48,16 +48,8 @@ process-local fallback.
   next legal pre-model boundary.
 - `PriorityLater` is eligible after `Sleep` and at a fresh inbound invocation
   boundary. It is not represented as in-flight preemption.
-- `RuntimeItemGoalContinuation` is the exception: generic idle and safe-point
-  selectors skip it regardless of priority. Its enqueue and recovery never
-  publish the generic transport signal. P24.4 adds a second coalesced
-  notification and QueryEngine-gated claim/submission path only for an enabled
-  saved-root TUI.
-- Every claimed item emits `command_lifecycle:started`, then one user-role
-  attachment. `completed` follows the kernel terminal decision. This describes
-  current transport-eligible items. The Goal claimant uses the same lifecycle,
-  transcript receipt, accounting, and settlement owner after its final
-  P24.3 admission succeeds.
+- `RuntimeItemGoalContinuation` 只经[专用入口](goals.md#哪些入口能继续)领取。通用选择器与安全点无论优先级如何都要跳过它。
+- 进入执行的条目先发 `command_lifecycle:started`，再追加用户角色的附件。内核定下终态后才会完成。目标续跑通过最终准入后，也复用同一套回执、计量和结算流程。
 - New input resets the repeated-identical-tool streak because it changes the
   strategy context.
 
@@ -136,19 +128,7 @@ Cancel request immediate stop only while the same turn controller remains
 active. Terminal settlement and controller identity close the cancellation
 race, so an idle or late Cancel cannot stop the next prompt.
 
-Goal continuations remain outside generic transport behavior. They do not wake
-`SubscribeRuntimeItems` and cannot be returned by `ClaimNextRuntimeItem` or
-Graph safe-point collection. A separate Goal notification surfaces an already
-pending or newly enqueued exact item to one enabled idle TUI.
-
-The TUI gives
-ordinary pending input and permission resumption precedence, claims through
-`ClaimNextGoalContinuation`, and submits through `SubmitGoalContinuation`.
-Final admission rechecks the exact Goal cursor plus Plan, permission,
-accounting, cancellation, and newer user-input state. Permanent
-supersession checkpoints the Goal rejection before the coordinator records
-`rejected` and settles the item; a checkpoint-write failure remains retryable
-and may return the same item to pending.
+Goal 续跑项有自己的通知和领取方法。`SubscribeRuntimeItems`、`ClaimNextRuntimeItem` 和图内安全点都不会分发它。只有[具备续跑能力的入口](goals.md#哪些入口能继续)能领取。永久失效时先持久化 Goal 的拒绝记录，再把协调器条目标为 `rejected` 并结算。写入失败则保留重试机会，同一项可能回到待处理状态。
 
 ## 源码入口
 
