@@ -59,7 +59,9 @@ function twinIssue(r, base, watch) {
       (Object.hasOwn(r,'watchOnly') && !Object.hasOwn(r,'package')) ||
       (Object.hasOwn(r,'package') && !samePackage(base,r.package)) ||
       r.platform !== 'darwin-' + (base.arch === 'amd64' ? 'x64' : base.arch)) return 'package';
-  if (!all(r,'passed','fixtureRemoved','dailyChromePreserved') || r.failedCase || r.remainingProfileProcesses !== 0) return 'cleanup';
+  if (!all(r,'fixtureRemoved','dailyChromePreserved') || r.remainingProfileProcesses !== 0) return 'cleanup';
+  if (r.failedCase) return r.failedCase === 'handoff' ? 'handoff' : 'failedCase';
+  if (r.passed !== true) return 'passed';
   const h = r.cases.handoff;
   if (Object.keys(r.cases).length !== 1 || !all(h,'localhostOnly','firstTabSelected','secondTabSelected',
       'clearedTarget','closedTabHandbackRejected','identicalURL','crossClientStaleEpochRejected',

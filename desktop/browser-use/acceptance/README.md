@@ -1,7 +1,7 @@
 # 验收打包版的浏览器交互与真实模型任务
 
 **Status:** verification
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-23
 
 > **Ownership:** 本页说明如何复验打包版 Desktop 的 Chrome 交互、共享标签选择、本机网页到授权窗口的任务，以及 CLI 隔离网页任务。
 
@@ -150,6 +150,8 @@ node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json
 ```
 
 [辅助核验](verify-auxiliary-evidence.cjs)接受任意顺序的本地回执，至少提供一个核验通过的默认计分组作为基准。`scored` 沿用原汇总，`auxiliary` 分列外观、双挂载输入区、跨会话、取消与同 URL 双标签，`special` 沿用插件逐阶段核验。辅助组与专用包均不能填补默认包成绩。省略的组保持 `untested`。旧双标签只有应用归档与后端摘要，即使操作通过也只列 `partial`。新双标签在运行前后核对完整身份。取消组核对整个包身份的 SHA-256。
+
+双标签失败时查看 `auxiliary.twins.field` 或 `auxiliary.twinsWatch.field`。先核对临时进程清零、测试目录移除和日常 Chrome 保留，任一项失败或缺证据时报告 `cleanup`。清理通过但交接失败时报告 `handoff`，仅总结果未通过时报告 `passed`。具体超时步骤以该轮日志为准。
 
 双挂载项读取[输入区回执](dual-composer.cjs)。它与默认包共用选窗、单写读回及断开清理检查，并核对四次授权、工具顺序和结果。两种尺寸必须齐全，逐项检查两个活动目标、控件、焦点、键盘、选区、接管归还和网页断开。省略旧包未测的场景时 `dual` 保持 `untested`。矛盾字段见 `auxiliary.dual.field`。
 
