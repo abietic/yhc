@@ -214,3 +214,77 @@ test('cleanup identifies replaced control directories without deleting them', as
   assert.ok(fs.existsSync(dir));
   assert.ok(fs.existsSync(join(root, 'saved')));
 });
+
+test('verification rejects a reappearing control path without deleting the replacement', async t => {
+  const {finishControlDirectories} = await import('../browser-use/acceptance/cross-window-attempt.cjs');
+  const {default:fs} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const root = fs.mkdtempSync(join(tmpdir(), 'yhc-verify-'));
+  const remove = fs.rmSync;
+  t.after(() => remove(root, {recursive:true, force:true}));
+  const dir = join(root, 'control');
+  const next = join(root, 'next');
+  fs.mkdirSync(dir);
+  const original = new Map([[dir, fs.lstatSync(dir)]]);
+  t.mock.method(fs, 'rmSync', (path, options) => {
+    remove(path, options);
+    fs.renameSync(next, path);
+  });
+  fs.mkdirSync(next);
+  const receipt = {};
+  assert.throws(() => finishControlDirectories(original, receipt), /control directory remained/);
+  assert.equal(receipt.remainingControlDirectories, 1);
+  assert.equal(receipt.controlCleanupFailure, 'verify');
+  assert.ok(fs.lstatSync(dir).isDirectory());
+});
+
+test('directory verification counts dangling symlinks and reports unreadable paths', async t => {
+  const {finishControlDirectories} = await import('../browser-use/acceptance/cross-window-attempt.cjs');
+  const {default:fs} = await import('node:fs');
+  const dir = '/synthetic/control';
+  const directories = new Map([[dir, {}]]);
+  for (const denied of [false,true]) {
+    let calls = 0;
+    const stat = t.mock.method(fs, 'lstatSync', () => {
+      if (++calls === 1) return undefined;
+      if (denied) throw new Error('access denied');
+      return {isSymbolicLink:() => true};
+    });
+    const receipt = {};
+    assert.throws(() => finishControlDirectories(directories, receipt), denied ? /access denied/ : /control directory remained/);
+    assert.equal(receipt.controlCleanupFailure, 'verify');
+    assert.equal(receipt.remainingControlDirectories, denied ? undefined : 1);
+    stat.mock.restore();
+  }
+});
+
+test('inspection and removal errors retain the failure stage without guessing a count', async t => {
+  const {finishControlDirectories} = await import('../browser-use/acceptance/cross-window-attempt.cjs');
+  const {default:fs} = await import('node:fs');
+  const before = {dev:1, ino:2, isDirectory:() => true};
+  const fail = () => { throw new Error('unavailable'); };
+  t.mock.method(fs, 'rmSync', fail);
+  for (const stage of ['inspect','remove']) {
+    const stat = t.mock.method(fs, 'lstatSync', stage === 'inspect' ? fail : () => before);
+    const receipt = {};
+    assert.throws(() => finishControlDirectories(new Map([['/synthetic/control',before]]), receipt), /unavailable/);
+    assert.deepEqual(receipt, {controlDirectories:1, controlCleanupFailure:stage});
+    stat.mock.restore();
+  }
+});
+
+test('cleanup needs both measured counts to be zero before another attempt', async () => {
+  const {cleanupPassed} = await import('../browser-use/acceptance/cross-window-attempt.cjs');
+  const context = {ownershipChecked:true, session:'active', bothMounted:true};
+  const clean = {browserDetached:true, windowDetached:true, windowStillReady:true, fixtureRemoved:true,
+    remainingProcesses:0, remainingControlDirectories:0};
+  assert.equal(cleanupPassed(clean,context),true);
+  for (const field of ['remainingProcesses','remainingControlDirectories']) {
+    for (const value of [undefined,null,1,'0']) {
+      assert.equal(cleanupPassed({...clean,[field]:value},context),false);
+    }
+  }
+  assert.equal(cleanupPassed(clean,{...context,ownershipChecked:false}),false);
+  assert.equal(cleanupPassed({...clean,windowStillReady:false},context),false);
+});

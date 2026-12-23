@@ -547,7 +547,7 @@ async function runHeavy(input, verifyPanels) {
     if (input.mode === 'virtualized') assert.ok(report.mountedMessages < MESSAGE_COUNT / 2, 'long history must be windowed');
     if (verifyPanels) {
       phase = 'verify installed panels';
-      Object.assign(report, await verifyPanels({page,sessionID,workspace,environment,root}));
+      Object.assign(report, await verifyPanels({desktop,page,sessionID,workspace,environment,root}));
     }
     receipt = {
       schema: 2,

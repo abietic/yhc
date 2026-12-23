@@ -106,11 +106,21 @@ function finishControlDirectories(directories, receipt) {
       fs.rmSync(dir, {recursive:true});
     }
     stage = 'verify';
-    receipt.remainingControlDirectories = [...directories.keys()].filter(dir => fs.existsSync(dir)).length;
+    // Do not follow or delete a replacement. Only ENOENT proves absence.
+    receipt.remainingControlDirectories = [...directories.keys()].filter(dir =>
+      fs.lstatSync(dir, {throwIfNoEntry:false})).length;
+    assert.equal(receipt.remainingControlDirectories, 0, 'control directory remained');
   } catch (error) {
     receipt.controlCleanupFailure = stage;
     throw error;
   }
+}
+
+function cleanupPassed(cleanup, {ownershipChecked, session, bothMounted}) {
+  return ownershipChecked && cleanup.fixtureRemoved === true &&
+    cleanup.remainingProcesses === 0 && cleanup.remainingControlDirectories === 0 &&
+    (!session || (cleanup.browserDetached === true && cleanup.windowDetached === true)) &&
+    (!bothMounted || cleanup.windowStillReady === true);
 }
 
 async function runAttempt({root, paths, scenario, compiled, provider, pixels, orders, suite, closePreview, noPreview, quietBatch, signal, receipt, save}) {
@@ -271,7 +281,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     if (Number.isInteger(error.status)) receipt.childExitCode = error.status;
     receipt.failedPhase = receipt.phase;
   } finally {
-    const cleanup = receipt.cleanup = {};
+    const cleanup = receipt.cleanup = {passed:false};
     let ownershipChecked = true;
     try {
       const rows = resources?.sample();
@@ -305,15 +315,16 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
           finally { if (fixture) await fixture.close(); }
         }
       }
-      finally { fs.rmSync(root, {recursive:true, force:true}); }
+      finally {
+        fs.rmSync(root, {recursive:true, force:true});
+        cleanup.fixtureRemoved = !fs.existsSync(root);
+      }
     }
-    cleanup.fixtureRemoved = !fs.existsSync(root);
-    cleanup.passed = ownershipChecked && cleanup.fixtureRemoved && (!session || (cleanup.browserDetached && cleanup.windowDetached)) &&
-      (!receipt.bothMounted || cleanup.windowStillReady === true);
+    cleanup.passed = cleanupPassed(cleanup, {ownershipChecked, session, bothMounted:receipt.bothMounted});
     receipt.passed = !receipt.failedPhase && receipt.bothMounted === true && cleanup.passed &&
       (!scenario || receipt.turn?.passed === true);
     save();
   }
 }
 
-module.exports = { expandCapability, finishControlDirectories, hideAndMonitorViewer, runAttempt };
+module.exports = { cleanupPassed, expandCapability, finishControlDirectories, hideAndMonitorViewer, runAttempt };

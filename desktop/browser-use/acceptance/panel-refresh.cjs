@@ -6,8 +6,37 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
+// Interrupt only the catalog reads of this disposable host. Use the actual
+// polling timer, IPC / browser transport, renderer and successful next fetch.
+async function checkTransport(host, checkState) {
+  const faults = await host.evaluateHandle(() => {
+    const original = globalThis.fetch;
+    let failed = 0;
+    const intercept = async (url, options) => {
+      if (typeof url === 'string' && new URL(url, 'http://localhost').pathname === '/v1/workbench/panels' &&
+          options?.method === 'GET') {
+        if (++failed === 2) globalThis.fetch = original;
+        throw new Error('simulated panel connection failure');
+      }
+      return original(url, options);
+    };
+    globalThis.fetch = intercept;
+    return {count:() => failed, restore:() => { if (globalThis.fetch === intercept) globalThis.fetch = original; }};
+  });
+  try {
+    await checkState(true);
+    await checkState(false);
+    const failures = await faults.evaluate(handle => handle.count());
+    assert.equal(failures, 2);
+    return {failures, noticeVisible:true, recovered:true, draftFocusSelection:true};
+  } finally {
+    await faults.evaluate(handle => handle.restore());
+    await faults.dispose();
+  }
+}
+
 // Observe the UI's own refreshes on Web. Never give it access to the desktop bridge.
-async function panelRefresh({page, root, workspace, environment, cli, sessionID, latestWeb}) {
+async function panelRefresh({desktop, page, root, workspace, environment, cli, sessionID, latestWeb}) {
   assert.equal(environment.HOME, path.join(root,'home'));
   const plugin = path.join(root,'session-facts');
   fs.cpSync(path.resolve(__dirname,'../../../examples/plugins/session-facts'),plugin,{recursive:true});
@@ -38,6 +67,10 @@ async function panelRefresh({page, root, workspace, environment, cli, sessionID,
       if (Date.now() >= end) throw new Error('panel refresh timed out at ' + step);
       await delay(150);
     }
+    const noticeVisible = await checkState(step,count,stale);
+    steps.push({step,count,stale,noticeVisible});
+  }
+  async function checkState(step, count, stale) {
     // Wait for the renderer, not just the API response or one polling interval.
     const notice = page.locator('#panel-refresh-status[role=status]');
     await page.waitForFunction(expected =>
@@ -58,7 +91,7 @@ async function panelRefresh({page, root, workspace, environment, cli, sessionID,
     if (!latestWeb && step === 'disabled') {
       await page.locator('#activity-tab[aria-selected=true]').waitFor({timeout:3000});
     }
-    steps.push({step,count,stale,noticeVisible});
+    return noticeVisible;
   }
   await focusDraft();
   await expectState('initial',0);
@@ -82,6 +115,7 @@ async function panelRefresh({page, root, workspace, environment, cli, sessionID,
     assert.ok((await view.innerText()).includes(sessionID));
     await focusDraft();
   }
+  const transport = await checkTransport(desktop ?? page, stale => checkState('transport',1,stale));
   const file = path.join(plugin,'plugin.json');
   const good = fs.readFileSync(file);
   fs.writeFileSync(file,'{');
@@ -90,7 +124,7 @@ async function panelRefresh({page, root, workspace, environment, cli, sessionID,
   await expectState('repaired',1);
   command('disable','session-facts');
   await expectState('disabled',0);
-  return {steps, sessionVerified:true, draftFocusSelection:true, nativePanelsPreserved:true};
+  return {steps, transport, sessionVerified:true, draftFocusSelection:true, nativePanelsPreserved:true};
 }
 
 async function desktopPanels(ctx) {

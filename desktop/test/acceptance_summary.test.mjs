@@ -110,7 +110,11 @@ test('workbench reports must preserve each panel state and isolation', () => {
     result:{oneTimePairing:true,noDesktopBridge:true,actionPanelsHidden:true,
       panel:{steps,sessionVerified:true,draftFocusSelection:true,nativePanelsPreserved:true}}};
   assert.equal(summarizeEvidence([web]).results.web.status,'pass');
-  for (const edit of [r=>r.result.panel.steps[2].stale=false,r=>r.result.panel.steps.splice(1,1),
+  web.result.panel.transport = {failures:2,noticeVisible:true,recovered:true,draftFocusSelection:true};
+  assert.equal(summarizeEvidence([web]).results.web.status,'pass');
+  for (const edit of [r=>r.result.panel.transport.failures=1,r=>r.result.panel.transport.noticeVisible=false,
+    r=>r.result.panel.transport.recovered=false,r=>delete r.result.panel.transport.draftFocusSelection,
+    r=>r.result.panel.steps[2].stale=false,r=>r.result.panel.steps.splice(1,1),
     r=>r.result.noDesktopBridge=false,r=>r.linked.push('sample'),r=>r.cleaned=false]) {
     const broken = structuredClone(web);
     edit(broken);

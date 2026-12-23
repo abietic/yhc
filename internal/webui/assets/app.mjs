@@ -1125,6 +1125,7 @@ function activateInspectorPanel(panel, { focusRemoved = false } = {}) {
 function bootstrapWorkbenchPanels() {
   workbenchPanelRefresh = createWorkbenchPanelRefresh({
     request: () => api('listWorkbenchPanels'),
+    unavailable: workbenchPanels.setUnavailable,
     apply: (catalog) => {
       if (workbenchPanels.replaceCatalog({
         nativePanels: catalog.native_panels,
@@ -2748,6 +2749,7 @@ function sessionScopedError(error, sessionID) {
 
 function handleBackendExit() {
   workbenchPanelRefresh?.stop();
+  workbenchPanels.setUnavailable(false);
   nativeSpeech?.stop();
   for (const id of [...streams.keys()]) stopStream(id);
   completeConfirmation(false);
