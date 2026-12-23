@@ -41,9 +41,8 @@ test('the active interaction host is semantic and remains above the composer', a
   assert.match(html, /id="interaction-error"[^>]*role="alert"/s);
   assert.match(html, /id="interaction-queue"/);
   assert.doesNotMatch(html, /id="decision-panel"/);
-  assert.match(css, /\.interactions\s*\{/);
-  assert.match(css, /max-height: min\(54vh, 620px\)/);
-  assert.match(css, /\.interaction-body\s*\{[\s\S]*overflow: auto/);
+  assert.match(css, /\.interactions\s*\{[^}]*display: grid;[^}]*max-height: min\(54dvh, 620px\);[^}]*overflow-y: auto;/);
+  assert.match(css, /\.interaction-body\s*\{[^}]*overflow: auto;/);
   assert.match(css, /\.question-option:focus-within/);
   assert.match(css, /\.interaction-actions\s*\{/);
 });
