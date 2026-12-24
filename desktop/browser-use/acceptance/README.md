@@ -214,6 +214,10 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 
 本地脚本的 `--signed-in` 和 `--signed-in-watch` 在归还后记录 `cases.handoff.frameTrace`。以安装观察器为相对时间零点（毫秒），对照点击、源页变色、读回、归还授权版本与独立的预览版本、同一浮窗的帧请求序号及返回色、解码、图像加载和实际取样。只记录测试色块和匹配结果，不保留图像、地址或会话 ID。最多记录 128 次请求、256 个渲染事件，未观察到的环节不能推断为成功。加载事件不代表物理显示。颜色仍以原 12 秒内的取样为准，随后才做同网址换标签的拒绝归还测试。
 
+运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
+
+`dailyChromeChecks` 以启动前为基准，记录日常 Chrome 的数量、新增数和消失数。双标签本地脚本在归还、像素与前台按键检查完成后另采一次，再按原规则在用例关闭和最终退出时核对进程集合。数量相同也可能发生替换。缺少中途记录不推断期间无变化。验收临时目录和进程残留另查 `fixtureRemoved` 和 `remainingProfileProcesses`。
+
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
 
 要核对原生取帧来源，在上面四条 `cross-session.cjs` 命令前加 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。[观察器](native-captures.cjs)仅订阅两个原生助手的调试类别，按本轮应用路径及子进程过滤。助手在启动服务和调用 `SCScreenshotManager.captureImage` 前分别发出固定的 `ready`、`capture` 标记。回执 `attempts[].nativeCaptures` 按通用窗口和 TextEdit 分列相对观察起点的毫秒数，不含画面、标题或进程号。缺少任一挂载的启动标记或日志流中断时为 `null`。用辅助核验检查严格组两项为零、主动 Watch 两项均有取帧。未开启观察器时不推断取帧次数。系统整机计数和实际弹窗单列。

@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
+const {isDeepStrictEqual} = require('node:util');
+const {chromeDelta} = require('./handoff-diagnostics.cjs');
 const {runHandoff} = require('./packaged-handoff.cjs');
 const {runCleanup} = require('./packaged-cleanup.cjs');
 const {packageIdentity} = require('./package-identity.cjs');
@@ -100,8 +102,15 @@ async function main() {
   process.once('SIGTERM', interrupt);
   const report = {passed:false, cases:{}};
   let baseline;
+  const checks = report.dailyChromeChecks = [];
+  function compareChrome(phase) {
+    const current = dailyChrome();
+    checks.push({phase, ...chromeDelta(baseline, current)});
+    return isDeepStrictEqual(current, baseline);
+  }
   try {
     baseline = dailyChrome();
+    checks.push({phase:'start', ...chromeDelta(baseline, baseline)});
     report.appArchiveSHA256 = await digest(path.join(options.app, 'Contents/Resources/app.asar'));
     report.backendSHA256 = await digest(path.join(options.app, 'Contents/Resources/bin/yhc'));
     if (group === '--signed-in') {
@@ -125,10 +134,17 @@ async function main() {
         report.cases[mode] = evidence;
         await runHandoff({...args, liveProvider, evidence});
       } else {
-        if (mode === 'handoff') args.evidence = report.cases[mode] = {};
+        if (mode === 'handoff') {
+          args.evidence = report.cases[mode] = {};
+          args.afterHandback = () => {
+            // Diagnostic only. Keep the existing checks after close and on exit.
+            try { compareChrome('after-handback'); }
+            catch { checks.push({phase:'after-handback', unavailable:true}); }
+          };
+        }
         report.cases[mode] = mode === 'handoff' ? await runHandoff(args) : await runCleanup(args);
       }
-      assert.deepEqual(dailyChrome(), baseline, 'the original Chrome process changed during ' + mode);
+      assert.ok(compareChrome(mode), 'the original Chrome process changed during ' + mode);
       delete report.failedCase;
     }
     if (report.package) assert.deepEqual(await packageIdentity(options.app), report.package);
@@ -144,7 +160,7 @@ async function main() {
       await fsp.rm(root, {recursive:true, force:true, maxRetries:3, retryDelay:100});
     } finally {
       report.fixtureRemoved = !fs.existsSync(root);
-      report.dailyChromePreserved = Boolean(baseline && JSON.stringify(dailyChrome()) === JSON.stringify(baseline));
+      report.dailyChromePreserved = Boolean(baseline && compareChrome('exit'));
       report.passed &&= report.fixtureRemoved && report.remainingProfileProcesses === 0 && report.dailyChromePreserved;
       const receipt = path.join(run, 'verification.json');
       await fsp.writeFile(receipt, JSON.stringify(report, null, 2) + '\n', {mode:0o600});
