@@ -344,6 +344,7 @@ func prepareInspectionCLIProject(t *testing.T) string {
 	home := t.TempDir()
 	t.Chdir(project)
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, name := range []string{
 		"PROV", "PROV_MODEL", "PROV_API_KEY", "PROV_BASE_URL",
 		"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",

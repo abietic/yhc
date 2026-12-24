@@ -11,7 +11,7 @@ import (
 )
 
 // Keep the runtime registry out of the lightweight docs-check executable.
-func TestCurrentSlashCommandReferences(t *testing.T) {
+func TestCurrentCommandReferences(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +31,7 @@ func TestCurrentSlashCommandReferences(t *testing.T) {
 
 	registry := commands.NewRegistry()
 	commands.RegisterDefaults(registry)
+	runCLI := regexp.MustCompile(`\bgo\s+run\s+\./cmd/([a-zA-Z0-9_-]+)\b`)
 	const catalog = "docs/architecture/capabilities/commands.md"
 	const section = "已移除命令的兼容处理"
 	for _, path := range files {
@@ -41,11 +42,16 @@ func TestCurrentSlashCommandReferences(t *testing.T) {
 		name := filepath.ToSlash(displayPath(root, path))
 		if strings.HasPrefix(name, "docs/") {
 			status := statusRE.FindSubmatch(data)
-			if len(status) != 2 || string(status[1]) != "current" {
+			if len(status) != 2 || (string(status[1]) != "current" && string(status[1]) != "verification") {
 				continue
 			}
 		}
 		text := string(data)
+		for _, match := range runCLI.FindAllStringSubmatch(text, -1) {
+			if _, err := os.Stat(filepath.Join(root, "cmd", match[1], "main.go")); err != nil {
+				t.Errorf("%s: no CLI entrypoint for %q: %v", name, match[0], err)
+			}
+		}
 		if name == catalog {
 			before, guide, found := strings.Cut(text, "## "+section)
 			if !found {

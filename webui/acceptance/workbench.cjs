@@ -30,11 +30,7 @@ async function inspect(page, theme, check) {
       csp:window.richViolations})));
     throw error;
   }
-  await page.evaluate(async theme => {
-    const {applyAppearance} = await import('./settings_view.mjs');
-    applyAppearance({fields:{theme:{effective_value:theme === 'light' ? 'daybreak' : 'polar-night'}}});
-  }, theme);
-  const result = await page.evaluate(check);
+  const result = await page.evaluate(check(theme));
   result.csp = await page.evaluate(() => window.richViolations);
   result.theme = theme;
   result.backendRead = await page.evaluate(async () => window.yhcDesktop
@@ -59,8 +55,8 @@ async function stopWeb(web) {
   finally { clearTimeout(timeout); }
 }
 async function run() {
-  const {inspectRichText} = await import('./richtext.mjs');
-  const check = '(async () => (' + inspectRichText.toString() + ')((await import("./markdown.mjs")).renderMessageContent))()';
+  const {inspectRichText, themePairPassed} = await import('./richtext.mjs');
+  const check = theme => '(' + inspectRichText.toString() + ')(' + JSON.stringify(theme === 'light' ? 'daybreak' : 'polar-night') + ')';
   const results = {};
   let app;
   let browser;
@@ -93,13 +89,14 @@ async function run() {
         const chunks = [];
         native.stdout.on('data', c => chunks.push(c));
         const exited = once(native,'exit');
-        native.stdin.end(JSON.stringify({url:web.url, expression:check, init:'('+violations.toString()+')()'}));
+        native.stdin.end(JSON.stringify({url:web.url, expression:check(theme), init:'('+violations.toString()+')()'}));
         const [code] = await exited;
         if (code !== 0) throw new Error('WKWebView harness exited ' + code);
         results.wkwebview.push(JSON.parse(Buffer.concat(chunks)));
         await stopWeb(web); web = null;
       }
     }
+    if (!Object.values(results).every(themePairPassed)) process.exitCode = 1;
     return results;
   } finally {
     if (browser) await browser.close();
@@ -109,9 +106,6 @@ async function run() {
 }
 run().then(result => {
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-  const distinctThemes = Object.values(result).every(([light, dark]) =>
-    light.drawings?.[0]?.background !== dark.drawings?.[0]?.background &&
-    light.drawings?.[0]?.labelColor !== dark.drawings?.[0]?.labelColor);
-  if (!distinctThemes || !Object.values(result).flat().every(r => r.passed && !r.csp?.length && r.dark === (r.theme === 'dark') && r.backendRead !== false)) process.exitCode = 1;
+  if (!Object.values(result).flat().every(r => r.passed && !r.csp?.length && r.backendRead !== false)) process.exitCode = 1;
 }).catch(error => { console.error(String(error.message).replace(/#pair=[^\s]+/g, '#pair=…')); process.exitCode = 1; })
   .finally(() => fs.rmSync(temp, {recursive:true, force:true}));

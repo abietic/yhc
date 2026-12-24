@@ -1,4 +1,4 @@
-// Compile with swiftc WKWorkbench.swift -o /tmp/wk-workbench.
+// Compile with swiftc -parse-as-library WKWorkbench.swift -o /tmp/wk-workbench.
 // The local paired URL is passed through stdin and stays inside this process.
 import AppKit
 import Foundation
