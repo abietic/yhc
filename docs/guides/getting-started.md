@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-24
 
 > **Ownership:** 在源码目录验证安装，在目标项目中提交一次可核对的请求。
 
@@ -42,7 +42,7 @@ yhc version --output-format json
 
 ## 3. 发送前核对端点和凭据
 
-按[模型配置](models.md#先做一次无网络检查)在同一个终端选好提供方、注入凭据。确认提供方、模型和端点都符合预期，`provider.route` 与 `provider.credential` 通过，再继续。只做离线验证时，到这里即可停下，也可以试[空输入用例](exec.md#先跑一条不需要密钥的失败用例)。
+普通配置按[无网络检查](models.md#先做一次无网络检查)在同一个终端选好提供方、注入凭据，检查 `provider.route` 与 `provider.credential`。如果使用[命名 profile](models.md#检查命名-profile)，用 `yhc exec /config` 核对实际路由。两种方式都要确认提供方、模型和端点符合预期再继续。只做离线验证时，到这里即可停下，也可以试[空输入用例](exec.md#先跑一条不需要密钥的失败用例)。
 
 ## 4. 用可以自己检查的问题试一次
 

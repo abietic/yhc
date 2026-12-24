@@ -45,7 +45,12 @@ async function webPanels({app, chromiumPath, cli}) {
     }
     const {workspace_handle} = await post('workspaces',{cwd:workspace});
     assert.ok(workspace_handle);
-    await post('sessions',{workspace_handle});
+    const {id:sessionID} = await post('sessions',{workspace_handle});
+    const other = path.join(root,'other-project');
+    fs.mkdirSync(other);
+    const second = await post('workspaces',{cwd:other});
+    const {id:otherID} = await post('sessions',{workspace_handle:second.workspace_handle});
+    assert.ok(sessionID && otherID && sessionID !== otherID);
     const pairing = (await post('auth/browser-pairing')).web_url;
     assert.equal(new URL(pairing).origin,url);
     browser = await chromium.launch({executablePath:chromiumPath,headless:true,env:environment,args:['--use-mock-keychain']});
@@ -57,9 +62,9 @@ async function webPanels({app, chromiumPath, cli}) {
     await page.goto(pairing);
     await page.waitForSelector('html[data-yhc-bootstrap=ready]',{timeout:20_000});
     assert.ok(!new URL(page.url()).hash);
-    await page.locator('.session-select').click({timeout:8000});
+    await page.locator('[data-session-id="'+sessionID+'"] .session-select').click({timeout:8000});
     if (!await page.locator('#inspector').isVisible()) await page.locator('#inspector-toggle').click();
-    const panel = await panelRefresh({page, root, workspace, environment, cli, latestWeb:() => latest});
+    const panel = await panelRefresh({page, root, workspace, environment, cli, sessionID, otherID, latestWeb:() => latest});
     return {panel, oneTimePairing:true, noDesktopBridge:true, actionPanelsHidden:true};
   } finally {
     try {

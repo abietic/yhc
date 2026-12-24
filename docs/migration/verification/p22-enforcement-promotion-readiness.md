@@ -1,7 +1,7 @@
 # P22 能否启用强制评审
 
 **Status:** verification
-**Last verified:** 2026-08-01
+**Last verified:** 2026-12-24
 
 > **Ownership:** 当时的证据不足以启用 P22.1c 和 P22.3a 至 P22.6。旁路评审的观察结果不能直接作为强制拦截的依据。
 
@@ -80,15 +80,15 @@ safer user outcome.
 
 Inspect the current retained local window without constructing a provider:
 
-```text
-go run ./cmd/eino-agent permission-review-audit report --output-format json
+```sh
+go run ./cmd/yhc permission-review-audit report --output-format json
 ```
 
 The report must distinguish `no_data`, `retained_window`, and `partial`; an
 unavailable denominator must never be interpreted as zero disagreement or zero
 false allows. Verify the completed non-authoritative contract with:
 
-```text
+```sh
 go test ./engine -run '^(TestPermissionReviewOffByDefaultAndChildDisabled|TestPermissionReviewShadowNeverChangesLegacyOutcomeOrBlocksIt|TestPermissionReviewTimeoutCancellationAndCrossDelivery|TestPermissionReviewFreshBindingRejectsRuntimeDrift)$' -count=1
 go test ./engine/permission -run '^(TestBuildReviewAuditReportEvidenceStatus|TestReviewAuditStoreReportAndJSONMinimization)$' -count=1
 ```

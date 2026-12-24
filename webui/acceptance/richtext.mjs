@@ -1,6 +1,10 @@
 // Run in the shared workbench page with its production CSP and stylesheet.
 // The caller installs a securitypolicyviolation listener before navigation.
-export async function inspectRichText(renderMessageContent) {
+export async function inspectRichText(theme) {
+  // Host appearance controls matchMedia. The workbench palette follows settings.
+  const {applyAppearance} = await import('./settings_view.mjs');
+  applyAppearance({fields:{theme:{effective_value:theme}}});
+  const {renderMessageContent} = await import('./markdown.mjs');
   const source = [
     '```mermaid', 'flowchart TD', 'A[Request] --> B[Reply]', '```', '',
     '```mermaid', 'sequenceDiagram', 'Client->>Server: Ping', '```', '',
@@ -122,6 +126,15 @@ export async function inspectRichText(renderMessageContent) {
       frameP95Ms:p95(frameTimes), mainThreadUpdateP95Ms:p95(paintTimes)};
     const passed = longSession.messages === 205 && longSession.mounted < 80 && longSession.selectionStable && selectionStable && drawings.length === 2 && drawings.every(d => d.edgePainted && d.viewBox > 0 && d.sanitized && d.labels.every(l => l.width > 0)) &&
       folded && expanded && fallback && math && colored >= 2 && tailwind;
-    return {passed, selectionStable, streamPaintP95Ms, longSession, drawings, folded, expanded, fallback, math, colored, tailwind, dpr: devicePixelRatio, dark:matchMedia('(prefers-color-scheme: dark)').matches};
+    return {passed, selectionStable, streamPaintP95Ms, longSession, drawings, folded, expanded, fallback, math, colored, tailwind, dpr: devicePixelRatio,
+      appliedTheme:document.documentElement.dataset.theme, dark:matchMedia('(prefers-color-scheme: dark)').matches};
   } finally { stage.close(); stage.remove(); }
+}
+
+export function themePairPassed([light, dark]) {
+  if (light?.theme !== 'light' || light.dark !== false || light.appliedTheme !== 'daybreak' ||
+      dark?.theme !== 'dark' || dark.dark !== true || dark.appliedTheme !== 'polar-night') return false;
+  const a = light.drawings?.[0];
+  const b = dark.drawings?.[0];
+  return ['background', 'labelColor'].every(key => a?.[key] && b?.[key] && a[key] !== b[key]);
 }

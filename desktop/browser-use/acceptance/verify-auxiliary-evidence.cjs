@@ -125,7 +125,34 @@ function appearanceIssue(r, base) {
   return ['disconnect','dailyChromePreserved','fixtureRemoved','passed'].find(key => r[key] !== true);
 }
 
-function dualIssue(report, base) {
+// Before #420 no geometry was saved. The first unversioned layout saved
+// only Browser at 890 px. Any footprint of a contract requires all of it.
+function dualLayoutIssue(a, result) {
+  const gaps = ['draftGap','browserGap','computerGap','pausedGap'];
+  const versioned = Object.hasOwn(a,'layoutVersion') || Object.hasOwn(a,'sidebarComputerGap');
+  if (versioned && a.layoutVersion !== 1) return 'layoutVersion';
+  if (!versioned && !Object.hasOwn(a,'approvalLayout') && !Object.hasOwn(a,'sidebarGap') &&
+      !a.composer.some(row => gaps.some(key => Object.hasOwn(row,key)))) {
+    result.layout = {status:'untested'};
+    return;
+  }
+  const validGap = value => Number.isFinite(value) && value >= 8;
+  if (!Array.isArray(a.approvalLayout) || a.approvalLayout.length !== 4) return 'approvalLayout';
+  for (const [i,card] of a.approvalLayout.entries()) {
+    if (!validGap(card?.gap)) return 'approvalLayout['+i+'].gap';
+    for (const key of ['separated','readable','actions']) {
+      if (card[key] !== true) return 'approvalLayout['+i+'].'+key;
+    }
+  }
+  for (const [i,row] of a.composer.entries()) {
+    for (const key of gaps) if (!validGap(row[key])) return 'composer['+i+'].'+key;
+  }
+  if (!validGap(a.sidebarGap)) return 'sidebarGap';
+  if (versioned && !validGap(a.sidebarComputerGap)) return 'sidebarComputerGap';
+  result.layout = {status:'pass',sidebarComputer:versioned ? 'pass' : 'untested'};
+}
+
+function dualIssue(report, base, result) {
   if (!samePackage(report.package,base)) return 'package';
   if (report.mode !== 'local-scenario' || report.noPreview !== true || report.closePreview !== false ||
       (report.quietBatch ?? false) !== false) return 'mode';
@@ -155,6 +182,7 @@ function dualIssue(report, base) {
       if (row[field] !== true) return key+field;
     }
   }
+  return dualLayoutIssue(a,result);
 }
 
 function verifyAuxiliaryEvidence(reports) {
@@ -181,7 +209,7 @@ function verifyAuxiliaryEvidence(reports) {
     try {
       if (record.status !== 'untested') field = 'duplicate';
       else if (!base) field = 'no-default-package';
-      else if (key === 'dual') field = dualIssue(r,base);
+      else if (key === 'dual') field = dualIssue(r,base,record);
       else if (key === 'appearance') field = appearanceIssue(r,base);
       else if (key === 'cancel') field = cancelIssue(r,base);
       else if (key.startsWith('twins')) field = twinIssue(r,base,key === 'twinsWatch');

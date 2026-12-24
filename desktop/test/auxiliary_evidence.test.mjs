@@ -199,3 +199,61 @@ test('dual composer rejects mixed builds, incomplete transfers and UI or cleanup
     assert.equal(result.scored.results.web.status,'pass');
   }
 });
+
+function layoutReport(versioned = false) {
+  const report = dualComposer();
+  const a = report.attempts[0];
+  a.approvalLayout = Array.from({length:4}, () => ({gap:8,separated:true,readable:true,actions:true}));
+  a.sidebarGap = 8;
+  for (const row of a.composer) Object.assign(row,{draftGap:8,browserGap:8,computerGap:8,pausedGap:8});
+  if (versioned) Object.assign(a,{layoutVersion:1,sidebarComputerGap:8});
+  return report;
+}
+
+test('dual keeps legacy scores but distinguishes absent, initial and versioned layout coverage', () => {
+  const dual = r => verify([base,r]).auxiliary.dual;
+  assert.deepEqual(dual(dualComposer()),{status:'pass',layout:{status:'untested'}});
+  assert.deepEqual(dual(layoutReport()),{status:'pass',layout:{status:'pass',sidebarComputer:'untested'}});
+  assert.deepEqual(dual(layoutReport(true)),{status:'pass',layout:{status:'pass',sidebarComputer:'pass'}});
+});
+
+test('dual rejects each clipped layout value and partial records even with passed=true', () => {
+  const check = (field,change,versioned=false) => {
+    const r = layoutReport(versioned);
+    change(r.attempts[0]);
+    const result = verify([base,r]);
+    assert.deepEqual(result.issues,['dual.'+field],field);
+    assert.deepEqual(result.auxiliary.dual,{status:'fail',field});
+    assert.deepEqual(result.scored,verify([base]).scored);
+  };
+  for (let i=0;i<4;i++) {
+    for (const key of ['gap','separated','readable','actions']) {
+      check('approvalLayout['+i+'].'+key,a=>a.approvalLayout[i][key]=key==='gap'?7:false);
+    }
+  }
+  check('approvalLayout',a=>a.approvalLayout.pop());
+  for (let i=0;i<2;i++) {
+    for (const key of ['draftGap','browserGap','computerGap','pausedGap']) {
+      check('composer['+i+'].'+key,a=>a.composer[i][key]=7);
+    }
+  }
+  check('sidebarGap',a=>a.sidebarGap=7);
+  check('approvalLayout',a=>delete a.approvalLayout);
+  check('composer[1].computerGap',a=>delete a.composer[1].computerGap);
+  check('sidebarGap',a=>delete a.sidebarGap);
+  check('approvalLayout[1].actions',a=>a.approvalLayout[1].actions=1);
+  check('approvalLayout[2].gap',a=>a.approvalLayout[2]=null);
+  for (const bad of ['8',NaN,Infinity,null,7.99]) {
+    check('sidebarComputerGap',a=>a.sidebarComputerGap=bad,true);
+    check('approvalLayout[3].gap',a=>a.approvalLayout[3].gap=bad);
+  }
+  check('sidebarComputerGap',a=>delete a.sidebarComputerGap,true);
+  check('layoutVersion',a=>delete a.layoutVersion,true);
+  check('layoutVersion',a=>a.layoutVersion=2,true);
+  check('approvalLayout',a=>{
+    delete a.approvalLayout;
+    delete a.sidebarGap;
+    for (const row of a.composer) for (const k of Object.keys(row)) if (k.endsWith('Gap')) delete row[k];
+    a.composer[1].pausedGap=12;
+  });
+});

@@ -46,4 +46,13 @@ swiftc -parse-as-library webui/acceptance/WKWorkbench.swift -o "$probe_dir/workb
 node webui/acceptance/workbench.cjs build/desktop/darwin-arm64/yhc "$ELECTRON" "$CHROME" "$probe_dir/workbench"
 ```
 
-分别检查各宿主的回执。构建通过只说明资源能生成，无法替代实际渲染和复制测试。
+分别检查 `electron`、`pairedWeb` 和 `wkwebview` 的两份回执。`dark` 记录宿主配色，`appliedTheme` 记录工作台实际选中的主题。
+
+| 运行轮次 | `dark` | `appliedTheme` |
+|---|---|---|
+| `light` | `false` | `daybreak` |
+| `dark` | `true` | `polar-night` |
+
+对照 `drawings[0]`，两轮的背景和标签颜色都应变化。即使单轮 `passed` 为真，配色对照失败也会让命令退出非零。
+
+WKWebView 的 `pairedWebStatus` 单独记录读取会话列表的 HTTP 状态。`401` 表示这次请求未通过认证。富文本渲染通过不能证明已能读取会话。剪贴板操作也需单独验证。

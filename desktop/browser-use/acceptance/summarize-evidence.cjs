@@ -19,6 +19,9 @@ function workbenchOK(report) {
   const panel = result?.panel;
   if (panel && Object.hasOwn(panel,'transport') && (panel.transport?.failures !== 2 ||
       !allTrue(panel.transport,'noticeVisible','recovered','draftFocusSelection'))) return false;
+  if (panel && Object.hasOwn(panel,'switching') && (panel.switching?.projects !== 2 ||
+      panel.switching.sessions !== 2 ||
+      !allTrue(panel.switching,'lateCatalog','activeFacts','draftsIsolated','fallbackFocused'))) return false;
   const notices = Array.isArray(panel?.steps) && panel.steps.some(step => step && Object.hasOwn(step,'noticeVisible'));
   const steps = ['initial','installed','damaged','repaired','disabled'];
   if (!allTrue(report,'passed','cleaned','defaultReproduced') || report.cliCommit !== report.package.commit ||
