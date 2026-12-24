@@ -237,4 +237,4 @@ async function desktopPanels(ctx) {
   return {panel,finalMessages};
 }
 
-module.exports = {panelRefresh,desktopPanels};
+module.exports = {panelRefresh,desktopPanels,holdCatalog};

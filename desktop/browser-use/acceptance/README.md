@@ -13,7 +13,7 @@
 | [多会话预览与断开](#多会话预览断开与替换) | 授权的 Mac、默认包和测试浏览器 | 核对目标归属、取消与重连 |
 | [对照 Go MCP 与开发命令](#对照实包-go-mcp-和开发-cli) | 同一版本的应用、测试浏览器和开发依赖 | 两边的动作、返回和退出结果 |
 | [人工接管与授权](#验收授权窗口与人工接管) | 可交互的测试窗口 | 接管后动作是否停止，交还后是否重新观察 |
-| [Desktop 与 Web 联测](#默认桌面与配对-web-的面板联测) | 同一后端与配对客户端 | 两边的面板和会话状态 |
+| [Desktop 与 Web 联测](#默认桌面与配对-web-的面板联测) | 独立进程对照与同一后端配对 | 两边的面板和会话状态 |
 | [离线复核](#离线核对同包回执) | 已生成的同包回执 | 包身份、覆盖的场景和未完成步骤 |
 | [实包启动](#验收打包的-macos-desktop) | 有图形会话的 Mac 与待验收包 | 首次失败的阶段和清理结果 |
 
@@ -121,6 +121,17 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，五步中只在损坏阶段提示刷新失败，修复后提示清除。安装后另在临时宿主中让两次面板 GET 请求失败，检查保留面板和提示，下次刷新恢复后清除提示。该项单列在 `panel.transport`，旧回执缺项时不追认。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
+要检查同一后端上的两个客户端，保留上述两份回执，再使用同一默认包运行以下专项。将文件名替换为本轮打印的路径。
+
+```sh
+node desktop/browser-use/acceptance/workbench-panels.cjs --paired
+node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json paired.json
+```
+
+[共享后端专项](paired-panels.cjs)使用一次性 HOME，在测试浏览器中消费桌面的配对链接。只检查该桌面进程的 `yhc` 子进程及其回环监听端口。安装后，两个客户端分别打开不同项目，互换会话再放行两条真实目录响应，随后损坏、修复、切回并停用插件。每步核对面板、当前项目、会话、草稿焦点和选区。主动切换后的 `switches` 先于脚本聚焦取样，只要求草稿正确。关闭 Web 后再在 Desktop 启停面板，检查插件标签失焦后回到 Activity 及后端退出。
+
+[离线核验](paired-evidence.cjs)要求两份原回执通过、三份包身份一致、七步共 14 条记录齐全，并核对同一监听进程与退出清理。只有前两份且均通过时显示 `untested`。`paired.json` 单列，不传给原九项辅助核验。
+
 `panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
 
 ### 复查工作台外观、草稿与偏好重启
@@ -213,6 +224,10 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 ```
 
 本地脚本的 `--signed-in` 和 `--signed-in-watch` 在归还后记录 `cases.handoff.frameTrace`。以安装观察器为相对时间零点（毫秒），对照点击、源页变色、读回、归还授权版本与独立的预览版本、同一浮窗的帧请求序号及返回色、解码、图像加载和实际取样。只记录测试色块和匹配结果，不保留图像、地址或会话 ID。最多记录 128 次请求、256 个渲染事件，未观察到的环节不能推断为成功。加载事件不代表物理显示。颜色仍以原 12 秒内的取样为准，随后才做同网址换标签的拒绝归还测试。
+
+运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
+
+`dailyChromeChecks` 以启动前为基准，记录日常 Chrome 的数量、新增数和消失数。双标签本地脚本在归还、像素与前台按键检查完成后另采一次，再按原规则在用例关闭和最终退出时核对进程集合。数量相同也可能发生替换。缺少中途记录不推断期间无变化。验收临时目录和进程残留另查 `fixtureRemoved` 和 `remainingProfileProcesses`。
 
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
 

@@ -2925,6 +2925,25 @@ $('sheet-backdrop').onclick = () => closeSheet();
 // even when the user hides the menu of available tools.
 const toolsToggle = $('tools-toggle');
 const capabilities = $('capability-bar');
+
+// Resizing can wrap the Goal actions without firing a new focus event.
+// Scroll only this panel, leaving the transcript and draft selection alone.
+if (typeof ResizeObserver !== 'undefined') {
+  const goalPanel = $('goal-panel');
+  const resize = new ResizeObserver(() => {
+    const action = document.activeElement;
+    if (!goalPanel.contains(action) || !action.matches('[data-goal-operation]')) return;
+    const bar = capabilities.getBoundingClientRect();
+    const rect = action.getBoundingClientRect();
+    if (!rect.height || !bar.height) return;
+    const inset = 6;
+    if (rect.bottom > bar.bottom) capabilities.scrollTop += rect.bottom - bar.bottom + inset;
+    else if (rect.top < bar.top) capabilities.scrollTop -= bar.top - rect.top + inset;
+  });
+  resize.observe(capabilities);
+  resize.observe(goalPanel);
+}
+
 function makeRoomForInteraction() {
   // Fold the target once on arrival. Leave drafts, focus outside the tool,
   // and the user's choice to reopen it during a decision alone.

@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {verifyPairedEvidence as verify} from '../browser-use/acceptance/paired-evidence.cjs';
+
+function reports() {
+  const pkg = {commit:'a'.repeat(40), modified:false, arch:'arm64', appArchiveSHA256:'1'.repeat(64),
+    nativeHelperSHA256:'2'.repeat(64), backendSHA256:'3'.repeat(64), browserDriverSHA256:'4'.repeat(64)};
+  const report = (fixture,result) => ({mode:'workbench',fixture,package:{...pkg},passed:true,cleaned:true,
+    defaultReproduced:true,cliCommit:pkg.commit,linked:[],result});
+  const panel = {sessionVerified:true,draftFocusSelection:true,nativePanelsPreserved:true,
+    steps:['initial','installed','damaged','repaired','disabled'].map((step,i) =>
+      ({step,count:[0,1,1,1,0][i],stale:i===2}))};
+  const desktop = report('desktop',{panel,mode:'virtualized',messages:206,finalMessages:208,image:{width:640,height:360},
+    diffLines:1607,historyRetainedOnAttach:true,streamTailComplete:true,streamDeltasDuringSample:1,
+    selection:{mode:'cross',stableAway:true,stableReturned:true,anchorStable:true,focusStable:true}});
+  const web = report('web',{panel,oneTimePairing:true,noDesktopBridge:true,actionPanelsHidden:true});
+  const steps = ['installed','swapped','released','damaged','repaired','restored','disabled'];
+  const observations = [], switches = [];
+  for (const step of steps) {
+    const original = ['installed','restored','disabled'].includes(step);
+    for (const surface of ['Desktop','Web']) {
+      const project = original === (surface === 'Desktop') ? 'alpha' : 'beta';
+      observations.push({step,surface,project,sessionMatches:true,stale:step==='damaged',ownDraftAndFocus:true,
+        activeTab:step==='disabled' ? 'Activity' : 'Session facts',selection:[1,3],noDesktopBridge:surface==='Web'});
+      if (['swapped','restored'].includes(step)) {
+        switches.push({step,surface,draftMatches:true,focused:false,selection:[0,0]});
+      }
+    }
+  }
+  const paired = report('paired',{sharedListener:['paired',...steps,'web-closed'],observations,switches,
+    realResponsesReleasedAfterSwitch:2,webClosed:true,desktopResponsive:true,fallbackFocused:true,
+    fixtureRemoved:true,backendExited:true,pairFragmentCleared:true});
+  return [desktop,web,paired];
+}
+
+test('pairing is additional evidence for two passing workbenches of the same build', () => {
+  const [desktop,web,paired] = reports();
+  assert.equal(verify([web,desktop]).status,'untested');
+  assert.equal(verify([paired,desktop,web]).status,'pass');
+  for (const list of [[web,paired],[desktop,web,paired,paired],[desktop,desktop,paired],[null,web,paired]]) {
+    assert.equal(verify(list).status,'fail');
+  }
+  for (const mutate of [p=>p.package.backendSHA256='7'.repeat(64),p=>p.cliCommit='',p=>p.linked.push('sample'),
+    p=>p.cleaned=false,p=>p.passed=false,p=>p.result=null]) {
+    const all = reports();
+    mutate(all[2]);
+    assert.equal(verify(all).status,'fail');
+  }
+  web.result.noDesktopBridge = false;
+  assert.equal(verify([web,desktop,paired]).status,'fail');
+});
+
+test('reject incomplete observations, stale projects, bridge leaks, listener changes and cleanup misses', () => {
+  for (const change of [
+    r=>r.observations.pop(),r=>r.observations[4]=r.observations[3],r=>r.observations[4].project='alpha',
+    r=>r.observations[5].noDesktopBridge=false,r=>r.observations[6].stale=false,r=>r.observations[7].sessionMatches=false,
+    r=>r.observations[8].stale=true,r=>r.observations[9].ownDraftAndFocus=false,r=>r.observations[10].selection=[0,0],
+    r=>r.observations[13].activeTab='Session facts',r=>r.switches[0].selection=[0,1],r=>r.switches[3].draftMatches=false,
+    r=>delete r.switches[2].focused,r=>r.switches.shift(),r=>r.sharedListener[4]='other',r=>r.sharedListener.pop(),
+    r=>r.realResponsesReleasedAfterSwitch=1,r=>r.pairFragmentCleared=false,r=>r.desktopResponsive=false,
+    r=>r.webClosed=false,r=>r.fallbackFocused=false,r=>r.backendExited=false,r=>r.fixtureRemoved=false,
+  ]) {
+    const all = reports();
+    change(all[2].result);
+    assert.equal(verify(all).status,'fail',String(change));
+  }
+  const all = reports();
+  Object.assign(all[2].result.switches[2],{focused:true,selection:[1,3]});
+  assert.equal(verify(all).status,'pass','active switch selection is observed separately');
+});

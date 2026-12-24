@@ -282,7 +282,7 @@ async function previewColor(panel) {
 
 // Run this only against a freshly packaged app and caller-created temporary
 // directory.  The supplied editor emits the documented armed/typed/stop files.
-async function runHandoff({ executable, watchOnly = false, chromiumPath, extensionPath, editorPath, root, npmCache, signal, liveProvider, evidence }) {
+async function runHandoff({ executable, watchOnly = false, chromiumPath, extensionPath, editorPath, root, npmCache, signal, liveProvider, evidence, afterHandback }) {
   for (const [name, value] of Object.entries({ executable, chromiumPath, extensionPath, root })) {
     if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error(`${name} must be an absolute path`);
   }
@@ -466,6 +466,8 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     await guarded(() => fs.existsSync(path.join(root, 'focus.json')), 'foreground typing evidence');
     const focus = JSON.parse(await fsp.readFile(path.join(root, 'focus.json'), 'utf8'));
     assert.ok(focus.keysReceived >= 10 && focus.keysReceived === focus.keysSent && focus.outside === 0 && focus.allExpected, 'foreground editor remained authoritative');
+
+    afterHandback?.();
 
     // The connection outlives a page. Neither surface may keep displaying
     // the previous web target when the current tab has no web document.
