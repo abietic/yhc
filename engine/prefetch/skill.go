@@ -1,8 +1,11 @@
 package prefetch
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/abietic/yhc/engine/skills"
@@ -120,15 +123,19 @@ func (p *SkillPrefetch) findMatchingSkills(userMsg string) []*schema.Message {
 	}
 
 	lower := strings.ToLower(userMsg)
-	var matches []*schema.Message
-
+	var candidates []*skills.Skill
 	for _, skill := range available {
 		if skill == nil || skill.Name == "" || skill.DisableModelInvocation {
 			continue
 		}
-		if !p.skillMatchesMessage(skill, lower) {
-			continue
+		if p.skillMatchesMessage(skill, lower) {
+			candidates = append(candidates, skill)
 		}
+	}
+	orderSkillCandidates(candidates, lower)
+
+	var matches []*schema.Message
+	for _, skill := range candidates {
 		// Render the same detached generation that supplied the source path and
 		// invocation flags, rather than looking up its name a second time.
 		content, err := skill.Render(nil)
@@ -166,6 +173,35 @@ func (p *SkillPrefetch) findMatchingSkills(userMsg string) []*schema.Message {
 		}
 	}
 	return matches
+}
+
+// Rank whole names in request order before applying the delivery limit.
+// A substring like "deploy" in "deploy-check" still qualifies for discovery,
+// but must not displace a named skill. Registry iteration order is unspecified.
+func orderSkillCandidates(candidates []*skills.Skill, lowerMsg string) {
+	if len(candidates) < 2 {
+		return
+	}
+	ranks := make(map[string]int, len(candidates))
+	for _, skill := range candidates {
+		ranks[strings.ToLower(skill.Name)] = len(candidates)
+	}
+	next := 0
+	for word := range strings.FieldsFuncSeq(lowerMsg, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '-' && r != '_' && r != '.'
+	}) {
+		name := strings.Trim(word, ".")
+		if ranks[name] == len(candidates) {
+			ranks[name] = next
+			next++
+		}
+	}
+	slices.SortFunc(candidates, func(a, b *skills.Skill) int {
+		return cmp.Or(
+			cmp.Compare(ranks[strings.ToLower(a.Name)], ranks[strings.ToLower(b.Name)]),
+			strings.Compare(a.Name, b.Name),
+		)
+	})
 }
 
 // skillMatchesMessage checks if a skill matches the user message by name, tags,
