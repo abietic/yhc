@@ -1,7 +1,7 @@
 # Skill 加载、隔离与调用
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-24
 
 > **Ownership:** Skill 的解析、注册顺序、引擎绑定、调用和预取。
 
@@ -85,6 +85,12 @@ flowchart TD
 | direct tool use | execution resolves the per-engine registry from context before the package-level compatibility registry |
 | worktree child | preserves user/runtime sources, replaces project-source skills from the worktree's `.claude/skills` and `.agents/skills`, and fails launch if that reload fails |
 | prefetch | each query iteration matches the latest user message against skill name, tags, and description words; bounded matches become user-role meta attachments |
+
+Automatic prefetch delivers at most two renderable skills. Whole skill names
+in the request take priority in order of first mention, ignoring case. For
+example, `/deploy-check` takes precedence over a substring match for `deploy`.
+Other matches are ordered by skill name. Manual-only skills are excluded.
+This ordering affects context delivery only and grants no tool permissions.
 
 Prefetch accepts one valid `Start` per instance before launching its background
 worker. `Collect` waits for that accepted worker to publish its result, even
