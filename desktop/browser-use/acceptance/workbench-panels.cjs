@@ -83,6 +83,8 @@ async function webPanels({app, chromiumPath, cli}) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 1 || args[0] !== '--paired')) throw new Error('expected --paired or no arguments');
   const {app, executable, chromiumPath} = packagedBrowserPaths();
   const {baseline} = verifyDefaultPackage();
   const identity = await packageIdentity(app);
@@ -110,6 +112,10 @@ async function main() {
       fs.writeFileSync(file,JSON.stringify(report,null,2)+'\n',{mode:0o600,flag:'wx'});
     }
   }
+  if (args.length) {
+    const {pairedPanels} = require('./paired-panels.cjs');
+    return record('paired', () => pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnvironment}));
+  }
   await record('desktop', () => runHeavy({app:executable,cli,selection:'cross',mode:'virtualized',require60FPS:false},
     async ctx => desktopPanels({...ctx,cli})));
   await record('web', () => webPanels({app,chromiumPath,cli}));
@@ -119,7 +125,7 @@ module.exports = { offlineWorkbenchEnvironment };
 
 if (require.main === module) main().catch(error => {
   // Never print browser errors with a pairing URL, a title or a credential.
-  const at = error.stack?.match(/(workbench-panels|panel-refresh|heavy_workbench_acceptance|plugin-packages)\.cjs:\d+/);
+  const at = error.stack?.match(/(workbench-panels|paired-panels|panel-refresh|heavy_workbench_acceptance|plugin-packages)\.cjs:\d+/);
   console.error('workbench acceptance failed',at?.[0] || 'preflight');
   process.exitCode = 1;
 });
