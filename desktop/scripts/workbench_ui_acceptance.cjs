@@ -983,14 +983,14 @@ async function main() {
         await goalPage.setViewportSize({ width: 390, height: 844 });
         assert.equal(await goalPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await screenshot(goalPage, surface + '-goal-narrow');
-        // Playwright click would scroll a clipped action into view and hide the regression.
-        assert.ok(await goalAction('clear').evaluate(button => {
-          const r = button.getBoundingClientRect();
-          const bar = button.closest('.capability-bar').getBoundingClientRect();
-          return document.activeElement === button && r.top >= bar.top && r.bottom <= bar.bottom &&
-            r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
-            button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-        }), 'the focused Goal action fits before auto-scroll');
+        await checkGoalFocus(goalPage, goalAction('clear'));
+        for (const [width, height] of [[390, 560], [1220, 810], [890, 620], [700, 560]]) {
+          await goalPage.setViewportSize({ width, height });
+          await checkGoalFocus(goalPage, goalAction('clear'));
+        }
+        await goalPage.keyboard.press('Shift+Tab');
+        await goalPage.keyboard.press('Tab');
+        await checkGoalFocus(goalPage, goalAction('clear'));
         await goalAction('clear').click();
         await goalPage.locator('#confirm-accept').click();
         await goalPage.waitForFunction(() => !document.querySelector('[data-goal-operation="create"]').hidden);
@@ -2672,3 +2672,18 @@ async function main() {
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Measure after layout and before a Playwright action can scroll a clipped button into view.
+async function checkGoalFocus(page, action) {
+  const visible = await action.evaluate(async button => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const r = button.getBoundingClientRect();
+    const bar = button.closest('.capability-bar').getBoundingClientRect();
+    return document.activeElement === button && r.top >= bar.top && r.bottom <= bar.bottom &&
+      r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+      button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
+      document.getElementById('composer').getBoundingClientRect().bottom <= innerHeight - 8;
+  });
+  const { width, height } = page.viewportSize();
+  assert.ok(visible, 'focused Goal action fits before auto-scroll at ' + width + 'x' + height);
+}
