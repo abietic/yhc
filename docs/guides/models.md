@@ -2,13 +2,15 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-24
 
 > **Ownership:** 选择模型与端点，检查凭据来源，修改用户或项目默认值。
 
 ## 先做一次无网络检查
 
-以 OpenAI 为例，通过现有的密钥管理方式把 `OPENAI_API_KEY` 注入当前 shell。不要把密钥写进命令参数、仓库或 shell 历史。下例让两条命令使用同一设置，后面的真实请求也会沿用它。其他提供方按下表替换。
+已经设置 `model_profile`、`PROV_MODEL_PROFILE` 或 `--model-profile` 时，直接[检查命名 profile](#检查命名-profile)。独立的 `config show` 和 `doctor` 只解析普通路由，可能显示另一个模型，也可能漏掉 profile 冲突。
+
+普通配置以 OpenAI 为例，通过现有的密钥管理方式把 `OPENAI_API_KEY` 注入当前 shell。不要把密钥写进命令参数、仓库或 shell 历史。下例让两条命令使用同一设置，后面的真实请求也会沿用它。其他提供方按下表替换。
 
 ```sh
 export PROV=openai
@@ -78,7 +80,46 @@ flowchart TD
 | 最大回合数 | 显式传入的 `--max-turns`、`CLAUDE_MAX_TURNS`、`max_turns` |
 | 授权模式 | `-y` 或 `--yolo`、`--permission-mode`、`permission_mode`、`default` |
 
-设置 `PROV` 后，通用密钥和端点只用于选定的提供方。[`/login`](../architecture/capabilities/commands.md#已移除命令的兼容处理) 已移除。`--provider-preflight` 会访问服务端，先确认端点来源。
+**切换提供方时单独核对端点。** 例如，项目把 `api_base_url` 固定在 OpenAI 时，只设 `PROV=glm` 和 `ZAI_API_KEY`，请求仍可能发往 OpenAI。先检查 `result.endpoint.source` 和原始配置里的完整地址。使用服务默认地址时，省略 `api_base_url`，并检查环境里有没有端点覆盖。`--provider-preflight` 会访问服务端，确认后再启用。
+
+## 检查命名 profile
+
+账号和模型定义放在用户的 `~/.claude/settings.json`。下例通过环境变量读取密钥。请在空白练习环境试用，已有设置只合并必要字段。
+
+```json
+{
+  "provider_accounts": {
+    "main": {
+      "provider": "openai",
+      "auth": {"kind": "env", "name": "OPENAI_API_KEY"}
+    }
+  },
+  "model_profiles": {
+    "fast": {"account": "main", "api_model": "gpt-4o-mini"}
+  }
+}
+```
+
+注入 `OPENAI_API_KEY` 后，在可信的空白项目运行下面的命令。子 shell 只清理本次检查的通用覆盖。`exec` 会初始化会话，`/config` 读取运行时配置，不向模型提问。
+
+```sh
+(
+  unset PROV PROV_MODEL PROV_API_KEY PROV_BASE_URL PROV_FALLBACK_MODEL
+  YHC_PROVIDER_PREFLIGHT=0 PROV_MODEL_PROFILE=fast yhc exec /config
+)
+```
+
+检查 `Model` 为 `gpt-4o-mini`、来源为 `portfolio:profile:fast`，`Provider` 来源为 `portfolio:account:main`。`/model` 显示的是所选名称 `fast`。这些结果只能确认启动时的选择，不能证明服务可用。
+
+选择顺序为 `--model-profile`、`PROV_MODEL_PROFILE`、项目 `model_profile`、用户 `model_profile`。只有用户在该条目中明确设置 `"project_selectable": true`，项目才能选择它。
+
+遇到 `cannot be combined with` 时，按报错清理同一来源里的冲突项。即使指定了更高优先级的 profile，低层的冲突也会阻止启动。
+
+| 来源 | 不能与该层 profile 同时指定 |
+|---|---|
+| 命令行 | `--provider`、`--model`、`--api-key`、`--base-url`、`--fallback-model` |
+| 环境 | 上例 `unset` 的五个变量。账号使用的专用密钥变量可以保留 |
+| 同一份设置文件 | `provider`、`model`、`api_base_url`、`fallback_model` |
 
 ## 编辑持久默认值
 
@@ -96,11 +137,19 @@ yhc config reset reduced_motion --scope project
 
 在空闲的 TUI 输入 `/settings project` 查看项目层。`/settings project reduced_motion false` 可显式覆盖上层的 `true`。`/settings project reduced_motion null` 移除覆盖。`/config` 只读当前结果。
 
-| 设置组 | 可编辑字段 | 注意事项 |
+`config settings`、`config set` 和 `config reset` 直接输出 JSON，字段在顶层的 `fields` 里。下表是 `fields.<字段>.default`，还没有应用文件、环境或启动参数。
+
+| 可编辑字段 | 默认值（JSON） | 如何理解 |
 |---|---|---|
-| 模型与路由 | `provider`、`model`、`model_profile`、`api_base_url` | profile 只能选已有条目。切换到显式模型时先处理冲突字段 |
-| 运行条件 | `max_turns`、`permission_mode` | 这里不能编辑凭据或绕过权限 |
-| 界面偏好 | `theme`、`reduced_motion`、`prompt_suggestions` | 显式 `false` 会覆盖 `true`，要重新继承就移除项目值 |
+| `provider` | `""` | 未指定，可由模型或凭据推断 |
+| `model` | `"default"` | 解析提供方后再确定实际模型 |
+| `model_profile` | `""` | 未选择命名条目 |
+| `api_base_url` | `""` | 文件未指定服务端点 |
+| `max_turns` | `0` | 不限制回合数 |
+| `permission_mode` | `"default"` | 还可保存 `plan`、`acceptEdits`、`dontAsk` 或 `auto`，不能在这里开启权限绕过 |
+| `theme` | `"daybreak"` | 浅色主题 |
+| `reduced_motion` | `false` | 默认保留动效 |
+| `prompt_suggestions` | `true` | 允许生成输入建议，可能产生额外模型调用 |
 
 桌面和 Web 通过 `GET /v1/settings` 读取范围、版本与字段，再用 `PATCH /v1/settings` 提交。写入和权限文件共用一把系统锁，保留未知字段，临时文件同步后再原子替换。版本过期、路径不安全或写入前被取消时，都应先重新读取，避免覆盖其他人的修改。
 
@@ -129,8 +178,6 @@ yhc config reset reduced_motion --scope project
 {
   "provider": "openai",
   "model": "gpt-4o",
-  "api_base_url": "https://api.openai.com/v1",
-  "fallback_model": "openai:gpt-4o-mini",
   "model_aliases": {
     "fast": "openai:gpt-4o-mini"
   },
@@ -148,7 +195,7 @@ yhc config reset reduced_motion --scope project
 
 桌面、Web 和 TUI 默认使用浅色的 `daybreak`。要用深色可选择 `polar-night`。已有设置及 `dark` 和 `light` 别名仍有效。终端启动时，`EINO_THEME` 优先于文件设置。运行中可用 `/theme` 切换本次配色，终端背景由终端本身控制。ACP 不使用 `theme` 和 `reduced_motion`。
 
-`max_turns: 0` 不设置回合数上限。`prompt_suggestions` 可触发额外模型调用，关闭后用新会话核对。`goal.enabled` 控制支持目标的入口，默认没有数值 token 上限。需要上限时在 `goal` 对象里增加正整数 `default_token_budget`。零不是有效的目标预算。
+`goal.enabled` 控制支持目标的入口，默认没有数值 token 上限。需要上限时在 `goal` 对象里增加正整数 `default_token_budget`。零不是有效的目标预算。
 
 ## 参数应该放在哪里
 
@@ -156,8 +203,8 @@ yhc config reset reduced_motion --scope project
 
 | 参数 | 适用入口 |
 |---|---|
-| `--provider`、`--model`、`--api-key`、`--base-url`、`--fallback-model`、`--provider-preflight` | 根命令的交互与 `-p` 模式、`exec`、`resume`、`serve acp` 用于配置模型 |
-| `--permission-mode`、`-y` 或 `--yolo`、`--max-turns`、`--tools` | 同上，用于调整运行策略 |
+| `--provider`、`--model`、`--api-key`、`--base-url`、`--fallback-model`、`--model-profile`、`--provider-preflight` | 根命令的交互与 `-p` 模式、`exec`、`resume`、`goal run`、`serve acp`、`serve app` 都接受这些参数。命名 profile 的互斥规则见上文 |
+| `--permission-mode`、`-y` 或 `--yolo`、`--max-turns`、`--tools`、`--sandbox` | 同上，用于调整运行策略 |
 | `--mouse` | 根命令的 TUI 和 `resume`。用 `--mouse=false` 禁用 |
 | `-p` 或 `--print`、`--plain`、`--resume`、`--output-format` | 根命令选择交互和兼容模式 |
 | `--resume`、`--output-format` | `exec` 选择会话和输出格式（文本、JSON 或 JSONL） |
@@ -193,7 +240,7 @@ go run ./cmd/yhc --tools ''
 
 上表中的 `YHC_*` 也接受对应的旧名称 `EINO_AGENT_*`。如果两者同时存在，优先读取 `YHC_*`。即使新变量为空或无效，也会按该设置自身的校验和默认规则处理。
 
-CLI 和 TUI 的布尔开关接受 `1`、`true`、`yes`、`on`，不区分大小写。配置 `YHC_DISABLE_AUTO_MEMORY` 或通过 `YHC_SIMPLE` 禁用记忆时，只接受 `1`、`true`、`yes`。
+CLI 和 ACP 启动时，`YHC_SIMPLE` 接受 `1`、`true`、`yes`、`on`，不区分大小写。`on` 也会精简工具并关闭引擎的持久记忆。[自动记忆目录判断](../../engine/memdir/paths.go)单独读取 `YHC_DISABLE_AUTO_MEMORY` 和 `YHC_SIMPLE`，只认 `1`、`true`、`yes`。要让两处都生效，使用 `YHC_SIMPLE=1`。只关自动记忆用 `YHC_DISABLE_AUTO_MEMORY=1`。
 
 ## 实现依据
 

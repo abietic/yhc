@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-24
 
 > **Ownership:** 先用本地检查缩小范围，再决定是否需要网络请求、修改配置或恢复文件。
 
@@ -16,7 +16,8 @@
 | `provider.route` 失败 | 是否选中了预期提供方与模型 | 用 `PROV=openai yhc config show` 检查单次覆盖效果 |
 | `provider.credential` 缺失 | 看凭据状态和来源，不打印密钥 | 查[提供方环境变量](models.md) |
 | `config show` 报错 | `doctor` 会分别检查用户、项目和本地配置 | 修正报错文件里的 JSON 或值类型 |
-| 改了设置仍用旧模型 | 运行 `yhc config settings --scope project`，再看 `config show` | 检查环境覆盖、启动参数和当前会话，持久设置通常在新会话生效 |
+| 改了设置仍用旧模型 | `yhc config settings --scope project` 查持久值。普通路由再看 `config show` | 检查环境覆盖、启动参数和当前会话，持久设置通常在新会话生效 |
+| `doctor` 通过，启动却报 `cannot be combined with` | 独立诊断未校验命名 profile | 按[冲突来源](models.md#检查命名-profile)清理同层覆盖，再用 `yhc exec /config` 核对 |
 | `session.transcript` 或网络检查被跳过 | 独立诊断没有活动会话，也不联网 | 进入会话运行 `/doctor`。如需联网验证，先确认端点再启用 `--provider-preflight` |
 
 ## 工具没有运行

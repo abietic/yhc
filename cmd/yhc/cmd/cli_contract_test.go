@@ -105,7 +105,7 @@ func TestCLICommandTreeAndFlagScope(t *testing.T) {
 		appCommand,
 	} {
 		for _, flag := range []string{
-			"provider", "model", "api-key", "base-url", "fallback-model",
+			"provider", "model", "model-profile", "api-key", "base-url", "fallback-model",
 			"sandbox",
 			"provider-preflight", "permission-mode", "yolo", "max-turns",
 			"tools", "permission-review-shadow", "permission-review-provider",

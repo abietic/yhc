@@ -51,6 +51,11 @@ execution queue selects migration work. User authorization is separate.
    notes needs verification. Check the versioned definition for optionality
    and the actual output for nesting. For a write, compare the target before
    and after the attempt, including when the request is denied.
+   For configuration examples, start with an isolated home and project.
+   Compare the stored default with the value and source at startup. Try a
+   conflicting override and an explicit zero or false. A standalone diagnostic
+   can use a different resolver from the command readers will run. Exercise
+   the documented command and say which substitutions or local services it used.
 3. Use `$reference-parity-audit` for a new comparative decision. Keep reference
    versions and evidence separate from current YHC behavior. Use `.reference/`
    or `REFERENCE_DIR` in durable instructions.

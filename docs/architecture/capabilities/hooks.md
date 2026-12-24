@@ -1,7 +1,7 @@
 # Hook 的触发、阻断与清理
 
 **Status:** current
-**Last verified:** 2026-12-12
+**Last verified:** 2026-12-24
 
 > **Ownership:** `engine/hooks.Executor` 执行 Hook，`QueryEngine` 和 ProjectGraph 把结果纳入当前回合。
 
@@ -40,12 +40,9 @@ owns the tool-hook ordering.
 
 ## Shell 与异步执行
 
-Shell hooks use their configured timeout or `DefaultShellHookTimeout`. On Unix,
-the child starts in a process group so cancellation/timeout can terminate
-descendants; Windows uses the platform-specific process helper. The executor,
-not a detached goroutine, owns async shell hooks and joins or cancels them on
-shutdown. An async `asyncRewake` completion with exit code `2` can request a
-later engine turn through the owning transport.
+Shell Hook 的 [`timeout`](../../../engine/hooks/config.go) 以秒为单位。省略或设为 `0` 时使用 [`DefaultShellHookTimeout`](../../../engine/hooks/shell.go)，默认 10 分钟。上层取消仍可提前终止执行。
+
+Unix 下子进程在独立进程组启动，取消或超时会一并终止后代进程。Windows 使用平台专用的进程辅助程序。执行器在关闭时等待或取消异步 Shell Hook。启用 `asyncRewake` 的异步 Hook 以退出码 `2` 结束时，可以通过对应的传输层请求引擎再执行一轮。
 
 QueryEngine binds the hook executor to its immutable execution-policy digest
 independently from Bash. Synchronous shell hooks receive that identity before

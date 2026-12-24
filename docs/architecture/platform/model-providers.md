@@ -1,7 +1,7 @@
 # 模型路由、账号与凭据
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-24
 
 > **Ownership:** 从用户设置选择模型，确定每次请求的身份、切换条件和可恢复状态。
 
@@ -24,9 +24,10 @@ CLI 和 ACP 都用 `NewConfiguredRuntime` 编译配置。启动时构造选中�
 |---|---|
 | 提供方 | 显式参数、`PROV`、设置。都缺失时还可从专用密钥环境变量及凭据库推断。 |
 | 模型 | 显式参数、`PROV_MODEL`、设置。先合并别名，同名时显式别名覆盖配置。 |
-| 密钥 | 显式密钥、适用的 `PROV_API_KEY`、提供方环境变量、设置、凭据库。 |
+| 密钥 | 显式密钥、适用的 `PROV_API_KEY`、提供方环境变量、凭据库。 |
 | 端点 | 显式地址、适用的 `PROV_BASE_URL`、设置、提供方环境变量、默认地址。 |
-| 输出上限 | 显式值、设置。 |
+
+[`resolveProviderInput`](../../../cmd/yhc/cmd/root_runtime.go) 只从常规设置传入提供方、模型、端点和别名。[库级解析器](../../../engine/provider/resolver.go)接受调用方提供的密钥和输出上限。把 `api_key` 或 `max_tokens` 写入常规 `settings.json` 不会为 CLI 设置这两个值。
 
 提供方和模型按来源一起比较。模型自带或能推断出的提供方沿用模型的来源等级，可覆盖低等级的提供方。高等级的提供方与模型冲突时，清除冲突的模型，使用该提供方的默认模型。通用密钥和端点只在 `PROV` 为空或与目标提供方一致时适用。跨提供方解析备用路由时，清除通用环境值。
 
@@ -122,6 +123,8 @@ CLI 或 ACP 显式开启影子评审后，[`NewApprovalReviewer`](../../../engin
 每次调用前复核当前绑定。活动分支在引擎锁内读取最新绑定，持久分支复制保存的记录。有效绑定对外只显示状态、类型和逻辑值。
 
 ## 诊断可读取的信息
+
+独立的 [`config show` 和 `doctor`](../../../cmd/yhc/cmd/diagnostics_extensions.go) 调用 `ResolveConfig`，不编译命名 profile。要核对账号、实际模型和来源，按[命名配置示例](../../guides/models.md#检查命名-profile)在会话中读取 `/config`。
 
 `InventorySnapshot` 返回独立、排序的可选项，包括显示名、模型、元数据、推理默认值和单向摘要。`DiagnosticsSnapshot` 无需创建客户端或联网，只展示提供方、模型、字段来源、是否有密钥和仅限协议与主机的地址。
 
