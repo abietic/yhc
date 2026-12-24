@@ -46,6 +46,7 @@ async function exercise(ctx) {
   const summary = kind => main.locator('#' + kind + '-capability > summary');
   const disconnect = kind => main.locator('#chat-' + kind + '-disconnect');
   const control = main.locator('#chat-computer-control');
+  receipt.layoutVersion = 1;
   const rows = receipt.composer = [];
   phase('composer-transfer');
   async function resize(width,height) {
@@ -163,7 +164,7 @@ async function exercise(ctx) {
   await summary('browser').click();
   receipt.sidebarGap = await checkLayout(main,'browser');
   await summary('computer').click();
-  await checkLayout(main,'computer');
+  receipt.sidebarComputerGap = await checkLayout(main,'computer');
   await summary('computer').press('Escape');
   await checkDraft();
   phase('composer-disconnect');

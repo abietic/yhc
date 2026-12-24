@@ -112,7 +112,13 @@ test('workbench reports must preserve each panel state and isolation', () => {
   assert.equal(summarizeEvidence([web]).results.web.status,'pass');
   web.result.panel.transport = {failures:2,noticeVisible:true,recovered:true,draftFocusSelection:true};
   assert.equal(summarizeEvidence([web]).results.web.status,'pass');
-  for (const edit of [r=>r.result.panel.transport.failures=1,r=>r.result.panel.transport.noticeVisible=false,
+  web.result.panel.switching = {projects:2,sessions:2,lateCatalog:true,activeFacts:true,draftsIsolated:true,fallbackFocused:true};
+  assert.equal(summarizeEvidence([web]).results.web.status,'pass');
+  for (const edit of [r=>r.result.panel.switching=null,r=>r.result.panel.switching.projects=1,
+    r=>r.result.panel.switching.sessions=1,r=>r.result.panel.switching.lateCatalog=false,
+    r=>delete r.result.panel.switching.activeFacts,r=>r.result.panel.switching.draftsIsolated=false,
+    r=>r.result.panel.switching.fallbackFocused=false,
+    r=>r.result.panel.transport.failures=1,r=>r.result.panel.transport.noticeVisible=false,
     r=>r.result.panel.transport.recovered=false,r=>delete r.result.panel.transport.draftFocusSelection,
     r=>r.result.panel.steps[2].stale=false,r=>r.result.panel.steps.splice(1,1),
     r=>r.result.noDesktopBridge=false,r=>r.linked.push('sample'),r=>r.cleaned=false]) {

@@ -121,6 +121,8 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，五步中只在损坏阶段提示刷新失败，修复后提示清除。安装后另在临时宿主中让两次面板 GET 请求失败，检查保留面板和提示，下次刷新恢复后清除提示。该项单列在 `panel.transport`，旧回执缺项时不追认。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
+`panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
+
 ### 复查工作台外观、草稿与偏好重启
 
 采用相同的 macOS 目录包和测试 Chrome 环境。在仓库根目录运行 `node desktop/browser-use/acceptance/workbench-appearance.cjs`。命令打印本轮 `appearance.json` 的路径，合成测试页面的截图保存在同一目录。它不参与模型计分。
@@ -154,6 +156,8 @@ node desktop/browser-use/acceptance/verify-auxiliary-evidence.cjs ownership.json
 双标签失败时查看 `auxiliary.twins.field` 或 `auxiliary.twinsWatch.field`。先核对临时进程清零、测试目录移除和日常 Chrome 保留，任一项失败或缺证据时报告 `cleanup`。清理通过但交接失败时报告 `handoff`，仅总结果未通过时报告 `passed`。具体超时步骤以该轮日志为准。
 
 双挂载项读取[输入区回执](dual-composer.cjs)。它与默认包共用选窗、单写读回及断开清理检查，并核对四次授权、工具顺序和结果。两种尺寸必须齐全，逐项检查两个活动目标、控件、焦点、键盘、选区、接管归还和网页断开。省略旧包未测的场景时 `dual` 保持 `untested`。矛盾字段见 `auxiliary.dual.field`。
+
+`auxiliary.dual.layout` 单列布局覆盖。完全没有布局记录的旧包显示 `untested`，保留原双挂载结论。有任一布局字段时，四次授权必须分别记录正文区域、卡片分离和按钮命中，两档窗口必须记录草稿、Browser、Computer 和接管状态。各项底部余量必须是至少 8 px 的有限数。最早的布局回执只保存 890×620 下的 Browser 余量，`sidebarComputer` 单列为 `untested`。新回执在同一次尝试中标明 `layoutVersion: 1` 并保存两侧余量。部分缺项或不支持的版本按字段报错。此检查不计入模型轮次。
 
 外观项读取[实包外观回执](workbench-appearance.cjs)，兼容未带场景名的旧文件。它要求与基准同包，核对首启浅色、Tools 键盘操作、草稿尺寸和溢出、活动目标、三次主题与浮窗颜色、重启偏好、断开和清理。输入高度不设固定像素门槛，窄窗长草稿应比短草稿高。未提供回执时 `appearance` 为 `untested`。重复、错包或字段矛盾时查看 `auxiliary.appearance.field`。它不能证明宽屏选区、真人输入或模型成绩。
 
@@ -207,6 +211,8 @@ node desktop/browser-use/acceptance/cross-session.cjs
 node desktop/browser-use/acceptance/cross-session.cjs --automatic
 node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 ```
+
+本地脚本的 `--signed-in` 和 `--signed-in-watch` 在归还后记录 `cases.handoff.frameTrace`。以安装观察器为相对时间零点（毫秒），对照点击、源页变色、读回、归还授权版本与独立的预览版本、同一浮窗的帧请求序号及返回色、解码、图像加载和实际取样。只记录测试色块和匹配结果，不保留图像、地址或会话 ID。最多记录 128 次请求、256 个渲染事件，未观察到的环节不能推断为成功。加载事件不代表物理显示。颜色仍以原 12 秒内的取样为准，随后才做同网址换标签的拒绝归还测试。
 
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
 

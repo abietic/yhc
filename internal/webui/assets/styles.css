@@ -2335,6 +2335,11 @@ summary:focus-visible {
 .prompt-suggestion { margin-top: 6px; }
 .prompt-suggestion .quiet { min-height: 28px; padding: 4px 8px; }
 
+/* Leave room for the second row of Goal actions on tall, narrow screens. */
+@container (max-width: 420px) {
+  .capability-bar:has(#goal-capability[open]) { max-height: min(42dvh, 350px); }
+}
+
 @container (max-width: 710px) {
   .control-chip { padding-inline: 5px; }
   .model-chip select { max-width: clamp(110px, 100cqi - 450px, 210px); }
