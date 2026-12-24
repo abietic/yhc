@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-17
+**Last verified:** 2026-12-24
 
 > **Ownership:** 对话绑定的操作目标、启动依赖、前台焦点、人工接管和进程回收。
 
@@ -108,6 +108,8 @@ App Server 在图执行器接受决定时发出 `interaction_answered`。面板�
 隔离网页接管后，[浮窗输入代理](../../../desktop/floating-preview/view.js)先在点击处定位输入法。每次输入派发后，[`previewCaret`](../../../desktop/browser-use/cdp-page.cjs) 在隔离环境中按浏览器实际排版查找可见插入点。它只处理水平从左到右的普通文本框和多行输入框。命中当前折叠选区时，[`previewInput`](../../../desktop/browser-use/lib.cjs) 在本地回执中附加页面坐标，不附加字段值或选区偏移。浮窗按显示比例和留白换算位置，忽略过期回执。密码框、无法命中的位置或缺少浏览器支持时不更新锚点。只读观看时不聚焦代理，预编辑不外发，确认后再提交。
 
 **已登录 Chrome** 用 `--extension --background` 连接。在 macOS 上，Playwright MCP 进程加载页面钩子，以目标 5 fps 接收当前受控 HTTP(S) 页面的 JPEG 帧，并尝试叠加操作指针。切换受控页面或发生主文档导航后，旧帧失效。没有唯一可预览的页面时，浮窗清空画面。这个入口从网页取帧，无需 macOS 屏幕录制权限。[取帧和页面身份 `ChromePreview`](../../../desktop/browser-use/chrome-preview.cjs) · [浮窗渲染](../../../desktop/floating-preview/view.js)
+
+浮窗持续观看时，如果 4 秒内没有收到有效帧，下一次取帧请求会丢弃旧图、释放原视频流，再核对当前标签和文档，重新订阅同一页面。静止页面也可能没有新帧，重建时本次请求最多等待 350 毫秒接收首帧。若仍没有画面，浮窗显示暂不可用，后续取帧继续等待新图。查询状态不会重建视频流。停止观看后沿用 1.5 秒空闲回收，不在后台重试，也不会重放网页操作。
 
 在 macOS 上，如果 Agent 从共享标签 A 切到共享标签 B，浮窗随新画面显示 B 的来源和路径，可见的工作台面板每秒刷新一次。目标被撤销或无法唯一确定时，两处在各自下次刷新时清除旧目标。查询参数和片段不进入地址标签。其他平台的工作台显示首次选中的页面。[面板状态投影](../../../internal/webui/assets/chat_browser.mjs) · [Chrome 当前页与取帧](../../../desktop/browser-use/chrome-preview.cjs)
 

@@ -8,6 +8,9 @@ const { createRequire } = require('node:module');
 
 const size = { width:960, height:640 };
 const idleMs = 1500;
+// Polling says the viewer is active, not that the screencast is still delivering.
+const streamSilenceMs = 4000;
+const renewalWaitMs = 350;
 
 function pageLocation(entry) {
   if (!entry) return {};
@@ -66,6 +69,7 @@ class ChromePreview {
 
   async expire() {
     this.watching = false;
+    this.stream?.notify?.();
     if (this.busy) return;
     this.busy = true;
     try { await this.stopStream(); }
@@ -73,7 +77,7 @@ class ChromePreview {
   }
 
   async startStream(entry) {
-    const stream = { entry, document:entry.document };
+    const stream = { entry, document:entry.document, lastDelivery:performance.now() };
     this.stream = stream;
     try {
       stream.video = await entry.page.screencast.start({
@@ -85,6 +89,8 @@ class ChromePreview {
               !Number.isSafeInteger(viewportWidth) || !Number.isSafeInteger(viewportHeight) || viewportWidth < 1 || viewportHeight < 1) return;
           const scale = Math.min(1, size.width / viewportWidth, size.height / viewportHeight);
           stream.frame = {width:Math.max(1, Math.round(viewportWidth * scale)), height:Math.max(1, Math.round(viewportHeight * scale)), data};
+          stream.lastDelivery = performance.now();
+          stream.notify?.();
         },
       });
       if (!this.watching || this.current() !== entry || stream.document !== entry.document) return;
@@ -112,13 +118,31 @@ class ChromePreview {
     this.timer.unref();
     try {
       const entry = this.current();
-      if (!entry || this.stream?.entry !== entry || this.stream.document !== entry.document) {
+      const document = entry?.document;
+      const sameTarget = entry && this.stream?.entry === entry && this.stream.document === document;
+      const renew = sameTarget && performance.now() - this.stream.lastDelivery >= streamSilenceMs;
+      if (!sameTarget || renew) {
         await this.stopStream();
-        if (!entry || this.current() !== entry) throw new Error('No shared tab');
+        if (!this.watching || !entry || this.current() !== entry || entry.document !== document) throw new Error('No shared tab');
         await this.startStream(entry);
       }
       const stream = this.stream;
-      if (!this.watching || this.current() !== entry || stream.document !== entry.document || !stream.frame) throw new Error('Waiting for frame');
+      // A static page can also be silent. Let its replacement deliver the
+      // initial frame in this poll so the viewer need not flash unavailable.
+      if (renew && this.watching && !stream.frame) {
+        let timeout;
+        await new Promise(resolve => {
+          stream.notify = resolve;
+          timeout = setTimeout(resolve, renewalWaitMs);
+        });
+        clearTimeout(timeout);
+        stream.notify = undefined;
+      }
+      if (this.current() !== entry || stream.document !== entry.document) {
+        await this.stopStream();
+        throw new Error('Waiting for frame');
+      }
+      if (!this.watching || !stream.frame) throw new Error('Waiting for frame');
       const {width, height, data} = stream.frame;
       return {...this.status(entry), document:stream.document, width, height, jpeg:data.toString('base64'), marker:null};
     } finally {

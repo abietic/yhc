@@ -24,7 +24,7 @@ function tab(preview, selected = true) {
     },
   };
   preview.add(page, handle);
-  return {page, handle, stopped:() => stopped, emit:text => send({data:Buffer.from(text), viewportWidth:1440, viewportHeight:900}),
+  return {page, handle, stopped:() => stopped, sender:() => send, emit:text => send({data:Buffer.from(text), viewportWidth:1440, viewportHeight:900}),
     navigate(next) { url = next; page.emit('framenavigated', page); }};
 }
 
@@ -97,4 +97,122 @@ test('handoff follows the same page across navigation and rejects a replacement 
   assert.equal(await current(), '');
   tab(preview);
   assert.notEqual(await current(), original);
+});
+
+test('a busy viewer cannot keep a silent Chrome stream alive with cached replies', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const preview = new adapter.ChromePreview();
+  t.after(() => preview.expire());
+  const target = tab(preview);
+  const binding = preview.status();
+  const frame = () => preview.request({action:'preview', binding});
+  await assert.rejects(frame(), /Waiting/);
+  const old = target.sender();
+  target.emit('blue');
+  const original = await frame();
+  for (now = 250; now < 4000; now += 250) {
+    assert.equal((await frame()).jpeg, original.jpeg);
+  }
+  assert.equal(target.stopped(), 0);
+  // A late callback from the old stream cannot supply the replacement frame.
+  const pending = frame();
+  await new Promise(resolve => setImmediate(resolve));
+  old({data:Buffer.from('late'), viewportWidth:1440, viewportHeight:900});
+  target.emit('purple');
+  const refreshed = await pending;
+  assert.equal(target.stopped(), 1);
+  assert.equal(refreshed.jpeg, Buffer.from('purple').toString('base64'));
+  assert.equal(refreshed.document, original.document);
+  assert.equal(refreshed.epoch, original.epoch);
+  assert.equal(refreshed.session, original.session);
+  now += 3950;
+  target.emit('new activity');
+  now += 250;
+  assert.equal((await frame()).jpeg, Buffer.from('new activity').toString('base64'));
+  assert.equal(target.stopped(), 1);
+});
+
+test('a silent replacement stays unavailable until it has a frame and does not restart on each poll', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const preview = new adapter.ChromePreview();
+  t.after(() => preview.expire());
+  const target = tab(preview);
+  const binding = preview.status();
+  const frame = () => preview.request({action:'preview',binding});
+  await assert.rejects(frame(), /Waiting/);
+  target.emit('blue');
+  now = 4000;
+  const renewal = frame();
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(500);
+  await assert.rejects(renewal, /Waiting/);
+  assert.equal(target.stopped(),1);
+  now += 500;
+  await assert.rejects(frame(), /Waiting/);
+  assert.equal(target.stopped(),1);
+  now += 3500;
+  const next = frame();
+  await new Promise(resolve => setImmediate(resolve));
+  target.emit('recovered');
+  assert.equal((await next).jpeg, Buffer.from('recovered').toString('base64'));
+  assert.equal(target.stopped(),2);
+  now += 10_000;
+  await preview.request({action:'status'});
+  await preview.request({action:'current-page'});
+  assert.equal(target.stopped(),2);
+  await preview.expire();
+  assert.equal(target.stopped(),3);
+});
+
+test('renewing a stale stream cannot cross a tab, a navigation or a closed viewer', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  for (const change of ['switch','navigate','hide']) {
+    const preview = new adapter.ChromePreview();
+    const target = tab(preview);
+    const other = tab(preview,false);
+    const binding = preview.status();
+    const frame = () => preview.request({action:'preview', binding});
+    await assert.rejects(frame(), /Waiting/);
+    target.emit('old');
+    now += 4000;
+    const pending = frame();
+    await new Promise(resolve => setImmediate(resolve));
+    target.emit('new');
+    if (change === 'switch') { target.handle.selected = false; other.handle.selected = true; }
+    if (change === 'navigate') target.navigate(target.page.url());
+    if (change === 'hide') await preview.expire();
+    await assert.rejects(pending, /Waiting/);
+    assert.equal(target.stopped(),2);
+    assert.equal(other.stopped(),0);
+    await preview.expire();
+  }
+});
+
+test('expiry during asynchronous disposal prevents a new screencast from starting', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const preview = new adapter.ChromePreview();
+  const target = tab(preview);
+  const cast = target.page.screencast;
+  const starts = t.mock.method(cast, 'start');
+  let release;
+  const disposing = new Promise(resolve => { release = resolve; });
+  let entered;
+  const stopping = new Promise(resolve => { entered = resolve; });
+  cast.showActions = async () => ({dispose:async () => { entered(); await disposing; }});
+  const frame = () => preview.request({action:'preview',binding:preview.status()});
+  await assert.rejects(frame(), /Waiting/);
+  target.emit('blue');
+  now += 4000;
+  const pending = frame();
+  await stopping;
+  await preview.expire();
+  release();
+  await assert.rejects(pending, /No shared tab/);
+  assert.equal(starts.mock.callCount(),1);
+  assert.equal(target.stopped(),1);
 });
