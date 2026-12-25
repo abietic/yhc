@@ -68,3 +68,23 @@ test('reject incomplete observations, stale projects, bridge leaks, listener cha
   Object.assign(all[2].result.switches[2],{focused:true,selection:[1,3]});
   assert.equal(verify(all).status,'pass','active switch selection is observed separately');
 });
+
+test('new pairs prove deliberate return before script reselection without changing historical scores', () => {
+  const items = reports();
+  assert.equal(verify(items).editingReturns,undefined);
+  for (const r of items) {
+    r.package.resourceVersion = 1;
+    r.package.resourceSHA256 = Object.fromEntries(['preview','floating','browser','workbench','webui','renderers']
+      .map(group=>[group,'f'.repeat(64)]));
+  }
+  assert.equal(verify(items).field,'returns');
+  items[2].result.returns = ['Desktop','Web'].map(surface=>({surface,keyboard:{focused:true,range:[1,3]},
+    firstInput:true,mouse:{focused:true,range:[0,0]}}));
+  assert.equal(verify(items).editingReturns,2);
+  for (const mutate of [r=>r.returns.reverse(),r=>r.returns.pop(),r=>r.returns[0].firstInput=false,
+    r=>r.returns[1].keyboard.range=[0,0],r=>r.returns[0].mouse.range=[1,3],r=>r.switches[1].focused=true]) {
+    const bad = structuredClone(items);
+    mutate(bad[2].result);
+    assert.equal(verify(bad).field,'returns');
+  }
+});

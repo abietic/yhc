@@ -21,6 +21,13 @@ function pairedIssue(report,base) {
   if (r.webClosed !== true || r.desktopResponsive !== true || r.fallbackFocused !== true) return 'disconnect';
   if (!Array.isArray(r.observations) || r.observations.length !== 14) return 'observations';
   if (!Array.isArray(r.switches) || r.switches.length !== 4) return 'switches';
+  // Older pairs measured passive refresh only. A current receipt must
+  // independently demonstrate keyboard return, first edit and pointer entry.
+  if (base.resourceVersion || Object.hasOwn(r,'returns')) {
+    if (r.switches.some(item => item?.focused !== false) ||
+        !same(r.returns,surfaces.map(surface => ({surface,keyboard:{focused:true,range:[1,3]},
+          firstInput:true,mouse:{focused:true,range:[0,0]}})))) return 'returns';
+  }
   let n = 0, m = 0;
   for (const [index,step] of steps.entries()) {
     for (const [i,surface] of surfaces.entries()) {
@@ -52,7 +59,8 @@ function verifyPairedEvidence(reports) {
   if (!pairs.length) return {status:'untested'};
   if (pairs.length !== 1) return {status:'fail',field:'duplicate'};
   const field = pairedIssue(pairs[0],defaults[0].package);
-  return field ? {status:'fail',field} : {status:'pass',commit:defaults[0].package.commit,steps:7,observations:14};
+  return field ? {status:'fail',field} : {status:'pass',commit:defaults[0].package.commit,steps:7,observations:14,
+    ...(pairs[0].result.returns ? {editingReturns:2} : {})};
 }
 
 if (require.main === module) {

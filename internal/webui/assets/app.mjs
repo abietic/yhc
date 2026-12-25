@@ -52,6 +52,7 @@ import {
 } from './replay.mjs';
 import { createTransport } from './transport.mjs';
 import { mountCommandCompletion, insertCompletionEdit } from './command_completion.mjs';
+import { mountDraftSelection } from './draft_selection.mjs';
 import { createPromptSuggestion } from './prompt_suggestion.mjs';
 import { createGoalView } from './goal.mjs';
 import { createFrameBatch, createTimelineRenderer } from './timeline_view.mjs';
@@ -123,6 +124,7 @@ workbenchPanels.registerNative({
 workbenchPanels.registerNative({
   id: 'changes', button: $('review-tab'), view: $('review-view'),
 });
+const syncDraftSelection = mountDraftSelection($('prompt'));
 const timeline = $('timeline');
 const timelineRenderer = createTimelineRenderer(timeline, renderMessage, updateMessage);
 const reviewDiffView = createReviewDiffView({
@@ -489,6 +491,9 @@ function render() {
   chatBrowserView?.show();
   chatComputerView?.show();
 
+  $('prompt').disabled = agentConversationView.isOpen() || !backendReady || !canEditDraft(current);
+  syncDraftSelection(state.sessions, current?.id, !$('prompt').disabled);
+
   const loadEarlier = $('load-earlier');
   loadEarlier.hidden = !current?.transcriptHasMore;
   loadEarlier.disabled = !backendReady || !current?.transcriptHasMore ||
@@ -511,7 +516,6 @@ function render() {
       ? (surface === 'web' ? 'Choose a session from the sidebar.' : 'Open a workspace to begin.')
       : BACKEND_UNAVAILABLE_NOTICE;
     $('prompt').value = '';
-    $('prompt').disabled = true;
     $('send').disabled = true;
     $('send').querySelector('span').textContent = 'Send';
     $('cancel').disabled = true;
@@ -538,7 +542,6 @@ function render() {
   if ($('prompt').value !== (current.draft || '')) {
     $('prompt').value = current.draft || '';
   }
-  $('prompt').disabled = agentConversationView.isOpen() || !backendReady || !canEditDraft(current);
   const queueAdmission = canQueuePrompt(current);
   $('send').disabled = agentConversationView.isOpen() || !backendReady || !(canSubmitTurn(current) || canQueuePrompt(current));
   $('send').querySelector('span').textContent = queueAdmission ? 'Queue' : 'Send';

@@ -142,7 +142,7 @@ node desktop/browser-use/acceptance/workbench-panels.cjs --paired
 node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json paired.json
 ```
 
-[共享后端专项](paired-panels.cjs)使用一次性 HOME，在测试浏览器中消费桌面的配对链接。只检查该桌面进程的 `yhc` 子进程及其回环监听端口。安装后，两个客户端分别打开不同项目，互换会话再放行两条真实目录响应，随后损坏、修复、切回并停用插件。每步核对面板、当前项目、会话、草稿焦点和选区。主动切换后的 `switches` 先于脚本聚焦取样，只要求草稿正确。关闭 Web 后再在 Desktop 启停面板，检查插件标签失焦后回到 Activity 及后端退出。
+[共享后端专项](paired-panels.cjs)使用一次性 HOME，在测试浏览器中消费桌面的配对链接。只检查该桌面进程的 `yhc` 子进程及其回环监听端口。安装后，两个客户端分别打开不同项目，互换会话再放行两条真实目录响应，随后损坏、修复、切回并停用插件。每步核对面板、当前项目、会话、草稿焦点和选区。主动切换后的 `switches` 在脚本聚焦前取样。另测 `returns`，两端切回均不抢焦点，用 Shift+Tab 返回后选区应为 1–3，首个字符替换选中内容。切到另一个已有选区的草稿，点击开头应停在 0–0。之后才重新设置七步检查所用选区。旧记录缺少 `returns` 时沿用原成绩，主动返回未测。关闭 Web 后再在 Desktop 启停面板，检查插件标签失焦后回到 Activity 及后端退出。
 
 [离线核验](paired-evidence.cjs)要求两份原回执通过、三份包身份一致、七步共 14 条记录齐全，并核对同一监听进程与退出清理。只有前两份且均通过时显示 `untested`。`paired.json` 单列，不传给原九项辅助核验。
 
