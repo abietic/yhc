@@ -2255,6 +2255,74 @@ async function main() {
       await conversation.waitForFunction(() => document.querySelector('#queued-prompts').hidden);
       assert.equal(await conversation.evaluate(title => document.activeElement.matches('.session-select') && document.activeElement.textContent.includes(title), session.title), true);
     });
+    for (const surface of ['desktop', 'web']) {
+      await check(surface + ' short approvals keep Goal drafts and leave actions reachable after reopening', async () => {
+        const page = await createPage(surface, true);
+        try {
+          await page.setViewportSize({width:700, height:560});
+          await page.locator('#prompt').waitFor();
+          await page.locator('#tools-toggle').click();
+          const summary = page.locator('#goal-capability > summary');
+          await summary.click();
+          await page.locator('.goal-toggle').click();
+          const objective = page.getByRole('textbox', {name:'Goal 目标', exact:true});
+          await objective.fill('保留目标草稿');
+          const prompt = page.locator('#prompt');
+          const draft = Array(10).fill('保留输入与选区').join('\n');
+          await prompt.fill(draft);
+          await prompt.evaluate(n => n.setSelectionRange(2,6));
+          const turn = 'goal-approval';
+          let id = 50000;
+          async function emit(type, data) {
+            const event = {id:id++, session_id:session.id, turn_id:turn, type, data, engine_sequence:id};
+            if (surface === 'desktop') {
+              await page.evaluate(event => window.__fixtureTaskEvent({kind:'event',sessionID:event.session_id,event}),event);
+            } else {
+              for (const [response, owner] of streams) if (owner === session.id) response.write(`data: ${JSON.stringify(event)}\n\n`);
+            }
+          }
+          await emit('turn.accepted', {turn_id:turn});
+          await page.waitForFunction(() => document.querySelector('#status').textContent === 'running');
+          await summary.focus();
+          await emit('interaction_requested', {interaction:{
+            request_id:'goal-permission', turn_id:turn, kind:'permission',
+            permission:{available:true, tool_label:'mcp__yhc-chat-browser__observe', summary:'Allow this tool action?',
+              evidence:[{label:'Access',value:'Reads data'}], grant_scopes:['allow_once','allow_session','allow_always']},
+          }});
+          await page.locator('#interaction-panel').waitFor();
+          async function checkCard() {
+            const actual = await page.evaluate(() => {
+              const box = id => document.getElementById(id).getBoundingClientRect();
+              const buttons = [...document.querySelectorAll('#interaction-actions button:enabled')];
+              return {
+                body:box('interaction-body').height > 0,
+                gap:innerHeight - box('composer').bottom >= 8,
+                separate:box('interaction-panel').bottom < box('composer').top,
+                hits:buttons.filter(button => {
+                  const r = button.getBoundingClientRect();
+                  return [r.top + 3, r.bottom - 3].every(y => button.contains(document.elementFromPoint(r.x+r.width/2,y)));
+                }).length,
+              };
+            });
+            assert.deepEqual(actual, {body:true, gap:true, separate:true, hits:5});
+          }
+          await checkCard();
+          assert.equal(await summary.evaluate(n => !n.parentElement.open && document.activeElement === n), true);
+          await summary.press('Enter');
+          assert.equal(await objective.inputValue(), '保留目标草稿');
+          await checkCard();
+          await page.setViewportSize({width:390,height:560});
+          await checkCard();
+          await summary.press('Escape');
+          assert.equal(await page.locator('#tools-toggle:focus').count(), 1);
+          assert.equal(await prompt.inputValue(), draft);
+          assert.deepEqual(await prompt.evaluate(n => [n.selectionStart,n.selectionEnd]), [2,6]);
+          await checkCard();
+        } finally {
+          await page.context().close();
+        }
+      });
+    }
     let taskEventID = 10000;
     for (const surface of ['desktop', 'web']) {
       taskSnapshotMode = 'normal';
