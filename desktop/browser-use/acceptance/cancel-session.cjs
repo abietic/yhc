@@ -183,6 +183,7 @@ async function main(receipt) {
       dirs.size && [...dirs].every((directory) => !fs.existsSync(directory)),
       'active preview left a control directory'
     );
+    assert.equal(safePackageIdentity(await packageIdentity(paths.app)),receipt.package,'package changed');
     receipt.passed = true;
   } finally {
     try {

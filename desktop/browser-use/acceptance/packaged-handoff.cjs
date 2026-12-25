@@ -197,12 +197,23 @@ function fixtureServer(state) {
         const match = output.match(/button "Agent action" \[ref=([^\]]+)\]/);
         assert.ok(match, 'a fresh snapshot must contain the agent action reference');
         state.snapshots++;
+        state.mark?.('clickRequested');
         state.flow = 'returned-click-output';
         return sendResponse(response, call(clickName, 'returned-click', clickArguments(click, match[1])), sequence);
       }
       if (state.flow === 'returned-click-output') {
-        outputFor(requestBody.input, 'returned-click');
+        const output = outputFor(requestBody.input, 'returned-click');
+        state.mark?.('clickOutput');
+        if (/^### Error\b/m.test(output)) state.mark?.('toolError');
+        if (/TimeoutError|Timeout \d+ms exceeded/i.test(output)) state.mark?.('toolTimeout');
+        // MCP can finish before the button's asynchronous POST. Hold this
+        // response until the second page has applied the result. The outer
+        // 45 s guard still covers the entire snapshot/click/readback turn.
+        state.flow = 'awaiting-action';
+        await state.waitForAction();
+        state.mark?.('actionComplete');
         assert.equal(state.agentClicks, 1, 'the fixture accepts one agent action');
+        assert.equal(state.clickRequests, 1, 'the fixture receives only one action request');
         state.flow = 'final-snapshot-output';
         return sendResponse(response, call(snapshotName, 'final-snapshot'), sequence);
       }
@@ -307,7 +318,7 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
   let browser;
   let editor;
   let permissions;
-  let permissionError;
+  let permissionError, status;
   const closeServer = () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   try {
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -351,7 +362,7 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     await consent.getByText(pages[1].title, { exact: true }).click();
     assert.match(await consent.locator('body').innerText(), /2 tabs selected/);
     await consent.getByRole('button', { name: 'Allow', exact: true }).click().catch(error => { if (!String(error.message).includes('has been closed')) throw error; });
-    const status = () => main.evaluate(id => window.yhcDesktop.chatBrowser('status', id), sessionID);
+    status = () => main.evaluate(id => window.yhcDesktop.chatBrowser('status', id), sessionID);
     const initial = await until(async () => { const value = await status(); return value.state === 'ready' && value.origin && value; }, 'Chrome connection', 30_000, signal);
     assert.equal(initial.origin, origin);
     assert.ok(fs.existsSync(path.join(root, 'consent-requested')), 'fixture Chrome spawn was not pinned to the generated profile');
@@ -449,6 +460,8 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     });
     assert.deepEqual(passive, [true, true, false, false]);
     probe = await require('./handoff-trace.cjs').observeHandoff(app, second, resumed, returned, state);
+    state.waitForAction = () => second.locator('#result').filter({hasText:/^AGENT ACTION COMPLETE$/})
+      .waitFor({state:'attached', timeout:45_000});
     editor = spawn(editorPath, [root], {stdio:'ignore', env:{HOME:home, TMPDIR:tmp, PATH:process.env.PATH}});
     await guarded(() => fs.existsSync(path.join(root, 'armed')), 'foreground editor');
     await start('Use browser_snapshot, click Agent action once, then browser_snapshot.');
@@ -477,7 +490,11 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     await second.goto(state.secondURL);
     await guarded(async () => (await resumed.locator('#target').innerText()) === expectedTarget('/second'), 'restored web target');
     await main.locator('#chat-browser-control').click();
-    await guarded(async () => (await status()).state === 'paused', 'second takeover');
+    const takeover = await guarded(async () => {
+      const value = await status();
+      return value.state === 'paused' && value;
+    }, 'second takeover');
+    frameTrace.closedTab = {pausedEpoch:takeover.epoch};
     await first.goto(state.secondURL);
     assert.equal(first.url(),second.url());
     await second.close();
@@ -485,7 +502,9 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
     await main.locator('#chat-browser-control').click();
     await guarded(async () => (await main.locator('#chat-browser-detail').innerText()).includes('Restore ' + origin + '/second, then Return control'),
       'recovery label for the closed original tab');
-    assert.equal((await status()).state, 'paused', 'closing the original tab must keep the agent paused');
+    const rejected = await status();
+    Object.assign(frameTrace.closedTab, {state:rejected.state, epoch:rejected.epoch});
+    assert.equal(rejected.state, 'paused', 'closing the original tab must keep the agent paused');
 
     await main.evaluate(([id, browserID]) => window.yhcDesktop.chatBrowser('disconnect', id, browserID), [sessionID, binding.id]);
     assert.equal((await status()).state, 'none');
@@ -509,6 +528,10 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
   } catch (error) {
     if (!liveProvider && evidence && app) {
       evidence.frameTrace = frameTrace ?? await probe?.finish();
+      if (frameTrace?.closedTab && !frameTrace.closedTab.state) {
+        const value = await status().catch(() => null);
+        if (value) Object.assign(frameTrace.closedTab, {state:value.state, epoch:value.epoch});
+      }
       evidence.clickRequests = state.clickRequests;
       evidence.snapshots = state.snapshots;
       const trace = await require('./preview-observer.cjs').traceFor(app).catch(() => null);
@@ -528,4 +551,4 @@ async function runHandoff({ executable, watchOnly = false, chromiumPath, extensi
   }
 }
 
-module.exports = { openCapability, runHandoff, call, message, outputFor, sendResponse, tool, toolName };
+module.exports = { fixtureServer, openCapability, runHandoff, call, message, outputFor, sendResponse, tool, toolName };

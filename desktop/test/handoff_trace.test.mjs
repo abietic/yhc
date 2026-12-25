@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setImmediate as next} from 'node:timers/promises';
-import {observeReplies} from '../browser-use/acceptance/handoff-trace.cjs';
+import {observeHandoff, observeReplies} from '../browser-use/acceptance/handoff-trace.cjs';
 
 test('handoff trace does not retry, expose the target, or count another viewer', async () => {
   const sender = {getURL:() => 'file:///floating-preview/index.html'};
@@ -37,4 +37,24 @@ test('handoff trace does not retry, expose the target, or count another viewer',
   assert.ok(rows[3].rejected >= rows[3].request);
   assert.ok(rows.slice(1).every(row => !row.rgb));
   assert.doesNotMatch(JSON.stringify(rows),/private|sensitive/);
+});
+
+test('handoff finish collects page events, IPC replies and the returned viewer independently', async () => {
+  const source = {changes:[{ms:8, purple:true}], buttonEvents:[{ms:3, trusted:true}]};
+  const replies = [{seq:1}], viewer = [{ms:9, event:'load'}];
+  function endpoint(value) {
+    return {async evaluate(_fn, install) {
+      if (install === undefined) return value;
+    }};
+  }
+  const state = {};
+  const probe = await observeHandoff(endpoint(replies), endpoint(source), endpoint(viewer), {epoch:2}, state);
+  state.mark('clickOutput');
+  const trace = await probe.finish();
+  assert.deepEqual(trace.source, source.changes);
+  assert.deepEqual(trace.buttonEvents, source.buttonEvents);
+  assert.deepEqual(trace.replies, replies);
+  assert.deepEqual(trace.viewer, viewer);
+  assert.equal(trace.handbackEpoch, 2);
+  assert.ok(Number.isInteger(trace.clickOutput));
 });

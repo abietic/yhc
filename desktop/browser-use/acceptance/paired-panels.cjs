@@ -61,7 +61,38 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
   const file = path.join(plugin,'plugin.json'), good = fs.readFileSync(file);
   const command = (verb,name) => execFileSync(cli,['plugins',verb,name,'--output-format','json'],
     {cwd:path.join(root,projects[0]), env:environment, stdio:'ignore', timeout:20_000});
-  const observations = [], switches = [];
+  const observations = [], switches = [], returns = [];
+  async function checkReturn(page,i,j) {
+    const prompt = page.locator('#prompt');
+    const snapshot = () => prompt.evaluate(n => ({
+      focused:document.activeElement === n, range:[n.selectionStart,n.selectionEnd],
+    }));
+    // Traverse the actual tab order. Do not focus or set a range on the
+    // textarea until both the first keystroke and the mouse control ran.
+    await page.locator('#send').focus();
+    for (let n=0; n<20 && !(await snapshot()).focused; n++) await page.keyboard.press('Shift+Tab');
+    const keyboard = await snapshot();
+    assert.deepEqual(keyboard,{focused:true,range:[1,3]});
+    const original = draft(i,j);
+    await page.keyboard.press('z');
+    const firstInput = await prompt.inputValue() === original.slice(0,1)+'z'+original.slice(3);
+    assert.ok(firstInput);
+    // Reset only the scratch text. Leave the second session's saved 1–3
+    // untouched, and return there by mouse before restoring this test step.
+    await prompt.fill(original);
+    await page.locator('[data-session-id="'+ids[1-j]+'"] .session-select').click();
+    assert.equal(await active(page),ids[1-j]);
+    assert.equal(await prompt.inputValue(),draft(i,1-j));
+    assert.equal((await snapshot()).focused,false);
+    await prompt.click({position:{x:8,y:12}});
+    const mouse = await snapshot();
+    assert.deepEqual(mouse,{focused:true,range:[0,0]});
+    await page.locator('[data-session-id="'+ids[j]+'"] .session-select').click();
+    assert.equal(await active(page),ids[j]);
+    assert.equal(await prompt.inputValue(),original);
+    assert.equal((await snapshot()).focused,false);
+    returns.push({surface:surfaces[i],keyboard,firstInput,mouse});
+  }
   async function select(page,i,j,step) {
     await page.locator('[data-session-id="'+ids[j]+'"] .session-select').click();
     assert.equal(await active(page),ids[j]);
@@ -75,6 +106,8 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
     }));
     assert.equal(before.value, step === 'restored' ? draft(i,j) : '');
     switches.push({step,surface:surfaces[i],draftMatches:true,focused:before.focused,selection:before.selection});
+    assert.equal(before.focused,false);
+    if (step === 'restored') await checkReturn(page,i,j);
     await prepare(page,i,j,step === 'restored');
   }
   async function prepare(page,i,j,restored = false) {
@@ -148,7 +181,7 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
   assert.equal(await active(page),ids[0]);
   assert.equal(await page.locator('#prompt').inputValue(),draft(0,0));
   verifyListener('web-closed');
-  return {observations,switches,realResponsesReleasedAfterSwitch:gates.length,
+  return {observations,switches,returns,realResponsesReleasedAfterSwitch:gates.length,
     webClosed:true,desktopResponsive:true,fallbackFocused:true};
 }
 

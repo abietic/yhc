@@ -81,6 +81,20 @@ node desktop/browser-use/acceptance/native-desktop.cjs
 
 使用本地脚本服务，不读真实模型密钥。命令输出 JSON 回执路径，任一阶段失败立即停止。结果仅代表专用测试窗口和本次实包。
 
+### 验证 macOS 后台控件的选区能力
+
+在已有辅助功能权限的 macOS 会话中，从仓库根运行。只使用探针创建的两个同名窗口和前台编辑器。输出目录须为新目录，包含 `selection.json` 和目标控件的逐帧图像。无需系统录屏，缺权限时停止。
+
+```sh
+work=$(mktemp -d)
+src=desktop/browser-use/acceptance
+xcrun swiftc "$src/ForegroundEditor.swift" -o "$work/ForegroundEditor"
+xcrun swiftc "$src/SelectionProbe.swift" -o "$work/SelectionProbe"
+"$work/SelectionProbe" "$work/result"
+```
+
+[探针](SelectionProbe.swift)只写 AX 选区和已选文本。检查替换后 `a中文🙂g` 的 UTF-16 光标为 5，在表情前插入后 `a中文Z🙂g` 为 4。正文恰好修改两次，同名窗不变，只读和无选区控件均不可写，前台定向按键全部收到。暂停、过期引用和窗口替换继续由上面的实包归属验收检查。此处没有新增生产动作，`type_text` 仍替换整个字段。
+
 ## 双挂载时验证草稿、选区和键盘操作
 
 在同一实包环境中运行以下本地场景。测试依赖与上节相同。保持桌面解锁，不要操作测试窗口。
@@ -128,7 +142,7 @@ node desktop/browser-use/acceptance/workbench-panels.cjs --paired
 node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json paired.json
 ```
 
-[共享后端专项](paired-panels.cjs)使用一次性 HOME，在测试浏览器中消费桌面的配对链接。只检查该桌面进程的 `yhc` 子进程及其回环监听端口。安装后，两个客户端分别打开不同项目，互换会话再放行两条真实目录响应，随后损坏、修复、切回并停用插件。每步核对面板、当前项目、会话、草稿焦点和选区。主动切换后的 `switches` 先于脚本聚焦取样，只要求草稿正确。关闭 Web 后再在 Desktop 启停面板，检查插件标签失焦后回到 Activity 及后端退出。
+[共享后端专项](paired-panels.cjs)使用一次性 HOME，在测试浏览器中消费桌面的配对链接。只检查该桌面进程的 `yhc` 子进程及其回环监听端口。安装后，两个客户端分别打开不同项目，互换会话再放行两条真实目录响应，随后损坏、修复、切回并停用插件。每步核对面板、当前项目、会话、草稿焦点和选区。主动切换后的 `switches` 在脚本聚焦前取样。另测 `returns`，两端切回均不抢焦点，用 Shift+Tab 返回后选区应为 1–3，首个字符替换选中内容。切到另一个已有选区的草稿，点击开头应停在 0–0。之后才重新设置七步检查所用选区。旧记录缺少 `returns` 时沿用原成绩，主动返回未测。关闭 Web 后再在 Desktop 启停面板，检查插件标签失焦后回到 Activity 及后端退出。
 
 [离线核验](paired-evidence.cjs)要求两份原回执通过、三份包身份一致、七步共 14 条记录齐全，并核对同一监听进程与退出清理。只有前两份且均通过时显示 `untested`。`paired.json` 单列，不传给原九项辅助核验。
 
@@ -148,7 +162,11 @@ node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json pa
 node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json ownership.json recovery.json
 ```
 
-[汇总命令](summarize-evidence.cjs)只读文件，不连接应用、浏览器或模型。首份身份完整且模式匹配的默认包回执确定基准。每条记录的 `input` 对应从 1 开始的参数序号，`packageID` 由提交、修改标记、架构和四项组件摘要共同计算。请保留每次运行的原始文件，包括首败。汇总只核对给出的回执，无法证明文件未被篡改或未提供的尝试不存在。
+先用 `node desktop/browser-use/acceptance/resource-evidence.cjs desktop.json web.json paired.json cancel.json` 单独核对实包。首份必须是默认包，后续可加入普通、Watch 和插件专用包回执。`resourceVersion: 1` 按相对路径排序，分组对 `[路径, 文件 SHA-256]` 的 JSON 数组求 SHA-256。`preview`、`floating`、`browser` 分别覆盖 Chrome 预览、浮窗及其余浏览器代码，`workbench`、`webui`、`renderers` 分别覆盖工作台入口、其余 Web 资源和桌面渲染器。
+
+`match` 表示资源一致。取消只比对完整身份的散列。专用包仍须通过后面的后端差异核验。新旧混用、版本未知或摘要不全均失败。全旧回执沿用原有包标识和原分数，新增覆盖显示 `untested`。缺失文件或符号链接会在生成回执时被拒绝。此命令不判动作与清理。
+
+[汇总命令](summarize-evidence.cjs)只读文件，不连接应用、浏览器或模型。首份身份完整且模式匹配的默认包回执确定基准。每条记录的 `input` 对应从 1 开始的参数序号，`packageID` 由提交、修改标记、架构、四项组件摘要及本次记录的资源摘要共同计算。请保留每次运行的原始文件，包括首败。汇总只核对给出的回执，无法证明文件未被篡改或未提供的尝试不存在。
 
 - 默认包的两端面板、原生同应用、脚本恢复、真实模型各组分列。恢复组复用原判据，只有错误首写负例失败且正确写入后 503 恢复成功才通过。`businessPassed` 仍是 1，计划轮数为 2。仅挂载和替换后端的专用包只展示原结果，真人输入另行记录。
 - 对默认包已完成双挂载的回执逐轮核对网页断开后窗口仍就绪、两侧断开、测试目录移除和两项残留计数为零。原生同应用场景须有三次选窗，脚本恢复和真实模型每轮各一次。每次四步顺序固定、结果均为 `one`，累计毫秒数应为非负整数且不倒退。明细缺失或冲突时，`records` 中的 `round` 和 `field` 指明首个发现问题的轮次和字段。历史回执缺证据时仍保留原始结果。
@@ -224,6 +242,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 ```
 
 本地脚本的 `--signed-in` 和 `--signed-in-watch` 在归还后记录 `cases.handoff.frameTrace`。以安装观察器为相对时间零点（毫秒），对照点击、源页变色、读回、归还授权版本与独立的预览版本、同一浮窗的帧请求序号及返回色、解码、图像加载和实际取样。只记录测试色块和匹配结果，不保留图像、地址或会话 ID。最多记录 128 次请求、256 个渲染事件，未观察到的环节不能推断为成功。加载事件不代表物理显示。颜色仍以原 12 秒内的取样为准，随后才做同网址换标签的拒绝归还测试。
+
+单击验收用 `clickRequested`、`clickOutput`、`buttonEvents`、`click` 分开记录工具请求、工具回包、第二页按钮事件和服务收到有效请求的时刻。`toolError` 和 `toolTimeout` 仅在回包匹配相应标记时记录，缺失不能证明工具成功。脚本等第二页显示完成标记后才请求最终快照，`actionComplete` 是观察到标记的时刻。工具回包可能早于页面请求。仍须一次有效请求、无重复、快照读回和紫色取样全部通过。整个回合沿用 45 秒限时，无补点。`closedTab` 记录同网址替代页测试的暂停版本及归还尝试后的后端状态与版本。
 
 运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
 

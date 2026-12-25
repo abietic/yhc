@@ -144,7 +144,7 @@ sequenceDiagram
 ```
 
 - **等待接管。** 有工具调用尚未返回时，面板处于 `pausing`。面板确认 `paused` 后再手工操作。如果已派发调用的结果无法确定，连接转为 `unavailable`；先核实页面结果，再断开并重连。[调用完成与错误处理 `MCPToolCallTarget.CallTool`](../../../engine/mcp/sdk_client.go)
-- **核对目标。** macOS 浮窗连接用 Playwright `Page` 对象的私有 ID 校验归还。同一标签内导航可保留身份，关闭后新开相同 URL 会产生新身份。如果当前目标变了，工作台会提示恢复接管时的原标签，并在能识别地址时给出它当时的来源和路径。若原标签已关闭，需重新连接。[页面匹配回归](../../../desktop/test/chrome_preview.test.mjs)
+- **核对目标。** macOS 浮窗连接用 Playwright `Page` 对象的私有 ID 校验归还。接管和归还时，连接会向当前标签发送只返回常量的存活检查，再核对选中页与文档是否仍然相同。检查失败、超时或目标变化时不能归还。这个检查不读取网页内容，也不启动取帧。同一标签内导航可保留身份，关闭后新开相同 URL 会产生新身份。如果当前目标变了，工作台会提示恢复接管时的原标签，并在能识别地址时给出它当时的来源和路径。若原标签已关闭，需重新连接。[页面匹配回归](../../../desktop/test/chrome_preview.test.mjs)
 - **重新观察。** 归还后，只有本次版本内成功的 `browser_snapshot` 才能解锁其他工具。浮窗已经显示新画面，或一次快照返回了业务错误，都不足以解锁。这个检查只约束该连接的 MCP 调用。[准入检查 `ToolCallGate`](../../../engine/mcp/tool_gate.go) · [对话接管测试](../../../server/appserver/chat_browser_handoff_test.go)
 
 ## 断开、撤权和异常退出

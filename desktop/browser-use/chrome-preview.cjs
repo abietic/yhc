@@ -8,6 +8,7 @@ const { createRequire } = require('node:module');
 
 const size = { width:960, height:640 };
 const idleMs = 1500;
+const handoffProbeMs = 750; // Inside selectedChromePage's one-second socket deadline.
 // Polling says the viewer is active, not that the screencast is still delivering.
 const streamSilenceMs = 4000;
 const renewalWaitMs = 350;
@@ -58,6 +59,29 @@ class ChromePreview {
     return {kind:'chrome', state:'active', session:this.session, epoch:0, ...pageLocation(entry)};
   }
 
+  async handoffTarget() {
+    const entry = this.current();
+    if (!entry || entry.probing) return {page:''};
+    const document = entry.document;
+    // The extension can report a selected, open Page until detach arrives.
+    // Require a round trip on that exact target, without reading its contents.
+    // A timeout must not let subsequent requests pile up on a hung renderer.
+    entry.probing = true;
+    let timer;
+    try {
+      const probe = entry.page.evaluate('1').finally(() => { entry.probing = false; });
+      const timeout = new Promise(resolve => { timer = setTimeout(resolve, handoffProbeMs); });
+      if (await Promise.race([probe, timeout]) !== 1 ||
+          this.current() !== entry || entry.document !== document) return {page:''};
+      const location = pageLocation(entry);
+      return {page:entry.identity, origin:location.origin, path:location.page};
+    } catch {
+      return {page:''};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async stopStream() {
     const stream = this.stream;
     this.stream = undefined;
@@ -105,11 +129,7 @@ class ChromePreview {
 
   async request({action, binding}) {
     if (action === 'status') return this.status();
-    if (action === 'current-page') {
-      const entry = this.current();
-      const location = pageLocation(entry);
-      return {page:entry?.identity || '', origin:location.origin, path:location.page};
-    }
+    if (action === 'current-page') return this.handoffTarget();
     if (action !== 'preview' || binding?.session !== this.session || binding.epoch !== 0 || this.busy) throw new Error('Invalid preview request');
     this.busy = true;
     this.watching = true;

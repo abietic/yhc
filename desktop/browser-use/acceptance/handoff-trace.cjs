@@ -93,7 +93,12 @@ async function observeHandoff(app, page, viewer, returned, state) {
   const trace = { handbackEpoch: returned.epoch, samples: [] };
   state.mark = name => { trace[name] = Date.now() - start; };
   await page.evaluate(start => {
-    const changes = [];
+    const changes = [], buttonEvents = [];
+    const button = document.getElementById('agent');
+    function clicked(event) {
+      if (buttonEvents.length < 16) buttonEvents.push({ms:Date.now()-start, trusted:event.isTrusted});
+    }
+    button.addEventListener('click', clicked, true);
     const observer = new MutationObserver(() => {
       if (changes.length < 16) changes.push({ ms: Date.now() - start, purple: getComputedStyle(document.body).backgroundColor === 'rgb(218, 170, 223)' });
     });
@@ -101,7 +106,8 @@ async function observeHandoff(app, page, viewer, returned, state) {
     globalThis.finishHandoffSource = () => {
       observer.disconnect();
       delete globalThis.finishHandoffSource;
-      return changes;
+      button.removeEventListener('click', clicked, true);
+      return {changes, buttonEvents};
     };
   }, start);
   await app.evaluate(observeReplies, { start });
@@ -111,12 +117,12 @@ async function observeHandoff(app, page, viewer, returned, state) {
       if (trace.samples.length < 128) trace.samples.push({ ms: Date.now() - start, color });
     },
     async finish() {
-      [trace.source, trace.replies, trace.viewer] = await Promise.all([
+      const [source, replies, viewerEvents] = await Promise.all([
         page.evaluate(() => globalThis.finishHandoffSource()).catch(() => null),
         app.evaluate(() => globalThis.finishHandoffReplies()).catch(() => null),
         viewer.evaluate(() => globalThis.finishHandoffViewer()).catch(() => null),
       ]);
-      return trace;
+      return {...trace, source:source?.changes ?? null, buttonEvents:source?.buttonEvents, replies, viewer:viewerEvents};
     },
   };
 }
