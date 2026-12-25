@@ -117,12 +117,12 @@ async function observeHandoff(app, page, viewer, returned, state) {
       if (trace.samples.length < 128) trace.samples.push({ ms: Date.now() - start, color });
     },
     async finish() {
-      const [source, replies, viewer] = await Promise.all([
+      const [source, replies, viewerEvents] = await Promise.all([
         page.evaluate(() => globalThis.finishHandoffSource()).catch(() => null),
         app.evaluate(() => globalThis.finishHandoffReplies()).catch(() => null),
         viewer.evaluate(() => globalThis.finishHandoffViewer()).catch(() => null),
       ]);
-      return {...trace, source:source?.changes ?? null, buttonEvents:source?.buttonEvents, replies, viewer};
+      return {...trace, source:source?.changes ?? null, buttonEvents:source?.buttonEvents, replies, viewer:viewerEvents};
     },
   };
 }
