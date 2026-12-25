@@ -100,6 +100,7 @@
 | [用一次性仓库验证命令行写入](project/evaluation.md) | P43 | G29 |
 | [仓库指令与缺口编号怎样保持一致](project/repository-rules.md) | 仓库规则 | — |
 | [迭代验证为何要绑定到具体提交](project/verification.md) | S1–S5 | — |
+| [怎样追溯首次公开前的开发](project/early-development.md) | 早期源码与未收录的实验 | — |
 | [首次公开根提交的审查记录](project/source-review.md) | 来源与许可 | — |
 | [YHC 首次公开发布和旧状态兼容](project/public-release.md) | 首次发布 | — |
 | [公开工作区切换与私有归档](project/workspace.md) | 工作区归档 | — |
