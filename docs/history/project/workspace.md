@@ -1,11 +1,13 @@
 # 公开工作区切换与私有归档
 
 **Status:** historical
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-26
 
 > **Ownership:** 保留目录切换时如何确认私有材料可找回，区分工具交付与真实现场操作。
 
 [设计与交付](../README.md) · [当前实现](../../contributing/release.md)
+
+这里记录 2026 年 8 月切换工作区时的恢复条件。要查更早的源码差异和未收录实验的结论，请从[早期开发记录](early-development.md)进入，无需访问原工作区。
 
 2026 年 8 月的目标是把后续工作转到公开仓库，同时保留旧仓库的 Git 归属、工作树、未提交内容和任务上下文。[归档前核验](../../migration/plans/workspace-backup.md)与[切换计划](../../migration/plans/workspace-cutover.md)分别记录工具与现场条件。工具合入不能证明哪台机器已经移动过目录。
 

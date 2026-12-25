@@ -1,11 +1,13 @@
 # YHC 首次公开发布和旧状态兼容
 
 **Status:** historical
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-26
 
 > **Ownership:** 记录私有历史与新根的隔离、身份切换、首次 CI 失败及修复后的验证。
 
 [设计与交付](../README.md) · [当前实现](../../contributing/release.md)
+
+追查根提交之前的改动，请看[早期源码摘录和经验](early-development.md)。后续整理使用独立标签，保留了下文记录的公开根和主线祖先关系。
 
 ## 发布前的依赖顺序
 
