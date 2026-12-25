@@ -37,16 +37,23 @@ async function checkTransport(host, checkState) {
 
 // Hold the next real catalog response across one session change. Restore the
 // original fetch on both success and failure. Never substitute panel content.
-async function holdCatalog(host) {
-  const gate = await host.evaluateHandle(() => {
+async function holdCatalog(host, expectedTitle) {
+  const gate = await host.evaluateHandle((first, second) => {
+    // Electron passes its module first. A browser page passes just the argument.
+    const expected = typeof first === 'string' ? first : second;
     const original = globalThis.fetch;
     let release, held = false;
     const pause = new Promise(resolve => { release = resolve; });
     const intercept = async (url, options) => {
       if (typeof url !== 'string' || options?.method !== 'GET' ||
           new URL(url,'http://localhost').pathname !== '/v1/workbench/panels') return original(url, options);
-      globalThis.fetch = original;
+      if (!expected) globalThis.fetch = original;
       const result = await original(url, options);
+      if (expected) {
+        const catalog = await result.clone().json();
+        if (globalThis.fetch !== intercept || !catalog.panels?.some(panel => panel.title === expected)) return result;
+        globalThis.fetch = original;
+      }
       held = result.ok;
       await pause;
       return result;
@@ -56,7 +63,7 @@ async function holdCatalog(host) {
       if (globalThis.fetch === intercept) globalThis.fetch = original;
       release();
     }};
-  });
+  }, expectedTitle);
   return {
     async wait() {
       const end = Date.now()+12_000;

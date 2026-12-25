@@ -146,6 +146,13 @@ node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json pa
 
 [离线核验](paired-evidence.cjs)要求两份原回执通过、三份包身份一致、七步共 14 条记录齐全，并核对同一监听进程与退出清理。只有前两份且均通过时显示 `untested`。`paired.json` 单列，不传给原九项辅助核验。
 
+在已解锁的 macOS 上另跑[切换与停用组合](paired-transition.cjs)。它会打开独立的测试浏览器，使用现有管道连接。Web 切换到空白标签，Desktop 隐藏测试窗。两端各暂缓带唯一标题的真实响应，再切项目，分别让草稿或插件标签持焦。隐藏后停用，等另一端确认再恢复并放行。脚本在当前锁定的 Playwright 连接上取消焦点模拟，Desktop 还须确认原生窗口持焦。必须观察到隐藏和恢复事件，过期标题不得出现。检查草稿、焦点回退和重新启用后的项目与会话。四项单列，原七步及辅助判分不变。
+
+```bash
+node desktop/browser-use/acceptance/workbench-panels.cjs --paired-transition
+node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.json web.json paired.json transition.json
+```
+
 `panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
 
 ### 复查工作台外观、草稿与偏好重启

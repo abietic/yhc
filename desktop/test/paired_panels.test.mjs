@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {verifyPairedEvidence as verify} from '../browser-use/acceptance/paired-evidence.cjs';
+import {verifyPairedEvidence as verify,verifyTransitions} from '../browser-use/acceptance/paired-evidence.cjs';
 
 function reports() {
   const pkg = {commit:'a'.repeat(40), modified:false, arch:'arm64', appArchiveSHA256:'1'.repeat(64),
@@ -86,5 +86,35 @@ test('new pairs prove deliberate return before script reselection without changi
     const bad = structuredClone(items);
     mutate(bad[2].result);
     assert.equal(verify(bad).field,'returns');
+  }
+});
+
+test('hidden transitions require real response, both focus paths, peer and cleanup on the paired build', () => {
+  const original = reports();
+  const extra = structuredClone(original[2]);
+  extra.fixture = 'transition';
+  extra.result = {
+    sharedListener:['paired','Web-draft','Web-tab','Desktop-draft','Desktop-tab','web-closed'],
+    pairFragmentCleared:true,webClosed:true,desktopResponsive:true,fixtureRemoved:true,backendExited:true,
+    checks:[
+      ['Web','alpha','draft','prompt'],['Web','beta','tab','activity-tab'],
+      ['Desktop','beta','draft','prompt'],['Desktop','alpha','tab','activity-tab'],
+    ].map(([surface,project,focus,focusID]) => ({surface,project,focus,focusID,focused:true,held:true,peerDisabled:true,
+      events:['hidden','visible'],rendered:false,draftPreserved:true,sessionMatches:true})),
+  };
+  assert.equal(verifyTransitions(original).status,'untested');
+  assert.equal(verifyTransitions([...original,extra]).status,'pass');
+  assert.equal(verifyTransitions([...original,extra,extra]).status,'fail');
+  assert.equal(verifyTransitions([...original.slice(0,2),extra]).status,'fail');
+  for (const damage of [
+    r => r.package.commit = 'f'.repeat(40), r => r.cleaned = false, r => delete r.result.backendExited,
+    r => r.result.sharedListener.pop(), r => r.result.checks.pop(), r => r.result.checks[0].events = [],
+    r => r.result.checks[1].held = false, r => r.result.checks[1].focusID = 'prompt',
+    r => r.result.checks[2].focused = false, r => r.result.checks[2].rendered = true, r => delete r.result.checks[2].draftPreserved,
+    r => r.result.checks[3].peerDisabled = false, r => r.result.checks[3].project = 'beta',
+  ]) {
+    const changed = structuredClone(extra);
+    damage(changed);
+    assert.equal(verifyTransitions([...original,changed]).status,'fail');
   }
 });
