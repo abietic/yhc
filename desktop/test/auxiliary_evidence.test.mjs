@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {packageKey} from '../browser-use/acceptance/package-identity.cjs';
-import {verifyAuxiliaryEvidence as verify} from '../browser-use/acceptance/verify-auxiliary-evidence.cjs';
+import {releaseEvidence, verifyAuxiliaryEvidence as verify} from '../browser-use/acceptance/verify-auxiliary-evidence.cjs';
 
 const pkg = {commit:'a'.repeat(40), modified:false, arch:'arm64', appArchiveSHA256:'1'.repeat(64),
   nativeHelperSHA256:'2'.repeat(64), backendSHA256:'3'.repeat(64), browserDriverSHA256:'4'.repeat(64)};
@@ -256,4 +256,107 @@ test('dual rejects each clipped layout value and partial records even with passe
     for (const row of a.composer) for (const k of Object.keys(row)) if (k.endsWith('Gap')) delete row[k];
     a.composer[1].pausedGap=12;
   });
+});
+
+function releaseExample() {
+  const release = {dropOldText:100,oldTextDetached:200,dropBrowser:400,browserDetached:500,
+    dropReplacement:700,replacementDetached:800,closeB:900,removedFromList:1200,confirmed:1300,
+    endScenario:1400,beforeCleanup:1500,beforeSweep:1600,afterSweep:1700};
+  const stages = Object.entries(release);
+  release.directories = [
+    ['textedit1',50,210],['textedit2',300,1250],['browser1',350,500],['browser2',600,800],
+  ].map(([role,seen,absent]) => ({
+    role,seen,absent,processGone:absent,
+    ...Object.fromEntries(stages.filter(([,ms])=>ms>=seen).map(([key,ms])=>[key,ms>=absent?'absent':'present'])),
+  }));
+  return release;
+}
+
+test('offline release checks both waits, not the duration of the close request', () => {
+  const original = releaseExample();
+  const check = release => releaseEvidence({release});
+  assert.deepEqual(check(original),{status:'pass',sinceCloseMs:400,afterRemovalMs:100});
+  assert.equal(check({...original,removedFromList:899}).status,'fail');
+  for (const mutate of [
+    r=>r.directories.pop(), r=>r.directories[1].role='browser1', r=>r.directories[1].confirmed='present',
+    r=>r.directories[0].beforeSweep='present', r=>r.directories[2].replaced=600, r=>r.directories[3].inspectFailed=800,
+    r=>r.confirmed=1199, r=>r.timedOut=1500, r=>delete r.beforeCleanup,
+    r=>r.directories[3].seen=null, r=>r.directories[1].absent=1301,
+    r=>delete r.directories[1].processGone,r=>r.directories[3].endScenario='unknown',
+    r=>r.directories[0].absent=401, r=>r.directories[0].afterSweep='replaced',
+    r=>r.directories[2].role='other', r=>r.directories[0]=null,
+  ]) {
+    const value=structuredClone(original);
+    mutate(value);
+    assert.equal(check(value).status,'fail',String(mutate));
+  }
+  const delay=(start,by) => {
+    const r=structuredClone(original);
+    for(const [key,ms] of Object.entries(r)) if(Number.isInteger(ms)&&ms>=start) r[key]+=by;
+    for(const row of r.directories) for(const key of ['seen','absent','processGone']) if(row[key]>=start) row[key]+=by;
+    return r;
+  };
+  assert.equal(check(delay(1200,15000)).status,'pass');
+  assert.equal(check(delay(1250,9900)).status,'fail');
+  assert.equal(check(delay(210,9990)).status,'fail');
+  assert.equal(check(delay(1250,9899)).status,'pass');
+});
+
+test('a directory cannot disappear or lose its process before its own disconnect', () => {
+  for(const [i,key] of ['dropOldText','closeB','dropBrowser','dropReplacement'].entries()){
+    const release=releaseExample(),row=release.directories[i];
+    row.processGone=release[key]-1;
+    assert.equal(releaseEvidence({release}).status,'fail',row.role+' process');
+    row.processGone=release[key];
+    row.absent=release[key];
+    for(const [stage,t] of Object.entries(release)) if(t>=release[key]) row[stage]='absent';
+    assert.deepEqual(releaseEvidence({release}),{status:'fail',field:row.role+'.'+key});
+  }
+});
+
+test('unversioned absence is untested, current or explicitly requested evidence is required', () => {
+  assert.deepEqual(releaseEvidence({}),{status:'untested'});
+  assert.equal(releaseEvidence({},true).status,'fail');
+  assert.equal(releaseEvidence({releaseVersion:1}).status,'fail');
+  assert.equal(releaseEvidence({release:null}).status,'fail');
+  assert.equal(releaseEvidence({releaseVersion:2,release:releaseExample()}).status,'fail');
+  assert.equal(releaseEvidence({releaseVersion:1,release:releaseExample()}).status,'pass');
+});
+
+test('cross-session verification keeps the default score and reports missing or contradictory releases', () => {
+  const trace = {
+    windows:['preview','computer','textedit','textedit','preview','preview'].map((kind,i)=>({
+      kind,owner:i<2?'A':'B',action:i===1?'watch':'status',generation:i+1,focused:false,
+      requested:1,replies:1,shown:1,renderReady:2,created:0,lastRequest:1,closed:3,late:0,replyAfterClose:0,
+    })),
+    denials:['stale-window','browser_changed','browser_changed','browser_busy',...Array(4).fill('browser_changed')]
+      .map((reason,i)=>({reason,owner:i?'B':'A',action:i===3?'preview':i?'disconnect':'resume'})),
+  };
+  const checks = ['both-mounted','visible-actions','native-epoch','new-workspace','no-inheritance',
+    'legacy-textedit','name-conflict','remove-via-new','new-textedit-legacy-browser','stale-id-cross-session',
+    'concurrent-remount','remove-via-legacy','close-b-while-attached','return-a','authorized-copy-after-return'];
+  const cross={checks,step:checks.at(-1),trace,automatic:false,passed:true,pauseHidesNativeOnly:true,
+    visibleAfterResume:true,projected:[false,true,true,true],originalDirs:2,privateDirectoriesReleased:4,
+    browserActions:['observe','click','type','select_text','insert_text','drag','scroll'],
+    nativeActions:['observe','press','type_text','scroll','press_key'],legacyTextActions:['observe_document','append_text']};
+  const record = {package:pkg,fixture:'cross-session',mode:'local-scenario',passed:true,planned:1,interrupted:false,
+    noPreview:false,closePreview:false,fixtureRemoved:true,dailyChromePreserved:true,addedDockTiles:0,
+    attempts:[{cross,index:1,bothMounted:true,passed:true,
+      pickers:[['popup','target','selection','allow'].map((stage,i)=>({stage,result:'one',elapsedMs:i}))],
+      cleanup:{passed:true,browserDetached:true,windowStillReady:true,windowDetached:true,fixtureRemoved:true,
+        remainingProcesses:0,remainingControlDirectories:0},
+      turn:{terminal:'completed',passed:true,fieldChanges:1,businessComplete:true,strictToolSelection:true,
+        allApprovalsTrusted:true,readBack:true,answerMatches:true}}]};
+  const run=options=>verify([base,record],options);
+  assert.equal(run().auxiliary.manual.status,'pass');
+  assert.equal(run().auxiliary.manual.release.status,'untested');
+  assert.deepEqual(run({requireRelease:true}).issues,['manual.cross.release.missing']);
+  cross.releaseVersion=1;
+  assert.deepEqual(run().issues,['manual.cross.release.missing']);
+  cross.release=releaseExample();
+  assert.equal(run().auxiliary.manual.release.status,'pass');
+  cross.release.directories[3].confirmed='present';
+  assert.deepEqual(run().issues,['manual.cross.release.browser2.confirmed']);
+  assert.deepEqual(run().scored,verify([base]).scored);
+  assert.equal(run().auxiliary.manual.status,'fail');
 });

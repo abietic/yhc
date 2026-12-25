@@ -2948,10 +2948,10 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 
 function makeRoomForInteraction() {
-  // Fold the target once on arrival. Leave drafts, focus outside the tool,
+  // Fold the open tool once on arrival. Leave drafts, focus outside the tool,
   // and the user's choice to reopen it during a decision alone.
   if (window.innerHeight > 700) return;
-  const target = capabilities.querySelector('details[open]:has(> .chat-browser)');
+  const target = capabilities.querySelector('details[open]:has(> .chat-browser, > #goal-panel)');
   if (!target) return;
   if (target.contains(document.activeElement)) target.querySelector('summary').focus({preventScroll: true});
   target.open = false;

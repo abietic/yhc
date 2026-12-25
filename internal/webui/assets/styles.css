@@ -2357,6 +2357,10 @@ summary:focus-visible {
   .interaction-actions { gap: 4px; }
   .interaction-actions button { padding: 5px 6px; font-size: 12px; }
   .interactions:not([hidden]) ~ .composer #prompt { min-height: 1lh; max-height: 1lh; }
+  /* A reopened Goal scrolls within the composer. Keep room for the decision. */
+  .interactions:not([hidden]) ~ .composer .capability-bar:has(#goal-capability[open]) {
+    max-height: clamp(64px, 100dvh - 470px, 40dvh);
+  }
   .capability > .chat-browser { padding: 8px 10px; gap: 6px; }
 }
 

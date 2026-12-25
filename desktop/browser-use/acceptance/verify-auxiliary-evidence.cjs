@@ -5,6 +5,7 @@ const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const {isDeepStrictEqual: same} = require('node:util');
 const {packageKey, samePackage} = require('./package-identity.cjs');
+const {releaseEvidence} = require('./release-evidence.cjs');
 const {validateTrace} = require('./preview-evidence.cjs');
 const {summarizeEvidence, inspectCrossSession, inspectRounds, frameSources} = require('./summarize-evidence.cjs');
 const {transferIssue, verifyPluginEvidence} = require('./verify-plugin-evidence.cjs');
@@ -185,7 +186,7 @@ function dualIssue(report, base, result) {
   return dualLayoutIssue(a,result);
 }
 
-function verifyAuxiliaryEvidence(reports) {
+function verifyAuxiliaryEvidence(reports, {requireRelease = false} = {}) {
   const defaults = [], plugins = [], observations = [], issues = [];
   const results = Object.fromEntries(['quiet','watch','manual','auto','cancel','twins','twinsWatch','appearance','dual']
     .map(key => [key,{status:'untested'}]));
@@ -213,10 +214,18 @@ function verifyAuxiliaryEvidence(reports) {
       else if (key === 'appearance') field = appearanceIssue(r,base);
       else if (key === 'cancel') field = cancelIssue(r,base);
       else if (key.startsWith('twins')) field = twinIssue(r,base,key === 'twinsWatch');
-      else field = samePackage(r.package,base) ? crossIssue(r,key) : 'package';
+      else if (!samePackage(r.package,base)) field = 'package';
+      else {
+        field = crossIssue(r,key);
+        const cross = r.attempts?.[0]?.cross;
+        if (cross) {
+          record.release = releaseEvidence(cross,requireRelease);
+          if (record.release.status === 'fail') field ??= 'cross.release.' + record.release.field;
+        }
+      }
     } catch { field = 'malformed'; }
     if (field) {
-      results[key] = {status:'fail',field};
+      results[key] = {status:'fail',field,...(record.release && field !== 'duplicate' ? {release:record.release} : {})};
       issues.push(key+'.'+field);
     } else {
       if (r.fixture === 'cross-session') record.frames = frameSources(r.attempts[0]);
@@ -229,10 +238,11 @@ function verifyAuxiliaryEvidence(reports) {
 }
 
 if (require.main === module) {
-  const result = verifyAuxiliaryEvidence(process.argv.slice(2).map(file => {
+  const requireRelease = process.argv[2] === '--require-release';
+  const result = verifyAuxiliaryEvidence(process.argv.slice(requireRelease ? 3 : 2).map(file => {
     try { return JSON.parse(fs.readFileSync(file,'utf8')); } catch { return null; }
-  }));
+  }), {requireRelease});
   console.log(JSON.stringify(result,null,2));
   if (result.issues.length) process.exitCode = 1;
 }
-module.exports = {verifyAuxiliaryEvidence};
+module.exports = {verifyAuxiliaryEvidence,releaseEvidence};

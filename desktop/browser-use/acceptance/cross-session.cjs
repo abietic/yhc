@@ -29,7 +29,7 @@ async function waitFor(fn, limit = 20000) {
 
 async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
   const { main, sessionID: A, app, root, port, receipt, phase } = ctx;
-  const t = (receipt.cross = { checks: [], automatic, quietBatch, checkWatch }),
+  const t = (receipt.cross = { checks: [], releaseVersion: 1, automatic, quietBatch, checkWatch }),
     browser = 'browserUse',
     nativeRoute = 'chatComputer',
     legacy = 'chatBrowser';
