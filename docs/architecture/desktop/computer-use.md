@@ -155,6 +155,8 @@ sequenceDiagram
 
 **Open preview 的 Chromium 由 YHC 创建并回收。** AppServer 启动包内的 `yhc serve browser-preview`，Go MCP 驱动 Node worker。独立的 guardian 使用匿名 CDP 管道控制带临时 profile 的 Chromium，worker 失联时负责关闭浏览器并删除 profile。Desktop 启动后端时传入 `--exit-on-stdin-close`，宿主退出关闭管道后，后端进入关停流程。MCP stdio 释放所拥有的进程树，成功关闭后触发该连接私有目录的清理。[隔离进程所有者](../../../desktop/browser-use/chromium-owner.cjs) · [后端宿主生命周期 `runServeApp`](../../../cmd/yhc/cmd/serve_app.go) · [传输关闭 `stdioProcessTransport.Close`](../../../engine/mcp/stdio_transport.go)
 
+**会话的私有控制目录。** 传输关闭、主动断开和会话退出共用[同一份目录身份](../../../server/appserver/desktop_directory.go)。清理前核对原目录，通过目录句柄删除其内容。移除根目录前先独占一个临时名称，再核对移入的目录身份。遇到目录仍有内容或暂时忙时，最多再试五次，等待合计 310 ms。路径被替换或清理未确认时，主动断开返回 `browser_disconnect_failed` 并保留原挂载标识供再次断开。会话关闭会报告失败。列表中已移除会话不能单独证明目录已释放。
+
 ## 启动依赖
 
 | 失败阶段 | 先检查 | 对照材料 |

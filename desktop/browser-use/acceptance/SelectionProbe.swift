@@ -4,7 +4,7 @@ import ApplicationServices
 // A disposable, test-only AX target. No PID, window ID, text or command is
 // accepted from the caller. Both windows belong to our own child process.
 let arguments = CommandLine.arguments
-guard arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--fixture") else { exit(2) }
+guard validArguments(arguments) else { exit(2) }
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
 func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: file(name).path) }
@@ -39,24 +39,57 @@ func fixture() {
     let token = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: editor, queue: .main) { _ in
         record.changes.append(editor.string)
     }
+    target.isReleasedWhenClosed = false
+    var replacement: (NSWindow, NSTextView)?
+    var injected = false
     var tick = 0
     Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
         tick += 1
         if tick == 3 { try? save("ready", [:]) }
-        if let view = target.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        if !injected && exists("interfere"), let conflict = scenario {
+            guard editor.string == "abcdefg", editor.selectedRange() == NSRange(location: 1, length: 5),
+                  record.changes.isEmpty else { exit(3) }
+            switch conflict {
+            case .content:
+                editor.string = "changed"
+                editor.setSelectedRange(NSRange(location: 1, length: 5))
+            case .range: editor.setSelectedRange(NSRange(location: 2, length: 0))
+            case .readonly: editor.isEditable = false
+            case .reopen:
+                target.close()
+                replacement = window(30, "abcdefg")
+                replacement?.1.setSelectedRange(NSRange(location: 1, length: 5))
+            }
+            injected = true
+            try? save("changed", [:])
+        }
+        let (current, field) = replacement ?? (target, editor)
+        if let view = current.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: image)
             try? image.representation(using: .jpeg, properties: [:])?.write(to: file(String(format: "%06d.jpg", tick * 100)))
         }
         if exists("finish") || tick > 300 || getppid() == 1 {
-            try? save("target.json", ["changes": record.changes, "sibling": sibling.string, "value": editor.string,
-                                     "background": !target.isKeyWindow && !other.isKeyWindow && !app.isActive])
+            let r = field.selectedRange()
+            try? save("target.json", [
+                "changes": record.changes, "sibling": sibling.string, "value": field.string,
+                "original": editor.string, "range": [r.location,r.location + r.length],
+                "editable": field.isEditable, "injected": injected, "reopened": replacement != nil,
+                "background": !target.isKeyWindow && !other.isKeyWindow && !current.isKeyWindow && !app.isActive,
+            ])
             NotificationCenter.default.removeObserver(token)
             app.terminate(nil)
         }
     }
     app.run()
 }
-if arguments.count == 3 { fixture(); exit(0) }
+enum Conflict: String { case content, range, readonly, reopen }
+func validArguments(_ args: [String]) -> Bool {
+    let rest = args.dropFirst(2)
+    let modes = rest.first == "--fixture" ? rest.dropFirst() : rest
+    return args.count >= 2 && (modes.isEmpty || (modes.count == 1 && Conflict(rawValue: modes.first!) != nil))
+}
+let scenario = arguments.count > 2 ? Conflict(rawValue: arguments.last!) : nil
+if arguments.count >= 3 && arguments[2] == "--fixture" { fixture(); exit(0) }
 // A fresh directory keeps stale results and control files out of this run.
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
 
@@ -94,13 +127,14 @@ func available(_ node: AXUIElement) -> Bool {
     get(node, kAXRoleAttribute) as? String == kAXTextAreaRole && canSet(node, kAXValueAttribute) &&
         canSet(node, selection) && canSet(node, selected) && range(node) != nil
 }
-var report: [String: Any] = ["passed": false]
+var writes = 0
+var report: [String: Any] = ["passed": false, "scenario": scenario?.rawValue ?? "stable"]
 func run() throws {
     try require(AXIsProcessTrusted(), .access)
     let own = URL(fileURLWithPath: CommandLine.arguments[0])
     let target = Process(), front = Process()
     target.executableURL = own
-    target.arguments = [folder.path, "--fixture"]
+    target.arguments = [folder.path, "--fixture"] + arguments.dropFirst(2)
     front.executableURL = own.deletingLastPathComponent().appendingPathComponent("ForegroundEditor")
     front.arguments = [folder.path]
     try target.run()
@@ -149,6 +183,18 @@ func run() throws {
         report["observations"] = observations
         try require(value == expected && (location == nil || (location == r.location && length == r.length)), .readback)
     }
+    func conflict(_ before: String, _ start: Int, _ length: Int) throws -> Conflict? {
+        let currentWindows = windows()
+        try require(currentWindows.count == 2, .fixture)
+        if !currentWindows.contains(where: { CFEqual($0, window) }) { return .reopen }
+        try require(children(window).contains { CFEqual($0, editor) }, .stale)
+        guard let value = get(editor,kAXValueAttribute) as? String,
+              let current = range(editor) else { throw Failure.unsupported }
+        if !available(editor) { return .readonly }
+        if value != before { return .content }
+        if current.location != start || current.length != length { return .range }
+        return nil
+    }
     try observe("abcdefg")
     for (before, start, length, text, after, caret) in [
         ("abcdefg", 1, 5, "中文🙂", "a中文🙂g", 5), ("a中文🙂g", 3, 0, "Z", "a中文Z🙂g", 4)
@@ -161,8 +207,18 @@ func run() throws {
         try observe(before, start, length)
         usleep(350_000)
         try checkFocus()
-        guard let current = range(editor), current.location == start, current.length == length,
-              get(editor,kAXValueAttribute) as? String == before, available(editor) else { throw Failure.stale }
+        if scenario != nil {
+            try save("interfere", [:])
+            try wait("changed")
+            try checkFocus()
+        }
+        if let reason = try conflict(before, start, length) {
+            report["stopped"] = reason.rawValue
+            try require(reason == scenario, .stale)
+            break
+        }
+        try require(scenario == nil, .stale)
+        writes += 1
         try require(AXUIElementSetAttributeValue(editor, selected as CFString, text as CFString) == .success, .unsupported)
         try observe(after, caret)
     }
@@ -171,11 +227,25 @@ func run() throws {
 do {
     try run()
 } catch { report["failure"] = String(describing: error) }
+report["writeRequests"] = writes
+func matches(_ target: [String: Any]) -> Bool {
+    guard let changes = target["changes"] as? [String], let value = target["value"] as? String else { return false }
+    guard let scenario else {
+        return writes == 2 && changes == ["a中文🙂g","a中文Z🙂g"] && value == "a中文Z🙂g" &&
+            target["injected"] as? Bool == false
+    }
+    let expected = scenario == .content ? "changed" : "abcdefg"
+    return writes == 0 && changes.isEmpty && report["stopped"] as? String == scenario.rawValue &&
+        target["injected"] as? Bool == true && target["reopened"] as? Bool == (scenario == .reopen) &&
+        target["editable"] as? Bool == (scenario != .readonly) && value == expected &&
+        target["original"] as? String == expected &&
+        target["range"] as? [Int] == (scenario == .range ? [2,2] : [1,6])
+}
 if let target = try? read("target.json"), let focus = try? read("focus.json") {
     report["target"] = target
     report["focus"] = focus
     let sent = focus["keysSent"] as? Int ?? 0
-    report["passed"] = report["failure"] == nil && target["changes"] as? [String] == ["a中文🙂g","a中文Z🙂g"] &&
+    report["passed"] = report["failure"] == nil && matches(target) &&
         target["sibling"] as? String == "unchanged" && target["background"] as? Bool == true &&
         sent >= 10 && focus["keysReceived"] as? Int == sent && focus["outside"] as? Int == 0 &&
         focus["allExpected"] as? Bool == true

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {controlTrace} from '../browser-use/acceptance/control-trace.cjs';
 import {validateTrace, errors} from '../browser-use/acceptance/cross-session.cjs';
 
 function example(automatic) {
@@ -107,4 +111,39 @@ test('single-window captures need exactly one owned computer and a complete log'
   events.unshift({pid:5,kind:'textedit',name:'ready',ms:1});
   assert.equal(read(), null);
   assert.equal(captureCounts(owners, [], 'unknown'), null);
+});
+
+test('closing B keeps delayed and replaced directories separate from final sweep totals', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'cross-trace-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const a = path.join(root,'keep'), b = path.join(root,'old');
+  fs.mkdirSync(a);
+  fs.mkdirSync(b);
+  const receipt = {};
+  let time = 0;
+  const trace = controlTrace(receipt, () => time);
+  trace.track(a,process.pid,'browser1');
+  trace.track(b,process.pid,'textedit2');
+  trace.track(b,process.pid,'textedit2');
+  fs.rmdirSync(b);
+  time = 10;
+  assert.equal(trace.released([a,b]),false);
+  assert.equal(receipt.directories[1].absent,10);
+  time = 10000;
+  trace.mark('timedOut');
+  fs.renameSync(a,a+'.old');
+  fs.symlinkSync(a+'.old',a,'dir');
+  trace.mark('beforeSweep');
+  assert.equal(trace.released([a]),false);
+  assert.ok(fs.existsSync(a));
+  fs.unlinkSync(a);
+  time++;
+  trace.mark('afterSweep');
+  assert.equal(receipt.directories.length,2);
+  assert.equal(receipt.directories[0].timedOut,'present');
+  assert.equal(receipt.directories[0].beforeSweep,'replaced');
+  assert.equal(receipt.directories[0].afterSweep,'absent');
+  assert.equal(receipt.directories[0].absent,10001);
+  assert.ok(!JSON.stringify(receipt).includes(root));
+  assert.ok(!('pid' in receipt.directories[0]));
 });

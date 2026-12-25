@@ -127,7 +127,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   const tracing = scenario?.name === 'cross-session';
   const watchOnly = quietBatch || scenario?.checkWatch;
   const manual = noPreview || (tracing && !scenario.automatic);
-  let app, main, session, resources, fixture, recovery, captures;
+  let app, main, session, resources, fixture, recovery, captures, observeTeardown;
   const status = type => main.evaluate(([type, id]) => window.yhcDesktop[type]('status', id), [type, session]);
   async function drop(type) {
     const entry = await status(type);
@@ -256,7 +256,8 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
         const ctx = {main, sessionID:session, number:fixture.number, decoyNumber:fixture.decoyNumber,
           readField:fixture.readField, pixels, orders, signal};
         if (scenario) {
-          await scenario.exercise({...ctx, root, receipt, phase, app, captures, port:fixture.port, script:recovery.script});
+          await scenario.exercise({...ctx, root, receipt, phase, app, captures, port:fixture.port, script:recovery.script,
+            onTeardown: callback => { observeTeardown = callback; }});
         } else {
           receipt.turn = {};
           await runCrossWindowTurn({...ctx, evidence:receipt.turn});
@@ -281,6 +282,7 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     if (Number.isInteger(error.status)) receipt.childExitCode = error.status;
     receipt.failedPhase = receipt.phase;
   } finally {
+    observeTeardown?.('beforeCleanup');
     const cleanup = receipt.cleanup = {passed:false};
     let ownershipChecked = true;
     try {
@@ -305,7 +307,9 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     }
     try {
       await closeElectron(app);
+      observeTeardown?.('beforeSweep');
       if (resources) await resources.finish(cleanup);
+      observeTeardown?.('afterSweep');
     } finally {
       try {
         try {

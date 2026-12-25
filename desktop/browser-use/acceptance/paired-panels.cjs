@@ -55,7 +55,7 @@ async function facts(page, project, id) {
   assert.deepEqual(values.slice(0,2),[project,id]);
 }
 
-async function exercise({root, desktop, pages, ids, cli, environment, verifyListener, browser}) {
+async function exercise({root, desktop, pages, ids, cli, environment, verifyListener, browser, transition}) {
   const plugin = path.join(root,'session-facts');
   fs.cpSync(path.resolve(__dirname,'../../../examples/plugins/session-facts'),plugin,{recursive:true});
   const file = path.join(plugin,'plugin.json'), good = fs.readFileSync(file);
@@ -142,6 +142,16 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
   }
   for (const [i,page] of pages.entries()) await select(page,i,i);
   command('install',plugin);
+  if (transition) {
+    const checks = await require('./paired-transition.cjs').transitions({
+      pages,desktop,ids,command,file,good,verifyListener,tab,facts,projects,select,draft,
+    });
+    await browser.close();
+    assert.ok(pages[1].isClosed() && !browser.isConnected());
+    await facts(pages[0],projects[0],ids[0]);
+    verifyListener('web-closed');
+    return {checks,webClosed:true,desktopResponsive:true};
+  }
   for (const [i,page] of pages.entries()) {
     await tab(page).click();
     await prepare(page,i,i);
@@ -185,7 +195,7 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
     webClosed:true,desktopResponsive:true,fallbackFocused:true};
 }
 
-async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnvironment}) {
+async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnvironment,transition = false}) {
   const root = fs.mkdtempSync('/private/tmp/yhc-panel-pair-');
   let desktop, browser, backendPID, result;
   try {
@@ -210,8 +220,9 @@ async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnviron
     assert.ok(protocol === 'http:' && hash.startsWith('#pair=') && hash.length > 6);
     const pid = desktop.process().pid;
     backendPID = listenerFor(pid,origin);
-    browser = await chromium.launch({executablePath:chromiumPath,headless:true,env:environment,args:['--use-mock-keychain']});
-    const web = await browser.newPage({viewport:{width:1520,height:980}});
+    browser = await chromium.launch({executablePath:chromiumPath,headless:!transition,env:environment,args:['--use-mock-keychain']});
+    const web = transition ? await (await browser.newContext({viewport:{width:1520,height:980}})).newPage() :
+      await browser.newPage({viewport:{width:1520,height:980}});
     web.setDefaultTimeout(16_000);
     await web.goto(pair);
     await web.locator('html[data-yhc-bootstrap=ready]').waitFor({state:'attached'});
@@ -225,7 +236,7 @@ async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnviron
       verified.push(step);
     }
     verifyListener('paired');
-    result = await exercise({root,desktop,pages:[page,web],ids,cli,environment,verifyListener,browser});
+    result = await exercise({root,desktop,pages:[page,web],ids,cli,environment,verifyListener,browser,transition});
     result.sharedListener = verified;
     result.pairFragmentCleared = true;
   } finally {

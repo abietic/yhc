@@ -70,18 +70,40 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
   const { processTable, descendants, commandArgument, isPrivateControlDirectory } = require(
     path.join(__dirname, 'packaged-cleanup.cjs')
   );
+  const release = require('./control-trace.cjs').controlTrace(t.release = {});
+  const owners = new Map();
+  ctx.onTeardown?.(release.mark);
   const dirs = () => {
     const rows = descendants(processTable(), app.process().pid);
     ctx.captures?.sample(rows);
     return new Set(
       rows
         .filter((r) => / serve (browser-preview|native-use) /.test(r.command))
-        .map((r) => commandArgument(r.command, '--control-dir'))
+        .map((r) => {
+          const dir = commandArgument(r.command, '--control-dir');
+          owners.set(dir, {pid:r.pid, browser:r.command.includes(' serve browser-preview ')});
+          return dir;
+        })
         .filter((r) => r && isPrivateControlDirectory(r) && fs.existsSync(r))
     );
   };
   const added = (before) => [...dirs()].filter((x) => !before.has(x));
-  const removed = async (xs) => waitFor(() => xs.every((x) => !fs.existsSync(x)), 10000);
+  const track = (paths, generation, textGeneration = generation) => {
+    for (const dir of paths) {
+      const {pid, browser} = owners.get(dir);
+      release.track(dir, pid, browser ? 'browser' + generation : 'textedit' + textGeneration);
+    }
+  };
+  const removed = async (xs) => {
+    try {
+      await waitFor(() => release.released(xs), 10000);
+    } catch (error) {
+      release.mark('timedOut');
+      throw error;
+    }
+  };
+  const timer = setInterval(release.sample, 40);
+  timer.unref();
   let opened = false;
   try {
     step('both-mounted');
@@ -209,12 +231,15 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
     ok();
     const oldDirs = added(orig);
     assert.equal(oldDirs.length, 1);
+    track(oldDirs, 1);
     step('name-conflict');
     await reject(invoke(browser, 'preview', port, B), 'browser_busy');
     await present(nativeRoute, old, B);
     ok();
     step('remove-via-new');
+    release.mark('dropOldText');
     await drop(nativeRoute, old, B);
+    release.mark('oldTextDetached');
     await removed(oldDirs);
     assert.equal((await invoke(legacy, 'status', undefined, B)).state, 'none');
     ok();
@@ -238,7 +263,10 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
     step('concurrent-remount');
     const prev = added(orig);
     assert.equal(prev.length, 2);
+    track(prev, 1, 2);
+    release.mark('dropBrowser');
     await drop(browser, other, B);
+    release.mark('browserDetached');
     assert.equal(added(orig).length, 1);
     await Promise.all([
       reject(invoke(legacy, 'disconnect', other.id, B)),
@@ -254,11 +282,15 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
     assert.equal(replaceDirs.length, 2);
     assert.equal(replaceDirs.filter((x) => prev.includes(x)).length, 1);
     step('remove-via-legacy');
+    track(replaceDirs, 2);
+    release.mark('dropReplacement');
     await drop(legacy, again, B);
+    release.mark('replacementDetached');
     await present(nativeRoute, cur, B);
     ok();
     step('close-b-while-attached');
     await select(A);
+    release.mark('closeB');
     await main.evaluate((id) => window.yhcDesktop.api('closeSession', { sessionID: id }), B);
     assert(
       await main.evaluate(
@@ -267,9 +299,12 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
       )
     );
     ok();
-    await removed([...prev, ...replaceDirs]);
+    release.mark('removedFromList');
+    await removed([...new Set([...prev, ...replaceDirs])]);
+    release.mark('confirmed');
     assert.deepEqual(dirs(), orig);
-    t.privateDirectoriesReleased = 4;
+    t.privateDirectoriesReleased = new Set([...oldDirs, ...prev, ...replaceDirs]).size;
+    assert.equal(t.privateDirectoriesReleased, 4);
     step('return-a');
     await present(browser, w);
     await present(nativeRoute, n);
@@ -292,6 +327,8 @@ async function exercise(ctx, {automatic, quietBatch, checkWatch}) {
     assert.equal(t.checks.length, 15);
   } finally {
     try {
+      clearInterval(timer);
+      release.mark('endScenario');
       t.trace = await traceFor(app);
     } finally {
       if (opened) probe('close');

@@ -91,9 +91,12 @@ src=desktop/browser-use/acceptance
 xcrun swiftc "$src/ForegroundEditor.swift" -o "$work/ForegroundEditor"
 xcrun swiftc "$src/SelectionProbe.swift" -o "$work/SelectionProbe"
 "$work/SelectionProbe" "$work/result"
+for case_name in content range readonly reopen; do
+  "$work/SelectionProbe" "$work/$case_name" "$case_name" || exit 1
+done
 ```
 
-[探针](SelectionProbe.swift)只写 AX 选区和已选文本。检查替换后 `a中文🙂g` 的 UTF-16 光标为 5，在表情前插入后 `a中文Z🙂g` 为 4。正文恰好修改两次，同名窗不变，只读和无选区控件均不可写，前台定向按键全部收到。暂停、过期引用和窗口替换继续由上面的实包归属验收检查。此处没有新增生产动作，`type_text` 仍替换整个字段。
+[探针](SelectionProbe.swift)只写 AX 选区和已选文本。检查替换后 `a中文🙂g` 的 UTF-16 光标为 5，在表情前插入后 `a中文Z🙂g` 为 4。正文恰好修改两次，同名窗不变，只读和无选区控件均不可写，前台定向按键全部收到。四个冲突对照由测试窗口在选中后改正文、移动光标、改只读或关闭后同名重开。分别检查 `selection.json` 中的停止原因、目标自身变化和正文写入请求。每组必须在对应检查停止，`writeRequests` 为 0，原值和选区符合该组预期，禁止重试。前台只接收发给测试进程的合成输入。暂停、过期引用和窗口替换继续由上面的实包归属验收检查。此处没有新增生产动作，`type_text` 仍替换整个字段。
 
 ## 双挂载时验证草稿、选区和键盘操作
 
@@ -145,6 +148,13 @@ node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json pa
 [共享后端专项](paired-panels.cjs)使用一次性 HOME，在测试浏览器中消费桌面的配对链接。只检查该桌面进程的 `yhc` 子进程及其回环监听端口。安装后，两个客户端分别打开不同项目，互换会话再放行两条真实目录响应，随后损坏、修复、切回并停用插件。每步核对面板、当前项目、会话、草稿焦点和选区。主动切换后的 `switches` 在脚本聚焦前取样。另测 `returns`，两端切回均不抢焦点，用 Shift+Tab 返回后选区应为 1–3，首个字符替换选中内容。切到另一个已有选区的草稿，点击开头应停在 0–0。之后才重新设置七步检查所用选区。旧记录缺少 `returns` 时沿用原成绩，主动返回未测。关闭 Web 后再在 Desktop 启停面板，检查插件标签失焦后回到 Activity 及后端退出。
 
 [离线核验](paired-evidence.cjs)要求两份原回执通过、三份包身份一致、七步共 14 条记录齐全，并核对同一监听进程与退出清理。只有前两份且均通过时显示 `untested`。`paired.json` 单列，不传给原九项辅助核验。
+
+在已解锁的 macOS 上另跑[切换与停用组合](paired-transition.cjs)。它会打开独立的测试浏览器，使用现有管道连接。Web 切换到空白标签，Desktop 隐藏测试窗。两端各暂缓带唯一标题的真实响应，再切项目，分别让草稿或插件标签持焦。隐藏后停用，等另一端确认再恢复并放行。脚本在当前锁定的 Playwright 连接上取消焦点模拟，Desktop 还须确认原生窗口持焦。必须观察到隐藏和恢复事件，过期标题不得出现。检查草稿、焦点回退和重新启用后的项目与会话。四项单列，原七步及辅助判分不变。
+
+```bash
+node desktop/browser-use/acceptance/workbench-panels.cjs --paired-transition
+node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.json web.json paired.json transition.json
+```
 
 `panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
 
@@ -250,6 +260,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 `dailyChromeChecks` 以启动前为基准，记录日常 Chrome 的数量、新增数和消失数。双标签本地脚本在归还、像素与前台按键检查完成后另采一次，再按原规则在用例关闭和最终退出时核对进程集合。数量相同也可能发生替换。缺少中途记录不推断期间无变化。验收临时目录和进程残留另查 `fixtureRemoved` 和 `remainingProfileProcesses`。
 
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
+
+跨会话的 `attempts[].cross.release` 记录 B 的两次 TextEdit、两次浏览器挂载。按[相对毫秒和目录状态](control-trace.cjs)区分进程退出、首次确认目录消失、断开、从列表移除与测试收尾。未观测到的时间留空，不写目录路径和 PID。触发 `timedOut` 时保留当时每个目录的状态，随后清理成功也不改变原判。最终 `cleanup.controlDirectories` 只统计收尾器采到的浏览器目录，不能代替 B 的四个目录检查。原 10 秒等待、15 项检查和历史回执判分保持不变。
 
 要核对原生取帧来源，在上面四条 `cross-session.cjs` 命令前加 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。[观察器](native-captures.cjs)仅订阅两个原生助手的调试类别，按本轮应用路径及子进程过滤。助手在启动服务和调用 `SCScreenshotManager.captureImage` 前分别发出固定的 `ready`、`capture` 标记。回执 `attempts[].nativeCaptures` 按通用窗口和 TextEdit 分列相对观察起点的毫秒数，不含画面、标题或进程号。缺少任一挂载的启动标记或日志流中断时为 `null`。用辅助核验检查严格组两项为零、主动 Watch 两项均有取帧。未开启观察器时不推断取帧次数。系统整机计数和实际弹窗单列。
 

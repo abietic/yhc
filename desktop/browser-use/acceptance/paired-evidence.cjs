@@ -63,11 +63,40 @@ function verifyPairedEvidence(reports) {
     ...(pairs[0].result.returns ? {editingReturns:2} : {})};
 }
 
+// Check transitions separately, on the same package as a complete --paired run.
+function verifyTransitions(reports) {
+  const extra = reports.filter(r => r?.fixture === 'transition');
+  const pair = verifyPairedEvidence(reports.filter(r => r?.fixture !== 'transition'));
+  if (pair.status !== 'pass') return {status:'fail',field:'paired'};
+  if (!extra.length) return {status:'untested'};
+  if (extra.length !== 1) return {status:'fail',field:'duplicate'};
+  const [report] = extra;
+  const base = reports.find(r => r.fixture === 'paired').package;
+  if (report.mode !== 'workbench' || !samePackage(report.package,base) || report.cliCommit !== base.commit ||
+      report.defaultReproduced !== true || !same(report.linked,[])) return {status:'fail',field:'package'};
+  const r = report.result;
+  if (report.passed !== true || report.cleaned !== true || r?.fixtureRemoved !== true ||
+      r.backendExited !== true || r.webClosed !== true || r.desktopResponsive !== true) {
+    return {status:'fail',field:'cleanup'};
+  }
+  const checks = ['Web','Desktop'].flatMap(surface => ['draft','tab'].map(focus => ({
+    surface,project:(surface==='Web') === (focus==='draft') ? 'alpha' : 'beta',
+    focus,focusID:focus==='draft' ? 'prompt' : 'activity-tab',
+    focused:true,held:true,peerDisabled:true,events:['hidden','visible'],rendered:false,draftPreserved:true,sessionMatches:true,
+  })));
+  const listener = ['paired',...checks.map(c => c.surface+'-'+c.focus),'web-closed'];
+  if (r.pairFragmentCleared !== true || !same(r.sharedListener,listener)) return {status:'fail',field:'listener'};
+  if (!same(r.checks,checks)) return {status:'fail',field:'checks'};
+  return {status:'pass',commit:base.commit,transitions:checks.length};
+}
+
 if (require.main === module) {
-  const result = verifyPairedEvidence(process.argv.slice(2).map(file => {
+  const transition = process.argv[2] === '--transition';
+  const verify = transition ? verifyTransitions : verifyPairedEvidence;
+  const result = verify(process.argv.slice(transition ? 3 : 2).map(file => {
     try { return JSON.parse(fs.readFileSync(file,'utf8')); } catch { return null; }
   }));
   console.log(JSON.stringify(result,null,2));
   if (result.status === 'fail') process.exitCode = 1;
 }
-module.exports = {verifyPairedEvidence};
+module.exports = {verifyPairedEvidence,verifyTransitions};
