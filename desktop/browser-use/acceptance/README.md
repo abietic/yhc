@@ -91,9 +91,12 @@ src=desktop/browser-use/acceptance
 xcrun swiftc "$src/ForegroundEditor.swift" -o "$work/ForegroundEditor"
 xcrun swiftc "$src/SelectionProbe.swift" -o "$work/SelectionProbe"
 "$work/SelectionProbe" "$work/result"
+for case_name in content range readonly reopen; do
+  "$work/SelectionProbe" "$work/$case_name" "$case_name" || exit 1
+done
 ```
 
-[探针](SelectionProbe.swift)只写 AX 选区和已选文本。检查替换后 `a中文🙂g` 的 UTF-16 光标为 5，在表情前插入后 `a中文Z🙂g` 为 4。正文恰好修改两次，同名窗不变，只读和无选区控件均不可写，前台定向按键全部收到。暂停、过期引用和窗口替换继续由上面的实包归属验收检查。此处没有新增生产动作，`type_text` 仍替换整个字段。
+[探针](SelectionProbe.swift)只写 AX 选区和已选文本。检查替换后 `a中文🙂g` 的 UTF-16 光标为 5，在表情前插入后 `a中文Z🙂g` 为 4。正文恰好修改两次，同名窗不变，只读和无选区控件均不可写，前台定向按键全部收到。四个冲突对照由测试窗口在选中后改正文、移动光标、改只读或关闭后同名重开。分别检查 `selection.json` 中的停止原因、目标自身变化和正文写入请求。每组必须在对应检查停止，`writeRequests` 为 0，原值和选区符合该组预期，禁止重试。前台只接收发给测试进程的合成输入。暂停、过期引用和窗口替换继续由上面的实包归属验收检查。此处没有新增生产动作，`type_text` 仍替换整个字段。
 
 ## 双挂载时验证草稿、选区和键盘操作
 
