@@ -243,6 +243,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 
 本地脚本的 `--signed-in` 和 `--signed-in-watch` 在归还后记录 `cases.handoff.frameTrace`。以安装观察器为相对时间零点（毫秒），对照点击、源页变色、读回、归还授权版本与独立的预览版本、同一浮窗的帧请求序号及返回色、解码、图像加载和实际取样。只记录测试色块和匹配结果，不保留图像、地址或会话 ID。最多记录 128 次请求、256 个渲染事件，未观察到的环节不能推断为成功。加载事件不代表物理显示。颜色仍以原 12 秒内的取样为准，随后才做同网址换标签的拒绝归还测试。
 
+单击验收用 `clickRequested`、`clickOutput`、`buttonEvents`、`click` 分开记录工具请求、工具回包、第二页按钮事件和服务收到有效请求的时刻。`toolError` 和 `toolTimeout` 仅在回包匹配相应标记时记录，缺失不能证明工具成功。脚本等第二页显示完成标记后才请求最终快照，`actionComplete` 是观察到标记的时刻。工具回包可能早于页面请求。仍须一次有效请求、无重复、快照读回和紫色取样全部通过。整个回合沿用 45 秒限时，无补点。`closedTab` 记录同网址替代页测试的暂停版本及归还尝试后的后端状态与版本。
+
 运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
 
 `dailyChromeChecks` 以启动前为基准，记录日常 Chrome 的数量、新增数和消失数。双标签本地脚本在归还、像素与前台按键检查完成后另采一次，再按原规则在用例关闭和最终退出时核对进程集合。数量相同也可能发生替换。缺少中途记录不推断期间无变化。验收临时目录和进程残留另查 `fixtureRemoved` 和 `remainingProfileProcesses`。
