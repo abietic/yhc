@@ -72,6 +72,19 @@ func (d *controlDirectory) sweep(removeDir func(string) error) error {
 	if err != nil || !current.IsDir() || !os.SameFile(d.identity, current) {
 		return errControlCleanup
 	}
+	// Windows opens the root without delete sharing. Close the handle
+	// before trying to rename the directory on any platform.
+	if err := d.removeContents(); err != nil {
+		return err
+	}
+	current, err = os.Lstat(d.path)
+	if err != nil || !current.IsDir() || !os.SameFile(d.identity, current) {
+		return errControlCleanup
+	}
+	return removeDir(d.path)
+}
+
+func (d *controlDirectory) removeContents() error {
 	root, err := os.OpenRoot(d.path)
 	if err != nil {
 		return err
@@ -90,11 +103,7 @@ func (d *controlDirectory) sweep(removeDir func(string) error) error {
 			return err
 		}
 	}
-	current, err = os.Lstat(d.path)
-	if err != nil || !current.IsDir() || !os.SameFile(d.identity, current) {
-		return errControlCleanup
-	}
-	return removeDir(d.path)
+	return nil
 }
 
 // Claim the final name before unlinking. The public socket path can be

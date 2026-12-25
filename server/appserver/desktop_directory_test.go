@@ -128,9 +128,6 @@ func TestControlDirectoryRetryChecksIdentityAndError(t *testing.T) {
 }
 
 func TestControlDirectoryConcurrentTeardown(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("private desktop sockets")
-	}
 	d, err := reserveControlDirectory(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
