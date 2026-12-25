@@ -12,6 +12,10 @@ function tab(preview, selected = true) {
   page.isClosed = () => false;
   page.url = () => url;
   page.mainFrame = () => page;
+  page.evaluate = async expression => {
+    assert.equal(expression, '1');
+    return 1;
+  };
   page.screencast = {
     async start(options) {
       assert.equal(options.path, undefined);
@@ -97,6 +101,58 @@ test('handoff follows the same page across navigation and rejects a replacement 
   assert.equal(await current(), '');
   tab(preview);
   assert.notEqual(await current(), original);
+});
+
+test('a stale selected Page cannot authorize handback before its close event arrives', async () => {
+  const preview = new adapter.ChromePreview();
+  const {page} = tab(preview);
+  const current = () => preview.request({action:'current-page'});
+  const original = await current();
+  assert.ok(original.page);
+  const verify = page.evaluate;
+  page.evaluate = async () => { throw new Error('session detached'); };
+  assert.deepEqual(await current(), {page:''});
+  assert.equal(preview.current().page, page);
+  assert.equal(preview.watching, false);
+  page.evaluate = verify;
+  assert.deepEqual(await current(), original);
+});
+
+test('handoff attests a single live document even if selection changes during the check', async () => {
+  for (const event of ['close','crash','switch','navigate']) {
+    const preview = new adapter.ChromePreview();
+    const {page, handle, navigate} = tab(preview);
+    const pending = Promise.withResolvers();
+    page.evaluate = () => pending.promise;
+    const reply = preview.request({action:'current-page'});
+    if (event === 'navigate') navigate(page.url());
+    else {
+      if (event === 'switch') handle.selected = false;
+      else page.emit(event);
+      tab(preview);
+    }
+    pending.resolve(1);
+    assert.deepEqual(await reply, {page:''}, event);
+  }
+});
+
+test('an unresponsive target fails closed without accumulating probes or accepting late success', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const preview = new adapter.ChromePreview();
+  const {page} = tab(preview);
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  page.evaluate = () => { calls++; return pending.promise; };
+  const current = () => preview.request({action:'current-page'});
+  const first = current();
+  t.mock.timers.tick(999);
+  assert.deepEqual(await first, {page:''});
+  assert.deepEqual(await current(), {page:''});
+  assert.equal(calls, 1);
+  pending.resolve(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok((await current()).page);
+  assert.equal(calls, 2);
 });
 
 test('a busy viewer cannot keep a silent Chrome stream alive with cached replies', async t => {
