@@ -81,6 +81,20 @@ node desktop/browser-use/acceptance/native-desktop.cjs
 
 使用本地脚本服务，不读真实模型密钥。命令输出 JSON 回执路径，任一阶段失败立即停止。结果仅代表专用测试窗口和本次实包。
 
+### 验证 macOS 后台控件的选区能力
+
+在已有辅助功能权限的 macOS 会话中，从仓库根运行。只使用探针创建的两个同名窗口和前台编辑器。输出目录须为新目录，包含 `selection.json` 和目标控件的逐帧图像。无需系统录屏，缺权限时停止。
+
+```sh
+work=$(mktemp -d)
+src=desktop/browser-use/acceptance
+xcrun swiftc "$src/ForegroundEditor.swift" -o "$work/ForegroundEditor"
+xcrun swiftc "$src/SelectionProbe.swift" -o "$work/SelectionProbe"
+"$work/SelectionProbe" "$work/result"
+```
+
+[探针](SelectionProbe.swift)只写 AX 选区和已选文本。检查替换后 `a中文🙂g` 的 UTF-16 光标为 5，在表情前插入后 `a中文Z🙂g` 为 4。正文恰好修改两次，同名窗不变，只读和无选区控件均不可写，前台定向按键全部收到。暂停、过期引用和窗口替换继续由上面的实包归属验收检查。此处没有新增生产动作，`type_text` 仍替换整个字段。
+
 ## 双挂载时验证草稿、选区和键盘操作
 
 在同一实包环境中运行以下本地场景。测试依赖与上节相同。保持桌面解锁，不要操作测试窗口。
