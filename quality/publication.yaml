@@ -74,6 +74,11 @@ privacy:
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
+    - path: desktop/browser-use/acceptance/SelectionProbe.swift
+      line: 39
+      rule_id: credential-assignment
+      match_sha256: 9e6859fdceb4d7ecc11048c7b7c3fe6858a6e6270cee900320262ea910043311
+      purpose: synthetic-security-fixture
     - path: desktop/browser-use/acceptance/packaged-handoff.cjs
       line: 99
       rule_id: private-url
@@ -175,25 +180,30 @@ privacy:
       match_sha256: 79cde1c24194be9a9c9a6420f73d22f8956a9a8cbc9aaefbb1aaa762c05f2fd8
       purpose: synthetic-security-fixture
     - path: desktop/test/chrome_preview.test.mjs
-      line: 40
+      line: 44
       rule_id: private-url
       match_sha256: 100680ad546ce6a577f42f52df33b4cfdca756859e664b8d7de329b150d09ce9
       purpose: synthetic-security-fixture
     - path: desktop/test/chrome_preview.test.mjs
-      line: 57
+      line: 61
       rule_id: private-url
       match_sha256: 2654b8eb89291ac88533353876b46343fffe00fe6649bd02b3c039fcacf314fb
       purpose: synthetic-security-fixture
     - path: desktop/test/chrome_preview.test.mjs
-      line: 58
+      line: 62
       rule_id: private-url
       match_sha256: 2654b8eb89291ac88533353876b46343fffe00fe6649bd02b3c039fcacf314fb
       purpose: synthetic-security-fixture
     - path: desktop/test/chrome_preview.test.mjs
-      line: 60
+      line: 64
       rule_id: private-url
       match_sha256: 2654b8eb89291ac88533353876b46343fffe00fe6649bd02b3c039fcacf314fb
       purpose: synthetic-security-fixture
+    - path: desktop/test/handoff_click.test.mjs
+      line: 14
+      rule_id: private-url
+      match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
+      purpose: runtime-loopback
     - path: desktop/test/ipc_api_error.test.mjs
       line: 285
       rule_id: private-url
@@ -225,7 +235,7 @@ privacy:
       match_sha256: 0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7
       purpose: synthetic-security-fixture
     - path: desktop/test/chrome_preview.test.mjs
-      line: 51
+      line: 55
       rule_id: private-url
       match_sha256: 2e6f7c355549d1b1955c44bcaa734a8ade23898e209c11178c2ef4955d8366c0
       purpose: synthetic-security-fixture
@@ -3268,7 +3278,7 @@ privacy:
       match_sha256: 6da19f5057f0dd1085db2213932a52da09a1df6b9194447953db96f7e48663a7
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/app.mjs
-      line: 1896
+      line: 1899
       rule_id: credential-assignment
       match_sha256: 7be5b39a6e1069827d150a278fb65d3c2390f796795f7bb7de3965780d39150c
       purpose: runtime-loopback
