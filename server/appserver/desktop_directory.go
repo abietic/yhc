@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -33,6 +34,20 @@ func reserveControlDirectory(parent string) (*controlDirectory, error) {
 	}
 	if !info.IsDir() {
 		return nil, errControlCleanup
+	}
+	if runtime.GOOS == "windows" {
+		// Lstat can defer reading the file ID until the first SameFile,
+		// by which time the path may belong to a different directory.
+		dir, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := dir.Stat()
+		_ = dir.Close()
+		if err != nil || !opened.IsDir() || !os.SameFile(info, opened) {
+			return nil, errControlCleanup
+		}
+		info = opened
 	}
 	return &controlDirectory{path: path, identity: info}, nil
 }

@@ -101,6 +101,45 @@ func TestControlDirectoryLateProfileWrite(t *testing.T) {
 	}
 }
 
+func TestControlDirectoryReplacedBeforeFirstRelease(t *testing.T) {
+	d, err := reserveControlDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Do not call SameFile before the swap. On Windows that can populate
+	// a lazy file ID and hide an ownership bug in the first cleanup.
+	saved := d.path + ".saved"
+	if err := os.Rename(d.path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(d.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	guard := filepath.Join(d.path, "replacement")
+	if err := os.WriteFile(guard, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	releaseErr := d.release()
+	if data, err := os.ReadFile(guard); err != nil || string(data) != "keep" {
+		t.Fatalf("replacement changed: %q, %v", data, err)
+	}
+	if !errors.Is(releaseErr, errControlCleanup) {
+		t.Fatalf("release accepted a replacement: %v", releaseErr)
+	}
+	if err := os.Rename(d.path, d.path+".other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(saved, d.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(d.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("original directory not released: %v", err)
+	}
+}
+
 func TestControlDirectoryRetryChecksIdentityAndError(t *testing.T) {
 	d, err := reserveControlDirectory(t.TempDir())
 	if err != nil {
