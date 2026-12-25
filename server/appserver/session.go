@@ -864,7 +864,9 @@ func (s *session) closeResources() {
 	s.engine.Close()
 	for _, binding := range []*capabilityMount{s.browserUse, s.computerUse} {
 		if binding != nil {
-			_ = os.RemoveAll(binding.Directory)
+			if err := binding.control.release(); err != nil && s.closeErr == nil {
+				s.closeErr = err
+			}
 		}
 	}
 	s.publishSynthetic("session.closed", "", map[string]any{})

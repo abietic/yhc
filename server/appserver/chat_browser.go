@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -64,6 +63,7 @@ type chatBrowserBinding struct {
 
 type capabilityMount struct {
 	chatBrowserBinding
+	control      *controlDirectory
 	serverName   string
 	handoffPage  chromeHandoffTarget // access serialized by turnAdmissionMu
 	gate         *mcp.ToolCallGate
@@ -304,8 +304,11 @@ func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
+		if err := binding.control.release(); err != nil {
+			writeError(w, 503, "browser_disconnect_failed", err.Error())
+			return
+		}
 		*slot = nil
-		_ = os.RemoveAll(binding.Directory)
 		writeJSON(w, 200, chatBrowserBinding{State: "none"})
 		return
 	}
@@ -321,14 +324,15 @@ func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request)
 	if runtime.GOOS != "windows" {
 		temporaryRoot = "/tmp"
 	}
-	dir, err := os.MkdirTemp(temporaryRoot, "yhc-b-")
+	control, err := reserveControlDirectory(temporaryRoot)
 	if err != nil {
 		writeError(w, 503, "browser_setup", "private browser directory unavailable")
 		return
 	}
+	dir := control.path
 	defer func() {
 		if *slot == nil {
-			_ = os.RemoveAll(dir)
+			_ = control.release()
 		}
 	}()
 	cfg, err := s.desktopBrowser.config(req, dir)
@@ -360,12 +364,12 @@ func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request)
 			ID: id, Kind: req.Kind, State: "connecting", Directory: dir,
 			Floating: s.desktopBrowser.floating(req.Kind),
 		},
-		serverName: name, gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
+		control: control, serverName: name, gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
 	}
 	// Keep this closure attached to the immutable private directory. The stdio
 	// transport invokes it only after an established peer's tree is closed; the
 	// binding intentionally remains so status continues to report unavailable.
-	cfg.OnClose = func() { _ = os.RemoveAll(dir) }
+	cfg.OnClose = func() { _ = control.release() }
 	*slot = binding
 	owned.wg.Add(1)
 	go func() {
@@ -376,7 +380,7 @@ func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request)
 			// Build/start failures and handshake cancellation have no established
 			// runtime transport callback, so release the reserved directory here.
 			if !binding.connected {
-				_ = os.RemoveAll(dir)
+				_ = control.release()
 			}
 		}()
 		if err := manager.ConnectServer(ctx, cfg.Name, &cfg); err != nil {

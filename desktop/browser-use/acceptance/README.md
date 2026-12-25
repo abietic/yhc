@@ -251,6 +251,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
 
+跨会话的 `attempts[].cross.release` 记录 B 的两次 TextEdit、两次浏览器挂载。按[相对毫秒和目录状态](control-trace.cjs)区分进程退出、首次确认目录消失、断开、从列表移除与测试收尾。未观测到的时间留空，不写目录路径和 PID。触发 `timedOut` 时保留当时每个目录的状态，随后清理成功也不改变原判。最终 `cleanup.controlDirectories` 只统计收尾器采到的浏览器目录，不能代替 B 的四个目录检查。原 10 秒等待、15 项检查和历史回执判分保持不变。
+
 要核对原生取帧来源，在上面四条 `cross-session.cjs` 命令前加 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。[观察器](native-captures.cjs)仅订阅两个原生助手的调试类别，按本轮应用路径及子进程过滤。助手在启动服务和调用 `SCScreenshotManager.captureImage` 前分别发出固定的 `ready`、`capture` 标记。回执 `attempts[].nativeCaptures` 按通用窗口和 TextEdit 分列相对观察起点的毫秒数，不含画面、标题或进程号。缺少任一挂载的启动标记或日志流中断时为 `null`。用辅助核验检查严格组两项为零、主动 Watch 两项均有取帧。未开启观察器时不推断取帧次数。系统整机计数和实际弹窗单列。
 
 本地恢复和真实模型的单窗口场景也可显式设置 `YHC_ACCEPTANCE_NATIVE_FRAMES=1`。观察器只统计本次挂载的通用窗口助手。`attempts[].nativeCaptures` 带 `scope: "single-window"`，`computer` 记录相对毫秒，未挂载的 `textedit` 为 `null`。离线汇总中 `frames[].native.computer` 为次数，空数组对应 0。整个 `native` 为 `null` 表示未开启或无法确认，不能记成零。进程不符、缺少就绪或事件丢失时用未测，单窗口计数与业务判分分开。
