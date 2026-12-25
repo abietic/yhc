@@ -47,6 +47,14 @@ git show "$(git log -1 --format=%H --grep='^0391 ' "$ref")" -- tools/bash_shell.
 
 早期会话能列出、能加载，仍可能丢掉工具结果。`0055` 加入了缺失、孤立和重复结果的测试，还检查下一轮模型实际收到的消息。到 `0949`，压缩测试开始验证重启后按已保存的边界恢复。复测时要跨过进程边界并检查下一轮输入，单看转录文件存在会漏掉这类错误。见[上下文压缩](../../architecture/runtime/compaction.md)。
 
+在公开主线的仓库根目录可以直接复测配对修复、压缩恢复和排队顺序，无需检出早期摘录。
+
+```bash
+scripts/go-cache go test ./engine -count=1 -run '^Test(QueryEngineNextTurnUsesReloadRepairedPairing|AutoCompactRestartUsesDurableBoundaryNotOriginalHistory|QueuedFollowUpStartsAfterPriorTerminalAndPersistsOnce)$' -v
+```
+
+2026-12-26 在 macOS arm64、Go 1.27.0 上，分别用[首次公开根](https://github.com/abietic/yhc/commit/8e34cc4794f0e1e9ae404c5bcf453d5e71a159c0)和[复核时的主线](https://github.com/abietic/yhc/commit/f6afd673cd59a9cfc8c88af29ab1e4e88fdf1774)执行，两个版本均为 3 项通过、0 项跳过。核对输出时应看到三个测试各自的 `PASS`。只看到包通过也可能是筛选条件没有选中测试。
+
 ### 用同一场景比较原型和正式路径
 
 队列试验 `0136`–`0139` 拆开验证了优先级阈值、取出和通知。后来的 `0947` 则检查上轮终态之后才开始跟进、跟进只写入一次。两种测试回答不同的问题。调度器和工具恢复原型 `0612`、`0617` 同样只能说明局部机制。查正式查询路径的取舍，可从 `0623`、`0624` 的图与模型轮接线读到 `0634` 的兼容层清退，再对照[查询图的演进](../engine/project-graph.md)。
