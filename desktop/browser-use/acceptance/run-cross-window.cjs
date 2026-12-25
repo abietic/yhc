@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { packageIdentity } = require('./package-identity.cjs');
+const { packageIdentity, samePackage } = require('./package-identity.cjs');
 const { dailyChrome, packagedBrowserPaths } = require('./run-packaged.cjs');
 const { compileReceiptFixture } = require('./cross-window-fixture.cjs');
 const { runAttempt } = require('./cross-window-attempt.cjs');
@@ -149,6 +149,9 @@ async function run(options) {
       if (options.quietBatch && !attempt.preview?.traceVerified) break;
       if (!attempt.cleanup?.passed || ((options.closePreview || options.noPreview) && !attempt.preview?.stayedClosed)) break;
     }
+    report.phase = 'package-check';
+    assert.ok(samePackage(report.package,await packageIdentity(paths.app)), 'package changed');
+    report.phase = 'attempts';
   } catch (error) {
     // Playwright and provider errors may contain private data. The persisted phase locates the failure.
     report.failedPhase = report.phase;

@@ -148,7 +148,11 @@ node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json pa
 node desktop/browser-use/acceptance/summarize-evidence.cjs desktop.json web.json ownership.json recovery.json
 ```
 
-[汇总命令](summarize-evidence.cjs)只读文件，不连接应用、浏览器或模型。首份身份完整且模式匹配的默认包回执确定基准。每条记录的 `input` 对应从 1 开始的参数序号，`packageID` 由提交、修改标记、架构和四项组件摘要共同计算。请保留每次运行的原始文件，包括首败。汇总只核对给出的回执，无法证明文件未被篡改或未提供的尝试不存在。
+先用 `node desktop/browser-use/acceptance/resource-evidence.cjs desktop.json web.json paired.json cancel.json` 单独核对实包。首份必须是默认包，后续可加入普通、Watch 和插件专用包回执。`resourceVersion: 1` 按相对路径排序，分组对 `[路径, 文件 SHA-256]` 的 JSON 数组求 SHA-256。`preview`、`floating`、`browser` 分别覆盖 Chrome 预览、浮窗及其余浏览器代码，`workbench`、`webui`、`renderers` 分别覆盖工作台入口、其余 Web 资源和桌面渲染器。
+
+`match` 表示资源一致。取消只比对完整身份的散列。专用包仍须通过后面的后端差异核验。新旧混用、版本未知或摘要不全均失败。全旧回执沿用原有包标识和原分数，新增覆盖显示 `untested`。缺失文件或符号链接会在生成回执时被拒绝。此命令不判动作与清理。
+
+[汇总命令](summarize-evidence.cjs)只读文件，不连接应用、浏览器或模型。首份身份完整且模式匹配的默认包回执确定基准。每条记录的 `input` 对应从 1 开始的参数序号，`packageID` 由提交、修改标记、架构、四项组件摘要及本次记录的资源摘要共同计算。请保留每次运行的原始文件，包括首败。汇总只核对给出的回执，无法证明文件未被篡改或未提供的尝试不存在。
 
 - 默认包的两端面板、原生同应用、脚本恢复、真实模型各组分列。恢复组复用原判据，只有错误首写负例失败且正确写入后 503 恢复成功才通过。`businessPassed` 仍是 1，计划轮数为 2。仅挂载和替换后端的专用包只展示原结果，真人输入另行记录。
 - 对默认包已完成双挂载的回执逐轮核对网页断开后窗口仍就绪、两侧断开、测试目录移除和两项残留计数为零。原生同应用场景须有三次选窗，脚本恢复和真实模型每轮各一次。每次四步顺序固定、结果均为 `one`，累计毫秒数应为非负整数且不倒退。明细缺失或冲突时，`records` 中的 `round` 和 `field` 指明首个发现问题的轮次和字段。历史回执缺证据时仍保留原始结果。
