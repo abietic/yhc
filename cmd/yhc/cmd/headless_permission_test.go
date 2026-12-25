@@ -16,7 +16,7 @@ import (
 )
 
 func TestConfigureHeadlessPermissionsNeverInstallsInteractivePrompt(t *testing.T) {
-	for _, mode := range []permission.Mode{permission.ModeDefault, permission.ModeBypassPermissions} {
+	for _, mode := range []permission.Mode{permission.ModeDefault, permission.ModeAcceptEdits, permission.ModeBypassPermissions} {
 		var stderr bytes.Buffer
 		cfg := engine.QueryEngineConfig{
 			PermissionMode: mode,
@@ -36,10 +36,11 @@ func TestConfigureHeadlessPermissionsNeverInstallsInteractivePrompt(t *testing.T
 			}
 			continue
 		}
-		if allowed || !strings.Contains(reason, "no interactive permission prompt") {
-			t.Fatalf("default result = (%v, %q)", allowed, reason)
+		if allowed || !strings.Contains(reason, "no interactive permission prompt") ||
+			!strings.Contains(reason, "not executed") || strings.Contains(reason, "-y") {
+			t.Fatalf("mode %q model-facing denial = (%v, %q)", mode, allowed, reason)
 		}
-		if !strings.Contains(stderr.String(), "permission denied: Bash") {
+		if !strings.Contains(stderr.String(), "permission denied: Bash") || !strings.Contains(stderr.String(), "-y") {
 			t.Fatalf("missing diagnostic denial: %q", stderr.String())
 		}
 	}

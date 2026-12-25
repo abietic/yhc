@@ -263,7 +263,8 @@ func p430Provider(t *testing.T, outside, target string) *p430Script {
 			output, ok, outputErr := p430FunctionOutput(request.Input, "call-outside")
 			if outputErr != nil || !ok ||
 				!strings.Contains(output, "permission denied for tool Write") ||
-				!strings.Contains(output, "headless mode: no interactive permission prompt available") {
+				!strings.Contains(output, "headless mode: no interactive permission prompt available") ||
+				!strings.Contains(output, "not executed") || strings.Contains(output, "-y") {
 				t.Errorf("outside Write result = %q, present=%v, err=%v; want explicit headless permission denial", output, ok, outputErr)
 				http.Error(w, "missing denial result", http.StatusBadRequest)
 				return
