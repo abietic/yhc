@@ -76,7 +76,7 @@ func TestP304ClipboardImageLoadIsFencedAndUsesCapturedAnchor(t *testing.T) {
 	})
 
 	t.Run("failure redacts backend paths", func(t *testing.T) {
-		const sensitivePath = "/private/tmp/eino-agent-clipboard-secret.png"
+		const sensitivePath = "/private/tmp/yhc-clipboard-secret.png"
 		app := New(Config{ClipboardImageReader: func(context.Context) attachments.ImagePasteResult {
 			return attachments.ImagePasteResult{
 				HasImage: true,

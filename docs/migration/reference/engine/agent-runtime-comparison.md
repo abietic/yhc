@@ -2,7 +2,7 @@
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-14
-**Scope:** Claude Code Ripe, Codex, Crush, OpenCode, Pi, and Eino-Agent
+**Scope:** Claude Code Ripe, Codex, Crush, OpenCode, Pi, and YHC
 
 > **Ownership:** 哪些行为需要兼容，哪些实现细节适合用 Go 和 Eino 的现有能力重建？
 
@@ -18,12 +18,12 @@
 > current [`query-engine architecture`](../../../architecture/runtime/query-engine.md) and the completed
 > [`history/engine/project-graph.md`](../../../history/engine/project-graph.md).
 
-Eino-Agent should stop treating any one reference as a complete future scope.
+YHC should stop treating any one reference as a complete future scope.
 The 1:1 Claude Code port has already served its purpose: it supplied behavioral
 coverage and difficult edge cases. The next architecture should be understood
 as a **small embedded agent kernel with optional product capabilities**:
 
-- at this snapshot, retain Eino-Agent's imperative query loop and in-process Go
+- at this snapshot, retain YHC's imperative query loop and in-process Go
   runtime;
 - retain Codex-like stable thread/event identity for asynchronous Agents;
 - retain Crush-like explicit service/TUI boundaries where state is durable;
@@ -48,7 +48,7 @@ These are local snapshots, not claims about upstream latest releases.
 | Crush | `24a000d1fca4` | Go | 486 Go files, about 117K lines | Local service-oriented coding agent with Bubble Tea |
 | OpenCode | `cf7503687a24` | TypeScript/Effect/Solid | 3,044 TS/TSX files, about 588K lines | Database/event/plugin-driven coding workspace |
 | Pi | `8479bd84743e` | TypeScript | 821 TS/TSX files, about 215K lines | Library-first agent kernel plus coding-agent shell |
-| Eino-Agent | `7e191b5` | Go/Eino/Bubble Tea | Snapshot-era counts; current counts live in `STATUS.md` | Embedded local runtime with optional protocol servers |
+| YHC | [`0596`](https://github.com/abietic/yhc/commit/beac489fb9a841491b43ac8fc20034559c61b074) | Go/Eino/Bubble Tea | Snapshot-era counts; current counts live in `STATUS.md` | Embedded local runtime with optional protocol servers |
 
 Scale is descriptive only. Generated code, tests, vendored assets, and product
 scope differ substantially, so line counts are not parity metrics.
@@ -59,7 +59,7 @@ same project snapshots before treating source anchors as reproducible evidence.
 
 ## Architecture Spectrum
 
-| Dimension | Claude Code Ripe | Codex | Crush | OpenCode | Pi | Eino-Agent |
+| Dimension | Claude Code Ripe | Codex | Crush | OpenCode | Pi | YHC |
 |---|---|---|---|---|---|---|
 | Runtime center | `QueryEngine` around imperative `query.ts` | `Session`/`ThreadManager` plus typed protocol | `sessionAgent` over session/message services | V1 `SessionPrompt` plus V2 Effect services | small `agentLoop` plus stateful `Agent` | `QueryEngine` around imperative `Query` |
 | State authority | React AppState/selectors, task objects, transcript | core thread/turn/items, rollout/state, app-server projection | SQLite services plus typed pubsub | SQLite services, bus/events, V1/V2 projections | in-memory Agent state; session layer outside loop | engine runtime reducer plus transcript/checkpoint |
@@ -194,7 +194,7 @@ Pi is not proof that a complete coding agent stays tiny: its `AgentSession` and
 interactive mode are themselves large. The useful lesson is boundary clarity,
 not a promise that product complexity disappears.
 
-## Current Eino-Agent Architecture
+## YHC architecture at the time of the study
 
 ```mermaid
 flowchart TD
@@ -220,7 +220,7 @@ flowchart TD
 
 | Phase | Current owner | Current logic | Main coupling risk |
 |---:|---|---|---|
-| 1. Mode selection | `cmd/eino-agent/cmd` | choose TUI, plain, headless, ACP, or MCP and assemble flags/config | CLI and ACP repeat parts of engine/tool construction |
+| 1. Mode selection | `cmd/yhc/cmd` | choose TUI, plain, headless, ACP, or MCP and assemble flags/config | CLI and ACP repeat parts of engine/tool construction |
 | 2. Engine construction | `NewQueryEngine`, provider/config builders | create runtime state, transcript, permission, queues, hooks, AgentRunner, MCP, skills, background services | `engine.go` is a large composition root and optional services initialize together |
 | 3. Input dispatch | `QueryEngine.ProcessInput`, command registry, TUI composer | route slash commands or immutable prompt payloads into one query generation | 66-command surface and entrypoint-specific action handling |
 | 4. Turn preparation | `engine/query.go`, context/prefetch/compact/queue | refresh context/tools, drain queued work, prepare bounded messages, recover context pressure | many policies are ordered inside one imperative loop |

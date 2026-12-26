@@ -40,7 +40,7 @@ faithfully expose without Anthropic's hosted product backend?
 | Combined private/team paths | `engine/memdir/team.go:GetTeamMemPath`, `ScanMemoryDirectories` | Implemented through an explicit provider-neutral shared root. |
 | Combined prompt and dual index injection | `engine/memdir/prompt.go:BuildUnifiedMemoryPrompt`, `engine/engine.go` | Implemented in real QueryEngine model input. |
 | Shared-write safety | `ValidateTeamMemWritePath`, `ValidateTeamMemoryContent`, and Write/Edit callers | Implemented with resolved containment and bounded credential detection. |
-| Synchronization | `EINO_AGENT_TEAM_MEMORY_DIR` is the canonical shared directory; `EINO_AGENT_REMOTE_MEMORY_DIR` remains the private base override | Implemented as direct shared storage without a local mirror. |
+| Synchronization | `YHC_TEAM_MEMORY_DIR` is the canonical shared directory; `YHC_REMOTE_MEMORY_DIR` remains the private base override | Implemented as direct shared storage without a local mirror. |
 | Hosted Anthropic protocol | Manifest excludes `src/services/teamMemorySync/*` | Intentionally unavailable and provider-specific. |
 
 `engine/context.ContextRefresher` has a separate generic `MemoryDir` facility,
@@ -52,7 +52,7 @@ not evidence that memdir indexes or team scope reach the model.
 The first P8 slice will preserve the reference's model-visible and filesystem
 contracts while replacing the hosted backend boundary:
 
-1. `EINO_AGENT_TEAM_MEMORY_DIR` is an explicit absolute shared-directory
+1. `YHC_TEAM_MEMORY_DIR` is an explicit absolute shared-directory
    backend. A valid value enables team memory only when auto memory is enabled.
    The directory itself is canonical, so collaborators using the same mounted
    or synchronized storage observe writes without a duplicate local mirror.

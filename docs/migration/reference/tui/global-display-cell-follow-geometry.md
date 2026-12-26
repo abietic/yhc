@@ -38,7 +38,7 @@ The detailed accepted contracts are indexed by the
 
 | Source | Snapshot | Question answered |
 |---|---|---|
-| Eino-Agent | `022ef9b3fb60` | Current semantic tables, width owners, final layout, sidebar, pill rendering, and hitbox behavior; production source is unchanged by G11.A |
+| YHC | [`0716`](https://github.com/abietic/yhc/commit/a37635998d608c91f2f939eff890aea21043028b) | Current semantic tables, width owners, final layout, sidebar, pill rendering, and hitbox behavior; production source is unchanged by G11.A |
 | Claude Code Ripe | `4b9d30f79532` | Parsed table tokens and scroll-position-owned pill visibility |
 | Crush | `2af939d8e900` | Active screen width method in drawing and cache identity |
 | Codex | `66bd101fff6f` | Rich inline spans retained inside table cells |
@@ -48,7 +48,7 @@ about floating upstream behavior.
 
 ## 要核实的行为
 
-How should Eino-Agent preserve one physical terminal-cell grid across rich
+How should YHC preserve one physical terminal-cell grid across rich
 Markdown tables, the main/sidebar split, status and chat chrome, and the
 Jump-to-bottom overlay, while keeping the pill reachable whenever the user has
 left follow mode?
@@ -139,7 +139,7 @@ production API design:
 
 - active terminal tables remain literal, while stable-prefix promotion,
   `Finalize`, and resize preserve the current Goldmark semantic runs for the
-  exact `` `eino-agent` `` / `**Codebase**` and mixed-run fixtures;
+  the inline-code and `**Codebase**` table headers and the mixed-run examples;
 - SGR and OSC 8 can currently be emitted between a base scalar and a combining
   continuation when one visible EGC crosses semantic runs;
 - at the G11.A baseline, `ScrollToTop`, empty/non-scrollable top navigation,
@@ -180,7 +180,7 @@ independent `newMessageCount`; a count of zero intentionally renders
 
 `.reference/codex/codex-rs/tui/src/markdown_render.rs` stores multiple styled
 spans in a table cell and pushes inline code with its code style. This supports
-the current Eino-Agent semantic-run direction but does not define its terminal
+the current YHC semantic-run direction but does not define its terminal
 profile.
 
 ### Crush

@@ -137,16 +137,12 @@ func isLegacyStateIdentityLine(line string) bool {
 func isLegacyProtocolIdentityLine(name, line string) bool {
 	var fragments []string
 	switch name {
-	case "server/acp/agent.go":
-		fragments = []string{`title := "Eino Agent"`, `Name:    "eino-agent"`}
 	case "server/acp/goal_extension.go":
 		fragments = []string{`"eino-agent.goal"`}
-	case "server/mcp/server.go", "engine/mcp/sdk_client.go":
-		fragments = []string{`Name:    "eino-agent"`}
 	case "scripts/evaluation/report.go":
 		fragments = []string{`"eino-agent/evaluation-report"`}
 	case "docs/architecture/platform/acp-adapter.md":
-		fragments = []string{"`eino-agent.goal`", "stable `eino-agent` name", "`Eino Agent` title"}
+		fragments = []string{"`eino-agent.goal`"}
 	default:
 		return false
 	}

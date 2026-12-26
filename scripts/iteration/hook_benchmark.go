@@ -78,7 +78,7 @@ func runHookBenchmark(ctx context.Context, root string, runs int, runner Benchma
 	if err != nil {
 		return HookBenchmarkReport{}, errors.New("create hook benchmark fixture")
 	}
-	temp, err := os.MkdirTemp("", "eino-agent-hook-benchmark-")
+	temp, err := os.MkdirTemp("", "yhc-hook-benchmark-")
 	if err != nil {
 		return HookBenchmarkReport{}, errors.New("create hook benchmark fixture")
 	}

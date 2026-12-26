@@ -1,7 +1,7 @@
 # 持久化 Goal
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-29; Eino-Agent `f37b9d6cb37e`, Codex
+**Snapshot:** 2026-07-29; YHC [`0795`](https://github.com/abietic/yhc/commit/cfee0505d61d8bf59f8de2602fd14500aca5d3a7), Codex
 `66bd101fff6f`, Claude Code Ripe `4b9d30f79532`, OpenCode
 `411eff73f026`, Crush `2af939d8e900`, Grok Build `a5727c596045`,
 official ACP v1 plus `github.com/coder/acp-go-sdk` v0.13.5, and current
@@ -11,7 +11,7 @@ official Codex documentation
 
 [对照研究](../README.md) · 现行说明　[跨轮目标](../../../architecture/runtime/goals.md) · [相关交付](../../../history/sessions/goal.md)
 
-当时的项目版本按本页记录为 `f37b9d6cb37e`。旧索引另列 `d35e3f367d17`，不能据此认定它们做过相同验证。文中的 ACP 缺口与默认关闭均为当时状态。[旧索引与正文差异](../README.md#原索引与正文不一致时)
+当时的项目版本按本页记录为 `0795`。旧索引另列 [`0791`](https://github.com/abietic/yhc/commit/19ca781b2989bd52dc6b5a269f91fccaf06839db)，不能据此认定它们做过相同验证。文中的 ACP 缺口与默认关闭均为当时状态。[旧索引与正文差异](../README.md#原索引与正文不一致时)
 
 [研究范围](#研究范围) · [当时的项目证据](#当时的项目证据) · [Grok Build Boundary](#grok-build-boundary)
 
@@ -24,7 +24,7 @@ pause, resume, clear, and budget policy; the model can inspect the Goal and
 request only `complete` or `blocked`; the runtime owns accounting, recovery,
 and automatic continuation.
 
-Eino-Agent now also has exact root/descendant provider accounting, one
+YHC now also has exact root/descendant provider accounting, one
 root-scoped provider-call admission gate, one deterministic crash-safe Goal
 continuation cursor/item, off-by-default saved-root TUI and Plain consumers,
 and one distinct bounded headless Goal process under the existing QueryEngine,
@@ -34,11 +34,11 @@ Initialize does not negotiate Goal, ACP engines fail the Goal capability gate,
 and no Goal extension can inspect, control, or submit the durable cursor.
 
 The recommendation is `adapt`: preserve Codex's useful persisted-target and
-active-only continuation outcome through Eino-Agent's existing owners. Do not
+active-only continuation outcome through YHC's existing owners. Do not
 copy Codex's SQLite/App Server structure or Grok Build's multi-role Goal
 harness. For P24.5c specifically, use `combine`: official ACP capability and
 private-extension rules plus exact Codex-style request/event identity around
-the existing Eino-Agent owner, with ordinary ACP clients unchanged.
+the existing YHC owner, with ordinary ACP clients unchanged.
 
 ## 研究范围
 
@@ -58,7 +58,7 @@ Claims use these labels:
 - **Verified:** reached from current source, focused tests, or the named
   reference snapshot.
 - **Inference:** a design consequence supported by the verified source shape.
-- **Recommendation:** a future Eino-Agent contract.
+- **Recommendation:** a future YHC contract.
 - **Unresolved:** evidence or product policy that must be closed before the
   affected implementation slice is promoted.
 
@@ -168,7 +168,7 @@ or proactive tick loop.
 OpenCode's
 `packages/core/src/session/run-coordinator.ts:1-96` and focused tests verify
 that repeated wakes can coalesce and produce at most one successor after an
-active drain. Eino-Agent already has a durable, identity-bound Goal item and
+active drain. YHC already has a durable, identity-bound Goal item and
 dedicated coalesced signal, so importing OpenCode's session runner would create
 a second owner. Only the coalescing property is relevant.
 
@@ -204,7 +204,7 @@ Codex exposes typed `ThreadGoal` get/set/clear operations and Goal-updated
 notifications. The protocol binds a thread and request, and the runtime/router
 tracks exact turn and request identity so a late or foreign result can be
 discarded. Its App Server, per-thread route registry, SQLite state, and process
-lifecycle are not reusable owners in Eino-Agent.
+lifecycle are not reusable owners in YHC.
 
 OpenCode's ACP adapter implements standard Initialize, Session, Prompt, Cancel,
 configuration, and command projection with no Goal extension. It is the
@@ -275,7 +275,7 @@ projects set/get/clear RPCs and change notifications. No evidence was found
 for an independent non-interactive `codex goal` process command.
 
 At this snapshot the Codex `Goals` feature is stable and default-enabled.
-That is reference product policy, not evidence for Eino-Agent's first public
+That is reference product policy, not evidence for YHC's first public
 default or a safe token budget: the projects have different transport,
 credential-cost, and rollout boundaries.
 
@@ -296,7 +296,7 @@ No Goal-specific reservation or
 remaining-budget check was found before provider entry. One admitted turn can
 therefore overshoot, and the snapshot does not prove that child/subagent usage
 is aggregated into the root thread's Goal. Those are explicit divergence and
-coverage questions, not behavior Eino-Agent may claim by reference.
+coverage questions, not behavior YHC may claim by reference.
 
 ## Grok Build Boundary
 
@@ -313,7 +313,7 @@ runtime structure.
 
 ## 证据对照表
 
-| Concern | Codex snapshot | Eino-Agent now | Recommended project contract |
+| Concern | Codex snapshot | YHC now | Recommended project contract |
 |---|---|---|---|
 | Authority | Goal extension plus persisted thread state | `QueryEngine`, transcript/checkpoint, reducer, coordinator | Keep `QueryEngine` as the one transition and scheduling owner. |
 | Persistence | SQLite Goal record | Version-3 JSONL Goal metadata plus runtime-input and transcript ledgers | Preserve the existing stores and positive-version fail-closed readers. |
@@ -328,7 +328,7 @@ runtime structure.
 
 The recommendation is `adapt`.
 
-Eino-Agent should adopt:
+YHC should adopt:
 
 - one persisted Goal per saved root thread;
 - explicit user controls and a model-visible read/terminal-status surface;
@@ -337,7 +337,7 @@ Eino-Agent should adopt:
 - process-resume recovery from durable state; and
 - unchanged permission, cancellation, and worktree boundaries.
 
-Eino-Agent should deliberately diverge by:
+YHC should deliberately diverge by:
 
 - reusing `RuntimeInputCoordinator` instead of adding SQLite or an App Server;
 - requiring an effective positive budget before first-release automatic

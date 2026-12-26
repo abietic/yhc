@@ -491,7 +491,7 @@ func TestServe_Integration_ToolRegistrationAndCalling(t *testing.T) {
 
 	// Build the MCP server manually (replicating Serve logic without stdio)
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{
-		Name:    "eino-agent",
+		Name:    "yhc",
 		Version: "1.0.0",
 	}, nil)
 

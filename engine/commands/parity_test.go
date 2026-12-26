@@ -576,12 +576,8 @@ func TestCommandVersionOutput(t *testing.T) {
 		return
 	}
 
-	if result.Output == "" {
-		t.Fatal("expected non-empty version output")
-	}
-	// Should contain version-like content
-	if !strings.Contains(result.Output, "eino-agent") && !strings.Contains(result.Output, "version") && !strings.Contains(result.Output, "Version") {
-		t.Logf("version output: %s", result.Output)
+	if !strings.HasPrefix(result.Output, "YHC version information\n") {
+		t.Fatalf("unexpected /version identity: %q", result.Output)
 	}
 }
 

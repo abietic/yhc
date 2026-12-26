@@ -30,8 +30,8 @@ main -> AgentSessionRuntime -> InteractiveMode -> AgentSession
 valuable storage, hook, compaction, and tree-navigation ideas, but describing
 those facilities as production CLI wiring overstates the current integration.
 
-For Eino-Agent, the strongest outcome is `combine`: adapt Pi's turn and session
-semantics where they improve observable behavior, retain Eino-Agent's current
+For YHC, the strongest outcome is `combine`: adapt Pi's turn and session
+semantics where they improve observable behavior, retain YHC's current
 runtime and permission ownership, and implement TUI/subagent behavior through
 project-native contracts.
 
@@ -46,7 +46,7 @@ The frozen question is:
 
 > Which component owns turn execution and session lifecycle in the shipped Pi
 > coding agent, what behavior becomes visible to the TUI, and which contracts
-> are suitable for Eino-Agent?
+> are suitable for YHC?
 
 Claims below use these labels:
 
@@ -165,7 +165,7 @@ The concurrency rule is deliberately coarse. If global mode is sequential, or
 if any call in the batch names a tool with `executionMode: "sequential"`, the
 whole batch is serial. Otherwise all calls are prepared in model order and then
 executed with `Promise.all`; results are emitted in model order. This differs
-from Eino-Agent's existing mixed-batch behavior and should not be copied
+from YHC's existing mixed-batch behavior and should not be copied
 without a user-visible reason.
 
 ### Event ownership
@@ -217,7 +217,7 @@ to idle state. Tree navigation can summarize the abandoned path before moving
 to another node.
 
 This is not equivalent to the production manager's lazy-flush behavior. Any
-Eino-Agent tree-session design must choose one durable leaf rule explicitly
+YHC tree-session design must choose one durable leaf rule explicitly
 instead of combining the two descriptions.
 
 ## Extension And Trust Boundaries
@@ -259,7 +259,7 @@ The modern provider owner is `Models` in `packages/ai/src/models.ts:109-507`:
 temporary compatibility. It is migration debt, not a target architecture.
 
 The reusable design is provider-owned protocol adaptation plus centrally owned
-credential/model resolution. Eino-Agent should not copy a wide compatibility
+credential/model resolution. YHC should not copy a wide compatibility
 surface merely because it exists.
 
 ## TUI And Terminal
@@ -297,7 +297,7 @@ policy.
 
 `InteractiveMode` composes the chat transcript, streaming assistant content,
 pending tool state, editor, completion, status, widgets, and extension UI. Its
-large coordination surface demonstrates why Eino-Agent should keep runtime
+large coordination surface demonstrates why YHC should keep runtime
 truth in reducer-ready events rather than let one view own execution semantics.
 
 ## Subagent Boundary
@@ -308,7 +308,7 @@ core at this snapshot. A third-party extension can build one, but that does not
 provide a core contract for cancellation, permissions, persistence, or TUI
 switching.
 
-Pi is therefore not a subagent-runtime reference for Eino-Agent. Its event and
+Pi is therefore not a subagent-runtime reference for YHC. Its event and
 tree-session ideas can support subagent UX, but the parent/child semantics must
 remain project-native.
 
@@ -323,22 +323,22 @@ remain project-native.
 | Custom changed-span TUI | Good control over overlays, images, IME, and slow redraws. | ANSI, cursor, resize, image, focus, and terminal cleanup become a maintained subsystem. |
 | Provider-owned adapters | Keeps protocol quirks out of the agent loop. | Compatibility metadata and credential refresh need versioned tests. |
 
-## Comparison With Eino-Agent
+## Comparison With YHC
 
-Eino-Agent's current owners are documented in
+YHC's current owners are documented in
 [`query-engine.md`](../../../architecture/runtime/query-engine.md),
 [`model-and-tool-execution.md`](../../../architecture/runtime/model-and-tool-execution.md),
 [`sessions.md`](../../../architecture/state/sessions.md), and
 [`events.md`](../../../architecture/tui/events.md).
 
-| Concern | Pi snapshot | Eino-Agent current direction | Consequence |
+| Concern | Pi snapshot | YHC current direction | Consequence |
 |---|---|---|---|
 | Runtime authority | `Agent` plus `runAgentLoop`; product session wraps it. | `engine/query.go:queryLoop` remains the production authority. | Improve contracts in place; do not insert a harness layer solely for similarity. |
 | Queue semantics | Steering after a full assistant/tool turn; follow-up at natural stop. | Input queue and child pause points are project-owned. | Adopt names only after mapping exact safe points and cancellation behavior. |
 | Tool concurrency | One sequential tool serializes the whole batch. | Existing execution supports project-owned batching. | Preserve current behavior unless a focused trace proves a safety gap. |
 | Session model | Append-only tree with implicit production leaf. | Current session/transcript contracts are linear and separately owned. | Tree migration requires schema, recovery, and replay design before implementation. |
 | Events | Fine-grained loop events; SDK and product hooks differ. | Typed runtime events feed CLI/TUI projections. | Combine lifecycle coverage, not event names or extension authority. |
-| Permissions | Project resource trust; no observed per-tool coordinator. | Permission coordination is an explicit engine boundary. | Preserve Eino-Agent's stronger permission ownership. |
+| Permissions | Project resource trust; no observed per-tool coordinator. | Permission coordination is an explicit engine boundary. | Preserve YHC's stronger permission ownership. |
 | TUI | Custom renderer and component tree. | Bubble Tea reducer/projection. | Reuse requirements and tests, not renderer code or architecture. |
 | Subagents | No first-class core runtime. | Tasks, agents, identity, cancellation, and progress already have owners. | Keep the subagent contract project-native. |
 
@@ -347,12 +347,12 @@ Eino-Agent's current owners are documented in
 | Decision | Scope | Rationale and required proof |
 |---|---|---|
 | `adapt` | Turn kernel | Add explicit fail-closed truncated tool-call coverage and freeze queue-point semantics through golden traces for abort, steering, follow-up, serial, and parallel calls. |
-| `combine` | Runtime events | Combine Pi's lifecycle granularity with Eino-Agent identity and terminal events; verify one ordered trace across CLI, TUI, and ACP. |
+| `combine` | Runtime events | Combine Pi's lifecycle granularity with YHC identity and terminal events; verify one ordered trace across CLI, TUI, and ACP. |
 | `defer` | Tree session and branch summary | First specify durable leaf, crash recovery, fork, compaction provenance, transcript migration, and replay. |
 | `adapt` | Provider boundary | Prefer provider-owned stream normalization and central credential resolution; do not target Pi's temporary global compatibility surface. |
 | `reject` | Renderer migration | Do not replace Bubble Tea with `pi-tui`; translate changed-span, overlay-focus, IME, and terminal-cleanup behavior into project-native tests. |
-| `project-native` | Subagent runtime | Pi supplies no complete parent/child contract; retain Eino-Agent's own identity, permission, cancellation, persistence, and projection model. |
-| `preserve` | Permission authority | Keep Eino-Agent's explicit per-tool permission coordination while treating project-resource trust as a separate loading concern. |
+| `project-native` | Subagent runtime | Pi supplies no complete parent/child contract; retain YHC's own identity, permission, cancellation, persistence, and projection model. |
+| `preserve` | Permission authority | Keep YHC's explicit per-tool permission coordination while treating project-resource trust as a separate loading concern. |
 
 **Overall verdict: `combine`.** Pi should influence observable turn, event,
 provider, and session requirements without becoming a replacement runtime or
@@ -365,6 +365,6 @@ TUI architecture. This report does not schedule any PLAN item.
 - [`codex.md`](codex.md)
 - [`crush.md`](crush.md)
 - [`opencode.md`](opencode.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)
 - [`subagent-runtime.md`](subagent-runtime.md)

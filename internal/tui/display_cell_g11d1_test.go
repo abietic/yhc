@@ -350,7 +350,7 @@ func TestG11D1FinishedAndViewportCachesRequireExactGeometry(t *testing.T) {
 }
 
 func TestG11D1SelectedProfilePreservesMixedTableLifecycle(t *testing.T) {
-	const table = "| `eino-agent` | **Codebase** | Mixed |\n" +
+	const table = "| `yhc-client` | **Codebase** | Mixed |\n" +
 		"| --- | --- | --- |\n" +
 		"| 🏷 | क्ष | plain **bold** `code` suffix |"
 	env := newRenderEnvironment(defaultStyles(), g11D1Profile(8))
@@ -358,7 +358,7 @@ func TestG11D1SelectedProfilePreservesMixedTableLifecycle(t *testing.T) {
 
 	incomplete := stream.renderWithEnvironment(table, 72, env)
 	if plain := xansi.Strip(incomplete); strings.Contains(plain, "╭") ||
-		!strings.Contains(plain, "| `eino-agent` |") {
+		!strings.Contains(plain, "| `yhc-client` |") {
 		t.Fatalf("incomplete table lifecycle changed: %q", plain)
 	}
 	source := table + "\n\nfollowing sibling"
@@ -374,13 +374,13 @@ func TestG11D1SelectedProfilePreservesMixedTableLifecycle(t *testing.T) {
 	finalized := stream.renderWithEnvironment(source, 72, env)
 	plain := xansi.Strip(finalized)
 	for _, want := range []string{
-		"eino-agent", "Codebase", "plain", "bold", "code", "suffix",
+		"yhc-client", "Codebase", "plain", "bold", "code", "suffix",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("final mixed table lost %q: %q", want, plain)
 		}
 	}
-	if strings.Contains(plain, "`eino-agent`") ||
+	if strings.Contains(plain, "`yhc-client`") ||
 		strings.Contains(plain, "**Codebase**") ||
 		strings.Contains(plain, "**bold**") ||
 		strings.Contains(plain, "`code`") {

@@ -3077,11 +3077,6 @@ privacy:
       rule_id: private-url
       match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
       purpose: synthetic-security-fixture
-    - path: internal/tui/mascot_welcome_test.go
-      line: 346
-      rule_id: home-path
-      match_sha256: ae96a66d39c6302ddd71199205c75ccbddc860dfad4aa6395cbc2bc37cd57f5f
-      purpose: synthetic-security-fixture
     - path: internal/tui/p29_4_failover_test.go
       line: 152
       rule_id: credential-assignment
@@ -3461,6 +3456,26 @@ privacy:
       line: 259
       rule_id: private-email
       match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
+      purpose: synthetic-security-fixture
+    - path: scripts/docs_check/main_test.go
+      line: 75
+      rule_id: private-email
+      match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
+      purpose: synthetic-security-fixture
+    - path: scripts/docs_check/main_test.go
+      line: 102
+      rule_id: private-url
+      match_sha256: e736cdaedc3bdfb483e7fa94a417eceb0e999ff8684c9ad38d94aabca43b1f4c
+      purpose: synthetic-security-fixture
+    - path: scripts/docs_check/main_test.go
+      line: 103
+      rule_id: private-email
+      match_sha256: 3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5
+      purpose: synthetic-security-fixture
+    - path: scripts/docs_check/main_test.go
+      line: 105
+      rule_id: private-url
+      match_sha256: cba0ddf237cbe19e2ebbaee33cff5d4118e9bd9f837d98ee38d7e58c56a61a2d
       purpose: synthetic-security-fixture
     - path: scripts/e2e/harness_test.go
       line: 1160

@@ -289,13 +289,15 @@ Final section with a code block to end on:
 
 ```bash
 #!/bin/bash
-# Build and test the TUI rendering
-cd /path/to/eino-agent
-go build ./cmd/eino-agent/
-echo "Build successful"
+# From the root of the YHC checkout, render the complete fixture.
+set -eu
+scripts/go-cache go test ./internal/tui \
+  -run '^TestStreamingMarkdownRenderCorrectness$' \
+  -count=1 -v
 
-# Run with test content
-echo "# Test Heading
+# This sample includes Markdown syntax inside a fenced shell block.
+# Preserve the literal lines when rendering at narrow widths.
+printf '%s\n' "# Test Heading
 
 Paragraph text.
 
@@ -306,7 +308,7 @@ Paragraph text.
 
 ---
 
-Done." | ./eino-agent --test-render
+Done."
 ```
 
 ## Summary

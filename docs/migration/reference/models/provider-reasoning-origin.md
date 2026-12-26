@@ -1,8 +1,8 @@
 # P38 私有推理的来源
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-08-02; Eino-Agent
-`4bd4b692d3a1da24663662dc78839b8974da3f46`, Eino `v0.9.12`,
+**Snapshot:** 2026-08-02; YHC
+[`0882`](https://github.com/abietic/yhc/commit/f5dc2ac49c010147caf3389a07462f18c187ea9d), Eino `v0.9.12`,
 Eino-ext Agentic OpenAI `v0.2.0-beta.1`, Codex
 `66bd101fff6f0e7e05a594ec7bdb78b92f6b66d3`, Claude Code Ripe
 `4b9d30f7953273e567a18eb819f4eddd45fcc877`, and OpenCode
@@ -24,7 +24,7 @@ material.
 
 The boolean is necessary adapter state, not sufficient trust evidence. It is
 set on a response object and can be lost during stream aggregation or forged
-when a caller or transcript supplies `Message.Extra`. Eino-Agent now rejects
+when a caller or transcript supplies `Message.Extra`. YHC now rejects
 persisted assistant message-level `Extra` at the classic-to-Agentic bridge, so
 today's production behavior remains conservative. P38 may create the adapter
 marker only as an attempt-local consequence of exact route proof.
@@ -84,9 +84,9 @@ contract merely to reuse it.
 | Claude Code Ripe | `stripSignatureBlocks` removes thinking, redacted-thinking, and connector signature blocks because signatures are bound to the API key and become invalid after credential change such as `/login` | Credential rotation must invalidate reuse, not merely change a display profile |
 | OpenCode | `message-v2.ts` forwards provider metadata only when persisted provider/model equals the target provider/model | Preserve the exact provider/model minimum, but strengthen it with account, route, API-family, and credential identity |
 | Codex | Responses requests include `reasoning.encrypted_content`; history keeps encrypted reasoning as a distinct response item and checks encrypted-content identity while merging | Keep private continuation structurally distinct from public text; do not infer a portable account-origin scheme that the inspected path does not provide |
-| Eino-Agent | Route selection owns the actual client; transcript/Session own durable messages; ACP owns a public-only replay projection | Combine these owners through one private sidecar and an attempt-local route check, without adding a second transcript or public projection |
+| YHC | Route selection owns the actual client; transcript/Session own durable messages; ACP owns a public-only replay projection | Combine these owners through one private sidecar and an attempt-local route check, without adding a second transcript or public projection |
 
-No reference supplies the complete Eino-Agent contract. OpenCode's
+No reference supplies the complete YHC contract. OpenCode's
 provider/model comparison is useful but does not distinguish two accounts of
 the same provider. Claude Code Ripe proves that credential identity matters.
 Eino-ext supplies the leaf conversion guard. The project must join those facts

@@ -2,7 +2,7 @@
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-26
-**Eino-Agent snapshot:** `303a757fb18651bb9ac436eabb2a6c02ccf84a9a`
+**YHC snapshot:** [`0734` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布)
 **Reference snapshots:** Codex `66bd101fff6f`; Claude Code Ripe
 `4b9d30f79532`; OpenCode `411eff73f026`
 

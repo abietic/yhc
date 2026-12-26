@@ -8,7 +8,7 @@
 
 [对照研究](../README.md) · 现行说明　[授权和结算](../../../architecture/capabilities/permissions.md) · [相关交付](../../../history/permissions/settlement.md)
 
-[要核实的行为](#要核实的行为) · [Pre-Implementation Eino-Agent Evidence](#pre-implementation-eino-agent-evidence) · [Reference Matrix](#reference-matrix)
+[要核实的行为](#要核实的行为) · [Pre-Implementation YHC Evidence](#pre-implementation-yhc-evidence) · [Reference Matrix](#reference-matrix)
 
 ## 要核实的行为
 
@@ -55,12 +55,12 @@ settlement registry.
 - Plain, TUI, ACP, headless, real subagent, shutdown, late-response, and restart
   tests prove presentation and lifecycle boundaries. Pending requests remain
   non-durable and never replay as actionable work.
-- Positive scanning is an intentional Eino-Agent extension adapted from
+- Positive scanning is an intentional YHC extension adapted from
   OpenCode. Claude Code Ripe contributes the exactly-once model but contains no
   verified equivalent durable-positive scan, so the result is not described as
   Claude parity.
 
-## Pre-Implementation Eino-Agent Evidence
+## Pre-Implementation YHC Evidence
 
 | Concern | Verified current behavior | Consequence |
 |---|---|---|
@@ -212,7 +212,7 @@ P9.2A must not auto-resolve another pending request.
 
 ## 主要源码入口
 
-### Eino-Agent
+### YHC
 
 - `engine/permission_interaction.go`: project coordinator, atomic settlement,
   durable-grant scan, and candidate claims
@@ -228,7 +228,7 @@ P9.2A must not auto-resolve another pending request.
 - `engine/subagent.go`: parent coordinator, root lineage, tracker, callback, and
   runtime wiring
 - `internal/tui/app.go`, `internal/tui/thread_attention.go`: callback waiters and owner presentation
-- `cmd/eino-agent/cmd/root.go`, `cmd/eino-agent/cmd/headless.go`: plain/headless adapters
+- `cmd/yhc/cmd/root.go`, `cmd/yhc/cmd/headless.go`: plain/headless adapters
 - `server/acp/agent.go`: ACP permission adapter
 
 ### References

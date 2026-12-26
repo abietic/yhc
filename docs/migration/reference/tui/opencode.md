@@ -26,7 +26,7 @@ numbers. That is more explicit than the other references, but it is not the
 only durable replay design in the comparison: Codex also persists and rebuilds
 threads from rollout items.
 
-Its most valuable ideas for `eino-agent` are:
+Its most valuable ideas for YHC are:
 
 1. **Part-centric message decomposition** — the current V1/TUI message path
 stores assistant output as an array of typed parts (text, reasoning, tool,
@@ -468,7 +468,7 @@ comparable to Codex's `insta` snapshots or Crush's `catwalk` goldens.
 The 2026-07-12 audit compared these ideas with current Go source rather than
 the pre-M0-M7 baseline:
 
-| OpenCode idea | Current eino-agent state | Decision | Class / status |
+| OpenCode idea | YHC at the time of the study | Decision | Class / status |
 |---|---|---|---|
 | Typed message/tool parts and dedicated renderers | `HistoryItem` plus semantic tool-family renderers and generic fallback are complete | Reuse current Go contract; do not replace it with OpenCode's schema | Verified / satisfied |
 | Per-thread drafts, rich paste/files, command palette, external editor | M5 composer/keybinding work is complete | No new slice | Verified / satisfied |
@@ -502,5 +502,5 @@ the current migration plan rather than this reference report.
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`codex.md`](codex.md)
 - [`crush.md`](crush.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)

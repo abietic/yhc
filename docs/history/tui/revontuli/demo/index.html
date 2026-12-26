@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Revontuli — eino-agent TUI redesign</title>
+<title>Revontuli — YHC TUI redesign</title>
 <link rel="stylesheet" href="assets/demo.css">
 </head>
 <body>
@@ -39,7 +39,7 @@
         <div class="screen" style="line-height:1.4"><span style="color:#D77757"> ▐▛<span style="background:#000">███</span>▜▌
 ▝▜<span style="background:#000">█████</span>▛▘
   ▘▘ ▝▝</span>
-<span style="color:#D77757" class="bd">Eino Agent</span> <span style="color:#999">v0.9.0</span>
+<span style="color:#D77757" class="bd">YHC</span> <span style="color:#999">preview</span>
 <span style="color:#999">Welcome back. What are we building?</span></div>
       </div>
       <p class="figcap">Clawd on a non-black terminal: the hardcoded <code>#000</code> fill
@@ -50,7 +50,7 @@
       <div class="term">
         <div class="term-titlebar"><span class="dots"><i></i><i></i><i></i></span> proposed — revontuli</div>
         <div class="screen" style="line-height:1.4"><span class="eno"><span class="eno-row">  <span class="mo">▟▙</span>       <span class="mo">▟▙</span>  </span><span class="eno-row">  <span class="mo">▜</span><span class="mb">██</span><span class="mo">▙</span>   <span class="mo">▟</span><span class="mb">██</span><span class="mo">▌</span>  </span><span class="eno-row"> <span class="mo">▗</span><span class="mb">███████████</span><span class="mo">▖</span> </span><span class="eno-row"> <span class="mo">▐</span><span class="mb">██</span><span class="me">●</span><span class="mb">█████</span><span class="me">●</span><span class="mb">██</span><span class="mo">▌</span> </span><span class="eno-row"><span class="mo">▟</span><span class="mb">██████</span><span class="me">●</span><span class="mb">██████</span><span class="mo">▙</span></span><span class="eno-row">   <span class="mo">▝▜</span><span class="mb">█████</span><span class="mo">▛▘</span>   </span></span>
-<span class="grad">Eino Agent</span> <span class="s">v0.9.0</span>
+<span class="grad">YHC</span> <span class="s">preview</span>
 <span class="m">The fox is in. What are we building?</span></div>
       </div>
       <p class="figcap">Eno uses foreground tones only — no background fills, so it renders
@@ -61,13 +61,13 @@
   <!-- ============ WELCOME SCREEN ============ -->
   <h2>Welcome screen <span class="tag">wide layout ≥ 70 cols</span></h2>
   <div class="term">
-    <div class="term-titlebar"><span class="dots"><i></i><i></i><i></i></span> eino-agent — polar night</div>
+    <div class="term-titlebar"><span class="dots"><i></i><i></i><i></i></span> yhc — polar night</div>
     <div class="screen"><span class="t">╭──────────────────────────────────────────────────────────────────────╮</span>
 <span class="t">│</span>                                                                      <span class="t">│</span>
-<span class="t">│</span>     <span class="mo">▟▙</span>       <span class="mo">▟▙</span>       <span class="grad" style="font-size:15px">Eino Agent</span> <span class="s">v0.9.0</span>                              <span class="t">│</span>
+<span class="t">│</span>     <span class="mo">▟▙</span>       <span class="mo">▟▙</span>       <span class="grad" style="font-size:15px">YHC</span> <span class="s">preview</span>                                    <span class="t">│</span>
 <span class="t">│</span>     <span class="mo">▜</span><span class="mb">██</span><span class="mo">▙</span>   <span class="mo">▟</span><span class="mb">██</span><span class="mo">▌</span>       <span class="m">The fox is in. What are we building?</span>           <span class="t">│</span>
 <span class="t">│</span>    <span class="mo">▗</span><span class="mb">███████████</span><span class="mo">▖</span>      <span class="m">kimi-k2 · </span><span class="sk">plan</span><span class="m"> mode</span>                            <span class="t">│</span>
-<span class="t">│</span>    <span class="mo">▐</span><span class="mb">██</span><span class="me">●</span><span class="mb">█████</span><span class="me">●</span><span class="mb">██</span><span class="mo">▌</span>      <span class="s">~/Code/repos/eino-agent · 96×32</span>                <span class="t">│</span>
+<span class="t">│</span>    <span class="mo">▐</span><span class="mb">██</span><span class="me">●</span><span class="mb">█████</span><span class="me">●</span><span class="mb">██</span><span class="mo">▌</span>      <span class="s">~/Code/repos/yhc · 96×32</span>                       <span class="t">│</span>
 <span class="t">│</span>   <span class="mo">▟</span><span class="mb">██████</span><span class="me">●</span><span class="mb">██████</span><span class="mo">▙</span>     <span class="s">Tip: </span><span class="m">/commands lists everything you can run</span>    <span class="t">│</span>
 <span class="t">│</span>      <span class="mo">▝▜</span><span class="mb">█████</span><span class="mo">▛▘</span>                                                       <span class="t">│</span>
 <span class="t">│</span>                                                                      <span class="t">│</span>
@@ -75,7 +75,7 @@
 <span class="t">✧</span> <span class="m">Ready for the next change.</span>
 
 <span class="composer">❯ <span class="ph">Ask anything...</span><span class="cblock"> </span></span>
-<div class="statusbar" style="border:0;margin-top:6px"><span class="t">●</span> main · 3 msgs <span class="s">·</span> <span class="s">^p palette · ? keys</span>                    <span class="t">✦</span> kimi-k2 <span class="s">·</span> eino-agent <span class="s">·</span> <span class="t">▰▰▰▱▱</span> 12%</div></div></div>
+<div class="statusbar" style="border:0;margin-top:6px"><span class="t">●</span> main · 3 msgs <span class="s">·</span> <span class="s">^p palette · ? keys</span>                    <span class="t">✦</span> kimi-k2 <span class="s">·</span> yhc <span class="s">·</span> <span class="t">▰▰▰▱▱</span> 12%</div></div></div>
   <p class="figcap">Layout is preserved from the current welcome view (<code>welcome.go</code>) — same
   bordered card, mascot-left/text-right — re-skinned: teal border, gradient title, <code>✧</code> system
   prefix, and the new status bar with a context meter (<code>▰▰▰▱▱</code>).</p>

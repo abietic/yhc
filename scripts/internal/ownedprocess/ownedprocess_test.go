@@ -51,7 +51,7 @@ func TestRunClassifiesCommandOutcomes(t *testing.T) {
 		{
 			name: "start failure",
 			ctx:  context.Background(),
-			cmd:  exec.Command("/definitely-not-an-eino-agent-command"),
+			cmd:  exec.Command("/definitely-not-a-yhc-command"),
 			want: "process_start_failed",
 		},
 		{

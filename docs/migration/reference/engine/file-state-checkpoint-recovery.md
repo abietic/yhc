@@ -1,8 +1,8 @@
 # 文件状态检查点恢复
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-31; Eino-Agent
-`902cbd444e5a10ed93854be6d99e6c8a06fe0f07`, Claude Code Ripe
+**Snapshot:** 2026-07-31; YHC
+[`0857`](https://github.com/abietic/yhc/commit/b917951682f5eecb90f0739890755ca4511c6c7a), Claude Code Ripe
 `4b9d30f79532`, and Codex `66bd101fff6f`
 
 > **Ownership:** G1 最初假设的失败路径在源码里是否可达？实际需要保护哪一次写入？
@@ -87,15 +87,15 @@ both call `reconstructFileStateCache` with the recovered snapshots.
 
 | Source | Verified mechanism | Consequence |
 |---|---|---|
-| Eino-Agent ordinary checkpoint | File tools append a cumulative snapshot; the next message checkpoint calls `Flush`, syncing a successfully appended snapshot and the new messages together | Happy-path restart recovery works without a full checkpoint |
-| Eino-Agent snapshot failure | `maybeRecordFileState` discards the append error; later message append and `Flush` can succeed | The narrower G1 failure is real and requires a full-checkpoint repair signal |
-| Eino-Agent lifecycle boundary | One replacement-state record carries messages, replacements, file states, and cumulative usage and is fsynced before live publication | Compaction, reset, and repair recover one coherent active generation |
-| Eino-Agent compatibility API | `ReplaceWithReplacements` rebuilds only message records plus an optional content-replacement record; repository production code has no caller | The API can discard auxiliary audit records, but this is not a supported-entrypoint checkpoint path |
+| YHC ordinary checkpoint | File tools append a cumulative snapshot; the next message checkpoint calls `Flush`, syncing a successfully appended snapshot and the new messages together | Happy-path restart recovery works without a full checkpoint |
+| YHC snapshot failure | `maybeRecordFileState` discards the append error; later message append and `Flush` can succeed | The narrower G1 failure is real and requires a full-checkpoint repair signal |
+| YHC lifecycle boundary | One replacement-state record carries messages, replacements, file states, and cumulative usage and is fsynced before live publication | Compaction, reset, and repair recover one coherent active generation |
+| YHC compatibility API | `ReplaceWithReplacements` rebuilds only message records plus an optional content-replacement record; repository production code has no caller | The API can discard auxiliary audit records, but this is not a supported-entrypoint checkpoint path |
 | Claude Code Ripe | File-history snapshots carry a message ID and backup-version map; append records distinguish new snapshots from updates, and replay rebuilds the chain in conversation order | Useful identity evidence for a future content-level rewind design, not a replacement for the current interaction cache |
 | Codex | Compaction request attempts and installation of replacement history are separate events tied to one compaction identity | Supports the rule that a completed request is not a state commit until one explicit checkpoint installs it |
 
 The Claude mechanism persists file-content backup versions and supports
-workspace restoration. Eino-Agent's `FileStateCache` persists only boolean
+workspace restoration. YHC's `FileStateCache` persists only boolean
 interaction provenance. Treating the two records as equivalent would create a
 false rollback claim.
 

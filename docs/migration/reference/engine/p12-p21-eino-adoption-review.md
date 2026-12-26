@@ -2,7 +2,7 @@
 
 **Status:** reference-snapshot
 **Snapshot:** 2026-07-26; `origin/master`
-`1dbfc13c2e39a370a035bc2be91326d1e2d3085c`; Eino pinned `v0.9.12`;
+[`0711` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布); Eino pinned `v0.9.12`;
 latest stable Eino `v0.9.13`
 (`c5e6aef927cca02bea934541f8dff2ea711b2ca7`)
 
@@ -62,7 +62,7 @@ same semantic layer and an Eino wrapper would delete no old logic.
 
 | Baseline | Verified state | Review consequence |
 |---|---|---|
-| `origin/master` at `1dbfc13c2e39` | P12-P19 are historical/completed baselines. P20 delivery exists and G10 is reopened under P20.R1-P20.R3. P21 is accepted and queue-paused after its documentation-only PR #115; its runtime remains unimplemented. | Current production and accepted-ledger authority. |
+| YHC at position `0711` | P12-P19 are historical/completed baselines. P20 delivery exists and G10 is reopened under P20.R1-P20.R3. P21 is accepted and queue-paused after its documentation-only PR #115; its runtime remains unimplemented. | Current production and accepted-ledger authority. |
 | P21 baseline | The merged P21 contract changes documentation only; it does not change Go source, the command runtime, or Eino dependencies. | Its accepted target is PLAN truth, not current runtime behavior. |
 | Core Eino | Project pins `v0.9.12`; stable `v0.9.13` is current at this snapshot; `v0.10` is alpha. | Qualify the stable patch independently before runtime-owner changes. |
 | Eino-ext | Agentic providers are integrated through the project provider bridge. Several pinned modules have newer stable releases. | Provider qualification is part of migration readiness, not an implicit `go.mod` update. |

@@ -1,8 +1,8 @@
 # MCP 工具与连接代次
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-31; Eino-Agent
-`636dde0a5ef5038d6d1f0540a39fee5dd3fa563f`, Claude Code Ripe
+**Snapshot:** 2026-07-31; YHC
+[`0855`](https://github.com/abietic/yhc/commit/532abf30e4af00e1fb3f117048c7a965c6ac2e0b), Claude Code Ripe
 `4b9d30f79532`, OpenCode `411eff73f026`, and Crush `2af939d8e900`
 
 > **Ownership:** 断线、重连或刷新工具列表后，旧请求还能安全地交给同名工具吗？
@@ -13,7 +13,7 @@
 
 ## 当时的决定
 
-Use `adapt`: extend Eino-Agent's existing ACP session-owned MCP publication
+Use `adapt`: extend YHC's existing ACP session-owned MCP publication
 protocol to every QueryEngine-owned MCP manager. One complete contribution from
 one exact connection generation is prepared and validated before an atomic
 `Registry.ReplaceOwnedTools`; connection loss removes only that generation
@@ -86,12 +86,12 @@ network call fail. It must never reroute to a replacement client.
 
 | Source | Useful behavior | Adoption consequence |
 |---|---|---|
-| Eino-Agent ACP session MCP | Complete validation, owner-scoped atomic replacement, exact-owner removal, and registry leases | Adapt this project-owned protocol to normal engine initialization |
+| YHC ACP session MCP | Complete validation, owner-scoped atomic replacement, exact-owner removal, and registry leases | Adapt this project-owned protocol to normal engine initialization |
 | OpenCode | A notification-triggered relist replaces one server's complete cached definitions only after success; close clears client and definitions | Preserve the complete per-server replacement outcome, not its cache/event owner |
 | Crush | Refresh replaces the complete server tool list; an error closes the session and clears tools | Preserve fail-closed cleanup, not its weaker generation model |
 | Claude Code Ripe | Server update and close replace or clear that server's tools, commands, and resources | Preserve the contribution-level lifecycle outcome without importing React/AppState ownership |
 
-Neither OpenCode nor Crush couples refresh to Eino-Agent's canonical permission
+Neither OpenCode nor Crush couples refresh to YHC's canonical permission
 descriptor and execution lease. Claude's prefix-partitioned App state also
 cannot own Go runtime dispatch. Copying any of those mechanisms would add a
 second capability owner.

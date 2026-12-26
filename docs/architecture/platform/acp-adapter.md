@@ -1,7 +1,7 @@
 # ACP 会话与协议适配
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-26
 
 > **Ownership:** stdio 入口如何建立会话、转换工具事件及回放记录。
 
@@ -425,8 +425,9 @@ are not an aspirational roadmap.
 
 - `loadSession` is true because durable replay and staging cleanup now pass the
   production SDK wire and failure matrix.
-- `agentInfo` reports the stable `eino-agent` name, `Eino Agent` title, and
-  process build version.
+- [`agentInfo`](../../../server/acp/agent.go) reports the [product identity](../../../internal/identity/identity.go)
+  `yhc` (name), `YHC — Yet Hooked on Coding` (title), and the process build version.
+  Negotiating the legacy Goal extension does not change this identity.
 - Text, baseline `ResourceLink`, safe-raster image, and embedded-resource live
   prompt support are real and ordered. Image and embedded-context capabilities
   are advertised; audio remains unadvertised and fails explicitly.

@@ -81,7 +81,7 @@ ownership, or cleanup retry.
   ownership from forks.
 
 Claude's process `chdir` behavior assumes a different process/session model and
-is not safe to copy into Eino-Agent's concurrent ACP/Agent runtime.
+is not safe to copy into YHC's concurrent ACP/Agent runtime.
 
 ### Grok Build
 
@@ -91,7 +91,7 @@ is not safe to copy into Eino-Agent's concurrent ACP/Agent runtime.
 - `xai-fast-worktree/src/api.rs` owns cancellation and cleanup.
 - `xai-fast-worktree/src/worktree/mod.rs` returns base/dirty-copy reports.
 
-Git/JJ, overlay, btrfs, and pool mechanisms exceed the accepted Eino-Agent
+Git/JJ, overlay, btrfs, and pool mechanisms exceed the accepted YHC
 scope.
 
 ### OpenCode
@@ -100,7 +100,7 @@ scope.
 - `packages/opencode/src/schema/worktree-event.ts` distinguishes Ready and
   Failed.
 
-Its force-remove/reset behavior is intentionally not an Eino-Agent target.
+YHC excludes the force-remove and reset behavior from this proposal.
 
 ### Codex, Crush, And Pi
 
@@ -145,7 +145,7 @@ Unresolved and deliberately deferred:
 ## 采纳决定
 
 `combine`: combine complementary worktree-isolation behaviors behind one
-Eino-Agent service. This decision is local to the worktree subsystem and does
+YHC service. This decision is local to the worktree subsystem and does
 not combine it with Plan Mode.
 
 The completed implementation contract is

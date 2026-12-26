@@ -98,7 +98,7 @@ extra detail/thread action is a material workflow cost.
 | Claude Code Ripe | Teammate navigation selects background task/transcript identity. | `TaskStateBase` owns terminal status plus `outputFile`; `TaskOutput` tails file output and spills bounded pipe output to disk. | Output identity must survive UI lifecycle changes. | Keep durable transcript/output references behind bounded TUI projections. |
 | Codex | Picker rows carry nickname, role, canonical agent path, running, and closed state; Alt-left/right provides direct cycling. | Parent history records spawn, interaction, wait, close, and resume outcomes with bounded previews. | Canonical thread identity and cheap switching matter more than copying its Ratatui architecture. | Keep stable Agent/thread IDs and both picker plus direct-cycle navigation. |
 | Crush | Session records parent session, usage, cost, and summary identity; CLI resumes by explicit or latest session. | Usage belongs to durable session state. | Parent lineage and usage are useful durable metadata, but its session store is not an Agent attention specification. | Preserve lineage/usage fields without replacing current transcript storage. |
-| Eino-Agent | `/agent`, searchable visible labels, status attention, and Alt-left/right select leader or child views. | Parent trace is bounded; detail combines canonical runtime state with retained/evicted transcript and output. | Live attach requires current runner ownership; restart restores replay-only; fork records parent session. | Retain current ownership model and close only reproduced workflow defects. |
+| YHC | `/agent`, searchable visible labels, status attention, and Alt-left/right select leader or child views. | Parent trace is bounded; detail combines canonical runtime state with retained/evicted transcript and output. | Live attach requires current runner ownership; restart restores replay-only; fork records parent session. | Retain current ownership model and close only reproduced workflow defects. |
 
 ## Rejected Work
 
@@ -112,7 +112,7 @@ extra detail/thread action is a material workflow cost.
 
 ## 主要源码入口
 
-### Eino-Agent
+### YHC
 
 - `internal/tui/agent_thread_picker.go`: visible labels, search, status/mode, and
   attention rows

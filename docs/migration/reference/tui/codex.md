@@ -35,7 +35,7 @@ The TUI also has the most mature input and snapshot-test surface among the four
 projects. Its local `codex-rs/tui/src` tree contains 348 Rust files, roughly
 209K lines including tests, and 525 checked-in `insta` snapshots.
 
-For `eino-agent`, the key lesson is architectural: Agent switching requires a
+For YHC, the key lesson is architectural: Agent switching requires a
 per-thread event store and replay contract before it requires a new panel. The
 full app-server split is too large to copy, but its thread/event vocabulary can
 be implemented in-process.
@@ -256,7 +256,7 @@ to maintain byte-level line mappings. Finalization rerenders the complete raw
 source to produce the canonical transcript representation.
 
 This is a stronger streaming contract than rendering the entire accumulated
-Markdown string on each token. `eino-agent` can adopt stable-chunk commit and
+Markdown string on each token. YHC can adopt stable-chunk commit and
 table holdback while preserving its existing batching and prefix cache.
 
 ## Prompt Composer
@@ -352,7 +352,7 @@ The TUI has a broad mixture of:
   history cells, multi-agent transcript, and overlays.
 
 Snapshot density does not replace behavioral assertions, but it makes visual
-and wrapping regressions explicit. Eino-Agent still has fewer visual fixtures,
+and wrapping regressions explicit. YHC still has fewer visual fixtures,
 but M7.4 now supplements its six scenario harness with product-state goldens,
 transition/property tests, a full interactive PTY workflow, and performance
 budgets. Codex itself is now invoked in that harness only through a fresh,
@@ -414,5 +414,5 @@ Do not copy first:
 
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`crush.md`](crush.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)

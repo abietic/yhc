@@ -1265,7 +1265,7 @@ files:
       domain: commands
       scope: excluded
       status: not_started
-      notes: Reference logout behavior is rejected because Eino-Agent owns no credential store; P21.0 retains only a reserved non-mutating credential-owner tombstone.
+      notes: Reference logout behavior is rejected because YHC owns no credential store; P21.0 retains only a reserved non-mutating credential-owner tombstone.
     - path: src/commands/logout/logout.tsx
       domain: commands
       scope: excluded
@@ -6056,7 +6056,7 @@ files:
       tests:
         - engine/memdir/memdir_test.go
         - engine/memory_prompt_wiring_test.go
-      notes: Explicit EINO_AGENT_TEAM_MEMORY_DIR provides a provider-neutral shared-directory backend with auto-memory gating, independent entrypoint discovery, and symlink-safe write containment.
+      notes: Explicit YHC_TEAM_MEMORY_DIR provides a provider-neutral shared-directory backend with auto-memory gating, independent entrypoint discovery, and symlink-safe write containment.
     - path: src/memdir/teamMemPrompts.ts
       domain: memdir
       scope: adapted

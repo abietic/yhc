@@ -1,8 +1,8 @@
 # P42 宿主执行隔离
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-08-26 Linux addendum; original 2026-08-02 Eino-Agent
-`967dfdc87dbb87c018eb7431b948ee9b26687d92`, Codex
+**Snapshot:** 2026-08-26 Linux addendum; original 2026-08-02 YHC
+[`0878`](https://github.com/abietic/yhc/commit/3dc1b6dcc00160e6e834e15e93f3f50260281a74), Codex
 `66bd101fff6f`, Claude Code Ripe `4b9d30f79532`, OpenCode
 `411eff73f026`, and Crush `2af939d8e900`
 
@@ -10,7 +10,7 @@
 
 [对照研究](../README.md) · 现行说明　[进程隔离](../../../architecture/platform/runtime-services.md) · [相关交付](../../../history/permissions/guest-isolation.md)
 
-本页保留 8 月 2 日的 `967dfdc87dbb` 和 8 月 26 日的 Linux 补充。旧索引列出 `82c325951c6c`，不能把它当作本页评测的起点。[旧索引与正文差异](../README.md#原索引与正文不一致时)
+本页保留 8 月 2 日的 `0878` 和 8 月 26 日的 Linux 补充。旧索引列出 `82c325951c6c`，不能把它当作本页评测的起点。[旧索引与正文差异](../README.md#原索引与正文不一致时)
 
 [当时的决定](#当时的决定) · [Reproduced current behavior](#reproduced-current-behavior) · [Host-process inventory and trust boundary](#host-process-inventory-and-trust-boundary) · [Capability and failure states](#capability-and-failure-states)
 
@@ -92,7 +92,7 @@ program unable to escape the workspace.
 
 | Source | Verified behavior | Adoption consequence |
 |---|---|---|
-| Eino-Agent | Bash and shell hooks own timeout/cancellation; stdio MCP owns complete process trees on Darwin, Linux, and Windows; permission architecture explicitly says Auto is not an OS sandbox | Preserve lifecycle owners and permission separation; add one policy identity before enforcement |
+| YHC | Bash and shell hooks own timeout/cancellation; stdio MCP owns complete process trees on Darwin, Linux, and Windows; permission architecture explicitly says Auto is not an OS sandbox | Preserve lifecycle owners and permission separation; add one policy identity before enforcement |
 | Codex | `SandboxType` selects macOS Seatbelt, Linux sandbox helpers, Windows restricted-token execution, or none; execution requests carry filesystem and network policy; tests cover protected paths, network proxy sockets, and platform unavailability | Reuse primitive families and conformance questions, not approval-driven sandbox bypass semantics |
 | Claude Code Ripe | The sandbox adapter checks dependencies, converts filesystem/network settings, reports missing dependencies, and can fail when unavailable | Preserve truthful probe and fail-if-unavailable behavior; do not import mutable UI/config ownership |
 | Crush | Unix shell isolation creates a separate session/process group and tests descendant cleanup | Reuse cancellation evidence only; it proves no filesystem or network boundary |

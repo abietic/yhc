@@ -33,7 +33,7 @@ const acp = await import(pathToFileURL(sdkPath).href);
 
 const fixtureDir = dirname(fileURLToPath(import.meta.url));
 const mcpHelper = join(fixtureDir, "p23_5_mcp_server.mjs");
-const workDir = await mkdtemp(join(tmpdir(), "eino-p23-5-sdk-"));
+const workDir = await mkdtemp(join(tmpdir(), "yhc-p23-5-sdk-"));
 const projectStateDir = ".yhc";
 const resolvedWorkDir = await realpath(workDir);
 const launchRecord = join(workDir, "mcp-launches.jsonl");
@@ -391,6 +391,13 @@ function mixedRichPromptBlocks(before, after) {
   ];
 }
 
+// Background services can quote the transcript, including the follow-up.
+// Match the active user turn for both mock routing and request counts.
+function isCurrentPrompt(request, text) {
+  const last = Array.isArray(request.input) ? request.input.at(-1) : null;
+  return last?.role === "user" && last.content === text;
+}
+
 const modelServer = createServer(async (request, response) => {
   if (request.method !== "POST" || !request.url?.endsWith("/responses")) {
     response.writeHead(404).end();
@@ -430,12 +437,11 @@ const modelServer = createServer(async (request, response) => {
     connection: "keep-alive",
   });
 
-  const serializedAllInput = JSON.stringify(body.input);
-  if (serializedAllInput.includes("sdk-provider-rich-followup-question")) {
+  if (isCurrentPrompt(body, "sdk-provider-rich-followup-question")) {
     emitText(response, "sdk-provider-rich-continuation-ok");
     return;
   }
-  if (serializedAllInput.includes("sdk-provider-rich-seed")) {
+  if (isCurrentPrompt(body, "sdk-provider-rich-seed")) {
     emitProviderRich(response);
     return;
   }
@@ -547,7 +553,7 @@ const agent = spawn(
       ...process.env,
       HOME: agentHome,
       P23_ACP_PORTFOLIO_KEY: "p23-sdk-key",
-      EINO_AGENT_DISABLE_ACP_ASSISTANT_MESSAGE_IDS: "1",
+      YHC_DISABLE_ACP_ASSISTANT_MESSAGE_IDS: "1",
     },
     stdio: ["pipe", "pipe", "pipe"],
   },
@@ -561,7 +567,7 @@ agent.stderr.on("data", (chunk) => {
 });
 
 const clientApp = acp
-  .client({ name: "eino-p23-5-sdk-harness" })
+  .client({ name: "yhc-p23-5-sdk-harness" })
   .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
     const option = params.options.find((candidate) =>
       candidate.kind.startsWith("allow"),
@@ -599,6 +605,11 @@ try {
       clientInfo: { name: "p23-5-sdk-harness", version: "1.0.0" },
     });
     check(initialized.protocolVersion === 1, "adapter did not negotiate v1");
+    check(
+      initialized.agentInfo?.name === "yhc" &&
+        initialized.agentInfo.title === "YHC — Yet Hooked on Coding",
+      "adapter advertised an unexpected product identity",
+    );
     trace(
       `capabilities ${JSON.stringify(initialized.agentCapabilities)}`,
     );
@@ -1038,9 +1049,7 @@ try {
     const providerRichContinuationRequests = modelRequests
       .slice(providerRichContinuationStart)
       .filter((request) =>
-        JSON.stringify(request.input).includes(
-          "sdk-provider-rich-followup-question",
-        ),
+        isCurrentPrompt(request, "sdk-provider-rich-followup-question"),
       );
     trace(
       `provider-rich continuation result ${JSON.stringify({
@@ -1225,6 +1234,11 @@ try {
 } finally {
   agent.kill("SIGTERM");
   modelServer.close();
+  if (process.env.P23_KEEP_WORKDIR === "1") {
+    process.stderr.write(`[p23-harness] kept workdir ${workDir}\n`);
+  } else {
+    await rm(workDir, { recursive: true, force: true });
+  }
 }
 
 check(
@@ -1232,9 +1246,3 @@ check(
   "agent stderr leaked descriptor environment",
 );
 console.log(JSON.stringify(result, null, 2));
-
-if (process.env.P23_KEEP_WORKDIR === "1") {
-  process.stderr.write(`[p23-harness] kept workdir ${workDir}\n`);
-} else {
-  await rm(workDir, { recursive: true, force: true });
-}

@@ -1,11 +1,11 @@
 # G33 任务与待办浏览器
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-27; Eino-Agent `b4b5cfb21132`, Claude Code Ripe
+**Snapshot:** 2026-07-27; YHC [`0752` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布), Claude Code Ripe
 `4b9d30f79532`, Codex `66bd101fff6f`, OpenCode `411eff73f026`, Crush
 `2af939d8e900`, Grok Build `a5727c596045`, and Pi `c55ae2faa5d8`
-**Current-source addenda:** 2026-07-31; Eino-Agent `fe9625349d9`,
-`9460656ee808`, `2c57115bd8da`, and `47f49b9a37b`
+**Current-source addenda:** 2026-07-31; YHC [`0840`](https://github.com/abietic/yhc/commit/86eae82d0553e543456bd514e121fcebe534c9b3),
+[`0843`](https://github.com/abietic/yhc/commit/17cda769f73960182f92ac96854aa43f0ff6ca5b), [`0846`](https://github.com/abietic/yhc/commit/35c590ad564883f8225d95c974931a1eaaf3edf5), and [`0850`](https://github.com/abietic/yhc/commit/4ce2de02ea84b9d744de79aa9ffb6a374e9b6c5e)
 
 > **Ownership:** 如何把计划里的逻辑工作项与实际执行实例放在同一视图中？
 
@@ -23,7 +23,7 @@ separation of three responsibilities:
    result, error, and controls; and
 3. a bounded UI projection joins them without becoming either state owner.
 
-Current Eino-Agent has most execution facts and a partial shared selector, but
+Current YHC has most execution facts and a partial shared selector, but
 its plan facts are split between `tools.TaskManager` and a process-local
 `TodoWrite` map. Ctrl+T, Ctrl+B, `/team`, the wide sidebar, and tool history
 then expose different detail and control sets. The P31 design should converge
@@ -32,7 +32,7 @@ the state boundary before expanding the component.
 The reader should be able to use this report to answer which reference
 mechanisms support that conclusion and which mechanisms are deliberately
 excluded. Refresh this report when one of the named snapshots changes or when
-Eino-Agent replaces the owners linked above.
+YHC replaces the owners linked above.
 
 ## Observable Question and Evidence Boundary
 
@@ -49,10 +49,10 @@ The following are outside the evidence boundary:
 - recovery that automatically takes over a live child process after a crash;
 - arbitrary human editing of model-maintained plan items in the TUI;
 - hosted dashboards, multi-process team coordination, or vendor services; and
-- background shell convergence where Eino-Agent lacks one canonical
+- background shell convergence where YHC lacks one canonical
   QueryEngine task projection.
 
-## What Eino-Agent Does at This Snapshot
+## What YHC Does at This Snapshot
 
 | Fact | Verified owner and consequence |
 |---|---|
@@ -78,7 +78,7 @@ Two reproduced mismatches matter to the design:
 | Reference | Verified mechanism | Useful consequence | Boundary |
 |---|---|---|---|
 | Claude Code Ripe | `src/utils/tasks.ts` persists plan items with stable IDs, subject, description, `activeForm`, owner, dependencies, metadata, and `pending/in_progress/completed`. `TaskListV2` prioritizes recent completion, active work, unblocked pending work, then older completion and reports hidden counts. | A plan list needs stable identity, dependency-aware ordering, current activity, and honest truncation. | Its separate runtime type is also named `Task`; that naming collision should not be copied. |
-| OpenCode | `SessionTodo.Service` in `packages/opencode/src/session/todo.ts` persists an ordered per-session list and publishes `todo.updated`. `session-todo-dock.tsx` shows done/total plus the active or next item before expansion. | A compact, continuously useful current-activity projection is more valuable than showing the last TodoWrite JSON. | Its Todo schema has no stable per-item ID in this snapshot, so replacement and rename identity are insufficient for Eino-Agent replay. |
+| OpenCode | `SessionTodo.Service` in `packages/opencode/src/session/todo.ts` persists an ordered per-session list and publishes `todo.updated`. `session-todo-dock.tsx` shows done/total plus the active or next item before expansion. | A compact, continuously useful current-activity projection is more valuable than showing the last TodoWrite JSON. | Its Todo schema has no stable per-item ID in this snapshot, so replacement and rename identity are insufficient for YHC replay. |
 | Crush | `internal/session/session.go` persists `Todos`; `internal/agent/tools/todos.go` validates replacement and derives just-started/just-completed metadata. `activeForm` is explicitly the running phrase rather than the durable title. | Preserve separate title and active activity text, and make transitions visible without rewriting the title. | Content-based comparison is ambiguous after rename or duplicates. |
 | Grok Build | `todo/mod.rs` stores an ordered map keyed by Todo ID, separates replace from merge, and supports `pending/in_progress/completed/cancelled`. `todo_pane.rs` supplies search, selection, copy, terminal filtering, and progress whose denominator excludes cancelled items. | Stable IDs, explicit mutation mode, a cancelled terminal, and derived progress remove replacement/replay ambiguity. | The resource/ACP storage implementation is specific to that runtime; only its observable contract is relevant. |
 | Pi | The coding-agent README states that Todo is not built in. The example extension rebuilds a branch-local list from persisted tool-result details and renders at most five compact rows before expansion. | Append-only session evidence can rebuild extension state, and compact views should be intentionally bounded. | This is an example extension, not production runtime authority. |
@@ -175,7 +175,7 @@ independent audit before any limit could become an authoritative rejection.
 
 ## 2026-07-31 P31.1b Promotion Audit Addendum
 
-At snapshot `c258806d8486ac069ad6c949ac4c71bc521f44ea`, P31.1a is
+At snapshot [`0837`](https://github.com/abietic/yhc/commit/0cbaee4ca3d398634a673d39be0c7c4d837bd97d), P31.1a is
 complete but P31.1b is not yet executable. The audit asked one question: can a
 single PR replace the split Task/Todo owners without an unresolved
 compatibility, Session-lifecycle, cutover, or downgrade decision?
@@ -229,7 +229,7 @@ and selected only that implementation slice as `Ready`.
 
 ## 2026-07-31 P31.2 Promotion Audit Addendum
 
-At snapshot `fe9625349d9bd215cefb02ad53c676d641b728fe`, P31.1b has
+At snapshot `0840`, P31.1b has
 replaced split Task/Todo authority with the committed WorkBoard v2 record, but
 the explorer/replay boundary remains queued. The audit asks whether replay
 requires another durable event log and which current facts can safely enter a
@@ -288,7 +288,7 @@ and
 
 ## 2026-07-31 P31.3 Promotion Audit Addendum
 
-At snapshot `9460656ee8082465b9c75e2641a781c79f931e2a`, P31.2 has
+At snapshot `0843`, P31.2 has
 delivered the canonical bounded selector, but presentation still consumes its
 `TaskAgentSnapshot` compatibility adapter. The audit asks which TUI state may
 move to the new selector without moving runtime authority or interpreting
@@ -317,7 +317,7 @@ these owners:
 | OpenCode keeps a compact done/total and current-activity projection continuously visible | `adapt` | Activity and sidebar summaries derive from the same bounded snapshot |
 | Codex preserves immutable thread/Agent lineage and failed/cancelled evidence | `preserve` | Selection and refresh bind the exact execution generation; replay-only rows stay inspectable |
 | Grok exposes search and textual terminal states but keeps cancellation semantics typed | `adapt` | Search and no-color meaning belong to presentation; controls do not |
-| Existing Eino-Agent Ctrl+B and `/team` readers already expose bounded transcript/detail and explicit thread navigation | `preserve` | P31.3 reuses those readers and leaves every existing control provider outside the explorer action vocabulary |
+| Existing YHC Ctrl+B and `/team` readers already expose bounded transcript/detail and explicit thread navigation | `preserve` | P31.3 reuses those readers and leaves every existing control provider outside the explorer action vocabulary |
 
 The audit recommends `combine`: add one TUI-owned component whose only list
 input is `TaskExplorerSnapshot`, route Ctrl+T, Ctrl+B, and `/team` through
@@ -351,7 +351,7 @@ the audit itself remains non-executable evidence.
 
 ## 2026-07-31 P31.4 Promotion Audit Addendum
 
-At snapshot `2c57115bd8da2bab1f1a895ff8cedc60db0bb86b`, P31.3 has
+At snapshot `0846`, P31.3 has
 made the bounded explorer selector visible, but linked launch and every
 explorer mutation remain deliberately absent. The audit asks where one exact
 execution generation can be durably related to a WorkItem before dispatch and
@@ -400,7 +400,7 @@ The refreshed reference evidence supports the same separation:
 | Claude Code Ripe holds task-list claim validation and ownership change under one exclusive lock and treats execution terminal states as irreversible | `adapt` | Link validation, exact-key reservation, and durable admission form one ordered boundary; WorkItem owner or status still cannot identify an execution |
 | Codex records explicit parent/child thread edges and anchors failed or cancelled delivery to the child thread when no final assistant message exists | `preserve` | The immutable relation and terminal anchor survive missing output; no inferred conversation item or replacement edge is needed |
 | OpenCode persists exact parent/child Session identity and connects parent interruption to child cancellation | `adapt` | Preserve exact child routing and cancellation propagation without adopting Session reuse as link ownership |
-| Existing Eino-Agent launch persistence, runtime generations, transcripts, and terminal reducer | `preserve` | WorkBoard owns only the relation; AgentRunner remains the execution and terminal owner |
+| Existing YHC launch persistence, runtime generations, transcripts, and terminal reducer | `preserve` | WorkBoard owns only the relation; AgentRunner remains the execution and terminal owner |
 | Status-derived controls, AgentID-only dispatch, TUI-held `TaskManager`, detach/reassignment, and a second durable runtime event log | `reject` | Every side effect re-resolves a typed capability against current board identity and exact generation |
 
 The audit recommends `combine`. A linked Session upgrades its authoritative
@@ -460,7 +460,7 @@ change dispatch, or make P31.4 `Ready`. Root PLAN must independently accept the
 
 ## 2026-07-31 P31.5 Promotion Audit Addendum
 
-At snapshot `47f49b9a37bd70a301c6ff2c92dec1dc68e33cb1`, P31.4 has
+At snapshot `0850`, P31.4 has
 delivered durable execution links and exact explorer controls. The closeout
 question is no longer how to add another task feature. It is whether the old
 owners can be deleted without breaking Task/Todo compatibility, sharing state
@@ -495,7 +495,7 @@ Reference evidence supports that boundary rather than a new owner:
 | Claude Code Ripe keeps Todos and background Task rows in AppState | `reject` as target | It explains current compatibility, but copying AppState would preserve the second owner P31.5 must delete |
 | OpenCode routes Todo reads and writes through an explicit Session ID | `adapt` | Every durable call must name the current QueryEngine Session; standalone uses an opaque server scope, never a Session |
 | Codex reduces Agent results against exact retained thread/Agent identity | `adapt` | Human control stays bound to exact generation and failed or replay-only identity |
-| Existing Eino-Agent WorkBoard v2/v3 and AgentRunner settlement | `preserve` | No new database, event log, relation file, or reader floor is required |
+| Existing YHC WorkBoard v2/v3 and AgentRunner settlement | `preserve` | No new database, event log, relation file, or reader floor is required |
 | Package defaults and status/AgentID TUI providers | `reject` | Missing owner is an error; presentation cannot select an execution owner |
 
 The audit therefore recommends `combine`. One root QueryEngine lineage owns
@@ -538,7 +538,7 @@ no-global rollback before selecting the slice.
 
 ## 建议
 
-**Recommendation: `combine`.** Preserve Eino-Agent's QueryEngine,
+**Recommendation: `combine`.** Preserve YHC's QueryEngine,
 `AgentRunner`, runtime reducer, transcript readers, and existing typed controls;
 combine Claude's plan/execution separation and bounded prioritization, Codex's
 replayable lineage, OpenCode's compact current-work projection, Crush's

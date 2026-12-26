@@ -6,7 +6,7 @@
 [`PROJECT_DIRECTION.md`](../../../../PROJECT_DIRECTION.md)
 **Status:** reference-snapshot
 **Result:** the accepted product path was implemented and disconnected scaffolds were removed
-**Decision scope:** evolve `eino-agent` from broad Claude Code parity into a
+**Decision scope:** evolve YHC from broad Claude Code parity into a
 coherent modern multi-Agent TUI while retaining the Go/Eino/Bubble Tea runtime
 
 > **Ownership:** 在相同的输入、浏览和状态提示任务下，各客户端做出了哪些不同选择？
@@ -45,7 +45,7 @@ Use the references selectively:
   direction, bounded ordered reactive store, extmark composer, wildcard
   permissions, structured questions, child-session navigation, and an
   experimental background-job registry.
-- **Eino-agent:** retain the imperative query loop, existing AgentRunner,
+- **YHC:** retain the imperative query loop, existing AgentRunner,
   AppState task reducer, event batching, chat cache, session/transcript files,
   and current user workflows.
 
@@ -57,7 +57,7 @@ The user-facing goal is not “more panels.” It is:
 
 ## Comparative Findings
 
-| Capability | Claude Code Ripe | Codex | Crush | OpenCode | Eino-agent now |
+| Capability | Claude Code Ripe | Codex | Crush | OpenCode | YHC at the time of the study |
 |---|---|---|---|---|---|
 | Runtime/UI truth boundary | Selector store plus task objects; REPL remains coupled | Strong app-server protocol boundary | Strong service/pubsub boundary | V1/TUI projection and V2 aggregate coexist | Engine-owned runtime store plus presentation-only TUI state |
 | Long transcript | Virtualized measured list and off-screen freeze | Semantic cells plus terminal scrollback/reflow | O(viewport) item list and frozen cache | Sorted arrays with binary lookup and 100-message window | Bounded item cache plus disk-backed transcript/replay |
@@ -310,7 +310,7 @@ Shortcut choice must go through the integrated keybinding resolver and respect
 terminal enhancement support. The currently advertised but unreachable actions
 must be removed or wired.
 
-**M5.1 implementation decision (2026-07-10):** Eino-Agent now combines Claude
+**M5.1 implementation decision (2026-07-10):** YHC now combines Claude
 Code's action/context/chord model, Codex's strict ambiguous/reserved-binding
 rejection, and Crush's active-keymap-driven Help. Eight product contexts resolve
 through one deterministic path with specific-context precedence and Global
@@ -361,7 +361,7 @@ third implementation. Add:
 - external editor for ordinary prompts;
 - visible target label when composing to an Agent.
 
-**M5.2 implementation decision (2026-07-10):** Eino-Agent uses Codex's range-
+**M5.2 implementation decision (2026-07-10):** YHC uses Codex's range-
 validity model as the core, Claude Code's compact ref/payload and text-only
 persistence boundary, and Crush's asynchronous attachment/source loading.
 Bubble Tea does not expose Codex's atomic textarea elements, so one contiguous
@@ -781,7 +781,7 @@ navigation/composer redesign.
 - [`codex.md`](codex.md)
 - [`crush.md`](crush.md)
 - [`opencode.md`](opencode.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 
 ## Execution Trackers
 

@@ -72,6 +72,8 @@ capability.
 
 ## Replacement Ledger After P13.5a
 
+The ADK prototypes in this ledger were retired before the first public tree. The [early source excerpts](../../../history/project/early-development.md) cover the project graph at [`0633`](https://github.com/abietic/yhc/commit/7964733da3f9346b68b25f7a334a1f4c00e40407) and the transition at [`0634`](https://github.com/abietic/yhc/commit/c596fff6fd90b8a5ede6a30bd352dd0de4dc3d49). They omit the prototype files. The symbol names below identify experiments documented in the [kernel history](../../../history/engine/project-graph.md#从试验到生产).
+
 The production answer is intentionally narrower than the feasibility work:
 P13.1-P13.5a have not replaced a live `queryLoop` owner. They upgraded the Eino
 baseline and proved the adapters needed for later ownership transfer while
@@ -80,11 +82,11 @@ baseline and proved the adapters needed for later ownership transfer while
 | Boundary | Eino use now | Production ownership after this iteration |
 |---|---|---|
 | Model interface and stream call | [`execution.CallModel`](../../../../engine/execution/call.go#L70) actively uses Eino `BaseChatModel.Stream`; P13.1 upgraded the dependency to v0.9.12. | Active Eino component seam, but request preparation, retry routing, recovery, and iteration remain project-owned. |
-| Agent/Runner construction and events | P13.2 constructs real `ChatModelAgent`/`Runner` fixtures, immutable tool adapters, strict runtime items/checkpoints, and an event projector. | Fixture-only; the [historical `adkQueryKernel.run`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_compat.go#L36) failed closed before `Runner.Run`. |
+| Agent/Runner construction and events | P13.2 constructs real `ChatModelAgent`/`Runner` fixtures, immutable tool adapters, strict runtime items/checkpoints, and an event projector. | Fixture-only; the historical `adkQueryKernel.run` failed closed before `Runner.Run`. |
 | Model attempts and recovery mechanics | P13.4 proves Eino retry/failover execution with project classifiers, routes, persisted rewrites, and tombstones. | Fixture-only; production `queryLoop` still owns attempts and recovery. |
 | Tool scheduling | P13.3 runs a real Eino `ToolsNode` behind project stable-batch middleware and validates model-order output. | Fixture-only; production batch/stream schedulers still own live calls. |
-| Executed-result resume | Historical [`adkToolResumeBridge.Invoke`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_tool_resume.go#L217) filtered unresolved calls into a public `ToolsNode`, restored strict settled results, and merged one complete model-ordered round. | Fixture-only; Session persistence and production tool execution were unchanged. |
-| Complete-round decision | Historical [`decideADKAfterTool`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_scheduler.go#L629) returned typed `continue`, successful `return`, or `interrupt`; an isolated Eino main patch proved a matching public Runner seam viable. | Project test oracle only; the candidate was not merged upstream, pinned by `go.mod`, or bound to the project Runner. |
+| Executed-result resume | Historical `adkToolResumeBridge.Invoke` filtered unresolved calls into a public `ToolsNode`, restored strict settled results, and merged one complete model-ordered round. | Fixture-only; Session persistence and production tool execution were unchanged. |
+| Complete-round decision | Historical `decideADKAfterTool` returned typed `continue`, successful `return`, or `interrupt`; an isolated Eino main patch proved a matching public Runner seam viable. | Project test oracle only; the candidate was not merged upstream, pinned by `go.mod`, or bound to the project Runner. |
 | ReAct iteration, live input, interrupt/resume, child execution | Eino capabilities are accepted target mechanics for later slices. | At this snapshot, production remained owned by [`queryLoop`](../../../../engine/query.go#L112), `queue.Manager`, project Session, and `AgentRunner`; [`productionQueryKernel`](../../../../engine/query_kernel.go#L46) remained Legacy. Current canary ownership is tracked in [`architecture/runtime/query-engine.md`](../../../architecture/runtime/query-engine.md). |
 
 This distinction prevents “uses an Eino type in a fixture” from being reported
@@ -94,14 +96,14 @@ query-loop owner.
 
 ## Evidence Labels
 
-- **Verified:** observed in current eino-agent source/tests, the local Claude
+- **Verified:** observed in YHC source and tests at the time of the study, the local Claude
   reference, or the named Eino v0.9.12/main source snapshot and official
   documentation.
 - **Prototype-verified:** observed in an isolated patch against the named Eino
   main snapshot; proves feasibility but not upstream availability or current
   project wiring.
 - **Inference:** a consequence derived from verified source, not yet proved by
-  an eino-agent fixture.
+  a YHC test.
 - **Recommendation:** the proposed project decision.
 - **Unresolved:** requires a later spike, upstream API, or differential test.
 
@@ -167,8 +169,8 @@ resume and continuation behavior as one SDK gate.
 
 | Question | Stable and main evidence | Project evidence | Verdict |
 |---|---|---|---|
-| Can an original complete tool-call message resume without re-executing settled calls? | [`ToolsInterruptAndRerunExtra`](https://github.com/cloudwego/eino/blob/v0.9.12/compose/tool_node.go#L287-L303) exports original calls and executed outputs, while [`ToolsNode.Invoke`](https://github.com/cloudwego/eino/blob/v0.9.12/compose/tool_node.go#L1053-L1139) reads those outputs only from an unexported state type. Main retains the same boundary. | Historical [`newADKToolSchedule`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_scheduler.go#L38) froze call identity/order; [`adkToolBatchCoordinator`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_scheduler.go#L327) restored only unsettled scheduling; [`adkToolResumeBridge.Invoke`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_tool_resume.go#L217) supplied the strict single-use filter and merge. | **Adapt / proven:** focused real-node, strict-codec, mutation, repeated/concurrent invocation, cancellation, failure, panic, and race fixtures closed P13.5a without private state or an Eino fork. |
-| Can a completed result batch select continue, successful return, or interrupt before another model call? | [`WithAfterToolCallsHook`](https://github.com/cloudwego/eino/blob/v0.9.12/adk/chatmodel.go#L125-L133) returns only `error`. The ReAct graph chooses [`ReturnDirectly`](https://github.com/cloudwego/eino/blob/v0.9.12/adk/react.go#L414-L548) from tool names before execution. Main at [`a737972f2048`](https://github.com/cloudwego/eino/commit/a737972f2048) retains both shapes. An isolated patch on that base adds a typed post-result decision. Public `compose.Graph` already permits a project-owned typed branch at this boundary. | Historical [`decideADKAfterTool`](https://github.com/abietic/eino-agent/blob/428e1b37a1cceb09b012758010b932d6bce50557/engine/adk_scheduler.go#L630) validated the ordered rich outcomes and returned the matching typed decision. | **Project-native / ready to implement:** retain the upstream candidate as evidence, but express the decision through an ordinary project Graph branch with no external availability gate. |
+| Can an original complete tool-call message resume without re-executing settled calls? | [`ToolsInterruptAndRerunExtra`](https://github.com/cloudwego/eino/blob/v0.9.12/compose/tool_node.go#L287-L303) exports original calls and executed outputs, while [`ToolsNode.Invoke`](https://github.com/cloudwego/eino/blob/v0.9.12/compose/tool_node.go#L1053-L1139) reads those outputs only from an unexported state type. Main retains the same boundary. | Historical `newADKToolSchedule` froze call identity/order; `adkToolBatchCoordinator` restored only unsettled scheduling; `adkToolResumeBridge.Invoke` supplied the strict single-use filter and merge. | **Adapt / proven:** focused real-node, strict-codec, mutation, repeated/concurrent invocation, cancellation, failure, panic, and race fixtures closed P13.5a without private state or an Eino fork. |
+| Can a completed result batch select continue, successful return, or interrupt before another model call? | [`WithAfterToolCallsHook`](https://github.com/cloudwego/eino/blob/v0.9.12/adk/chatmodel.go#L125-L133) returns only `error`. The ReAct graph chooses [`ReturnDirectly`](https://github.com/cloudwego/eino/blob/v0.9.12/adk/react.go#L414-L548) from tool names before execution. Main at [`a737972f2048`](https://github.com/cloudwego/eino/commit/a737972f2048) retains both shapes. An isolated patch on that base adds a typed post-result decision. Public `compose.Graph` already permits a project-owned typed branch at this boundary. | Historical `decideADKAfterTool` validated the ordered rich outcomes and returned the matching typed decision. | **Project-native / ready to implement:** retain the upstream candidate as evidence, but express the decision through an ordinary project Graph branch with no external availability gate. |
 
 The first verdict changed execution order but not production behavior: P13.5a
 is now a completed fixture-only adapter and `productionQueryKernel` remains
@@ -564,7 +566,7 @@ second executable checklist.
 
 ## 源码定位
 
-### Eino-agent and Claude reference
+### YHC and Claude reference
 
 - `engine/query.go`: `Query`, `queryLoop`, message normalization, pairing;
 - `engine/params.go`: `QueryDeps`, `QueryParams`, `ToolUseContext`;

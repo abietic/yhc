@@ -4,7 +4,7 @@
 **Assessed:** 2026-07-26
 **Question:** How do current coding agents reduce permission prompts with model
 review, where does deterministic policy remain authoritative, and what should
-Eino-Agent adopt?
+YHC adopt?
 **Result:** adopt a policy-first reviewer architecture; do not make the model
 the permission authority
 
@@ -32,7 +32,7 @@ a person. A reviewer model may replace the person only for the remaining
 reviewable requests. Its output is evidence consumed by the host; the host
 still owns the capability and revalidates the exact action before execution.
 
-Eino-Agent should therefore use `combine`:
+YHC should therefore use `combine`:
 
 - preserve the existing QueryEngine permission coordinator and deterministic
   precedence;
@@ -52,7 +52,7 @@ approval, and generic approval caching are rejected for the first version.
 
 | Source | Snapshot |
 |---|---|
-| Eino-Agent | `46547f139b58eb7d8f9f12e3544954a4bb7ba29c` |
+| YHC | [`0732` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布) |
 | Claude Code Ripe | `4b9d30f7953273e` |
 | Codex | `66bd101fff6f` |
 | OpenCode | `411eff73f` |
@@ -128,9 +128,9 @@ authorization envelope.
 | OpenCode | Ordered allow/ask/deny rules are evaluated for the action/resource, including per-agent rules. Explicit agent denials precede a saved allow. | No model permission reviewer was found in the current source path. | Pending requests decline on shutdown. | Deterministic rule engine and human interaction; Bash is not made safe by a model or sandbox in the inspected path. |
 | GitHub Copilot CLI | Tool visibility is distinct from execution permission. Deterministic deny wins over allow, and the sandbox is a separate layer. | No permission-risk reviewer is documented. Allow-all and autopilot are autonomy choices, not model review. | In limited-permission autopilot, an action that still needs approval is automatically denied rather than reviewed. | Rules and sandbox. `--allow-all`/YOLO broadens authority and must not be described as Auto-review. |
 | VS Code agents | Command rules, approval settings, and terminal sandboxing decide whether approval is needed. | Bypass Approvals and Autopilot auto-approve; the advanced autopilot model decides whether the task is complete, not whether a tool is safe. | Behavior follows the selected approval/sandbox mode. | Deterministic approvals and sandbox. Its “autopilot” label is not evidence for a permission classifier. |
-| Eino-Agent current `auto` | `QueryEngine.wrapCanUseTool` applies Plan containment, explicit rules, modes, grants, path fast paths, two name-based allowlists, and then the classifier. | The primary `ChatModel` reviews raw tool input plus the last five non-empty message contents. One-stage text tags `<allow/>`/`<block/>` are parsed after thinking blocks are stripped. | Model error or `ask` falls back to prompting; malformed output denies. After 3 consecutive or 20 total denials, Auto falls back to prompting. Headless prompt absence denies. | QueryEngine is the host owner, but current Bash fast paths and classifier trust separation are insufficient for a security claim. |
+| YHC current `auto` | `QueryEngine.wrapCanUseTool` applies Plan containment, explicit rules, modes, grants, path fast paths, two name-based allowlists, and then the classifier. | The primary `ChatModel` reviews raw tool input plus the last five non-empty message contents. One-stage text tags `<allow/>`/`<block/>` are parsed after thinking blocks are stripped. | Model error or `ask` falls back to prompting; malformed output denies. After 3 consecutive or 20 total denials, Auto falls back to prompting. Headless prompt absence denies. | QueryEngine is the host owner, but current Bash fast paths and classifier trust separation are insufficient for a security claim. |
 
-## Current Eino-Agent execution path
+## YHC execution path at the time of the study
 
 The production owner is
 [`QueryEngine.wrapCanUseTool`](../../../../engine/engine.go), invoked after
@@ -235,8 +235,8 @@ deleted, not promoted as evidence that a second policy layer is already wired.
 ## Feasibility re-review
 
 The original evidence boundary above is retained for provenance. P22.1a was
-rechecked on 2026-07-27 at Eino-Agent
-`ddaf0e4d646012b43206258e6bef18b1e87f33fc`; Claude Code Ripe
+rechecked on 2026-07-27 at YHC
+[`0747`](https://github.com/abietic/yhc/commit/b3f29b706fb9a0820ae800016150ddffdb472914); Claude Code Ripe
 `4b9d30f79532`, Codex `66bd101fff6f`, and OpenCode `411eff73f026` remain frozen
 local reference evidence, not claims about current upstream behavior. Official
 product documentation was not rechecked for this promotion. P22.1a promotes

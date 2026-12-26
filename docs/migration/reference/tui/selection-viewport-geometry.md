@@ -1,7 +1,7 @@
 # G30 终端选区与视口
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-26
+**Snapshot:** 2026-07-26 · 2026-07-28
 
 > **Ownership:** 滚动历史后复制错行，问题发生在屏幕坐标、视口偏移还是文本提取？
 
@@ -11,10 +11,12 @@
 
 ## 结果
 
+7 月 26 日的对照表记录了原序号 `0736`。下文定位错行的源码取自 7 月 28 日的 `0768`，提取和复制两次复查分别使用 `0770` 和 `0772`。查看[序号与摘录范围](../../../history/project/early-development.md#哪些内容没有按源码发布)。
+
 The reported copy error was a deterministic one-row coordinate drift at
-snapshot `52e7627`, not a clipboard encoding defect. When history was scrolled
+snapshot [`0768`](https://github.com/abietic/yhc/commit/d9556961b7d007ee76cea0a769b989c29a3a3942), not a clipboard encoding defect. When history was scrolled
 away from the bottom,
-[`ChatView.Render`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1410)
+[`ChatView.Render`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L1410)
 reserved one row for the sticky prompt and prepended that row after rendering
 transcript content.
 The forward and inverse selection transforms still calculate against the full
@@ -29,21 +31,19 @@ For the reported frame, the final rows are effectively:
 | 2 | `适合人群：零基础入门` | next transcript line |
 
 The drag therefore stores the item point for row 2 while the inverse transform
-paints row 1. [`RenderItemRange`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L337) later
+paints row 1. [`RenderItemRange`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L337) later
 extracts the stored item point, so the visual highlight remains on `资源…` while
 the clipboard receives `适合人群…`.
 
 The accepted P27 contract is
 [`selection.md`](../../../history/tui/selection.md).
-At this snapshot boundary it was queued; current execution state belongs only
-in root [`PLAN.md`](../../PLAN.md). The target contract does not describe
-current behavior.
+The table below preserves the initial comparison. See the [execution queue](../../PLAN.md) for work still open.
 
 ## 快照范围
 
 | Source | Snapshot | Question answered |
 |---|---|---|
-| Eino-Agent | `2fbbd05251ef` | Current render, mouse, selection, highlight, extraction, and clipboard ownership |
+| YHC | [`0736` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布) | Current render, mouse, selection, highlight, extraction, and clipboard ownership |
 | Claude Code Ripe | `4b9d30f79532` | Fixed sticky chrome, actual-layout viewport origin, screen-buffer selection, and soft-wrap extraction |
 | Crush | `2af939d8e900` | Bubble Tea layout-origin conversion, item-local selection, rendered-buffer highlight/extraction, and clipboard command ownership |
 | Codex | `66bd101fff6f` | Terminal-native selection boundary when application mouse events are not consumed |
@@ -57,7 +57,7 @@ upstream behavior.
 ## 要核实的行为
 
 When sticky header, bottom-gravity padding, item gaps, or the jump pill changes
-the final chat frame, how can Eino-Agent guarantee that:
+the final chat frame, how can YHC guarantee that:
 
 1. the cell under the pointer;
 2. the cell painted as selected; and
@@ -73,13 +73,13 @@ and rendering to stay proportional to the viewport rather than full history.
 
 ### The final frame has an unmodelled sticky row
 
-[`ChatView.Render`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1435) built a fixed
+[`ChatView.Render`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L1435-L1455) built a fixed
 `stickyLine` while away from follow mode and decrements the transcript budget at
-[`height--`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1455).
+[`height--`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L1455).
 
 It then rendered and
 bottom-pads transcript rows using the reduced height before prepending the
-sticky row at [`lines = append(...)`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L1511).
+sticky row at [`lines = append(...)`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L1511-L1513).
 The jump pill may subsequently replace a row in that final slice.
 
 This render path knows the final row roles, but it publishes only the rendered
@@ -87,17 +87,17 @@ string. No shared row projection survives for interaction code.
 
 ### Hit testing and highlight use a different geometry
 
-[`viewportPosToItemPoint`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L212) and
-[`visibleContentHeight`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L302) used
+[`viewportPosToItemPoint`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L212) and
+[`visibleContentHeight`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L302) used
 `c.height`. They account for bottom-gravity padding, partial first items, and
 inter-item gaps, but not the prepended sticky row or a pill-overwritten row.
 
-[`ItemPointToViewportRow`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/chat.go#L273) independently
+[`ItemPointToViewportRow`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/chat.go#L273) independently
 reconstructs the inverse mapping and likewise adds padding against `c.height`.
 
-[`Selection.GetViewportHighlightRange`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L222)
+[`Selection.GetViewportHighlightRange`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection.go#L222-L229)
 uses that inverse, and
-[`App.applyViewportHighlight`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L2456) paints the
+[`App.applyViewportHighlight`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L2487-L2495) paints the
 returned row in the already-final rendered string.
 
 The forward and inverse transforms agree with each other but disagree with the
@@ -106,19 +106,19 @@ painted on the expected visible row.
 
 ### App removes only the outer layout origin
 
-[`App.Update`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L769) correctly converts the
+[`App.Update`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L769) correctly converts the
 screen row to chat-local coordinates by subtracting `layout.chatRect.Y` at
-[`chatY`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L900). The remaining drift is inside
+[`chatY`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L900). The remaining drift is inside
 `ChatView`, after chat-local row zero has become sticky chrome.
 
 The same unmodelled bounds affect drag edge scrolling at
-[`App.Update`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L910) and the Agent trace release
-target at [`App.Update`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L924). Fixing only the
+[`App.Update`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L910-L921) and the Agent trace release
+target at [`App.Update`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L924-L932). Fixing only the
 selection start would leave adjacent pointer behavior inconsistent.
 
 ### Extraction follows the stored item point
 
-[`Selection.ExtractTextFromChat`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L213)
+[`Selection.ExtractTextFromChat`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection.go#L213-L219)
 passes normalized item/line/cell endpoints to `RenderItemRange`. That is why
 the copied row is internally consistent with the wrong hit-test result.
 Clipboard delivery happens only after extraction and cannot repair the
@@ -126,26 +126,26 @@ coordinate mismatch.
 
 ### Clipboard feedback has four synchronous callers
 
-[`CopyToClipboard`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L426) 没有返回复制结果。当时有四条路径会在调用后立即显示成功。
+[`CopyToClipboard`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection.go#L426-L432) 没有返回复制结果。当时有四条路径会在调用后立即显示成功。
 
-- [`App.Update`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L769) 处理展开视图和聊天区的两种选区。
-- [`key_actions.go`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/key_actions.go#L177) 处理键盘复制。
-- [`ActionCopy` projection](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/app.go#L3922) 处理命令入口。
+- [`App.Update`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L769) 处理展开视图和聊天区的两种选区。
+- [`key_actions.go`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/key_actions.go#L177-L184) 处理键盘复制。
+- [`ActionCopy` projection](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/app.go#L3922-L3929) 处理命令入口。
 
 The production composition root creates one serialized
-[`TerminalOutput`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/terminal_output.go#L110) and gives it
+[`TerminalOutput`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/terminal_output.go#L110-L116) and gives it
 to Bubble Tea at
-[`root.go`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/cmd/eino-agent/cmd/root.go#L247). Selection does not
+[`root.go`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/cmd/yhc/cmd/root.go#L244-L254). Selection does not
 receive that writer and sends OSC 52 directly to `os.Stdout`, outside the
 renderer serialization and shutdown contract.
 
 ## Strengths To Preserve
 
-- [`Selection.HandleMouseForChat`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection.go#L86)
+- [`Selection.HandleMouseForChat`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection.go#L86)
   returns without consuming Shift-modified mouse input, preserving the
   terminal-native escape to the extent supported by the host terminal.
-- [`selectionSliceCells`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection_geometry.go#L53)
-  and [`selectionHighlightCells`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection_geometry.go#L95)
+- [`selectionSliceCells`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection_geometry.go#L53)
+  and [`selectionHighlightCells`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection_geometry.go#L95)
   share the App-selected `DisplayCellProfile`, strip ANSI for copied text, and
   do not split a grapheme cluster at an interior cell boundary.
 - Item-local endpoints survive ordinary viewport scrolling better than raw
@@ -155,11 +155,11 @@ renderer serialization and shutdown contract.
 
 Existing tests protect those pieces independently:
 
-- [`sticky_header_geometry_test.go`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/sticky_header_geometry_test.go#L12)
+- [`sticky_header_geometry_test.go`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/sticky_header_geometry_test.go#L12)
   verifies sticky content, truncation, and pill placement;
-- [`selection_test.go`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/selection_test.go#L75)
+- [`selection_test.go`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/selection_test.go#L75)
   verifies forward and inverse mapping without a sticky header; and
-- [`TestG11E4SelectionUsesCellBoundariesWithoutSplittingClusters`](https://github.com/abietic/eino-agent/blob/52e7627672bf1961ab28d9fe1393196b570bb5e3/internal/tui/display_cell_g11e4_test.go#L314)
+- [`TestG11E4SelectionUsesCellBoundariesWithoutSplittingClusters`](https://github.com/abietic/yhc/blob/d9556961b7d007ee76cea0a769b989c29a3a3942/internal/tui/display_cell_g11e4_test.go#L314)
   verifies grapheme-safe cell slicing.
 
 No current test crosses sticky-header rendering with selection hit testing,
@@ -186,8 +186,8 @@ not inferred from the coordinate reproduction.
 
 ## P27.2 Promotion Refresh
 
-P27.2 intake refreshed the extraction question on Eino-Agent master
-`276df8cb8a6c7d50e0db25e951a56d0a7376e615`. P27.1 had already replaced the
+P27.2 intake refreshed the extraction question on the YHC mainline at
+[`0770`](https://github.com/abietic/yhc/commit/39f195cfac7a43eb5d8587cf9116a0c84e631e15). P27.1 had already replaced the
 row-offset reconstruction, so this refresh isolates only copy-source and stale
 content identity.
 
@@ -202,16 +202,16 @@ Two disposable focused probes used the production `UserMessage` renderer:
 
 The behavior follows directly from current source:
 
-- [`renderItem`](https://github.com/abietic/eino-agent/blob/276df8cb8a6c7d50e0db25e951a56d0a7376e615/internal/tui/chat.go#L1364)
+- [`renderItem`](https://github.com/abietic/yhc/blob/39f195cfac7a43eb5d8587cf9116a0c84e631e15/internal/tui/chat.go#L1364)
   caches final styled rows without selectable-text or boundary metadata;
-- [`UserMessage.RenderWithEnvironment`](https://github.com/abietic/eino-agent/blob/276df8cb8a6c7d50e0db25e951a56d0a7376e615/internal/tui/chat.go#L1644)
+- [`UserMessage.RenderWithEnvironment`](https://github.com/abietic/yhc/blob/39f195cfac7a43eb5d8587cf9116a0c84e631e15/internal/tui/chat.go#L1644)
   performs width-dependent wrapping and presentation styling;
-- [`RenderItemRange`](https://github.com/abietic/eino-agent/blob/276df8cb8a6c7d50e0db25e951a56d0a7376e615/internal/tui/chat.go#L345)
+- [`RenderItemRange`](https://github.com/abietic/yhc/blob/39f195cfac7a43eb5d8587cf9116a0c84e631e15/internal/tui/chat.go#L345-L350)
   inserts one newline for every final row and relies on a numeric
   `NoSelectPrefix`; and
-- [`selectionSliceCells`](https://github.com/abietic/eino-agent/blob/276df8cb8a6c7d50e0db25e951a56d0a7376e615/internal/tui/selection_geometry.go#L53)
+- [`selectionSliceCells`](https://github.com/abietic/yhc/blob/39f195cfac7a43eb5d8587cf9116a0c84e631e15/internal/tui/selection_geometry.go#L53)
   unconditionally trims selected spaces and tabs, while
-  [`Selection`](https://github.com/abietic/eino-agent/blob/276df8cb8a6c7d50e0db25e951a56d0a7376e615/internal/tui/selection.go#L31)
+  [`Selection`](https://github.com/abietic/yhc/blob/39f195cfac7a43eb5d8587cf9116a0c84e631e15/internal/tui/selection.go#L31)
   retains line/cell endpoints without content identity.
 
 The relevant local-reference refresh found:
@@ -242,7 +242,7 @@ Evidence and target behavior remain distinct:
 | Reverse/cross-item/scroll | Crush normalizes item ranges; Claude captures scrolled rows. | Preserve normalized item-local endpoints while content identity matches. |
 | Resize/reflow/stale content | The Eino probe reuses changed line/cell meaning; no reference proves exact reprojection. | Clear and consume the stale interaction without clipboard or business action. |
 
-This refresh supports the existing `combine` decision: preserve Eino-Agent's
+This refresh supports the existing `combine` decision: preserve YHC's
 `DisplayCellProfile`, item-local endpoints, P27.1 projection, and string
 renderer; adapt renderer-owned wrap/non-select metadata and normalized
 interaction rules; add a project-owned semantic copy projection and
@@ -250,24 +250,24 @@ fail-closed identity rather than importing a second screen or renderer.
 
 ## P27.3 Promotion Refresh
 
-P27.3 intake refreshed the transport question on Eino-Agent master
-`b03b16e31deb457b2ddeaf43d8c1036de8156fa5`. The current helper still returns
+P27.3 intake refreshed the transport question on the YHC mainline at
+[`0772`](https://github.com/abietic/yhc/commit/2ea4f80406febc2752035abe6480c24f92d69060). The current helper still returns
 no result, writes OSC 52 directly to `os.Stdout`, runs a native helper
 synchronously, ignores the helper error, and lets all four callers announce
 success immediately:
 
 - expand-view release and chat release in
-  [`App.Update`](https://github.com/abietic/eino-agent/blob/b03b16e31deb457b2ddeaf43d8c1036de8156fa5/internal/tui/app.go);
+  [`App.Update`](https://github.com/abietic/yhc/blob/2ea4f80406febc2752035abe6480c24f92d69060/internal/tui/app.go#L898-L939);
 - keyboard selection copy in
-  [`key_actions.go`](https://github.com/abietic/eino-agent/blob/b03b16e31deb457b2ddeaf43d8c1036de8156fa5/internal/tui/key_actions.go); and
+  [`key_actions.go`](https://github.com/abietic/yhc/blob/2ea4f80406febc2752035abe6480c24f92d69060/internal/tui/key_actions.go#L177-L184); and
 - command `ActionCopy` in
-  [`app.go`](https://github.com/abietic/eino-agent/blob/b03b16e31deb457b2ddeaf43d8c1036de8156fa5/internal/tui/app.go).
+  [`app.go`](https://github.com/abietic/yhc/blob/2ea4f80406febc2752035abe6480c24f92d69060/internal/tui/app.go#L3959-L3966).
 
 The TUI construction root creates one
-[`TerminalOutput`](https://github.com/abietic/eino-agent/blob/b03b16e31deb457b2ddeaf43d8c1036de8156fa5/internal/tui/terminal_output.go)
+[`TerminalOutput`](https://github.com/abietic/yhc/blob/2ea4f80406febc2752035abe6480c24f92d69060/internal/tui/terminal_output.go#L110-L116)
 with an unbuffered, synchronously acknowledged request channel and a 750 ms
 write deadline. It passes that exact writer to Bubble Tea in
-[`runTUI`](https://github.com/abietic/eino-agent/blob/b03b16e31deb457b2ddeaf43d8c1036de8156fa5/cmd/eino-agent/cmd/root.go).
+[`runTUI`](https://github.com/abietic/yhc/blob/2ea4f80406febc2752035abe6480c24f92d69060/cmd/yhc/cmd/root.go#L244-L254).
 
 A write failure closes `Failed`; `runTUIProgram` then kills the program and
 owns bounded close, restore, and the returned terminal error. P27.3 reuses
@@ -279,7 +279,7 @@ The reference refresh separates useful mechanisms from truthful evidence:
 |---|---|---|
 | OpenCode `packages/tui/src/clipboard.ts` and `src/util/selection.ts` | Selection feedback is Promise-driven; OSC 52 and a native method are attempted asynchronously. Native command failures are swallowed, and `TMUX` and `STY` share one tmux wrapper. | Adapt asynchronous result-driven UI and fixed helper argv. Reject swallowed failures and a shared unproven multiplexer wrapper. |
 | Crush `internal/ui/common/common.go` and `internal/clipboard` | A Bubble Tea command sequences terminal and native clipboard writes, then always reports success. Its clipboard API returns no write result. | Preserve the command boundary only; reject it as truthful-result evidence. |
-| Claude Code Ripe `useCopyOnSelect.ts` and `ScrollKeybindingHandler.tsx` | Mouse-up copy feedback distinguishes native, tmux-buffer, and raw OSC 52 paths and explicitly warns that OSC 52 may require terminal settings. | Adapt path-specific wording and the rule that OSC 52 is not acceptance. Its path prediction is not a substitute for observing Eino-Agent writes and helper exits. |
+| Claude Code Ripe `useCopyOnSelect.ts` and `ScrollKeybindingHandler.tsx` | Mouse-up copy feedback distinguishes native, tmux-buffer, and raw OSC 52 paths and explicitly warns that OSC 52 may require terminal settings. | Adapt path-specific wording and the rule that OSC 52 is not acceptance. Its path prediction is not a substitute for observing YHC writes and helper exits. |
 | tmux [`Clipboard`](https://github.com/tmux/tmux/wiki/Clipboard) and [`FAQ`](https://github.com/tmux/tmux/wiki/FAQ) documentation | OSC 52 support depends on tmux and outer-terminal configuration. DCS passthrough uses a `tmux;` prefix and doubled escape bytes; current tmux also gates passthrough by configuration. | Freeze exact tmux bytes and keep acceptance unresolved. GNU screen receives its own deterministic DCS wrapper rather than inheriting the tmux prefix. |
 
 No reviewed source provides portable OSC 52 acknowledgement. Native helper
@@ -309,15 +309,15 @@ screen, or remote sessions will accept OSC 52.
 | Reference | Verified mechanism | Selected consequence |
 |---|---|---|
 | Claude Code Ripe | `FullscreenLayout.tsx:338-361,539-588` places a fixed one-row sticky sibling before the scroll box. `render-node-to-output.ts:695-724` publishes the first visible content row from actual layout and padding. `VirtualMessageList.tsx:494-514` uses that origin for screen highlights. `ink.tsx:451-550,1011-1039` highlights and copies from the same screen cells; `selection.ts:712-795` records soft-wrap joins. | Adapt one final-layout viewport origin and one highlight/copy geometry. Do not transplant the full screen buffer. |
-| Crush | `internal/ui/model/ui.go:983-995,1047-1074` removes the outer layout origin; `internal/ui/model/chat.go:839-908,950-1021` keeps item-local selection. `internal/ui/list/highlight.go:54-134` draws and extracts through one rendered buffer. | Adapt the single rendered-geometry rule and Bubble Tea-owned command boundary, while retaining Eino-Agent cell semantics. |
+| Crush | `internal/ui/model/ui.go:983-995,1047-1074` removes the outer layout origin; `internal/ui/model/chat.go:839-908,950-1021` keeps item-local selection. `internal/ui/list/highlight.go:54-134` draws and extracts through one rendered buffer. | Adapt the single rendered-geometry rule and Bubble Tea-owned command boundary, while retaining YHC cell semantics. |
 | OpenCode | `packages/tui/src/routes/session/index.tsx:1165-1282` separates transcript scroll content from the footer, and `:1254-1265,1891-1900` suppresses click actions while renderer selection exists. `packages/tui/src/util/selection.ts:26-77` reports asynchronous clipboard completion. | Adapt chrome separation, selection-aware release suppression, and result-driven feedback. Renderer internals remain external evidence, not a geometry proof. |
 | Pi | `packages/tui/src/utils.ts:71-139,162-260` segments graphemes and strips ANSI before width calculation. | Preserve the same class of grapheme-aware policy already owned by `DisplayCellProfile`; do not add a competing width owner. |
 | Codex | `codex-rs/tui/src/tui/event_stream.rs:189-193,250-251` deliberately skips mouse events. | Preserve Shift as an escape path; reject replacing the requested application selection with terminal-only behavior. |
-| Grok Build | `scrollback/text_selection.rs:20-104` defines auto-scroll from a content rectangle and resolved selectable rows. Its wrapping helpers retain byte ranges but do not prove Eino-Agent grapheme semantics. | Adapt content-boundary auto-scroll and explicit row resolution; reject a character-width downgrade. |
+| Grok Build | `scrollback/text_selection.rs:20-104` defines auto-scroll from a content rectangle and resolved selectable rows. Its wrapping helpers retain byte ranges but do not prove YHC grapheme semantics. | Adapt content-boundary auto-scroll and explicit row resolution; reject a character-width downgrade. |
 
 Claude's sticky header is static chrome outside the scroll transform, but it is
 still drawn into the same selectable screen buffer and is not marked
-non-selectable. Eino-Agent intentionally adopts the geometry separation while
+non-selectable. YHC intentionally adopts the geometry separation while
 making the stronger project-owned choice that sticky, padding, pill, status,
 and footer rows cannot start transcript selection.
 
@@ -368,7 +368,7 @@ Current implemented TUI behavior remains owned by
 
 ## 建议
 
-`combine`: preserve Eino-Agent's item-local selection, immutable
+`combine`: preserve YHC's item-local selection, immutable
 `DisplayCellProfile`, Shift escape, and viewport-bounded rendering; adapt the
 references' actual-layout content rectangle, shared rendered-row ownership,
 soft-wrap metadata, selection-aware click suppression, and asynchronous

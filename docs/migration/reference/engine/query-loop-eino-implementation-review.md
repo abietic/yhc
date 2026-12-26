@@ -1,7 +1,7 @@
 # Eino 迁移后的查询循环
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-26; Eino-Agent `1dbfc13c2e39a370a035bc2be91326d1e2d3085c`,
+**Snapshot:** 2026-07-26; YHC [`0711` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布),
 Eino pinned `v0.9.12`, latest stable Eino `v0.9.13`
 (`c5e6aef927cca02bea934541f8dff2ea711b2ca7`)
 
