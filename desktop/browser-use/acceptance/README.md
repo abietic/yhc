@@ -106,7 +106,7 @@ done
 node desktop/browser-use/acceptance/dual-composer.cjs
 ```
 
-[双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后两个活动目标仍能看见。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
+[双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后输入区不显示连接状态，输入框与会话栏两侧各留至多 16 px。展开后检查四个工具入口和两个活动目标能否命中。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
 
 如果失败阶段是 `composer-size-700` 或 `composer-size-1220`，先看 `attempts[].resizeFailure`。`step` 区分调整尺寸、聚焦、核对草稿、组合输入、布局、试点击与几何采集。`width`、`height` 是目标尺寸，`elapsedMs` 从开始调整尺寸算起。布局断言失败时，`sample` 保留同次测量的实际尺寸、焦点类别、选区索引、边界和命中结果。其他步骤的 `after` 是失败后能取得的现场，不能替代断言瞬间。脚本行号见 `failureLocation`。没有采到时不补值，不记录草稿正文、错误消息或完整堆栈。
 
@@ -178,7 +178,7 @@ node desktop/browser-use/acceptance/paired-evidence.cjs --wait desktop.json web.
 
 采用相同的 macOS 目录包和测试 Chrome 环境。在仓库根目录运行 `node desktop/browser-use/acceptance/workbench-appearance.cjs`。命令打印本轮 `appearance.json` 的路径，合成测试页面的截图保存在同一目录。它不参与模型计分。
 
-[外观验收](workbench-appearance.cjs)用独立临时目录首启，关闭主窗及预览窗的配色模拟。检查 Daybreak、Tools 键盘进入与退出、700×560 窄窗十行草稿、收起工具时仍可见的活动目标和断开后的草稿。通过设置切换浅 → 深 → 浅，确认已打开浮窗的页头和页脚跟随。再保存深色，重启同一测试配置检查偏好。输入区高度只记录实测值。
+[外观验收](workbench-appearance.cjs)用独立临时目录首启，关闭主窗及预览窗的配色模拟。检查 Daybreak、Tools 键盘进入与退出、700×560 窄窗十行草稿、收起工具时隐藏连接状态、从 Settings 重新打开工具后可见的活动目标和断开后的草稿。通过设置切换浅 → 深 → 浅，确认已打开浮窗的页头和页脚跟随。再保存深色，重启同一测试配置检查偏好。输入区高度只记录实测值。
 
 ## 离线核对同包回执
 

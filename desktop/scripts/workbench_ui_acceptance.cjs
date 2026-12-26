@@ -963,8 +963,12 @@ async function main() {
         await goalAction('resume').click();
         await goalPage.waitForFunction(() => !document.querySelector('[data-goal-operation="continue"]').hidden);
         await tools.click();
+        assert.equal(await goalPage.locator('.capability:visible').count(), 0);
+        await goalPage.locator('#settings-open').click();
+        await goalPage.locator('#settings-tools').click();
+        await goalPage.locator('#browser-capability > summary:focus').waitFor();
         assert.equal(await goalPage.locator('#goal-capability > summary').isVisible(), true);
-        assert.equal(await goalPage.locator('#computer-capability').isVisible(), false);
+        assert.equal(await goalPage.locator('#goal-capability [data-active=true]').isVisible(), true);
         await goalPage.locator('#goal-capability > summary').click();
         await objective.fill('保留冲突草稿');
         conflictNextGoal = true;

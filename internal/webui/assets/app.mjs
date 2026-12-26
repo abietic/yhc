@@ -2924,8 +2924,7 @@ $('inspector-toggle').onclick = (event) => {
 $('navigation-close').onclick = () => closeSheet();
 $('inspector-close').onclick = () => closeSheet();
 $('sheet-backdrop').onclick = () => closeSheet();
-// Keep the mounted controls and their drafts. Active targets remain visible
-// even when the user hides the menu of available tools.
+// Keep connections and drafts mounted while the user hides conversation tools.
 const toolsToggle = $('tools-toggle');
 const capabilities = $('capability-bar');
 
@@ -2957,6 +2956,7 @@ function makeRoomForInteraction() {
   target.open = false;
 }
 function showTools(expanded) {
+  capabilities.hidden = !expanded;
   toolsToggle.setAttribute('aria-expanded', String(expanded));
   if (expanded) {
     capabilities.querySelector('summary').focus();
@@ -2966,6 +2966,10 @@ function showTools(expanded) {
   }
 }
 toolsToggle.onclick = () => showTools(toolsToggle.getAttribute('aria-expanded') !== 'true');
+$('settings-tools').onclick = async () => {
+  await settingsView.close();
+  if (!settingsView.isOpen() && !$('conversation').classList.contains('agent-reading')) showTools(true);
+};
 capabilities.onkeydown = event => {
   if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
     event.preventDefault();

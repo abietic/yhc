@@ -107,6 +107,12 @@
           </div>
           <div class="topbar-actions">
             <span id="status" class="status">Offline</span>
+            <button id="tools-toggle" type="button" aria-controls="capability-bar" aria-expanded="false" title="Browser, Computer, Goal and browser control">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M2 5h3m4 0h5M2 11h6m4 0h2M5 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/>
+              </svg>
+              Tools
+            </button>
             <button
               id="inspector-toggle"
               class="icon-button inspector-toggle"
@@ -119,6 +125,64 @@
             </button>
           </div>
         </header>
+        <section id="capability-bar" class="capability-bar" aria-label="Conversation tools" hidden>
+          <details class="capability" name="composer-tools" id="browser-capability">
+            <summary>Browser <span id="chat-browser-state" class="capability-state" aria-live="polite">Available</span></summary>
+            <section id="chat-browser" class="chat-browser" aria-label="App or browser for this conversation" hidden>
+              <div class="chat-browser-copy">
+                <strong id="chat-browser-target">Browser</strong>
+                <p id="chat-browser-detail"></p>
+                <p id="chat-browser-status" role="status" aria-live="polite" hidden></p>
+              </div>
+              <div class="chat-browser-actions">
+                <label class="attach-target">Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
+                <button id="chat-browser-preview" class="quiet attach-target" type="button">Open preview</button>
+                <button id="chat-browser-chrome" class="quiet attach-target" type="button">Use Chrome</button>
+                <button id="chat-browser-textedit" class="quiet attach-target" type="button" hidden>Use TextEdit</button>
+                <button id="chat-browser-refresh" class="quiet" type="button">Refresh</button>
+                <button id="chat-browser-watch" class="quiet" type="button" hidden>Show preview</button>
+                <button id="chat-browser-control" class="quiet" type="button" hidden>Take over</button>
+                <button id="chat-browser-disconnect" class="quiet" type="button" hidden>Disconnect</button>
+              </div>
+            </section>
+          </details>
+          <details class="capability" name="composer-tools" id="computer-capability">
+            <summary>Computer <span id="chat-computer-state" class="capability-state" aria-live="polite">Available</span></summary>
+            <section id="chat-computer" class="chat-browser" aria-label="Desktop computer for this conversation" hidden>
+              <div class="chat-browser-copy">
+                <strong id="chat-computer-target">Desktop computer</strong>
+                <p id="chat-computer-detail"></p>
+                <p id="chat-computer-status" role="status" aria-live="polite" hidden></p>
+              </div>
+              <div class="chat-browser-actions">
+                <button id="chat-computer-computer" class="quiet attach-target" type="button">Use computer</button>
+                <button id="chat-computer-textedit" class="quiet attach-target" type="button">Use TextEdit</button>
+                <button id="chat-computer-refresh" class="quiet" type="button">Refresh</button>
+                <button id="chat-computer-watch" class="quiet" type="button" hidden>Show preview</button>
+                <button id="chat-computer-control" class="quiet" type="button" hidden>Pause agent</button>
+                <button id="chat-computer-disconnect" class="quiet" type="button" hidden>Disconnect</button>
+              </div>
+            </section>
+          </details>
+          <details class="capability" name="composer-tools" id="goal-capability">
+            <summary>Goal <span id="goal-state" class="capability-state" aria-live="polite">Available</span></summary>
+            <section id="goal-panel" class="goal-panel" aria-label="Goal" hidden></section>
+          </details>
+          <details class="capability" name="composer-tools" id="browser-takeover-capability">
+            <summary>Browser control <span id="browser-takeover-state" class="capability-state" aria-live="polite">Available</span></summary>
+            <section id="browser-takeover" class="browser-takeover" aria-label="Isolated browser control" hidden>
+              <div class="browser-takeover-copy">
+                <strong id="browser-takeover-target">Isolated browser control</strong>
+                <p id="browser-takeover-detail"></p>
+                <p id="browser-takeover-status" role="status" aria-live="polite" hidden></p>
+              </div>
+              <div class="browser-takeover-actions">
+                <button id="browser-takeover-action" class="quiet" type="button">Connect</button>
+                <button id="browser-takeover-select" class="icon-button" type="button" aria-label="Choose browser control directory" title="Choose browser control directory">…</button>
+              </div>
+            </section>
+          </details>
+        </section>
         <div id="workbench-notice" class="workbench-notice" role="alert" hidden>
           <span id="workbench-notice-copy"></span>
           <button id="workbench-notice-dismiss" class="icon-button" type="button" aria-label="Dismiss notification">×</button>
@@ -166,64 +230,6 @@
         <form id="composer" class="composer">
           <div id="command-completion" class="command-completion" hidden></div>
           <span id="command-completion-status" class="completion-status" role="status" aria-live="polite"></span>
-          <div id="capability-bar" class="capability-bar" aria-label="Conversation capabilities">
-            <details class="capability" name="composer-tools" id="browser-capability">
-              <summary>Browser <span id="chat-browser-state" class="capability-state" aria-live="polite">Available</span></summary>
-              <section id="chat-browser" class="chat-browser" aria-label="App or browser for this conversation" hidden>
-                <div class="chat-browser-copy">
-                  <strong id="chat-browser-target">Browser</strong>
-                  <p id="chat-browser-detail"></p>
-                  <p id="chat-browser-status" role="status" aria-live="polite" hidden></p>
-                </div>
-                <div class="chat-browser-actions">
-                  <label class="attach-target">Port <input id="chat-browser-port" type="number" min="1" max="65535" inputmode="numeric" value="3000"></label>
-                  <button id="chat-browser-preview" class="quiet attach-target" type="button">Open preview</button>
-                  <button id="chat-browser-chrome" class="quiet attach-target" type="button">Use Chrome</button>
-                  <button id="chat-browser-textedit" class="quiet attach-target" type="button" hidden>Use TextEdit</button>
-                  <button id="chat-browser-refresh" class="quiet" type="button">Refresh</button>
-                  <button id="chat-browser-watch" class="quiet" type="button" hidden>Show preview</button>
-                  <button id="chat-browser-control" class="quiet" type="button" hidden>Take over</button>
-                  <button id="chat-browser-disconnect" class="quiet" type="button" hidden>Disconnect</button>
-                </div>
-              </section>
-            </details>
-            <details class="capability" name="composer-tools" id="computer-capability">
-              <summary>Computer <span id="chat-computer-state" class="capability-state" aria-live="polite">Available</span></summary>
-              <section id="chat-computer" class="chat-browser" aria-label="Desktop computer for this conversation" hidden>
-                <div class="chat-browser-copy">
-                  <strong id="chat-computer-target">Desktop computer</strong>
-                  <p id="chat-computer-detail"></p>
-                  <p id="chat-computer-status" role="status" aria-live="polite" hidden></p>
-                </div>
-                <div class="chat-browser-actions">
-                  <button id="chat-computer-computer" class="quiet attach-target" type="button">Use computer</button>
-                  <button id="chat-computer-textedit" class="quiet attach-target" type="button">Use TextEdit</button>
-                  <button id="chat-computer-refresh" class="quiet" type="button">Refresh</button>
-                  <button id="chat-computer-watch" class="quiet" type="button" hidden>Show preview</button>
-                  <button id="chat-computer-control" class="quiet" type="button" hidden>Pause agent</button>
-                  <button id="chat-computer-disconnect" class="quiet" type="button" hidden>Disconnect</button>
-                </div>
-              </section>
-            </details>
-            <details class="capability" name="composer-tools" id="goal-capability">
-              <summary>Goal <span id="goal-state" class="capability-state" aria-live="polite">Available</span></summary>
-              <section id="goal-panel" class="goal-panel" aria-label="Goal" hidden></section>
-            </details>
-            <details class="capability" name="composer-tools" id="browser-takeover-capability">
-              <summary>Browser control <span id="browser-takeover-state" class="capability-state" aria-live="polite">Available</span></summary>
-              <section id="browser-takeover" class="browser-takeover" aria-label="Isolated browser control" hidden>
-                <div class="browser-takeover-copy">
-                  <strong id="browser-takeover-target">Isolated browser control</strong>
-                  <p id="browser-takeover-detail"></p>
-                  <p id="browser-takeover-status" role="status" aria-live="polite" hidden></p>
-                </div>
-                <div class="browser-takeover-actions">
-                  <button id="browser-takeover-action" class="quiet" type="button">Connect</button>
-                  <button id="browser-takeover-select" class="icon-button" type="button" aria-label="Choose browser control directory" title="Choose browser control directory">…</button>
-                </div>
-              </section>
-            </details>
-          </div>
           <textarea
             id="prompt"
             aria-label="Message YHC"
@@ -253,12 +259,6 @@
           <p id="turn-state" role="status"></p>
           <div class="composer-bar">
             <div id="execution-controls" class="execution-controls" aria-label="Execution settings">
-              <button id="tools-toggle" type="button" aria-controls="capability-bar" aria-expanded="false" title="Browser, Computer, Goal and browser control">
-                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-                  <path d="M3 8h10M8 3v10"/>
-                </svg>
-                Tools
-              </button>
               <label class="control-chip model-chip" for="model-select">
                 <select id="model-select" aria-label="Model" disabled></select>
                 <span class="chip-caret" aria-hidden="true"></span>
@@ -464,6 +464,7 @@
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
       <header class="settings-header">
         <div><p class="dialog-kicker">YOUR WORKBENCH</p><h2 id="settings-title">Settings</h2></div>
+        <button id="settings-tools" class="quiet" type="button" aria-controls="capability-bar">Conversation tools</button>
         <button id="settings-close" class="icon-button" type="button" aria-label="Close settings">×</button>
       </header>
       <div class="settings-toolbar">

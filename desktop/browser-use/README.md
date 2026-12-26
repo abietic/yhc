@@ -56,7 +56,7 @@ export BROWSER_USE_CHROMIUM_EXECUTABLE='/Applications/Google Chrome.app/Contents
 
 ## 人工接管
 
-在 macOS 或 Linux 的 YHC Desktop 输入框旁打开 **Tools → Browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。
+在 macOS 或 Linux 的 YHC Desktop 标题栏打开 **Tools → Browser control**。从上述终端启动 Desktop 时，它会读取 `YHC_BROWSER_CONTROL_DIR`。也可以点 **Connect**，选择运行中浏览器的私有控制目录。控制对象是所选的隔离浏览器，切换聊天后仍是同一窗口。侧栏显示获准的来源和当前页面路径，省略查询参数与片段。
 
 点 **Take over**，等界面显示 **You have control** 后再操作浏览器。点 **Return control** 将控制权交还给代理。发生断连时，界面会重新读取驱动状态；浏览器重启后需按新的状态操作。可通过目录选择按钮切换到另一个隔离浏览器。
 
