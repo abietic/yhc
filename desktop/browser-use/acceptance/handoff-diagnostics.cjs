@@ -3,6 +3,7 @@
 // Offline diagnostics only. The selectedFrame, permission and cleanup gates
 // stay in verify-auxiliary-evidence.cjs, including for receipts without a trace.
 const fs = require('node:fs');
+const {isDeepStrictEqual: same} = require('node:util');
 
 function chromeDelta(before, after) {
   const added = after.filter(pid => !before.includes(pid)).length;
@@ -72,13 +73,70 @@ function diagnoseTrace(trace) {
     handbackEpoch, previewEpoch, afterClickMs, missing:[...missing], inconsistent:[...inconsistent]};
 }
 
+// The sampled window counters and the held page are independent of the
+// colour timeline. Never promote a diagnostic into a business score.
+function diagnoseConsistency(report) {
+  const h = report?.cases?.handoff;
+  const watch = report?.watchOnly;
+  const frame = h?.frameTrace;
+  const closed = frame?.closedTab;
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  let missing, conflict, pending = 0;
+  function check(field,value,ok) {
+    if (value === undefined) missing ??= field;
+    else if (!ok) conflict ??= field;
+  }
+  check('watchOnly',watch,typeof watch === 'boolean');
+  check('closedTabHandbackRejected',h?.closedTabHandbackRejected,h?.closedTabHandbackRejected === true);
+  check('closedTab.state',closed?.state,closed?.state === 'paused');
+  check('closedTab.pausedEpoch',closed?.pausedEpoch,valid(closed?.pausedEpoch));
+  check('closedTab.epoch',closed?.epoch,valid(closed?.epoch) &&
+    (closed?.pausedEpoch === undefined || closed.epoch === closed.pausedEpoch));
+
+  function inspect(windows,key) {
+    check(key,windows,Array.isArray(windows) && windows.length === 2);
+    if (!Array.isArray(windows) || windows.length !== 2) return;
+    for (const [index,row] of windows.entries()) {
+      const at = key + '[' + index + '].';
+      const expected = watch ? 'watch' : index === 0 ? 'status' : 'resume';
+      check(at+'owner',row?.owner,row?.owner === 'A');
+      check(at+'kind',row?.kind,row?.kind === 'chrome');
+      check(at+'action',row?.action,watch === undefined || row?.action === expected);
+      for (const name of ['late','replyAfterClose']) check(at+name,row?.[name],row?.[name] === 0);
+      for (const name of ['created','firstRequest','lastRequest','firstReply','closed',
+        'requested','replies','rejected','rejectAfterClose']) check(at+name,row?.[name],valid(row?.[name]));
+      if (!row) continue;
+      if (row.created > row.firstRequest || row.firstRequest > row.lastRequest ||
+          row.lastRequest > row.closed || row.firstReply < row.firstRequest ||
+          row.firstReply > row.closed) conflict ??= at+'time';
+      if (row.rejectAfterClose > row.rejected) conflict ??= at+'rejectAfterClose';
+      // Closing the viewer may leave requests whose handlers have not yet settled.
+      if (row.replies === 0 || row.requested < row.replies + row.rejected) conflict ??= at+'counts';
+      if (key === 'frameTrace.windows' && [row.requested,row.replies,row.rejected].every(valid)) {
+        pending += row.requested - row.replies - row.rejected;
+      }
+    }
+  }
+  inspect(frame?.windows,'frameTrace.windows');
+  if (watch === true) {
+    const copy = h?.watchTrace?.windows;
+    inspect(copy,'watchTrace.windows');
+    if (frame?.windows && copy && !same(frame.windows,copy)) conflict ??= 'watchTrace.windows';
+  } else if (watch === false && h?.watchTrace !== undefined) conflict ??= 'watchTrace';
+  if (conflict) return {status:'inconsistent',field:conflict};
+  if (missing) return {status:'untested',field:missing};
+  if (pending) return {status:'pending',pending};
+  return {status:'consistent'};
+}
+
 if (require.main === module) {
   const inputs = process.argv.slice(2);
   if (!inputs.length) throw new Error('supply handoff receipts');
   const results = inputs.map(file => {
     const r = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return {watchOnly:r.watchOnly === true, trace:diagnoseTrace(r.cases?.handoff?.frameTrace)};
+    return {watchOnly:r.watchOnly === true, trace:diagnoseTrace(r.cases?.handoff?.frameTrace),
+      consistency:diagnoseConsistency(r)};
   });
   console.log(JSON.stringify(results, null, 2));
 }
-module.exports = {chromeDelta, diagnoseTrace};
+module.exports = {chromeDelta, diagnoseTrace, diagnoseConsistency};

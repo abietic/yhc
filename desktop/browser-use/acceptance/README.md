@@ -263,6 +263,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 
 运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
 
+同一命令的 `consistency` 单列双标签记录的一致性。原标签关闭后应拒绝归还，状态仍为 `paused`，授权版本不变。两扇预览窗需归属本会话，核对请求和回包计数、时序与关闭边界。Watch 的两份窗口记录应相同。`consistent` 表示观测相符，`inconsistent` 指出冲突字段，`untested` 表示缺证据。`pending` 只统计采样时尚未结算的请求，不能算作成功回包。预览颜色、动作与清理仍按各自原判据复算。
+
 `dailyChromeChecks` 以启动前为基准，记录日常 Chrome 的数量、新增数和消失数。双标签本地脚本在归还、像素与前台按键检查完成后另采一次，再按原规则在用例关闭和最终退出时核对进程集合。数量相同也可能发生替换。缺少中途记录不推断期间无变化。验收临时目录和进程残留另查 `fixtureRemoved` 和 `remainingProfileProcesses`。
 
 `--quiet-batch` 将 `--watch-only-previews` 传给本次桌面子进程。显式 Watch 打开第一个隔离页，等待首帧并关闭，再沿用全局监测。通用窗口、TextEdit、隔离页和测试 Chrome 的挂载、查询或归还不会再自动开窗。严格交叉中 B 的两个文档和两次网页挂载仍须分别就绪。再次 Watch、任何其他预览窗、关闭后取帧或缺少观察记录均失败。`--check-watch` 单列前三种目标的显式观看，`--signed-in-watch` 用临时配置和原有扩展授权验证双标签。其余两组保留手动和默认观看对照。
