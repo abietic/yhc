@@ -6,9 +6,10 @@ import (
 )
 
 // Bind all input sidecars and delivery receipts to the same target recorder.
-// During restore e.transcript still belongs to the previous session.
+// During restore e.transcript still belongs to the previous session. Defer
+// disk edits until the graph interrupt and the recovered decision agree.
 func (e *QueryEngine) prepareSessionInputs(
-	scope RuntimeInputScope, recorder *transcript.Recorder, loaded *transcript.LoadResult, deferRecovery bool,
+	scope RuntimeInputScope, recorder *transcript.Recorder, loaded *transcript.LoadResult,
 ) (*RuntimeInputCoordinator, error) {
 	path := recorder.Path()
 	return NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{
@@ -20,6 +21,6 @@ func (e *QueryEngine) prepareSessionInputs(
 		DeliveryLookup:           recorder.RuntimeItemDeliveryCoverage,
 		QueueOrder:               e.config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
 		Clock:                    e.config.Clock,
-		DeferRecoveryPersistence: deferRecovery,
+		DeferRecoveryPersistence: true,
 	}, runtimeItemIDsFromLoadedTranscript(loaded))
 }

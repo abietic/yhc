@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -79,7 +80,9 @@ type RuntimeItemState string
 const (
 	RuntimeItemPending    RuntimeItemState = "pending"
 	RuntimeItemProcessing RuntimeItemState = "processing"
-	RuntimeItemRejected   RuntimeItemState = "rejected"
+	// Only a graph decision may reach this state. Never release it to pending.
+	RuntimeItemDispatching RuntimeItemState = "dispatching"
+	RuntimeItemRejected    RuntimeItemState = "rejected"
 )
 
 // RuntimeInputConflictError reports reuse of one durable runtime-item identity
@@ -259,6 +262,7 @@ type RuntimeInputCoordinatorConfig struct {
 }
 
 type runtimeInputEnvelope struct {
+	sourceDigest      [sha256.Size]byte
 	Version           int                            `json:"version"`
 	Revision          uint64                         `json:"revision"`
 	NextSequence      uint64                         `json:"next_sequence"`
@@ -286,6 +290,8 @@ type runtimeInputAdmissionReceipt struct {
 // enqueue, claim, cancellation, or settlement that was not durably accepted.
 type RuntimeInputCoordinator struct {
 	mu                sync.Mutex
+	stale             atomic.Bool
+	ledgerDigest      [sha256.Size]byte
 	scope             RuntimeInputScope
 	path              string
 	clock             func() time.Time
@@ -305,9 +311,9 @@ type RuntimeInputCoordinator struct {
 }
 
 // NewRuntimeInputCoordinator constructs and recovers one coordinator. Delivered
-// IDs come from the authoritative transcript. Processing items without a
-// transcript delivery are restored to pending; stale stop requests never
-// control a new process.
+// IDs come from the authoritative transcript. A permission decision is not a
+// prompt delivery. Check for possible tool effects before requeuing any work
+// or rewriting the source ledger.
 func NewRuntimeInputCoordinator(
 	config RuntimeInputCoordinatorConfig,
 	deliveredIDs map[string]struct{},
@@ -345,6 +351,7 @@ func NewRuntimeInputCoordinator(
 		return nil, err
 	}
 	coordinator.revision = envelope.Revision
+	coordinator.ledgerDigest = envelope.sourceDigest
 	coordinator.nextSequence = envelope.NextSequence
 	coordinator.items = cloneRuntimeItems(envelope.Items)
 	receiptSequences := make(map[uint64]string, len(envelope.AdmissionReceipts))
@@ -387,6 +394,9 @@ func NewRuntimeInputCoordinator(
 	}
 	ledgerIDs := make([]string, 0, len(coordinator.items))
 	for _, item := range coordinator.items {
+		if graphDecisionNeedsReview(item) {
+			return nil, graphDecisionReviewError(item)
+		}
 		ledgerIDs = append(ledgerIDs, item.ID)
 	}
 	covered, err := coordinator.resolveDelivered(ledgerIDs)
@@ -430,7 +440,7 @@ func NewRuntimeInputCoordinator(
 			changed = true
 			continue
 		}
-		if _, delivered := covered[item.ID]; delivered {
+		if _, delivered := covered[item.ID]; delivered && item.Kind != RuntimeItemPermissionDecision {
 			changed = true
 			continue
 		}
@@ -727,6 +737,9 @@ func (c *RuntimeInputCoordinator) enqueueBatchLocked(
 			continue
 		}
 		if existing, ok := runtimeItemByID(candidate, item.ID); ok {
+			if existing.State == RuntimeItemDispatching {
+				return nil, graphDecisionReviewError(existing)
+			}
 			normalized := item
 			normalized.Version = existing.Version
 			normalized.Sequence = existing.Sequence
@@ -861,6 +874,7 @@ func (c *RuntimeInputCoordinator) ClaimSafePoint(
 	for index, item := range c.items {
 		if item.State != RuntimeItemPending ||
 			item.Kind == RuntimeItemStop ||
+			item.Kind == RuntimeItemPermissionDecision ||
 			item.Kind == RuntimeItemGoalContinuation ||
 			!runtimeScopesEqual(item.Scope, c.normalizeScope(scope)) {
 			continue
@@ -911,6 +925,7 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 	for index, item := range c.items {
 		if item.State != RuntimeItemPending ||
 			item.Kind == RuntimeItemStop ||
+			item.Kind == RuntimeItemPermissionDecision ||
 			item.Kind == RuntimeItemGoalContinuation ||
 			!runtimeScopesEqual(item.Scope, normalizedScope) {
 			continue
@@ -1858,6 +1873,9 @@ func (c *RuntimeInputCoordinator) persistStateLocked(
 	revision uint64,
 	admissionReceipts map[string]runtimeInputAdmissionReceipt,
 ) error {
+	if c.stale.Load() {
+		return errRuntimeInputChanged
+	}
 	if c.path == "" {
 		return nil
 	}
@@ -1900,9 +1918,10 @@ func (c *RuntimeInputCoordinator) persistStateLocked(
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("runtime input coordinator: close ledger temp file: %w", err)
 	}
-	if err := os.Rename(tempPath, c.path); err != nil {
-		return fmt.Errorf("runtime input coordinator: replace ledger: %w", err)
+	if err := c.replaceLedgerLocked(tempPath); err != nil {
+		return err
 	}
+	c.ledgerDigest = runtimeInputDigest(data)
 	removeTemp = false
 	if directory, openErr := os.Open(dir); openErr == nil {
 		_ = directory.Sync()
@@ -1949,12 +1968,27 @@ func hasTransportEligiblePending(items []RuntimeItem) bool {
 }
 
 func loadRuntimeInputEnvelope(path string) (runtimeInputEnvelope, error) {
+	data, err := readRuntimeInputLedger(path)
+	if err != nil {
+		return runtimeInputEnvelope{}, err
+	}
+	return decodeRuntimeInputEnvelope(data)
+}
+
+func readRuntimeInputLedger(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-			return runtimeInputEnvelope{Version: runtimeInputEnvelopeVersion}, nil
+			return nil, nil
 		}
-		return runtimeInputEnvelope{}, fmt.Errorf("runtime input coordinator: read ledger: %w", err)
+		return nil, fmt.Errorf("runtime input coordinator: read ledger: %w", err)
+	}
+	return data, nil
+}
+
+func decodeRuntimeInputEnvelope(data []byte) (runtimeInputEnvelope, error) {
+	if data == nil {
+		return runtimeInputEnvelope{Version: runtimeInputEnvelopeVersion}, nil
 	}
 	var envelope runtimeInputEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
@@ -1967,6 +2001,7 @@ func loadRuntimeInputEnvelope(path string) (runtimeInputEnvelope, error) {
 			envelope.Version,
 		)
 	}
+	envelope.sourceDigest = runtimeInputDigest(data)
 	return envelope, nil
 }
 

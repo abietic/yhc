@@ -211,6 +211,28 @@ func TestHeadlessResumeRejectsLegacyBeforeRuntimeInitialization(t *testing.T) {
 	}
 }
 
+func TestHeadlessBlockedRestoreDoesNotSuggestBootstrapSession(t *testing.T) {
+	_, dir := prepareSessionCLIProject(t)
+	t.Setenv("HOME", t.TempDir())
+	const id = "blocked-restore"
+	writeSessionCLITranscript(t, dir, id, "previous prompt")
+	path := engine.RuntimeInputPersistencePath(filepath.Join(dir, id+".jsonl"))
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runHeadless(t.Context(), "do not retry", headlessOptions{
+		Runtime: runtimeFlags{provider: "openai", model: "gpt-4o", apiKey: "test", baseURL: "http://127.0.0.1:1/v1"},
+		Resume:  id, OutputFormat: string(outputFormatJSON),
+		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr,
+	})
+	if ExitCode(err) != ExitFailure || !strings.Contains(stdout.String(), "decode ledger") ||
+		strings.Contains(stderr.String(), "Resume this session with") {
+		t.Fatalf("blocked resume: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+	}
+}
+
 func TestSessionsCLILifecycleUsesCanonicalServiceWithoutTUI(t *testing.T) {
 	root, transcriptDir := prepareSessionCLIProject(t)
 	writeSessionCLITranscript(t, transcriptDir, "source-session", "source prompt")

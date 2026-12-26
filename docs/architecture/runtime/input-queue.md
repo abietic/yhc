@@ -1,7 +1,7 @@
 # 运行中的输入何时生效
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-26
 
 > **Ownership:** 每个会话用一个 `engine.RuntimeInputCoordinator` 管理查询期间收到的输入。
 
@@ -11,7 +11,7 @@
 
 The query runtime no longer uses `engine/queue.Manager`. User input, steering,
 Agent messages, terminal Agent notifications, asynchronous hook rewakes,
-explicit stop controls, and the Goal continuation payload share
+explicit stop controls, ProjectGraph permission decisions, and Goal continuations share
 one versioned `RuntimeItem` union and one durable ledger next to the session
 transcript.
 
@@ -49,7 +49,8 @@ process-local fallback.
 - `PriorityLater` is eligible after `Sleep` and at a fresh inbound invocation
   boundary. It is not represented as in-flight preemption.
 - `RuntimeItemGoalContinuation` 只经[专用入口](goals.md#哪些入口能继续)领取。通用选择器与安全点无论优先级如何都要跳过它。
-- 进入执行的条目先发 `command_lifecycle:started`，再追加用户角色的附件。内核定下终态后才会完成。目标续跑通过最终准入后，也复用同一套回执、计量和结算流程。
+- 作为消息注入的条目先发 `command_lifecycle:started`，再追加用户角色的附件。内核定下终态后才会完成。目标续跑通过最终准入后，也复用同一套回执、计量和结算流程。
+- `RuntimeItemPermissionDecision` 只能由匹配的图中断领取。普通空闲领取和查询安全点都跳过它。它不生成用户消息，遵循[工具批次的恢复规则](#权限决定在崩溃后能否继续)。
 - New input resets the repeated-identical-tool streak because it changes the
   strategy context.
 
@@ -72,7 +73,7 @@ Coordinator mutation uses an atomic `0600` temp-file, file sync, rename, and
 directory sync sequence. File state is committed before the corresponding
 in-memory state becomes observable.
 
-One item moves through:
+普通消息和 Goal 续跑使用下列状态。
 
 ```mermaid
 stateDiagram-v2
@@ -91,7 +92,7 @@ stateDiagram-v2
 On restart:
 
 - transcript-confirmed IDs are removed from the ledger and deduplicated;
-- unconfirmed `processing` items return to `pending`;
+- unconfirmed `processing` items return to `pending` unless the decision lacks execution phase evidence;
 - durably rejected Goal items are discarded and never recovered to pending;
 - stale stop controls are discarded;
 - image parts pass the shared strict engine admission both at enqueue and
@@ -114,6 +115,21 @@ Agent terminal notifications and SendMessage payloads use two-phase transfer:
 peek the source outbox, durably enqueue the complete batch, then acknowledge the
 same stable IDs. Async exit-code-2 rewakes follow the same rule and cannot fall
 through the ordinary hook-message drain.
+
+## 权限决定在崩溃后能否继续
+
+检查 `permission_decision.version` 和当前条目的 `state`。外层账本版本、普通消息回执和对话中单个工具结果都不能单独证明整批执行到了哪一步。
+
+| 持久记录 | 重启后的处理 |
+|---|---|
+| 中断还在等待用户决定 | 重新展示有效请求，等待授权 |
+| 决定 v2 为 `pending` 或 `processing` | 尚未进入工具批次。允许重新领取，仍须匹配原中断并复核当前策略 |
+| 决定与当前中断不匹配 | 可能在保存下一项请求后、结算上一项决定前退出。保留两条记录，拒绝激活这个会话 |
+| 决定 v2 为 `dispatching`，或存在未结算的 v1 决定 | 保留原记录并返回 `ErrToolExecutionUncertain`。[核对实际影响后再分叉](../../guides/sessions.md#工具执行到一半时进程退出了) |
+
+[工具节点](../../../engine/graph_query_kernel.go)收齐决定后，在首个前置 Hook 或工具运行前[同步写入一次](../../../engine/graph_decision.go) `dispatching`。写入失败时保留可恢复的领取记录。写入成功后即使还没产生副作用就崩溃，也要人工核对。v1 的 `pending` 可能来自执行后的重新排队，无法安全区分。成功结算后条目才从账本中移除。
+
+另一个进程可能在工具启动前就读过同一授权。普通入队、恢复、领取和结算都要[在同一把文件锁下核对账本内容摘要](../../../engine/input_ledger.go)，再原子替换文件。即使修订号相同，内容变化也会阻止覆盖。写入冲突时，旧进程必须重新打开会话。工具运行期间不持锁。这个保护只覆盖遵守该协议的本机账本写入，外部服务仍可能需要单独核对。
 
 ## 停止请求与入口差异
 

@@ -632,6 +632,9 @@ func (e *QueryEngine) runtimeInputOwner() (
 	if e.inputCoordinator == nil {
 		return nil, scope, fmt.Errorf("runtime input coordinator is unavailable")
 	}
+	if e.inputCoordinator.stale.Load() {
+		return nil, scope, errRuntimeInputChanged
+	}
 	return e.inputCoordinator, scope, nil
 }
 

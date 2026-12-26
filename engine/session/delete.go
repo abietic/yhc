@@ -15,11 +15,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/internal/workboard"
 )
 
 const (
 	runtimeInputSidecarSuffix = ".runtime-inputs.json"
+	runtimeInputLockSuffix    = runtimeInputSidecarSuffix + ".lock"
 	projectGraphSidecarSuffix = ".project-graph-checkpoint.json"
 	mediaSidecarSuffix        = ".media"
 	maxMediaDeleteEntries     = 262_144
@@ -156,7 +158,7 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		// Recover the validated, transcript-owned small sidecars on retry.
 		resumeCleanup := false
 		if opts.transcriptOnly {
-			for _, suffix := range []string{".tmp", runtimeInputSidecarSuffix, projectGraphSidecarSuffix} {
+			for _, suffix := range []string{".tmp", runtimeInputSidecarSuffix, runtimeInputLockSuffix, projectGraphSidecarSuffix} {
 				if _, statErr := os.Lstat(transcriptPath + suffix); statErr == nil {
 					resumeCleanup = true
 					break
@@ -236,6 +238,14 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		}
 	}
 
+	// Deletion also retires the ledger. Never unlink another writer's lock
+	// or let a stale commit race removal of its dispatch evidence.
+	inputLock, err := filelease.TryEmpty(transcriptPath + runtimeInputLockSuffix)
+	if err != nil {
+		return nil, fmt.Errorf("lock session inputs before deletion: %w", err)
+	}
+	defer inputLock.Close()
+
 	// Remove the transcript file.
 	transcriptRemoved := false
 	if info != nil {
@@ -280,6 +290,9 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 				removeErr,
 			))
 		}
+	}
+	if err := inputLock.Remove(); err != nil {
+		return cleanupFailure(fmt.Errorf("remove session input lock: %w", err))
 	}
 	if workBoardPlan != nil {
 		removed, removeErr := workBoardPlan.remove(opts.removeWorkBoard)
@@ -808,6 +821,7 @@ func preflightSessionDeleteTargets(
 		},
 		{path: transcriptPath + ".tmp", description: "sidecar \".tmp\""},
 		{path: transcriptPath + runtimeInputSidecarSuffix, description: "sidecar \"" + runtimeInputSidecarSuffix + "\""},
+		{path: transcriptPath + runtimeInputLockSuffix, description: "runtime input lock"},
 		{path: transcriptPath + projectGraphSidecarSuffix, description: "sidecar \"" + projectGraphSidecarSuffix + "\""},
 	}
 
@@ -829,6 +843,9 @@ func preflightSessionDeleteTargets(
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return "", nil, fmt.Errorf("preflight session %s is not a regular file", target.description)
+		}
+		if target.path == transcriptPath+runtimeInputLockSuffix && info.Size() != 0 {
+			return "", nil, errors.New("preflight session runtime input lock is not empty")
 		}
 		if target.path == transcriptPath {
 			transcriptInfo = info

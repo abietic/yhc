@@ -38,12 +38,18 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, construction queryEngineConstructionOptions) {
 	config := e.config
 	scope := RuntimeInputScope{SessionID: config.SessionID, ThreadID: config.ThreadID, AgentID: config.AgentID}
-	e.inputCoordinator, e.inputCoordinatorErr = e.prepareSessionInputs(scope, e.transcript, loaded, construction.restoreStaging)
+	e.inputCoordinator, e.inputCoordinatorErr = e.prepareSessionInputs(scope, e.transcript, loaded)
 	e.projectGraphCheckpoint, e.projectGraphCheckpointErr = newProjectGraphCheckpointBinding(
 		e.transcript,
 		scope,
 		config.Clock,
 	)
+	if e.inputCoordinatorErr == nil {
+		e.inputCoordinatorErr = e.inputCoordinator.validateRestoredGraphDecision(e.projectGraphCheckpoint)
+	}
+	if e.inputCoordinatorErr == nil && !construction.restoreStaging {
+		e.inputCoordinatorErr = e.inputCoordinator.commitDeferredRecovery()
+	}
 }
 
 func (e *QueryEngine) initializeSessionCommands(construction queryEngineConstructionOptions) {

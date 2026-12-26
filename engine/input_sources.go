@@ -206,15 +206,13 @@ func (e *QueryEngine) SubmitRuntimeItem(
 		}
 	}
 	if item.Kind == RuntimeItemPermissionDecision {
+		item = cloneRuntimeItem(item)
 		if item.PermissionDecision == nil {
+			return closedRuntimeItemError(fmt.Errorf("runtime item %q has no permission decision", item.ID))
+		}
+		if err := e.reserveGraphDecision(item); err != nil {
 			events := make(chan QueryEvent, 1)
-			terminal := Terminal{
-				Reason: TerminalModelError,
-				Err: fmt.Errorf(
-					"runtime item %q has no permission decision",
-					item.ID,
-				),
-			}
+			terminal := Terminal{Reason: TerminalPersistenceError, Err: err}
 			events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
 			close(events)
 			return events, terminal
@@ -401,10 +399,14 @@ func (e *QueryEngine) finishRuntimeInputTurn(
 		return
 	}
 	if err := coordinator.settleStopRequests(scope); err != nil {
-		e.mu.Lock()
-		if e.inputCoordinator == coordinator && e.inputCoordinatorErr == nil {
-			e.inputCoordinatorErr = err
-		}
-		e.mu.Unlock()
+		e.blockRuntimeInput(coordinator, err)
+	}
+}
+
+func (e *QueryEngine) blockRuntimeInput(coordinator *RuntimeInputCoordinator, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inputCoordinator == coordinator && e.inputCoordinatorErr == nil {
+		e.inputCoordinatorErr = err
 	}
 }

@@ -455,6 +455,24 @@ func runProjectGraphQueryToolRound(
 			state,
 		)
 	}
+	if len(decisions) != 0 {
+		// The probe above can still request another decision without running
+		// tools. Fence the whole resumed batch before the first pre-tool hook.
+		active, ok := runtime.params.ProjectGraphCheckpoint.ActiveInterrupt()
+		decision := runtime.params.RuntimePermissionDecision
+		if !ok || decision == nil {
+			err = fmt.Errorf("missing project graph decision")
+		} else {
+			err = runtime.params.InputCoordinator.beginGraphDispatch(active, *decision)
+		}
+		if err != nil {
+			runtime.terminal = &Terminal{
+				Reason: TerminalPersistenceError,
+				Err:    fmt.Errorf("%w: %w", errGraphDispatchNotRecorded, err),
+			}
+			return projectGraphToolRound{}, runtime.terminal.Err
+		}
+	}
 	if runtime.params.ProjectGraphHITLEnabled {
 		executionCtx = withProjectGraphHITLExecution(executionCtx, decisions)
 	}

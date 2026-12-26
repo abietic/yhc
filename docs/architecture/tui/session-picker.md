@@ -2,11 +2,11 @@
 
 **Status:** current
 
-**Last verified:** 2026-10-26
+**Last verified:** 2026-12-26
 
 > **Ownership:** `ResumeDialog` 中的选择、只读预览和终端视图。记录的读取、准入和持久化由[会话服务](../state/sessions.md)负责。
 
-在终端选择器里预览或检查全文只读取历史。确认恢复时，`applySessionPickerSelection` 先保存旧界面的状态，再让引擎切换会话和执行上下文。恢复完成仍需单独提交新请求才会开始新的模型回合。旧目录中的记录需先确认导入。
+在终端选择器里预览或检查全文只读取历史。确认恢复时，`applySessionPickerSelection` 先保存旧界面的状态，再让引擎切换会话和执行上下文。回放本身不执行工具。恢复成功后，空闲 TUI 可以领取引擎允许继续的输入。旧目录中的记录需先确认导入。
 
 | 要恢复的内容 | 依据 |
 |---|---|
@@ -27,11 +27,7 @@
   when no exact catalog override is selected. Its transcripts are never
   opened for append by YHC.
 
-Pending `RuntimeItem` entries are durable in the versioned runtime-input ledger
-next to the transcript. Callback channels, approval decisions, structured
-composer payloads, and preview rows are not durable session state. Resume
-recovers processing entries as pending, removes transcript-delivered entries,
-and drops stale stop controls without dispatching work.
+待处理的 `RuntimeItem` 和图中断的权限决定保存在对话旁的[输入账本](../runtime/input-queue.md#权限决定在崩溃后能否继续)。回调通道、编辑中的草稿和预览行不能授权工具。无法排除工具已经执行时，引擎拒绝切换，原记录可供核对。
 
 ## 限制查找范围
 
@@ -141,8 +137,9 @@ Persisted request IDs are diagnostic references. They first intersect the
 unresolved reducer projection and then the original process-local
 `PermissionCoordinator` owner for the final restored project. A Plan approval
 additionally matches session, thread, request, revision, exact file, and return
-mode. A fresh process therefore does not reopen an approval or question dialog
-from disk. A same-process reconnect retains the one callback only when the
+mode. A fresh process cannot recreate a callback from an ID alone. A validated
+[ProjectGraph checkpoint](../runtime/query-engine.md#中断怎样恢复) can restore a pending request.
+A same-process reconnect retains the one callback only when the
 project coordinator is unchanged; crossing that boundary cancels the old
 callback and cold-normalizes the durable Plan state.
 

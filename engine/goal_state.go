@@ -353,12 +353,7 @@ func (s *goalService) clearForTurn(ownerTurnID string) error {
 	cleared := cloneGoalState(e.goalState)
 	e.goalState = nil
 	e.goalTurnRuntime = nil
-	e.mu.Lock()
-	clock := e.config.Clock
-	sessionID := e.config.SessionID
-	threadID := e.config.ThreadID
-	agentID := e.config.AgentID
-	e.mu.Unlock()
+	identity, clock := e.runtimeIdentitySnapshot()
 	if clock == nil {
 		clock = time.Now
 	}
@@ -372,10 +367,8 @@ func (s *goalService) clearForTurn(ownerTurnID string) error {
 			clock().UTC(),
 		)
 	} else if e.runtimeState != nil {
-		_ = e.runtimeState.RestoreGoalSnapshot(
-			sessionID,
-			threadID,
-			agentID,
+		_ = e.runtimeState.restoreGoalSnapshot(
+			identity,
 			nil,
 			clock().UTC(),
 		)
