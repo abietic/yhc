@@ -894,12 +894,18 @@ async function main() {
       await check(`${surface} Home preserves live conversation drafts and never closes or starts work`, async () => {
         await conversationHome.locator('.session-row').first().click();
         await conversationHome.locator('#prompt').fill('Keep my input while I review the workbench.');
+        await conversationHome.locator('#tools-toggle').click();
+        await conversationHome.locator('#capability-bar').waitFor();
         const before = observedOperations.length;
         await conversationHome.locator('#workbench-home').click();
         await conversationHome.locator('#empty-title').waitFor();
         assert.equal(await conversationHome.locator('#composer').isVisible(), false);
+        assert.equal(await conversationHome.locator('#capability-bar').isVisible(), false);
+        assert.equal(await conversationHome.locator('#tools-toggle').isVisible(), false);
+        assert.equal(await conversationHome.locator('#settings-tools').evaluate(n => n.hidden), true);
         await conversationHome.locator('[data-home-session-id="acceptance-session"]').click();
         await conversationHome.locator('#prompt').waitFor();
+        assert.equal(await conversationHome.locator('#tools-toggle').getAttribute('aria-expanded'), 'false');
         assert.equal(await conversationHome.locator('#prompt').inputValue(), 'Keep my input while I review the workbench.');
         assert.equal(observedOperations.slice(before).some(op => ['closeSession', 'createSession', 'attachTurn', 'startTurn', 'controlGoal'].includes(op)), false);
       });

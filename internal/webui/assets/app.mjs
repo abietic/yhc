@@ -465,6 +465,8 @@ function handleViewportResize() {
 function render() {
   const current = activeSession(state);
   $('workbench-home').setAttribute('aria-current', current ? 'false' : 'page');
+  $('settings-tools').hidden = toolsToggle.hidden = !current;
+  if (!current && !capabilities.hidden) showTools(false);
   const backendReady = backendAvailable(state);
   const speechReady = backendReady && !agentConversationView.isOpen();
   const speechCanRead = speechReady && nativeSpeechCapabilities?.read_aloud === true;
@@ -2962,7 +2964,7 @@ function showTools(expanded) {
     capabilities.querySelector('summary').focus();
   } else {
     for (const panel of capabilities.querySelectorAll('details.capability')) panel.open = false;
-    toolsToggle.focus();
+    if (!toolsToggle.hidden) toolsToggle.focus();
   }
 }
 toolsToggle.onclick = () => showTools(toolsToggle.getAttribute('aria-expanded') !== 'true');
