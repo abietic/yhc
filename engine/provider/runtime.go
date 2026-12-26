@@ -733,7 +733,7 @@ func (r *routeRegistry) prepareTransport(
 		return stripProviderPrivateState(input), nil
 	}
 	if prepared.published.provider != ProviderAgenticOpenAI {
-		return input, nil
+		return r.localRoundMessages(ctx, prepared, input), nil
 	}
 	if r.beforeProof != nil {
 		r.beforeProof()

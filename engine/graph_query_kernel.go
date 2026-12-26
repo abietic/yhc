@@ -339,16 +339,16 @@ func runProjectGraphQueryModelRound(
 		usageLogicalRoundID = runtime.state.MediaRecovery.UsageLogicalRoundID
 	}
 	systemPrompt := prepared.fullSystemPrompt
+	var roundLimit promptctx.RoundLimit
 	if limit := runtime.params.MaxTurns; limit != nil && *limit > 0 && runtime.state.TurnCount == *limit {
-		systemPrompt = promptctx.AppendSystemContext(systemPrompt, map[string]string{
-			"Round limit": "This is the final model round for this request. A tool call can still run, but there will be no subsequent round to read its result or reply. If the existing observations satisfy the request, report them now. Identify any outcome that remains unverified.",
-		})
+		systemPrompt, roundLimit = promptctx.AppendRoundLimit(systemPrompt)
 	}
 	runtime.model = runCanonicalModelRound(ctx, canonicalModelRoundInput{
 		params:                    runtime.params,
 		deps:                      runtime.deps,
 		messagesForQuery:          prepared.messagesForQuery,
 		fullSystemPrompt:          systemPrompt,
+		roundLimit:                roundLimit,
 		confirmedReadback:         runtime.state.TurnCount > 2 && confirmedDesktopReadback(prepared.messagesForQuery),
 		userContext:               runtime.params.UserContext,
 		queryTracking:             prepared.queryTracking,
