@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,9 +223,15 @@ func TestHeadlessBlockedRestoreDoesNotSuggestBootstrapSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("blocked resume contacted the model provider")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
 	var stdout, stderr bytes.Buffer
 	err := runHeadless(t.Context(), "do not retry", headlessOptions{
-		Runtime: runtimeFlags{provider: "openai", model: "gpt-4o", apiKey: "test", baseURL: "http://127.0.0.1:1/v1"},
+		Runtime: runtimeFlags{provider: "openai", model: "gpt-4o", apiKey: "test", baseURL: server.URL + "/v1"},
 		Resume:  id, OutputFormat: string(outputFormatJSON),
 		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr,
 	})
