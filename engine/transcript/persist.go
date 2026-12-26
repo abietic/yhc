@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
@@ -1266,14 +1267,30 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 	return r.replaceLocked(messages, replacements)
 }
 
+// Recovery owns the ledger lease until the graph checkpoint and decision
+// are retired. A rewrite cannot supersede its newly confirmed transcript
+// during that interval, even after the recorder closes the descriptor.
+func lockTranscriptRewrite(path string) (*filelease.EmptyLock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := filelease.TryEmpty(path + filelease.RuntimeInputLockSuffix)
+	if err != nil {
+		return nil, fmt.Errorf("lock transcript for replacement: %w", err)
+	}
+	return lock, nil
+}
+
 func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Replacement) error {
 	path := r.Path()
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	lock, err := lockTranscriptRewrite(path)
+	if err != nil {
 		return err
 	}
+	defer lock.Close()
 	if r.file != nil {
 		_ = r.file.Close()
 		r.file = nil
@@ -1776,9 +1793,11 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	lock, err := lockTranscriptRewrite(path)
+	if err != nil {
 		return err
 	}
+	defer lock.Close()
 
 	// Close existing handle so rename works.
 	if r.file != nil {

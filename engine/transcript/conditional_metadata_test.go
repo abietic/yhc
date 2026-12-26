@@ -84,6 +84,47 @@ func TestConditionalMetadataNeverCreatesOrRepairsSource(t *testing.T) {
 	}
 }
 
+func TestConditionalMetadataRewriteLease(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rewrite func(*Recorder) error
+	}{
+		{"atomic", func(r *Recorder) error { return r.AtomicReplace(nil) }},
+		{"checkpoint", func(r *Recorder) error { return r.ReplaceWithReplacements(nil, nil) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRecorder("s", t.TempDir())
+			defer r.Close()
+			if err := r.RecordMetadata("first", "old"); err != nil {
+				t.Fatal(err)
+			}
+			base, err := r.LoadRefProjection()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock, err := filelease.TryEmpty(r.Path() + filelease.RuntimeInputLockSuffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			if err := tc.rewrite(r); !errors.Is(err, filelease.ErrBusy) {
+				t.Fatalf("rewrite during recovery: %v", err)
+			}
+			current, err := r.LoadRefProjection()
+			if err != nil || base.Revision != current.Revision {
+				t.Fatalf("conflicting rewrite changed the transcript: %v, %v", current, err)
+			}
+			lock.Close()
+			if err := tc.rewrite(r); err != nil {
+				t.Fatalf("rewrite after recovery: %v", err)
+			}
+			if err := tc.rewrite(r); err != nil {
+				t.Fatalf("rewrite retained the lease: %v", err)
+			}
+		})
+	}
+}
+
 func TestConditionalMetadataRequiresJournalSupport(t *testing.T) {
 	// An old implementation of Journal must keep compiling. Falling back to
 	// its plain RecordMetadata would reopen the read-to-write window.

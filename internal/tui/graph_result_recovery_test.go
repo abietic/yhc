@@ -283,6 +283,36 @@ func TestGraphResultRecoveryInterleavedWriter(t *testing.T) {
 	check()
 }
 
+func TestGraphResultRecoveryProtectsConfirmedSettlement(t *testing.T) {
+	for _, stage := range []string{"concurrent-replace", "concurrent-checkpoint"} {
+		t.Run(stage, func(t *testing.T) {
+			f := crashedGraphResults(t, "next-model")
+			var armed atomic.Bool
+			q := openGraphResultTransaction(t, f, func(_ context.Context, _ string, write bool, apply func() error) error {
+				if err := apply(); err != nil {
+					return err
+				}
+				if write && armed.CompareAndSwap(true, false) {
+					// The recorder has confirmed the published path and closed
+					// its descriptor. Graph and ledger retirement still follow.
+					checkGraphCrashStage(t, f.dir, "next-model", stage)
+				}
+				return nil
+			})
+			armed.Store(true)
+			err := q.CommitRestoreStaging()
+			_, graphErr := os.Stat(f.graph)
+			claimed := bytes.Contains(graphResultData(t, f.ledger), []byte("graph_results"))
+			marker := bytes.Contains(graphResultData(t, f.path), []byte("graph_result_settlement"))
+			if armed.Load() || err != nil || !os.IsNotExist(graphErr) || claimed || !marker {
+				t.Fatalf("after competing rewrite: err=%v, checkpoint=%v, receipt=%t, marker=%t", err, graphErr, claimed, marker)
+			}
+			q.Close()
+			checkGraphCrashStage(t, f.dir, "next-model", "resume")
+		})
+	}
+}
+
 func TestGraphResultRecoveryReopensUncertainTransaction(t *testing.T) {
 	f := crashedGraphResults(t, "next-model")
 	var armed atomic.Bool
@@ -318,32 +348,28 @@ func TestGraphResultRecoveryRejectsReplacedFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows prevents replacing an open transcript")
 	}
-	for _, stage := range []string{"concurrent-replace", "concurrent-checkpoint"} {
-		t.Run(stage, func(t *testing.T) {
-			f := crashedGraphResults(t, "next-model")
-			var check func()
-			q := openGraphResultStaging(t, f, func(id, dir string) *transcript.Recorder {
-				return transcript.NewRecorderWithOptions(id, dir, transcript.RecorderOptions{
-					AfterSync: func(path string) error {
-						if check == nil && bytes.Contains(graphResultData(t, path), []byte("graph_result_settlement")) {
-							checkGraphCrashStage(t, f.dir, "next-model", stage)
-							check = f.unchanged(t)
-						}
-						return nil
-					},
-				})
-			})
-			err := q.CommitRestoreStaging()
-			if check == nil || !bytes.Contains(graphResultData(t, f.path), []byte("concurrent append")) {
-				t.Fatal("other process did not replace the transcript")
-			}
-			if !errors.Is(err, engine.ErrToolExecutionUncertain) || !errors.Is(err, transcript.ErrTranscriptRevisionChanged) {
-				t.Fatalf("acknowledged a detached transcript: %v", err)
-			}
-			q.Close()
-			check()
+	f := crashedGraphResults(t, "next-model")
+	var check func()
+	q := openGraphResultStaging(t, f, func(id, dir string) *transcript.Recorder {
+		return transcript.NewRecorderWithOptions(id, dir, transcript.RecorderOptions{
+			AfterSync: func(path string) error {
+				if check == nil && bytes.Contains(graphResultData(t, path), []byte("graph_result_settlement")) {
+					checkGraphCrashStage(t, f.dir, "next-model", "external-replace")
+					check = f.unchanged(t)
+				}
+				return nil
+			},
 		})
+	})
+	err := q.CommitRestoreStaging()
+	if check == nil || !bytes.Contains(graphResultData(t, f.path), []byte("concurrent append")) {
+		t.Fatal("other process did not replace the transcript")
 	}
+	if !errors.Is(err, engine.ErrToolExecutionUncertain) || !errors.Is(err, transcript.ErrTranscriptRevisionChanged) {
+		t.Fatalf("acknowledged a detached transcript: %v", err)
+	}
+	q.Close()
+	check()
 }
 
 func TestGraphResultRecoveryRetriesOwnMetadataAppend(t *testing.T) {

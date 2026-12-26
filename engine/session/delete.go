@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	runtimeInputSidecarSuffix = ".runtime-inputs.json"
-	runtimeInputLockSuffix    = runtimeInputSidecarSuffix + ".lock"
+	runtimeInputSidecarSuffix = filelease.RuntimeInputSuffix
+	runtimeInputLockSuffix    = filelease.RuntimeInputLockSuffix
 	projectGraphSidecarSuffix = ".project-graph-checkpoint.json"
 	mediaSidecarSuffix        = ".media"
 	maxMediaDeleteEntries     = 262_144

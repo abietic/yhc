@@ -200,10 +200,20 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		crashAfterGraphResultSettlement(t, dir)
 		return
 	}
-	if cut == "concurrent-append" || cut == "concurrent-replace" || cut == "concurrent-checkpoint" {
+	if cut == "concurrent-append" || cut == "concurrent-replace" || cut == "concurrent-checkpoint" || cut == "external-replace" {
 		rec := transcript.NewSyncRecorder(graphCrashSession, filepath.Join(dir, "transcripts"))
 		incoming := []*schema.Message{schema.UserMessage("concurrent append")}
 		switch cut {
+		case "external-replace":
+			// A legacy writer can replace the path without joining the lease.
+			external := transcript.NewSyncRecorder("external", rec.Dir)
+			if err := external.RecordMessages(incoming); err != nil {
+				t.Fatal(err)
+			}
+			if err := external.Close(); err != nil {
+				t.Fatal(err)
+			}
+			err = os.Rename(external.Path(), rec.Path())
 		case "concurrent-replace":
 			err = rec.AtomicReplace(incoming)
 		case "concurrent-checkpoint":
@@ -211,7 +221,11 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		default:
 			err = rec.RecordMessages(incoming)
 		}
-		if err != nil {
+		if cut == "concurrent-replace" || cut == "concurrent-checkpoint" {
+			if err == nil || !strings.Contains(err.Error(), "file lease is already held") {
+				t.Fatalf("expected the recovering session to exclude %s: %v", cut, err)
+			}
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		if err := rec.Close(); err != nil {

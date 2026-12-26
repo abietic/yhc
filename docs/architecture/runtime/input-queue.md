@@ -134,7 +134,7 @@ through the ordinary hook-message drain.
 
 [恢复提交](../../../engine/graph_result_recovery.go)先在会话元数据里撤下中断并记下结算摘要，再移除对应检查点，最后清掉已结算的决定。中途再次退出时，只有同一份结果和结算摘要能继续清理。分阶段恢复在提交前不会改写这些文件。
 
-写结算摘要前，存储层会[再次核对转录版本](../../../engine/transcript/conditional_metadata.go)。原生 JSONL 在核对到同步完成期间排除其他遵守协议的追加写入，同步后还要确认文件没有被替换。若版本冲突、尾行未闭合，或自定义 `Journal` 未实现 `CommitMetadataAtRevision`，恢复会停下，保留原决定和检查点。
+写结算摘要前，存储层会[再次核对转录版本](../../../engine/transcript/conditional_metadata.go)。原生 JSONL 在核对到同步完成期间排除其他遵守协议的追加写入，同步后还要确认文件没有被替换。整份转录的替换与恢复共用账本锁，直到检查点和旧决定清理完成才允许替换。若版本冲突、尾行未闭合，或自定义 `Journal` 未实现 `CommitMetadataAtRevision`，恢复会停下，保留原决定和检查点。
 
 原生 JSONL 丢失同步确认时，可以在同一恢复实例上重试，已经写入的摘要只需重新确认。事务存储在写事务内复核版本。若事务提交结果不明，旧句柄会拒绝继续操作，需要重新打开会话，按存储提供方最终发布的版本恢复。
 

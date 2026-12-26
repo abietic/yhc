@@ -528,7 +528,7 @@ func RuntimeInputPersistencePath(transcriptPath string) string {
 	if transcriptPath == "" {
 		return ""
 	}
-	return transcriptPath + ".runtime-inputs.json"
+	return transcriptPath + filelease.RuntimeInputSuffix
 }
 
 // Enqueue atomically accepts one item. Repeating the same ID and payload is

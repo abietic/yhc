@@ -7,6 +7,13 @@ import (
 	"runtime"
 )
 
+// The ledger, session deletion and transcript rewrites share a stable lock
+// path. Locking the JSONL descriptor alone cannot serialize a rename.
+const (
+	RuntimeInputSuffix     = ".runtime-inputs.json"
+	RuntimeInputLockSuffix = RuntimeInputSuffix + ".lock"
+)
+
 // ErrBusy means another process owns this file's lease.
 var ErrBusy = errors.New("file lease is already held")
 
