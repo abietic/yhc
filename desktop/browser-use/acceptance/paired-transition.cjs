@@ -132,7 +132,7 @@ async function transitions({pages,desktop,ids,command,file,good,verifyListener,t
           },
           restore:() => fs.writeFileSync(file,good),
           measure:mode && (async gate => {
-            await gate.resume(expected,focus);
+            await gate.resume(expected,focus,{project:projects[j],session:ids[j]});
             await disabled(page);
             timing = await gate.finish();
           }),

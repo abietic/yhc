@@ -4,6 +4,7 @@
 // remain comparable with reports from before --paired was introduced.
 const fs = require('node:fs');
 const {isDeepStrictEqual: same} = require('node:util');
+const {verifyWait} = require('./paired-wait.cjs');
 const {samePackage} = require('./package-identity.cjs');
 const {summarizeEvidence} = require('./summarize-evidence.cjs');
 
@@ -65,8 +66,16 @@ function verifyPairedEvidence(reports) {
 
 // Check transitions separately, on the same package as a complete --paired run.
 function verifyTransitions(reports) {
-  const extra = reports.filter(r => r?.fixture === 'transition');
-  const pair = verifyPairedEvidence(reports.filter(r => r?.fixture !== 'transition'));
+  return verifyMatrix(reports,'transition');
+}
+
+function verifyWaitEvidence(reports) {
+  return verifyMatrix(reports,'wait');
+}
+
+function verifyMatrix(reports,fixture) {
+  const extra = reports.filter(r => r?.fixture === fixture);
+  const pair = verifyPairedEvidence(reports.filter(r => r?.fixture !== fixture));
   if (pair.status !== 'pass') return {status:'fail',field:'paired'};
   if (!extra.length) return {status:'untested'};
   if (extra.length !== 1) return {status:'fail',field:'duplicate'};
@@ -84,19 +93,40 @@ function verifyTransitions(reports) {
     focus,focusID:focus==='draft' ? 'prompt' : 'activity-tab',
     focused:true,held:true,peerDisabled:true,events:['hidden','visible'],rendered:false,draftPreserved:true,sessionMatches:true,
   })));
-  const listener = ['paired',...checks.map(c => c.surface+'-'+c.focus),'web-closed'];
+  const modes = fixture==='wait' ? ['release','timeout','edit'] : [null];
+  const matrix = modes.flatMap(mode => checks.map(check=>({mode,check})));
+  const listener = ['paired',...matrix.map(({mode,check}) =>
+    [mode,check.surface,check.focus].filter(Boolean).join('-')),'web-closed'];
   if (r.pairFragmentCleared !== true || !same(r.sharedListener,listener)) return {status:'fail',field:'listener'};
+  if (fixture==='wait') {
+    if (!Array.isArray(r.checks) || r.checks.length !== matrix.length) return {status:'fail',field:'checks'};
+    let observed=0, mismatch=false;
+    for (const [i,{mode,check}] of matrix.entries()) {
+      const {timing,...actual} = r.checks[i] ?? {};
+      const expected = mode==='edit' ? {...check,focusID:'prompt'} : check;
+      if (!same(actual,expected)) return {status:'fail',field:'checks['+i+']'};
+      if (timing?.mode !== mode) return {status:'fail',field:'checks['+i+'].timing.mode'};
+      try { verifyWait(timing); }
+      catch { return {status:'fail',field:'checks['+i+'].timing'}; }
+      if (timing.panelMatches === true) observed++;
+      if (timing.panelMatches === false) mismatch=true;
+    }
+    // Reading panel content is a new observation, not a historical score.
+    const panelAtResume = mismatch ? 'mismatch' : observed===matrix.length ? 'observed' : 'untested';
+    return {status:'pass',commit:base.commit,waits:matrix.length,panelAtResume};
+  }
   if (!same(r.checks,checks)) return {status:'fail',field:'checks'};
   return {status:'pass',commit:base.commit,transitions:checks.length};
 }
 
 if (require.main === module) {
   const transition = process.argv[2] === '--transition';
-  const verify = transition ? verifyTransitions : verifyPairedEvidence;
-  const result = verify(process.argv.slice(transition ? 3 : 2).map(file => {
+  const wait = process.argv[2] === '--wait';
+  const verify = wait ? verifyWaitEvidence : transition ? verifyTransitions : verifyPairedEvidence;
+  const result = verify(process.argv.slice(transition || wait ? 3 : 2).map(file => {
     try { return JSON.parse(fs.readFileSync(file,'utf8')); } catch { return null; }
   }));
   console.log(JSON.stringify(result,null,2));
   if (result.status === 'fail') process.exitCode = 1;
 }
-module.exports = {verifyPairedEvidence,verifyTransitions};
+module.exports = {verifyPairedEvidence,verifyTransitions,verifyWaitEvidence};

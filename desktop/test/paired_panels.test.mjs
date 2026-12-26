@@ -118,3 +118,43 @@ test('hidden transitions require real response, both focus paths, peer and clean
     assert.equal(verifyTransitions([...original,changed]).status,'fail');
   }
 });
+
+test('wait groups need their own complete same-package matrix, independent of ordinary transitions',async () => {
+  const {verifyWaitEvidence:wait}=await import('../browser-use/acceptance/paired-evidence.cjs');
+  const base=reports();
+  const extra=structuredClone(base[2]);
+  extra.fixture='wait';
+  const checks=['release','timeout','edit'].flatMap(mode =>
+    ['Web','Desktop'].flatMap(surface => ['draft','tab'].map(focus => ({
+      surface,focus,project:(surface==='Web')===(focus==='draft')?'alpha':'beta',
+      focusID:mode==='edit'||focus==='draft'?'prompt':'activity-tab',
+      focused:true,held:true,peerDisabled:true,events:['hidden','visible'],rendered:false,draftPreserved:true,sessionMatches:true,
+      timing:{mode,reason:mode==='release'?'release':'AbortError',observedMs:10,resumeMs:5000,
+        endMs:mode==='release'?5000:15000,responseMs:15002,readyMs:2,uiMs:10010,activeAtResume:true,
+        tabHitAtResume:true,staleNotice:false,recovered:true,
+        ...(mode==='edit'?{editMs:23,editedWhilePending:true}:{})},
+    }))));
+  extra.result={checks,sharedListener:['paired',...checks.map(c=>[c.timing.mode,c.surface,c.focus].join('-')),'web-closed'],
+    webClosed:true,desktopResponsive:true,pairFragmentCleared:true,backendExited:true,fixtureRemoved:true};
+  assert.equal(wait(base).status,'untested');
+  assert.equal(wait([...base,extra]).status,'pass');
+  assert.equal(wait([...base,extra]).panelAtResume,'untested');
+  assert.equal(wait([...base,extra,extra]).field,'duplicate');
+  for(const change of [
+    r=>r.result.checks.splice(8,4),r=>r.result.checks[5]=r.result.checks[4],
+    r=>r.result.sharedListener[1]='wrong',r=>r.result.backendExited=false,r=>r.cleaned=false,
+    r=>r.defaultReproduced=false,r=>r.package.commit='f'.repeat(40),r=>r.result.checks[4].timing.reason='release',
+    r=>r.result.checks[8].timing.editedWhilePending=false,r=>r.result.checks[11].focusID='activity-tab',
+    r=>r.result.checks[6].sessionMatches=false,r=>r.result.checks[0]=null,
+    r=>r.result.checks[1].timing.mode='timeout',r=>r.result.checks[2].timing=null,
+    r=>r.passed=false,
+  ]) {
+    const r=structuredClone(extra);
+    change(r);
+    assert.equal(wait([...base,r]).status,'fail',String(change));
+  }
+  for (const c of checks) c.timing.panelMatches=true;
+  assert.equal(wait([...base,extra]).panelAtResume,'observed');
+  checks[1].timing.panelMatches=false;
+  assert.equal(wait([...base,extra]).panelAtResume,'mismatch');
+});
