@@ -28,10 +28,11 @@ type EnvPair struct {
 type RuntimeEnvName string
 
 const (
-	RuntimeEnvAccessibility     RuntimeEnvName = "ACCESSIBILITY"
-	RuntimeEnvReducedMotion     RuntimeEnvName = "REDUCED_MOTION"
-	RuntimeEnvProviderPreflight RuntimeEnvName = "PROVIDER_PREFLIGHT"
-	RuntimeEnvSimple            RuntimeEnvName = "SIMPLE"
+	RuntimeEnvAccessibility       RuntimeEnvName = "ACCESSIBILITY"
+	RuntimeEnvReducedMotion       RuntimeEnvName = "REDUCED_MOTION"
+	RuntimeEnvProviderPreflight   RuntimeEnvName = "PROVIDER_PREFLIGHT"
+	RuntimeEnvLocalTrailingSystem RuntimeEnvName = "LOCAL_TRAILING_SYSTEM"
+	RuntimeEnvSimple              RuntimeEnvName = "SIMPLE"
 	// RuntimeEnvDisableACPAssistantMessageIDs is a feature flag name, not a credential.
 	RuntimeEnvDisableACPAssistantMessageIDs RuntimeEnvName = "DISABLE_ACP_ASSISTANT_MESSAGE_IDS" //nolint:gosec // G101 mistakes the environment-variable suffix for a credential.
 	RuntimeEnvDisableACPCommandUpdates      RuntimeEnvName = "DISABLE_ACP_COMMAND_UPDATES"

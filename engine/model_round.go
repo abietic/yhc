@@ -27,6 +27,7 @@ type canonicalModelRoundInput struct {
 	deps                      *QueryDeps
 	messagesForQuery          []*schema.Message
 	fullSystemPrompt          *schema.Message
+	roundLimit                promptctx.RoundLimit
 	userContext               map[string]string
 	queryTracking             *QueryTracking
 	taskBudgetRemaining       *int
@@ -560,7 +561,7 @@ func runCanonicalModelRound(
 					originResolver,
 				)
 				return input.deps.CallModel(
-					dispatchCtx,
+					input.roundLimit.Bind(dispatchCtx),
 					input.params.ChatModel,
 					dispatchMessages,
 					dispatchSystemPrompt,
