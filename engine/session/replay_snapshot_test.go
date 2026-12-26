@@ -475,6 +475,9 @@ func TestP234aReplaySnapshotFailsClosed(t *testing.T) {
 			if !errors.Is(err, ErrSessionReplayInvalid) || snapshot != nil {
 				t.Fatalf("snapshot=%#v error=%v", snapshot, err)
 			}
+			if test.name == "unsettled tool call" && !strings.Contains(err.Error(), "verify tool effects") {
+				t.Fatalf("unsettled call lacks recovery guidance: %v", err)
+			}
 		})
 	}
 }

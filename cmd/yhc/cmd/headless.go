@@ -193,7 +193,6 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 	}
 	emitExecutionContainmentStartupDiagnostic(options.Stderr, eng)
 	defer eng.Close()
-	defer printResumeHint(options.Stderr, eng)
 	var guards *tools.FileReadGuards
 	var coldProof *engine.ColdToolStateProof
 	if handoff != nil {
@@ -206,6 +205,7 @@ func runHeadless(ctx context.Context, promptArgument string, options headlessOpt
 	} else if err := resumeConfiguredSession(ctx, eng, resumeSource, options.Stderr); err != nil {
 		return renderHeadlessFailure(format, options, err, errorCodeForFailure(err, "session_error"), ExitCode(err))
 	}
+	defer printResumeHint(options.Stderr, eng)
 	if guards == nil && options.CaptureReadGuards {
 		guards = tools.NewFileReadGuards()
 	}

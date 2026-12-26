@@ -373,11 +373,10 @@ func (e *QueryEngine) activateResumedRuntime(
 		activation.rebind.cwd,
 		activation.sessionID,
 	)
+	identity, _ := e.runtimeIdentitySnapshot()
 	if !activation.preserveLivePlanApproval {
-		if err := e.runtimeState.RestorePlanSnapshot(
-			activation.sessionID,
-			activation.threadID,
-			activation.metadata.AgentID,
+		if err := e.runtimeState.restorePlanSnapshot(
+			identity,
 			activation.restoredPlanState,
 			string(activation.restoredPermissionMode),
 			activation.metadata.LastActiveAt,
@@ -390,10 +389,8 @@ func (e *QueryEngine) activateResumedRuntime(
 	e.goalMu.Lock()
 	restoredGoal := cloneGoalState(e.goalState)
 	e.goalMu.Unlock()
-	if err := e.runtimeState.RestoreGoalSnapshot(
-		activation.sessionID,
-		activation.threadID,
-		activation.metadata.AgentID,
+	if err := e.runtimeState.restoreGoalSnapshot(
+		identity,
 		restoredGoal,
 		activation.metadata.LastActiveAt,
 	); err != nil {

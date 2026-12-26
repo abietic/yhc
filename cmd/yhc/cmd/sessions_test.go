@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,6 +210,34 @@ func TestHeadlessResumeRejectsLegacyBeforeRuntimeInitialization(t *testing.T) {
 		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("headless refusal created %q: %v", path, statErr)
 		}
+	}
+}
+
+func TestHeadlessBlockedRestoreDoesNotSuggestBootstrapSession(t *testing.T) {
+	_, dir := prepareSessionCLIProject(t)
+	t.Setenv("HOME", t.TempDir())
+	const id = "blocked-restore"
+	writeSessionCLITranscript(t, dir, id, "previous prompt")
+	path := engine.RuntimeInputPersistencePath(filepath.Join(dir, id+".jsonl"))
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("blocked resume contacted the model provider")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	var stdout, stderr bytes.Buffer
+	err := runHeadless(t.Context(), "do not retry", headlessOptions{
+		Runtime: runtimeFlags{provider: "openai", model: "gpt-4o", apiKey: "test", baseURL: server.URL + "/v1"},
+		Resume:  id, OutputFormat: string(outputFormatJSON),
+		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr,
+	})
+	if ExitCode(err) != ExitFailure || !strings.Contains(stdout.String(), "decode ledger") ||
+		strings.Contains(stderr.String(), "Resume this session with") {
+		t.Fatalf("blocked resume: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 	}
 }
 

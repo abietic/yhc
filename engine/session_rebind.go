@@ -41,7 +41,7 @@ type preparedProjectViews struct {
 }
 
 func (e *QueryEngine) prepareInputRebind(scope RuntimeInputScope, recorder *transcript.Recorder, loaded *transcript.LoadResult) (*preparedSessionRebind, error) {
-	inputs, err := e.prepareSessionInputs(scope, recorder, loaded, true)
+	inputs, err := e.prepareSessionInputs(scope, recorder, loaded)
 	if err != nil {
 		return nil, fmt.Errorf("restore runtime input coordinator: %w", err)
 	}

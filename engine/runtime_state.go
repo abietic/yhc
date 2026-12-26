@@ -1128,6 +1128,37 @@ func (s *RuntimeStateStore) RestoreWorktreeSnapshots(
 	return nil
 }
 
+// A restored projection can create a thread before its first live event. Use
+// the same immutable lineage as that event, including for a forked root.
+func (s *RuntimeStateStore) restoredThreadLocked(identity RuntimeEventEnvelope, updatedAt time.Time) (*runtimeThreadState, error) {
+	if thread := s.threads[identity.ThreadID]; thread != nil {
+		if !thread.matchesIdentity(identity) || thread.AgentGeneration != identity.AgentGeneration {
+			return nil, fmt.Errorf("runtime state: thread %q identity conflicts with restored session", identity.ThreadID)
+		}
+		return thread, nil
+	}
+	if err := s.ensureThreadCapacityLocked(); err != nil {
+		return nil, err
+	}
+	thread := &runtimeThreadState{RuntimeThreadSnapshot: RuntimeThreadSnapshot{
+		SessionID:           identity.SessionID,
+		ThreadID:            identity.ThreadID,
+		AgentID:             identity.AgentID,
+		ParentSessionID:     identity.ParentSessionID,
+		ParentThreadID:      identity.ParentThreadID,
+		ParentAgentID:       identity.ParentAgentID,
+		ParentToolUseID:     identity.ParentToolUseID,
+		AgentGeneration:     identity.AgentGeneration,
+		Status:              RuntimeThreadCompleted,
+		StartedAt:           updatedAt,
+		UpdatedAt:           updatedAt,
+		Tools:               make(map[string]RuntimeToolSnapshot),
+		PendingInteractions: make(map[string]RuntimeInteractionSnapshot),
+	}}
+	s.threads[identity.ThreadID] = thread
+	return thread, nil
+}
+
 // RestorePlanSnapshot installs the durable Plan read model without replaying a
 // synthetic event or dispatching work. The caller invokes it only after proving
 // no Plan callback can survive resume, so reducer-only Plan interactions are
@@ -1140,12 +1171,18 @@ func (s *RuntimeStateStore) RestorePlanSnapshot(
 	mode string,
 	updatedAt time.Time,
 ) error {
+	return s.restorePlanSnapshot(RuntimeEventEnvelope{SessionID: sessionID, ThreadID: threadID, AgentID: agentID}, state, mode, updatedAt)
+}
+
+func (s *RuntimeStateStore) restorePlanSnapshot(
+	identity RuntimeEventEnvelope, state PlanState, mode string, updatedAt time.Time,
+) error {
 	if s == nil {
 		return nil
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	threadID = strings.TrimSpace(threadID)
-	if sessionID == "" || threadID == "" {
+	identity.SessionID = strings.TrimSpace(identity.SessionID)
+	identity.ThreadID = strings.TrimSpace(identity.ThreadID)
+	if identity.SessionID == "" || identity.ThreadID == "" {
 		return fmt.Errorf("runtime state: restored Plan snapshot requires session and thread identity")
 	}
 	if state.Phase == "" || strings.TrimSpace(state.PlanFileIdentity) == "" {
@@ -1157,29 +1194,9 @@ func (s *RuntimeStateStore) RestorePlanSnapshot(
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	thread := s.threads[threadID]
-	if thread == nil {
-		if err := s.ensureThreadCapacityLocked(); err != nil {
-			return err
-		}
-		thread = &runtimeThreadState{RuntimeThreadSnapshot: RuntimeThreadSnapshot{
-			SessionID:           sessionID,
-			ThreadID:            threadID,
-			AgentID:             agentID,
-			Status:              RuntimeThreadCompleted,
-			StartedAt:           updatedAt,
-			UpdatedAt:           updatedAt,
-			Tools:               make(map[string]RuntimeToolSnapshot),
-			PendingInteractions: make(map[string]RuntimeInteractionSnapshot),
-		}}
-		s.threads[threadID] = thread
-	} else if thread.SessionID != sessionID {
-		return fmt.Errorf(
-			"runtime state: thread %q belongs to session %q, not %q",
-			threadID,
-			thread.SessionID,
-			sessionID,
-		)
+	thread, err := s.restoredThreadLocked(identity, updatedAt)
+	if err != nil {
+		return err
 	}
 	for id, interaction := range thread.PendingInteractions {
 		if interaction.Kind == PermissionInteractionKindPlanApproval ||
@@ -1213,15 +1230,21 @@ func (s *RuntimeStateStore) RestoreGoalSnapshot(
 	state *goalState,
 	updatedAt time.Time,
 ) error {
+	return s.restoreGoalSnapshot(RuntimeEventEnvelope{SessionID: sessionID, ThreadID: threadID, AgentID: agentID}, state, updatedAt)
+}
+
+func (s *RuntimeStateStore) restoreGoalSnapshot(
+	identity RuntimeEventEnvelope, state *goalState, updatedAt time.Time,
+) error {
 	if s == nil {
 		return nil
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	threadID = strings.TrimSpace(threadID)
-	if sessionID == "" || threadID == "" {
+	identity.SessionID = strings.TrimSpace(identity.SessionID)
+	identity.ThreadID = strings.TrimSpace(identity.ThreadID)
+	if identity.SessionID == "" || identity.ThreadID == "" {
 		return fmt.Errorf("runtime state: restored Goal snapshot requires session and thread identity")
 	}
-	if strings.TrimSpace(agentID) != "" && state != nil {
+	if strings.TrimSpace(identity.AgentID) != "" && state != nil {
 		return fmt.Errorf("runtime state: child Session cannot own a Goal snapshot")
 	}
 	if updatedAt.IsZero() {
@@ -1230,27 +1253,9 @@ func (s *RuntimeStateStore) RestoreGoalSnapshot(
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	thread := s.threads[threadID]
-	if thread == nil {
-		if err := s.ensureThreadCapacityLocked(); err != nil {
-			return err
-		}
-		thread = &runtimeThreadState{RuntimeThreadSnapshot: RuntimeThreadSnapshot{
-			SessionID:           sessionID,
-			ThreadID:            threadID,
-			AgentID:             agentID,
-			Status:              RuntimeThreadCompleted,
-			StartedAt:           updatedAt,
-			UpdatedAt:           updatedAt,
-			Tools:               make(map[string]RuntimeToolSnapshot),
-			PendingInteractions: make(map[string]RuntimeInteractionSnapshot),
-		}}
-		s.threads[threadID] = thread
-	} else if thread.SessionID != sessionID || thread.AgentID != agentID {
-		return fmt.Errorf(
-			"runtime state: thread %q identity conflicts with restored Goal",
-			threadID,
-		)
+	thread, err := s.restoredThreadLocked(identity, updatedAt)
+	if err != nil {
+		return err
 	}
 	if state == nil {
 		thread.Goal = nil
@@ -1610,6 +1615,13 @@ func validateGoalLifecycleEvent(evt QueryEvent) error {
 	return nil
 }
 
+func (thread *runtimeThreadState) matchesIdentity(identity RuntimeEventEnvelope) bool {
+	return identity.SessionID == thread.SessionID && identity.ThreadID == thread.ThreadID &&
+		identity.AgentID == thread.AgentID && identity.ParentSessionID == thread.ParentSessionID &&
+		identity.ParentThreadID == thread.ParentThreadID && identity.ParentAgentID == thread.ParentAgentID &&
+		identity.ParentToolUseID == thread.ParentToolUseID
+}
+
 func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error {
 	if thread == nil {
 		if evt.Sequence != 1 {
@@ -1620,9 +1632,7 @@ func validateRuntimeTransition(thread *runtimeThreadState, evt QueryEvent) error
 		}
 		return nil
 	}
-	if evt.SessionID != thread.SessionID || evt.AgentID != thread.AgentID ||
-		evt.ParentSessionID != thread.ParentSessionID || evt.ParentThreadID != thread.ParentThreadID ||
-		evt.ParentAgentID != thread.ParentAgentID || evt.ParentToolUseID != thread.ParentToolUseID {
+	if !thread.matchesIdentity(evt.RuntimeEventEnvelope) {
 		return fmt.Errorf("runtime state: immutable identity changed for thread %q", evt.ThreadID)
 	}
 	if evt.AgentGeneration != thread.AgentGeneration &&

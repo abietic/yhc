@@ -673,6 +673,27 @@ func TestRuntimeStateStoreExecutionOverflowDoesNotRejectLiveAgent(t *testing.T) 
 	}
 }
 
+func TestRestoredThreadRejectsConflictingForkLineage(t *testing.T) {
+	s := NewRuntimeStateStore()
+	identity := RuntimeEventEnvelope{SessionID: "fork", ThreadID: "fork-thread", ParentSessionID: "original", ParentThreadID: "original-thread"}
+	if err := s.restoreGoalSnapshot(identity, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	other := identity
+	other.ParentSessionID = "another-parent"
+	if err := s.restoreGoalSnapshot(other, nil, time.Now()); err == nil {
+		t.Fatal("existing thread accepted a different parent")
+	}
+	other = identity
+	other.AgentGeneration++
+	if err := s.restoreGoalSnapshot(other, nil, time.Now()); err == nil {
+		t.Fatal("existing thread accepted a different generation")
+	}
+	if err := s.restoreGoalSnapshot(identity, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRuntimeStateStoreRejectsRestoredExecutionLineageConflictWithoutMutation(t *testing.T) {
 	store := NewRuntimeStateStore()
 	agent := RuntimeAgentSnapshot{

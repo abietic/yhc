@@ -139,20 +139,15 @@ synthesizes an assistant chunk. The former `_session/export` and
 
 ## 如何确定要删除的会话
 
-`engine/session.DeleteSession` is the only filesystem deletion owner. It keeps
-the existing opaque single-filename-component Session ID contract rather than
-requiring UUIDs, resolves the configured transcript root, and preflights this
-exact set:
+[会话删除逻辑](../../../engine/session/delete.go)接收只能占一个文件名的会话 ID，兼容非 UUID。解析记录根目录后，引擎先检查对话和下列附属文件。
 
-- `<session>.jsonl`;
-- `<session>.jsonl.tmp`;
-- `<session>.jsonl.runtime-inputs.json`; and
-- `<session>.jsonl.project-graph-checkpoint.json`.
+- `<session>.jsonl`
+- `<session>.jsonl.tmp`
+- `<session>.jsonl.runtime-inputs.json`
+- `<session>.jsonl.runtime-inputs.json.lock`（仅限空文件）
+- `<session>.jsonl.project-graph-checkpoint.json`
 
-The transcript and every present sidecar must be a regular file under the
-resolved root. A final-component symlink, directory, malformed ID, escaping
-path, or other non-owned target rejects the request before any file is
-removed. Files outside that exact set are not touched.
+已存在的这些文件必须是根目录内的普通文件。遇到符号链接、目录、非法 ID 或越界路径，预检会在删除前失败。如果其他进程正持锁提交账本，删除也会在移除对话前失败。媒体、工作项和工作区历史另有归属检查，详见[会话存储](../state/sessions.md)。
 
 That containment begins only after the caller selects a root. ACP keeps one
 synchronized process-local locator over successful new, resume, load, fork,

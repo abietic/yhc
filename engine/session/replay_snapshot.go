@@ -387,7 +387,7 @@ func buildSessionReplayItems(
 	}
 	if len(pendingNamed) != 0 || len(pendingAnonymous) != 0 {
 		return nil, replayInvalid(
-			"unsettled tool calls: %d named, %d anonymous",
+			"unsettled tool calls: %d named, %d anonymous. Check pending permissions and verify tool effects before retrying",
 			len(pendingNamed),
 			len(pendingAnonymous),
 		)

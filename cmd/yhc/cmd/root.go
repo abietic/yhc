@@ -218,11 +218,11 @@ func runTUI(
 	}
 	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
-	defer printResumeHint(os.Stderr, eng)
 
 	if err := resumeConfiguredSession(ctx, eng, resumeSource, os.Stderr); err != nil {
 		return err
 	}
+	defer printResumeHint(os.Stderr, eng)
 
 	app.SetEngine(eng)
 
@@ -346,10 +346,10 @@ func runPlainREPL(ctx context.Context, flags runtimeFlags, resumeID string, conf
 	}
 	emitExecutionContainmentStartupDiagnostic(os.Stderr, eng)
 	defer eng.Close()
-	defer printResumeHint(os.Stderr, eng)
 	if err := resumeConfiguredSession(ctx, eng, resumeSource, os.Stderr); err != nil {
 		return err
 	}
+	defer printResumeHint(os.Stderr, eng)
 	if err := drivePlainPendingProjectGraphPermission(
 		ctx,
 		eng,

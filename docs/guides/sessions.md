@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-20
+**Last verified:** 2026-12-26
 
 > **Ownership:** 在正确的项目识别会话，选择是否发起模型请求，区分上下文、磁盘文件和历史记录。
 
@@ -13,7 +13,7 @@
 | 目标 | 命令 | 执行后的状态 |
 |---|---|---|
 | 只核对能否恢复 | `yhc sessions resume SESSION_ID` | 输出恢复结果并退出，不提交新的模型请求 |
-| 自己接手对话 | `yhc resume SESSION_ID` | 打开交互终端，等待输入 |
+| 自己接手对话 | `yhc resume SESSION_ID` | 打开交互终端。已批准且确认尚未开始的工具批次可能自动继续 |
 | 交给脚本继续 | `yhc exec --resume SESSION_ID "解释上次失败"` | 提交新请求，可能计费 |
 | 用逐行模式继续 | `yhc --plain --resume SESSION_ID` | 在当前终端等待下一条输入 |
 
@@ -30,6 +30,20 @@ flowchart TD
 ```
 
 列表中同名的会话可以用 ID 区分。若同一 ID 出现在多个存储根，直接恢复会失败。不要用猜测的文件路径绕过这个检查。
+
+## 工具执行到一半时进程退出了
+
+看到 `tool execution outcome is uncertain` 时，YHC 已暂停原会话的恢复。即使只看到一个请求 ID，也要核对**同一批里的所有操作**。有些工具可能已经写入文件或调用了外部服务，另一些可能还没开始。旧版本保存的授权也可能缺少判断依据。
+
+若提示 `saved permission decision does not match the active interrupt`，保存的决定无法对应当前请求。下面的核对和分叉步骤也适用。
+
+1. 先[导出对话](#先导出留档再分叉试另一种实现)，对照工作区差异、外部服务记录和 Hook 日志。缺少返回结果不能证明操作没发生。
+2. 核对后分叉会话或新建会话，明确说明哪些操作已经完成、还需要做什么。分叉保留已有对话，不继承旧批准和待办队列。
+3. 无法确认的写入先保留现场。不要删掉原会话的队列或检查点来强制重试。
+
+ACP 加载历史时也可能先提示 `unsettled tool calls`。这表示记录里缺少配对结果。可用 `yhc sessions resume SESSION_ID` 核对能否恢复，未批准的请求仍需决定。
+
+如果多个客户端同时打开了这个会话，看到 `another writer owns or changed the runtime input ledger` 时，先确认其他客户端已停止操作，再重新打开会话读取最新进度。锁文件正常情况下会保留，无需手动删除。
 
 ## 先导出留档，再分叉试另一种实现
 

@@ -26,9 +26,11 @@ const (
 	projectGraphCheckpointEnvelopeVersion = 1
 	projectGraphHITLStateVersion          = 1
 	projectGraphHITLRequestVersion        = 1
-	projectGraphHITLDecisionVersion       = 1
-	projectGraphCheckpointSuffix          = ".project-graph-checkpoint.json"
-	maxGraphHITLPresentationBytes         = 32 * 1024
+	// v1 could return a decision to pending even after a tool ran. Only v2
+	// writers persist the dispatch boundary before running a resumed batch.
+	projectGraphHITLDecisionVersion = 2
+	projectGraphCheckpointSuffix    = ".project-graph-checkpoint.json"
+	maxGraphHITLPresentationBytes   = 32 * 1024
 )
 
 func init() {
@@ -311,10 +313,9 @@ func (s *projectGraphCheckpointStore) Set(
 	next.KernelVersion = queryKernelVersionProjectGraph
 	next.Scope = s.scope
 	next.Opaque = append([]byte(nil), checkpoint...)
-	// A newly committed Eino node checkpoint supersedes the prior human
-	// decision boundary. Clear that owner before persisting so a crash after a
-	// tool node can only fail closed; MarkInterrupt installs a new owner when
-	// the current run actually pauses again.
+	// A new interrupt supersedes the previous one. Compose does not save a
+	// checkpoint after every tool, so execution progress belongs to the
+	// decision in the runtime input ledger.
 	next.Interrupt = nil
 	next.UpdatedAt = s.clock().UTC()
 	if err := s.persistLocked(next); err != nil {
@@ -1085,12 +1086,14 @@ func (e *QueryEngine) PendingProjectGraphPermissionRequest() (
 	}
 	e.mu.Lock()
 	checkpoint := e.projectGraphCheckpoint
+	coordinator := e.inputCoordinator
+	coordinatorErr := e.inputCoordinatorErr
 	e.mu.Unlock()
-	if checkpoint == nil {
+	if checkpoint == nil || coordinatorErr != nil || (coordinator != nil && coordinator.stale.Load()) {
 		return PermissionRequestEvent{}, false
 	}
 	request, ok := checkpoint.ActiveInterrupt()
-	if !ok {
+	if !ok || coordinator.graphDecisionInFlight(request) {
 		return PermissionRequestEvent{}, false
 	}
 	request.Presentation = normalizedPermissionPresentation(
