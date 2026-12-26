@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"net"
+	"net/url"
 	"testing"
 
 	promptctx "github.com/abietic/yhc/engine/context"
@@ -8,7 +10,12 @@ import (
 )
 
 func TestTrailingRoundLimitGuards(t *testing.T) {
-	const endpoint = "http://[::1]:9876/v1"
+	address := func(host string) string {
+		u := url.URL{Scheme: "http", Host: net.JoinHostPort(host, "9876"), Path: "/v1"}
+		return u.String()
+	}
+	endpoint := address(net.IPv6loopback.String())
+	remote := address("example.invalid")
 	const model = "local"
 	r := &routeRegistry{}
 	p := &preparedRoute{published: &publishedRoute{provider: ProviderAgenticQwen, identity: RouteIdentity{Endpoint: endpoint}}, apiModel: model}
@@ -58,8 +65,8 @@ func TestTrailingRoundLimitGuards(t *testing.T) {
 		endpoint, selector string
 	}{
 		{ProviderAgenticDeepSeek, endpoint, endpoint},
-		{ProviderAgenticQwen, "https://example.org/v1", "https://example.org/v1"},
-		{ProviderAgenticQwen, endpoint, "http://127.0.0.1:9876/v1"},
+		{ProviderAgenticQwen, remote, remote},
+		{ProviderAgenticQwen, endpoint, address("127.0.0.1")},
 	} {
 		t.Setenv("YHC_LOCAL_TRAILING_SYSTEM", tc.selector+"#"+model)
 		p.published.provider = tc.provider

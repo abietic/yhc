@@ -225,7 +225,7 @@ go run ./cmd/yhc --tools ''
 | 环境变量 | 作用 |
 |---|---|
 | `YHC_PROVIDER_PREFLIGHT` | 启用启动时的联网预检 |
-| `YHC_LOCAL_TRAILING_SYSTEM` | 可选。通过 Qwen 或 GLM 适配器连接本机服务，且确认服务能在工具结果后接收 `system` 消息时，填写规范化端点和实际模型名，如 `http://127.0.0.1:8080/v1#my-model`。默认关闭。 |
+| `YHC_LOCAL_TRAILING_SYSTEM` | 可选。通过 Qwen 或 GLM 适配器连接本机服务，且确认服务能在工具结果后接收 `system` 消息时，按 `<规范化端点>#<实际模型名>` 填写。端点需含协议和 API 路径。默认关闭。 |
 | `YHC_SIMPLE` | 使用精简工具集并禁用持久记忆 |
 | `YHC_REDUCED_MOTION`、`YHC_ACCESSIBILITY` | 减少 TUI 动效 |
 | `YHC_DISABLE_MOUSE` | 关闭 TUI 鼠标跟踪 |
