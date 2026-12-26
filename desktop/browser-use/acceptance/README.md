@@ -108,6 +108,8 @@ node desktop/browser-use/acceptance/dual-composer.cjs
 
 [双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后两个活动目标仍能看见。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
 
+如果失败阶段是 `composer-size-700` 或 `composer-size-1220`，先看 `attempts[].resizeFailure`。`step` 区分调整尺寸、聚焦、核对草稿、组合输入、布局、试点击与几何采集。`width`、`height` 是目标尺寸，`elapsedMs` 从开始调整尺寸算起。布局断言失败时，`sample` 保留同次测量的实际尺寸、焦点类别、选区索引、边界和命中结果。其他步骤的 `after` 是失败后能取得的现场，不能替代断言瞬间。脚本行号见 `failureLocation`。没有采到时不补值，不记录草稿正文、错误消息或完整堆栈。
+
 回执 `attempts[].composer` 只保留两组尺寸、布局与操作结果。检查合成组合键事件不会误提交，不代替真人输入法、物理跨屏、帧率或真实模型成绩。该回执在辅助核验中单列为 `dual`，不放入默认计分组。控制目录清理抛错时，`attempts[].cleanup.controlCleanupFailure` 标明检查、身份核对、移除或复核步骤。目录身份变化时保留现场并报错。进程和控制目录残留数都须明确为 0，未知或非零时停止后续轮次。复核路径重新出现时只记录，不再删除。
 
 ## 验收会话插件和项目恢复
@@ -155,6 +157,10 @@ node desktop/browser-use/acceptance/paired-evidence.cjs desktop.json web.json pa
 node desktop/browser-use/acceptance/workbench-panels.cjs --paired-transition
 node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.json web.json paired.json transition.json
 ```
+
+单独测量恢复期间的操作，运行 `node desktop/browser-use/acceptance/workbench-panels.cjs --paired-wait`。`wait.json` 按正常释放、等待原生 15 秒中止、等待期间编辑草稿分为三组。每组都在同一后端对 Web 和 Desktop 各测草稿和插件标签两种初始焦点。最后一组从标签切到输入框或保持输入框焦点，按一次 z 替换选区，检查输入发生在旧请求结束前，恢复后保留编辑及光标，另一端的草稿不变。原四组 `--paired-transition` 和七步配对成绩单列。
+
+`checks[].timing` 的 `observedMs`、`resumeMs`、`endMs` 和 `responseMs` 从发起旧请求计时，分别表示收到真实旧响应、恢复前台后标记、结束暂缓或收到中止信号、收到新响应。`activeAtResume` 记录恢复时原标签是否仍选中，`tabHitAtResume` 记录中心点能否命中该标签。`readyMs`、`editMs` 和 `uiMs` 由页面从恢复后的观测起点计时，表示首次检查到输入框可编辑且中心点能命中、确认编辑和 DOM 回退至 Activity 的时刻。两个时钟不能交叉相减。目录延迟由测试主动制造，DOM 变化不代表物理呈现。
 
 `panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
 
@@ -260,6 +266,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 单击验收用 `clickRequested`、`clickOutput`、`buttonEvents`、`click` 分开记录工具请求、工具回包、第二页按钮事件和服务收到有效请求的时刻。`toolError` 和 `toolTimeout` 仅在回包匹配相应标记时记录，缺失不能证明工具成功。脚本等第二页显示完成标记后才请求最终快照，`actionComplete` 是观察到标记的时刻。工具回包可能早于页面请求。仍须一次有效请求、无重复、快照读回和紫色取样全部通过。整个回合沿用 45 秒限时，无补点。`closedTab` 记录同网址替代页测试的暂停版本及归还尝试后的后端状态与版本。
 
 运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
+
+同一命令的 `consistency` 单列双标签记录的一致性。原标签关闭后应拒绝归还，状态仍为 `paused`，授权版本不变。两扇预览窗需归属本会话，核对请求和回包计数、时序与关闭边界。Watch 的两份窗口记录应相同。`consistent` 表示观测相符，`inconsistent` 指出冲突字段，`untested` 表示缺证据。`pending` 只统计采样时尚未结算的请求，不能算作成功回包。预览颜色、动作与清理仍按各自原判据复算。
 
 `dailyChromeChecks` 以启动前为基准，记录日常 Chrome 的数量、新增数和消失数。双标签本地脚本在归还、像素与前台按键检查完成后另采一次，再按原规则在用例关闭和最终退出时核对进程集合。数量相同也可能发生替换。缺少中途记录不推断期间无变化。验收临时目录和进程残留另查 `fixtureRemoved` 和 `remainingProfileProcesses`。
 

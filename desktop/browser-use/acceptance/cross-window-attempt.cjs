@@ -13,6 +13,15 @@ const { chooseReceiptWindow, startReceiptFixture } = require('./cross-window-fix
 const { startRecovery } = require('./cross-window-recovery.cjs');
 const { runCrossWindowTurn } = require('./cross-window-turn.cjs');
 
+function scenarioLocation(error) {
+  if (typeof error?.stack !== 'string') return;
+  for (const frame of error.stack.split('\n').slice(1)) {
+    if (!/^\s*at /.test(frame)) continue;
+    const match = frame.match(/(?:^|[/\\( ])((?:native-ownership|native-desktop|scripted-targets|plugin-scenario|cross-session|preview-observer|dual-composer)\.cjs:\d+):\d+\)?$/);
+    if (match) return match[1];
+  }
+}
+
 async function expandCapability(main, name, receipt) {
   const trace = receipt.panels ??= [];
   async function step(stage, operation) {
@@ -273,8 +282,8 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
     phase('disconnect');
   } catch (error) {
     if (scenario) {
-      const at = error.stack?.match(/(native-ownership|native-desktop|scripted-targets|plugin-scenario|cross-session|preview-observer)\.cjs:(\d+)/);
-      if (at) receipt.failureLocation = at[0];
+      const at = scenarioLocation(error);
+      if (at) receipt.failureLocation = at;
     }
     if (receipt.phase === 'select-receipt') {
       try { receipt.changesAtPickFailure = fixture.readField().changes; } catch { /* unavailable */ }
@@ -331,4 +340,4 @@ async function runAttempt({root, paths, scenario, compiled, provider, pixels, or
   }
 }
 
-module.exports = { cleanupPassed, expandCapability, finishControlDirectories, hideAndMonitorViewer, runAttempt };
+module.exports = { cleanupPassed, expandCapability, finishControlDirectories, hideAndMonitorViewer, runAttempt, scenarioLocation };

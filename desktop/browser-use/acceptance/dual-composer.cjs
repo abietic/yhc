@@ -9,32 +9,111 @@ const draft = Array(10).fill('保留这段中文草稿和选区。').join('\n');
 
 // Check before Playwright can scroll a clipped target into view. A clickable
 // centre alone misses a truncated Send button or a hidden Disconnect action.
-async function checkLayout(main, panel) {
-  const layout = await main.evaluate(kind => {
-    const byID = id => document.getElementById(id);
-    const box = id => byID(id).getBoundingClientRect();
-    const visible = id => {
-      const b = box(id);
-      return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth &&
-        b.top >= 0 && b.bottom <= innerHeight &&
-        [b.top + 6, b.bottom - 6].every(y =>
-          byID(id).contains(document.elementFromPoint(b.left + b.width / 2, y)));
-    };
-    const bar = byID('capability-bar');
-    return {
-      gap:innerHeight - box('composer').bottom,
-      scroll:bar.scrollHeight - bar.clientHeight,
-      clipped:['prompt','send','tools-toggle',...(kind ? ['chat-'+kind+'-disconnect'] : [])].filter(id => !visible(id)),
-      open:[...bar.querySelectorAll('details[open]')].map(node => node.id),
-      singleRow:box('chat-browser-state').top === box('chat-computer-state').top,
-    };
-  }, panel);
+function measureLayout(kind) {
+  const byID = id => document.getElementById(id);
+  const box = id => byID(id).getBoundingClientRect();
+  // Limit diagnostics to known controls and numeric geometry. Never copy text.
+  const panels = ['browser-capability','computer-capability','goal-capability'];
+  const targets = ['prompt','send','tools-toggle',...(kind ? ['chat-'+kind+'-disconnect'] : [])];
+  const identify = node => targets.find(id => byID(id)?.contains(node)) || 'other';
+  const bounds = {};
+  const visible = id => {
+    const b = box(id);
+    const hit = [b.top + 6, b.bottom - 6].map(y => document.elementFromPoint(b.left + b.width / 2, y));
+    bounds[id] = {left:b.left,top:b.top,right:b.right,bottom:b.bottom,hits:hit.map(identify)};
+    return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth &&
+      b.top >= 0 && b.bottom <= innerHeight &&
+      hit.every(node => byID(id).contains(node));
+  };
+  const bar = byID('capability-bar');
+  return {
+    gap:innerHeight - box('composer').bottom,
+    scroll:bar.scrollHeight - bar.clientHeight,
+    width:innerWidth, height:innerHeight, focus:identify(document.activeElement),
+    selection:[byID('prompt').selectionStart,byID('prompt').selectionEnd],
+    clipped:targets.filter(id => !visible(id)), bounds,
+    open:[...bar.querySelectorAll('details[open]')].map(node => panels.includes(node.id) ? node.id : 'other'),
+    singleRow:box('chat-browser-state').top === box('chat-computer-state').top,
+  };
+}
+
+function checkGeometry(layout,panel) {
   assert.ok(layout.gap >= 8);
   assert.equal(layout.scroll,0);
   assert.deepEqual(layout.clipped,[]);
   assert.deepEqual(layout.open,panel ? [panel+'-capability'] : []);
   assert.equal(layout.singleRow,true);
   return layout.gap;
+}
+
+async function checkLayout(main, panel) {
+  return checkGeometry(await main.evaluate(measureLayout,panel),panel);
+}
+
+// Keep the first failed operation even when no size row could be appended.
+// A failed layout check must retain its original observation, not a later frame.
+async function inspectSize({main,prompt,receipt,resize,checkDraft},width,height) {
+  const start = performance.now();
+  let step = 'resize', sample;
+  try {
+    await resize(width,height);
+    step = 'focus';
+    await prompt.focus();
+    step = 'draft';
+    await checkDraft();
+    step = 'composition';
+    // Synthetic composition checks the submit shortcut, not physical IME placement.
+    const submitted = await prompt.evaluate(node => {
+      let attempted = false;
+      const guard = e => { e.preventDefault(); e.stopImmediatePropagation(); attempted = true; };
+      node.form.addEventListener('submit',guard,true);
+      try {
+        node.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,isComposing:true,bubbles:true,cancelable:true}));
+        return attempted;
+      } finally { node.form.removeEventListener('submit',guard,true); }
+    });
+    assert.equal(submitted,false);
+    step = 'layout';
+    sample = await main.evaluate(measureLayout);
+    const draftGap = checkGeometry(sample);
+    step = 'send';
+    await main.locator('#send').click({trial:true,timeout:5000});
+    step = 'geometry';
+    const row = await main.evaluate(() => {
+      const el = id => document.getElementById(id);
+      const hit = node => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && node.contains(document.elementFromPoint(
+          box.left+box.width/2, box.top+box.height/2));
+      };
+      const composer = el('composer');
+      const bar = composer.querySelector('.capability-bar');
+      return {
+        width:innerWidth,height:innerHeight,composer:composer.offsetHeight,prompt:el('prompt').offsetHeight,
+        promptVisible:hit(el('prompt')),sendVisible:hit(el('send')),toolsVisible:hit(el('tools-toggle')),
+        focused:document.activeElement === el('prompt'),
+        active:['browser','computer'].map(kind => hit(el('chat-'+kind+'-state'))),
+        visible:[...bar.querySelectorAll('.capability')].filter(n => n.getClientRects().length).length,
+        overflow:Math.max(document.body.scrollWidth-innerWidth,composer.scrollWidth-composer.clientWidth,bar.scrollWidth-bar.clientWidth),
+      };
+    });
+    row.draftGap = draftGap;
+    receipt.composer.push(row);
+    assert.ok(row.promptVisible && row.toolsVisible && row.sendVisible && row.focused);
+    assert.deepEqual(row.active,[true,true]);
+    assert.equal(row.visible,2);
+    assert.equal(row.overflow,0);
+    return row;
+  } catch (error) {
+    const failure = {step,width,height,elapsedMs:Math.round(performance.now()-start)};
+    receipt.resizeFailure = failure;
+    if (step === 'layout') {
+      if (sample) failure.sample = sample;
+    } else {
+      try { failure.after = await main.evaluate(measureLayout); } catch { /* page may have closed */ }
+    }
+    throw error;
+  }
 }
 
 async function exercise(ctx) {
@@ -47,7 +126,7 @@ async function exercise(ctx) {
   const disconnect = kind => main.locator('#chat-' + kind + '-disconnect');
   const control = main.locator('#chat-computer-control');
   receipt.layoutVersion = 1;
-  const rows = receipt.composer = [];
+  receipt.composer = [];
   phase('composer-transfer');
   async function resize(width,height) {
     await win.evaluate((window, size) => window.setSize(...size, false), [width,height]);
@@ -96,46 +175,7 @@ async function exercise(ctx) {
   }
   for (const [width,height] of [[1220,810],[700,560]]) {
     phase('composer-size-' + width);
-    await resize(width,height);
-    await prompt.focus();
-    await checkDraft();
-    // Synthetic composition checks the submit shortcut, not physical IME placement.
-    const submitted = await prompt.evaluate(node => {
-      let attempted = false;
-      const guard = e => { e.preventDefault(); e.stopImmediatePropagation(); attempted = true; };
-      node.form.addEventListener('submit',guard,true);
-      try {
-        node.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,isComposing:true,bubbles:true,cancelable:true}));
-        return attempted;
-      } finally { node.form.removeEventListener('submit',guard,true); }
-    });
-    assert.equal(submitted,false);
-    const draftGap = await checkLayout(main);
-    await main.locator('#send').click({trial:true,timeout:5000});
-    const row = await main.evaluate(() => {
-      const el = id => document.getElementById(id);
-      const hit = node => {
-        const box = node.getBoundingClientRect();
-        return box.width > 0 && box.height > 0 && node.contains(document.elementFromPoint(
-          box.left+box.width/2, box.top+box.height/2));
-      };
-      const composer = el('composer');
-      const bar = composer.querySelector('.capability-bar');
-      return {
-        width:innerWidth,height:innerHeight,composer:composer.offsetHeight,prompt:el('prompt').offsetHeight,
-        promptVisible:hit(el('prompt')),sendVisible:hit(el('send')),toolsVisible:hit(el('tools-toggle')),
-        focused:document.activeElement === el('prompt'),
-        active:['browser','computer'].map(kind => hit(el('chat-'+kind+'-state'))),
-        visible:[...bar.querySelectorAll('.capability')].filter(n => n.getClientRects().length).length,
-        overflow:Math.max(document.body.scrollWidth-innerWidth,composer.scrollWidth-composer.clientWidth,bar.scrollWidth-bar.clientWidth),
-      };
-    });
-    row.draftGap = draftGap;
-    rows.push(row);
-    assert.ok(row.promptVisible && row.toolsVisible && row.sendVisible && row.focused);
-    assert.deepEqual(row.active,[true,true]);
-    assert.equal(row.visible,2);
-    assert.equal(row.overflow,0);
+    const row = await inspectSize({main,prompt,receipt,resize,checkDraft},width,height);
     phase('composer-controls-' + width);
     await tools.press('Enter');
     assert.equal(await main.locator('#browser-capability > summary:focus').count(),1);
@@ -177,6 +217,8 @@ async function exercise(ctx) {
   // The existing attempt cleanup verifies the remaining mount and disconnects it.
   receipt.composerBrowserDetached = true;
 }
+
+module.exports = { inspectSize };
 
 if (require.main === module) {
   runScenario({name:'dual-composer',exercise}).catch(() => { process.exitCode = 1; });

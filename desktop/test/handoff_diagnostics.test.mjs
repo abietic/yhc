@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {chromeDelta, diagnoseTrace} from '../browser-use/acceptance/handoff-diagnostics.cjs';
+import {chromeDelta, diagnoseTrace, diagnoseConsistency} from '../browser-use/acceptance/handoff-diagnostics.cjs';
 
 test('daily Chrome comparison keeps counts only and detects a replacement at equal size', () => {
   const baseline = [87315, 97317];
@@ -47,4 +47,59 @@ test('trace gaps and contradictions stay separate from the original handoff scor
     const t = complete(); change(t);
     assert.equal(diagnoseTrace(t).status,'inconsistent');
   }
+});
+
+function handoff(watchOnly) {
+  const windows=(watchOnly ? ['watch','watch'] : ['status','resume']).map(action=>({
+    owner:'A',action,kind:'chrome',created:1,firstRequest:2,firstReply:5,lastRequest:6,closed:6,
+    requested:3,replies:2,rejected:1,rejectAfterClose:1,late:0,replyAfterClose:0,
+  }));
+  const frameTrace={closedTab:{pausedEpoch:3,state:'paused',epoch:3},windows};
+  return {watchOnly,cases:{handoff:{closedTabHandbackRejected:true,frameTrace,
+    ...(watchOnly ? {watchTrace:{windows:structuredClone(windows)}} : {})}}};
+}
+
+test('handoff consistency checks both windows and distinguishes outstanding requests from contradictions', () => {
+  for (const watch of [false,true]) {
+    const original=handoff(watch);
+    const saved=structuredClone(original);
+    assert.deepEqual(diagnoseConsistency(original),{status:'consistent'});
+    assert.deepEqual(original,saved);
+    for (const change of [
+      h=>h.closedTabHandbackRejected=false,
+      h=>h.frameTrace.closedTab.state='active',
+      h=>h.frameTrace.closedTab.epoch++,
+      (_,w)=>w.owner='B', (_,w)=>w.kind='preview', (_,w)=>w.action='other',
+      (_,w)=>w.requested=0, (_,w)=>w.rejectAfterClose++, (_,w)=>w.firstRequest=7,
+      (_,w)=>w.firstReply=7, (_,w)=>w.late++, (_,w)=>w.replyAfterClose++,
+      (_,w)=>w.replies='2', (_,w)=>w.rejected=-1,
+    ]) {
+      const r=handoff(watch),h=r.cases.handoff;
+      change(h,h.frameTrace.windows[1]);
+      if (watch) h.watchTrace.windows=structuredClone(h.frameTrace.windows);
+      assert.equal(diagnoseConsistency(r).status,'inconsistent',String(change));
+    }
+    const r=handoff(watch),h=r.cases.handoff;
+    h.frameTrace.windows[0].requested++;
+    if (watch) h.watchTrace.windows=structuredClone(h.frameTrace.windows);
+    assert.deepEqual(diagnoseConsistency(r),{status:'pending',pending:1});
+    h.frameTrace.windows[1].owner='B';
+    assert.equal(diagnoseConsistency(r).status,'inconsistent');
+  }
+});
+
+test('missing historical observations are untested and conflicting Watch copies cannot confirm one another', () => {
+  assert.equal(diagnoseConsistency({}).status,'untested');
+  for (const key of ['closedTab','windows']) {
+    const r=handoff(true);
+    delete r.cases.handoff.frameTrace[key];
+    assert.equal(diagnoseConsistency(r).status,'untested');
+  }
+  const r=handoff(true), h=r.cases.handoff;
+  h.watchTrace.windows[0].firstReply++;
+  assert.equal(diagnoseConsistency(r).status,'inconsistent');
+  delete h.watchTrace;
+  assert.equal(diagnoseConsistency(r).status,'untested');
+  h.frameTrace.windows[0].requested=0;
+  assert.equal(diagnoseConsistency(r).status,'inconsistent');
 });
