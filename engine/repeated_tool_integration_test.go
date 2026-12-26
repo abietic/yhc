@@ -57,6 +57,46 @@ func repeatedToolTestCall(id, name, arguments string) *schema.ToolCall {
 	return &schema.ToolCall{ID: id, Type: "function", Function: schema.FunctionCall{Name: name, Arguments: arguments}}
 }
 
+func TestRepeatedToolGuardExplainsNoOpAndAcceptsCorrectedEdit(t *testing.T) {
+	registry := tools.NewRegistry()
+	registry.Register(tools.EditTool())
+	var executed int
+	params := QueryParams{
+		ToolRegistry: registry, repeatedToolGuard: newRepeatedToolCallGuard(),
+		ToolExecutor: func(context.Context, string, string) (string, error) {
+			executed++
+			return "ran", nil
+		},
+	}
+	run := func(id, args string) string {
+		return executeToolCall(t.Context(), params, nil, nil, repeatedToolTestCall(id, "Edit", args), func(QueryEvent) {}).Result.Content
+	}
+	const noOp = `{"file_path":"x","old_string":"private","new_string":"private"}`
+	for _, id := range []string{"a", "b", "c", "d"} {
+		got := run(id, noOp)
+		if id == "c" || id == "d" {
+			if !strings.Contains(got, "blocked") || !strings.Contains(got, "new_string") || strings.Contains(got, "private") {
+				t.Errorf("blocked feedback = %q", got)
+			}
+		}
+	}
+	if got := run("e", `{"file_path":"x","old_string":"private","new_string":"corrected"}`); got != "ran" || executed != 3 {
+		t.Fatalf("corrected result = %q, executions = %d", got, executed)
+	}
+}
+
+func TestRepeatedToolFeedbackScope(t *testing.T) {
+	if got := repeatedToolFeedback("Bash", nil); !strings.Contains(got, "previous result") || !strings.Contains(got, "permission") {
+		t.Errorf("Bash feedback = %q", got)
+	}
+	for _, name := range []string{"Edit", "Read"} {
+		got := repeatedToolFeedback(name, map[string]any{"old_string": "value", "new_string": ""})
+		if strings.Contains(got, "identical") {
+			t.Errorf("deletion or unrelated tool misidentified as a no-op: %q", got)
+		}
+	}
+}
+
 func TestRepeatedToolGuardStopsBeforeHooksPermissionAndExecution(t *testing.T) {
 	registry := newRepeatedToolTestRegistry()
 	guard := newRepeatedToolCallGuard()

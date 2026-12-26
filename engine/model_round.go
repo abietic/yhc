@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -53,6 +54,7 @@ type canonicalModelRoundResult struct {
 	toolResults               []*schema.Message
 	needsFollowUp             bool
 	toolCallsCommitted        bool
+	malformedTruncation       bool
 	shouldPreventContinuation bool
 	withheldError             *schema.Message
 	withheldReason            string
@@ -64,6 +66,21 @@ type canonicalModelRoundResult struct {
 	outputTokenCeiling        int
 	mediaSupported            bool
 	terminal                  *Terminal
+}
+
+// Classify the assembled batch once for both conversation history and the
+// in-turn retry. Streaming fragments are not complete argument objects.
+func malformedTruncatedTools(stream *execution.StreamResult) bool {
+	if stream == nil || stream.ToolCallsCommitted || stream.WithheldReason != "max_output_tokens" {
+		return false
+	}
+	for _, call := range stream.ToolUseBlocks {
+		args := strings.TrimSpace(call.Function.Arguments)
+		if !strings.HasPrefix(args, "{") || !json.Valid([]byte(args)) {
+			return true
+		}
+	}
+	return false
 }
 
 // runCanonicalModelRound owns the model-facing part of one query iteration:
@@ -713,8 +730,9 @@ func runCanonicalModelRound(
 		if streamErr == nil {
 			usageErr = execution.CompleteStreamProviderUsage(callResult.ProviderUsageCall, streamResult)
 		}
+		malformedTruncation := malformedTruncatedTools(streamResult)
 		for _, event := range pendingToolResults {
-			event.modelRoundRejected = streamErr != nil || usageErr != nil
+			event.modelRoundRejected = streamErr != nil || usageErr != nil || malformedTruncation
 			input.yield(event)
 		}
 		streamFailure := execution.ClassifyModelFailure(streamErr)
@@ -835,7 +853,8 @@ func runCanonicalModelRound(
 			result.terminal = &Terminal{Reason: TerminalModelError, Err: fmt.Errorf("window readback reply did not produce a text answer")}
 			return result
 		}
-		if callResult.ProviderOrigin != nil &&
+		// Rejected chunks have no assistant in history to own an origin.
+		if !malformedTruncation && callResult.ProviderOrigin != nil &&
 			len(streamResult.AssistantMessages) > 0 &&
 			input.params.commitProviderOrigin != nil {
 			if err := input.params.commitProviderOrigin(
@@ -861,6 +880,7 @@ func runCanonicalModelRound(
 		result.toolResults = streamResult.ToolResults
 		result.needsFollowUp = streamResult.NeedsFollowUp
 		result.toolCallsCommitted = streamResult.ToolCallsCommitted
+		result.malformedTruncation = malformedTruncation
 		result.shouldPreventContinuation = result.shouldPreventContinuation || streamResult.PreventContinuation
 		result.withheldError = streamResult.Withheld
 		result.withheldReason = streamResult.WithheldReason

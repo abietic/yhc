@@ -166,14 +166,14 @@ func executeToolCall(
 					reason = "user chose to stop and change strategy"
 				}
 				return &toolExecutionOutcome{
-					Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked: "+reason+". Change the tool or its input before retrying.", true),
+					Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked: "+reason+". "+repeatedToolFeedback(canonicalToolName, input), true),
 				}
 			}
 		case repeatedToolBlock:
 			ticket.release(false)
 			ticketReleased = true
 			return &toolExecutionOutcome{
-				Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked after 3 consecutive attempts. Change the tool or its input before retrying.", true),
+				Result: newToolResultMessage(toolCall, "Repeated identical tool call blocked after 3 consecutive attempts. "+repeatedToolFeedback(canonicalToolName, input), true),
 			}
 		}
 	}

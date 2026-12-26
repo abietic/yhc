@@ -7,6 +7,25 @@ import (
 	"unicode/utf8"
 )
 
+func TestBashSilentCompletionFeedback(t *testing.T) {
+	for _, tc := range []struct {
+		result ShellResult
+		want   string
+	}{
+		{ShellResult{}, "[exit code: 0]\n"},
+		{ShellResult{Stdout: "out"}, "out\n"},
+		{ShellResult{Stderr: "err"}, "err\n"},
+		{ShellResult{ExitCode: 1}, "[exit code: 1]\n"},
+		{ShellResult{TimedOut: true}, "[timeout]\n"},
+		{ShellResult{Canceled: true}, "[canceled]\n"},
+		{ShellResult{Truncated: true}, ""},
+	} {
+		if got := formatShellResult("cmd", &tc.result); got != "$ cmd\n"+tc.want {
+			t.Errorf("result = %q, want suffix %q", got, tc.want)
+		}
+	}
+}
+
 func TestBashInterruptedFeedback(t *testing.T) {
 	for _, test := range []struct {
 		name       string

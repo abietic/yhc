@@ -43,6 +43,12 @@ func TestConfigureHeadlessPermissionsNeverInstallsInteractivePrompt(t *testing.T
 		if !strings.Contains(stderr.String(), "permission denied: Bash") || !strings.Contains(stderr.String(), "-y") {
 			t.Fatalf("missing diagnostic denial: %q", stderr.String())
 		}
+		if !strings.Contains(reason, "verbatim") || !strings.Contains(reason, "report") {
+			t.Fatalf("missing command recovery guidance: %q", reason)
+		}
+		if allowed, other := cfg.CanUseTool(t.Context(), "Write", nil, nil); allowed || strings.Contains(other, "verbatim") {
+			t.Fatalf("command guidance leaked to Write: (%v, %q)", allowed, other)
+		}
 	}
 }
 

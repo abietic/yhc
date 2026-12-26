@@ -566,7 +566,10 @@ func formatShellResult(command string, result *ShellResult) string {
 		}
 	}
 
-	_, outcome := shellResultOutcome(result)
+	status, outcome := shellResultOutcome(result)
+	if status == "completed" && stdout == "" && stderr == "" && !result.Truncated {
+		outcome = "[exit code: 0]\n"
+	}
 	sb.WriteString(outcome)
 
 	// Sed-edit detection: warn when `sed -i` detected, suggest Edit tool.
