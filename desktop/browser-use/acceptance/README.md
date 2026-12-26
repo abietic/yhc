@@ -158,6 +158,10 @@ node desktop/browser-use/acceptance/workbench-panels.cjs --paired-transition
 node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.json web.json paired.json transition.json
 ```
 
+单独测量恢复期间的操作，运行 `node desktop/browser-use/acceptance/workbench-panels.cjs --paired-wait`。`wait.json` 按正常释放、等待原生 15 秒中止、等待期间编辑草稿分为三组。每组都在同一后端对 Web 和 Desktop 各测草稿和插件标签两种初始焦点。最后一组从标签切到输入框或保持输入框焦点，按一次 z 替换选区，检查输入发生在旧请求结束前，恢复后保留编辑及光标，另一端的草稿不变。原四组 `--paired-transition` 和七步配对成绩单列。
+
+`checks[].timing` 的 `observedMs`、`resumeMs`、`endMs` 和 `responseMs` 从发起旧请求计时，分别表示收到真实旧响应、恢复前台后标记、结束暂缓或收到中止信号、收到新响应。`activeAtResume` 记录恢复时原标签是否仍选中，`tabHitAtResume` 记录中心点能否命中该标签。`readyMs`、`editMs` 和 `uiMs` 由页面从恢复后的观测起点计时，表示首次检查到输入框可编辑且中心点能命中、确认编辑和 DOM 回退至 Activity 的时刻。两个时钟不能交叉相减。目录延迟由测试主动制造，DOM 变化不代表物理呈现。
+
 `panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
 
 ### 复查工作台外观、草稿与偏好重启

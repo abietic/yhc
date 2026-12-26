@@ -143,9 +143,14 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
   for (const [i,page] of pages.entries()) await select(page,i,i);
   command('install',plugin);
   if (transition) {
-    const checks = await require('./paired-transition.cjs').transitions({
-      pages,desktop,ids,command,file,good,verifyListener,tab,facts,projects,select,draft,
-    });
+    const {transitions} = require('./paired-transition.cjs');
+    const checks = [];
+    const modes = transition === 'wait' ? ['release','timeout','edit'] : [null];
+    for (const mode of modes) {
+      checks.push(...await transitions({
+        pages,desktop,ids,command,file,good,verifyListener,tab,facts,projects,select,draft,mode,
+      }));
+    }
     await browser.close();
     assert.ok(pages[1].isClosed() && !browser.isConnected());
     await facts(pages[0],projects[0],ids[0]);
