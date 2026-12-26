@@ -35,6 +35,7 @@ privacy:
     - learn.chatgpt.com
     - mermaid.js.org
     - openai.com
+    - opencode.ai
     - openfontlicense.org
     - open.bigmodel.cn
     - pkg.go.dev
@@ -828,17 +829,17 @@ privacy:
       match_sha256: d5492840844fbac00a9cb4975f104e4d2c2a7514ef12f264571ffe6e29c24bba
       purpose: build-metadata
     - path: desktop/provider_setup.cjs
-      line: 75
+      line: 77
       rule_id: credential-assignment
       match_sha256: 3a1ad298bb0e023be215416c88d0e438bdd29df89262d8b799593b558781be32
       purpose: runtime-loopback
     - path: desktop/provider_setup.cjs
-      line: 231
+      line: 233
       rule_id: credential-assignment
       match_sha256: ed85de80098e055ff4ddd245a9ae380253b42b60c26e31d3a42bbd1d4661357d
       purpose: runtime-loopback
     - path: desktop/provider_setup.cjs
-      line: 254
+      line: 256
       rule_id: credential-assignment
       match_sha256: 795a63b98bda4946d23d3c13590bb1009b4ef993f891e5accc9dc44ba067dcd8
       purpose: runtime-loopback
@@ -1543,7 +1544,7 @@ privacy:
       match_sha256: dfb9fb4ea1abf2b1c1828cd4afb68b0da46952d8df972f795cf03b84ccc61c50
       purpose: synthetic-security-fixture
     - path: engine/config/connectivity_test.go
-      line: 270
+      line: 277
       rule_id: bearer-token
       match_sha256: 7f8e7018ed50d4aef3ef903b35c0d7d5c579660b00de4655a474ab466193f1f1
       purpose: synthetic-security-fixture
@@ -1653,7 +1654,7 @@ privacy:
       match_sha256: ddaaa7021180505b8d5f0abb04c0734c729ba4acc4f982a08528fce0195ca9f8
       purpose: synthetic-security-fixture
     - path: engine/config/setup.go
-      line: 209
+      line: 210
       rule_id: credential-assignment
       match_sha256: 3d308b199965569c15e3110aa047afed588db3fad5186f6c1daed0338f6248b5
       purpose: detector-definition
@@ -2442,6 +2443,11 @@ privacy:
       rule_id: credential-assignment
       match_sha256: 659e3f2ed1135a884931a84510ae0d708d6a99d100078b32755cdf16edcd5557
       purpose: detector-definition
+    - path: engine/provider/opencode_go_test.go
+      line: 36
+      rule_id: private-url
+      match_sha256: cd49ae5e04a6df4eb6885f0231d2c5a05f24896625610a182b1db19a0d5a98bd
+      purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
       line: 170
       rule_id: credential-assignment
@@ -2463,47 +2469,47 @@ privacy:
       match_sha256: 595393b021f1b86decd8a559ba72418538998315286d46e0a67942368e4ae1d0
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
+      line: 556
+      rule_id: private-url
+      match_sha256: dfb9fb4ea1abf2b1c1828cd4afb68b0da46952d8df972f795cf03b84ccc61c50
+      purpose: synthetic-security-fixture
+    - path: engine/provider/configured_runtime_test.go
       line: 555
       rule_id: private-url
       match_sha256: dfb9fb4ea1abf2b1c1828cd4afb68b0da46952d8df972f795cf03b84ccc61c50
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 554
+      line: 567
       rule_id: private-url
       match_sha256: dfb9fb4ea1abf2b1c1828cd4afb68b0da46952d8df972f795cf03b84ccc61c50
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 566
+      line: 579
       rule_id: private-url
       match_sha256: dfb9fb4ea1abf2b1c1828cd4afb68b0da46952d8df972f795cf03b84ccc61c50
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 578
-      rule_id: private-url
-      match_sha256: dfb9fb4ea1abf2b1c1828cd4afb68b0da46952d8df972f795cf03b84ccc61c50
-      purpose: synthetic-security-fixture
-    - path: engine/provider/configured_runtime_test.go
-      line: 715
+      line: 716
       rule_id: credential-assignment
       match_sha256: 9726fc25a2747782a06849862092a4bb16fdb2d6d7e8f32cac2b39f38e7770ea
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 724
+      line: 725
       rule_id: private-url
       match_sha256: 280c554212585408be57733c06cd72cb7b63e5419736238c031dacfddee042aa
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 729
+      line: 730
       rule_id: private-url
       match_sha256: 595393b021f1b86decd8a559ba72418538998315286d46e0a67942368e4ae1d0
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 734
+      line: 735
       rule_id: private-url
       match_sha256: 280c554212585408be57733c06cd72cb7b63e5419736238c031dacfddee042aa
       purpose: synthetic-security-fixture
     - path: engine/provider/configured_runtime_test.go
-      line: 739
+      line: 740
       rule_id: private-url
       match_sha256: 29bbb267190d6b1a331640bed30f1728c2f117246b238c6bc4f294ac48a3e832
       purpose: synthetic-security-fixture
@@ -3328,7 +3334,7 @@ privacy:
       match_sha256: b8171599076834fe8e3ef6b87f0bdd7ce965998c347e33d1217c3a38b0457eb0
       purpose: synthetic-security-fixture
     - path: internal/webui/assets/index.html
-      line: 558
+      line: 559
       rule_id: private-url
       match_sha256: 53aee2ca762b9729196afeefd22bd5abdcbdf87a0f29cc0dd2f6902a22e73e4f
       purpose: documentation-example
