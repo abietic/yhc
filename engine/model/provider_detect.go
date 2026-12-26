@@ -43,7 +43,7 @@ var providerEnvConfigs = map[ProviderID]*ProviderEnvConfig{
 		APIKeyEnvVars:  []string{"OPENCODE_GO_API_KEY", "OPENCODE_API_KEY", "PROV_API_KEY"},
 		BaseURLEnvVar:  "OPENCODE_GO_BASE_URL",
 		DefaultBaseURL: "https://opencode.ai/inference/go/openai/v1",
-		DefaultModel:   "kimi-k3",
+		DefaultModel:   "deepseek-v4.1-flash",
 	},
 	ProviderAnthropic: {
 		Provider:       ProviderAnthropic,

@@ -1,7 +1,7 @@
 # 模型请求、输入转换与适配器
 
 **Status:** current
-**Last verified:** 2026-12-26
+**Last verified:** 2026-12-27
 
 > **Ownership:** 说明引擎在派发前检查什么，各适配器怎样处理媒体、流式结果和用量。
 
@@ -59,6 +59,8 @@ Hook 只看到拼接后的文字。若改写了文字，输入必须恰好含一
 ### OpenCode Go
 
 [官方协议入口](https://opencode.ai/docs/console/harnesses#base-urls)支持 Responses。`agenticopencodego` 默认向 `https://opencode.ai/inference/go/openai/v1/responses` 发送请求。[客户端](../../../engine/provider/provider.go)使用已解析的 Go 端点、凭据和模型，通过 Eino 的 Responses 实现发送文本、支持的图片和函数工具，SDK 自动重试次数为零。流式用量和结束信息走现有 Responses 转换。[离线测试](../../../engine/provider/opencode_go_test.go)覆盖单次请求、流式结果、同名备用路由和推理来源。
+
+[Go 专用客户端](../../../engine/provider/opencode_go_transport.go)按[订阅要求](https://opencode.ai/docs/console/go/#where-can-i-use-it)以 `yhc` 标识自己，用 `x-opencode-session` 发送会话 ID 的摘要。同一会话恢复后沿用该值，切换会话时随之切换。独立调用没有引擎会话 ID 时，使用该客户端独有的随机标识。客户端不跟随重定向。
 
 [能力表](../../../engine/model/opencode_go.go)以订阅目录中的确切型号为准。未知型号不继承同名原厂模型的档位、图片能力和价格。账号可用性、配额和实际计费请查 [OpenCode Go](https://opencode.ai/docs/console/go/)。
 

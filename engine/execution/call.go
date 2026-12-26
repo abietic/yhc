@@ -243,7 +243,7 @@ func CallModel(
 
 	// Stream from the model. The private dispatch state is created here so only
 	// the actual routing owner can publish the origin selected for this call.
-	dispatchCtx, dispatchState := providerorigin.WithDispatchState(ctx)
+	dispatchCtx, dispatchState := providerorigin.WithDispatchState(ctx, opts.SessionID)
 	responseCtx := withProviderUsageResponseObserver(dispatchCtx, providerUsageCall)
 	var sr *schema.StreamReader[*schema.Message]
 	if preparedCostStream != nil {

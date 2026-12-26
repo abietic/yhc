@@ -106,19 +106,29 @@ func ResolveBinding(ctx context.Context, message *schema.Message) BindingResolut
 }
 
 type DispatchState struct {
-	mu     sync.Mutex
-	origin Origin
-	set    bool
+	sessionID string // Immutable, request-scoped and excluded from durable Origin.
+	mu        sync.Mutex
+	origin    Origin
+	set       bool
 }
 
 type dispatchStateKey struct{}
 
-func WithDispatchState(ctx context.Context) (context.Context, *DispatchState) {
+func WithDispatchState(ctx context.Context, sessionID string) (context.Context, *DispatchState) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	state := &DispatchState{}
+	state := &DispatchState{sessionID: sessionID}
 	return context.WithValue(ctx, dispatchStateKey{}, state), state
+}
+
+// DispatchSessionID identifies the conversation for the selected transport.
+func DispatchSessionID(ctx context.Context) string {
+	state, _ := ctx.Value(dispatchStateKey{}).(*DispatchState)
+	if state == nil {
+		return ""
+	}
+	return state.sessionID
 }
 
 func PublishDispatch(ctx context.Context, origin Origin) {
