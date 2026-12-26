@@ -1753,6 +1753,15 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			emitter.Emit(evt)
 		}, turnKernel)
 
+		if isGraphResume && errors.Is(terminal.Err, errGraphDispatchNotRecorded) {
+			// Keep both the checkpoint and its replay-safe processing claim.
+			// Reopening after storage is repaired can resume it; immediately
+			// releasing it would spin an idle transport on the same failure.
+			e.blockRuntimeInput(inputCoordinator, terminal.Err)
+			finishPromptHooks()
+			emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
+			return
+		}
 		finalMessages := history.Messages()
 		var finalTranscriptErr error
 		if compactBoundaryCheckpointPending {
@@ -1847,8 +1856,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 						),
 					}
 				}
-			} else {
-				e.releaseRuntimeItem(initialRuntimeItemID)
+			}
+			if transcriptPersistenceErr != nil {
+				// A failed commit must never turn a dispatch back into permission
+				// to execute. Leave the original phase for cold recovery.
+				e.blockRuntimeInput(inputCoordinator, transcriptPersistenceErr)
 			}
 		}
 
@@ -2259,11 +2271,17 @@ func (e *QueryEngine) Close() {
 		return
 	}
 	persist := e.closePersistenceForLifecycle()
+	// Some hosts open the target ID before explicitly resuming it. If
+	// bootstrap already found an unresolved dispatch, its temporary state
+	// must not replace the source session's last durable metadata on close.
+	e.mu.Lock()
+	persist = persist && !errors.Is(e.inputCoordinatorErr, ErrToolExecutionUncertain) &&
+		!errors.Is(e.inputCoordinatorErr, errGraphDecisionUnbound) &&
+		(e.inputCoordinator == nil || !e.inputCoordinator.stale.Load())
 	if !persist {
-		e.mu.Lock()
 		e.pendingRestoreActivation = nil
-		e.mu.Unlock()
 	}
+	e.mu.Unlock()
 	e.closeWithPersistence(persist)
 }
 
@@ -4053,6 +4071,7 @@ func (e *QueryEngine) ResolvePermissionInteraction(toolUseID string, result Perm
 		if active, ok := checkpoint.ActiveInterrupt(); ok {
 			if strings.TrimSpace(toolUseID) != active.RequestID ||
 				coordinator == nil ||
+				coordinator.stale.Load() ||
 				coordinatorErr != nil {
 				return false
 			}
@@ -4552,6 +4571,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		return nil, fmt.Errorf(
 			"restore session: legacy query kernel cannot own a project graph interrupt",
 		)
+	}
+	if err := rebind.inputs.validateRestoredGraphDecision(restoredGraphCheckpoint); err != nil {
+		return nil, err
 	}
 	restoreContext := e.resolveResumedExecutionContext(opts, resumed)
 	preparedGuestExecution, err := e.prepareResumedGuestExecution(
