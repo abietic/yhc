@@ -242,6 +242,7 @@ go run ./cmd/yhc --tools ''
 | 环境变量 | 作用 |
 |---|---|
 | `YHC_PROVIDER_PREFLIGHT` | 启用启动时的联网预检 |
+| `YHC_LOCAL_TRAILING_SYSTEM` | 可选。通过 Qwen 或 GLM 适配器连接本机服务，且确认服务能在工具结果后接收 `system` 消息时，按 `<规范化端点>#<实际模型名>` 填写。端点需含协议和 API 路径。默认关闭。 |
 | `YHC_SIMPLE` | 使用精简工具集并禁用持久记忆 |
 | `YHC_REDUCED_MOTION`、`YHC_ACCESSIBILITY` | 减少 TUI 动效 |
 | `YHC_DISABLE_MOUSE` | 关闭 TUI 鼠标跟踪 |
@@ -256,6 +257,8 @@ go run ./cmd/yhc --tools ''
 | `YHC_PERMISSION_REVIEW_AUDIT_DIR` | 更改独立权限评审的审计目录 |
 
 上表中的 `YHC_*` 也接受对应的旧名称 `EINO_AGENT_*`。如果两者同时存在，优先读取 `YHC_*`。即使新变量为空或无效，也会按该设置自身的校验和默认规则处理。
+
+设置 `YHC_LOCAL_TRAILING_SYSTEM` 前，先确认服务的聊天模板支持末尾系统消息。只匹配回环 IP、端点和模型名完全一致的请求。达到 `--max-turns` 的最后一轮时，如果末尾是一组完整的工具结果，且原系统消息未被其他指令改写，YHC 将轮次提醒单列在结果之后，便于后端复用已有前缀。其他情况沿用首条系统消息内的提醒。此选项不改变工具、权限或轮次上限。模板不兼容时请取消设置。
 
 CLI 和 ACP 启动时，`YHC_SIMPLE` 接受 `1`、`true`、`yes`、`on`，不区分大小写。`on` 也会精简工具并关闭引擎的持久记忆。[自动记忆目录判断](../../engine/memdir/paths.go)单独读取 `YHC_DISABLE_AUTO_MEMORY` 和 `YHC_SIMPLE`，只认 `1`、`true`、`yes`。要让两处都生效，使用 `YHC_SIMPLE=1`。只关自动记忆用 `YHC_DISABLE_AUTO_MEMORY=1`。
 

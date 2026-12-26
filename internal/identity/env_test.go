@@ -95,6 +95,7 @@ func TestRuntimeEnvironmentPairsUseCanonicalAndLegacyPrefixes(t *testing.T) {
 		{name: RuntimeEnvAccessibility, suffix: "ACCESSIBILITY"},
 		{name: RuntimeEnvReducedMotion, suffix: "REDUCED_MOTION"},
 		{name: RuntimeEnvProviderPreflight, suffix: "PROVIDER_PREFLIGHT"},
+		{name: RuntimeEnvLocalTrailingSystem, suffix: "LOCAL_TRAILING_SYSTEM"},
 		{name: RuntimeEnvSimple, suffix: "SIMPLE"},
 		{name: RuntimeEnvDisableACPAssistantMessageIDs, suffix: "DISABLE_ACP_ASSISTANT_MESSAGE_IDS"},
 		{name: RuntimeEnvDisableACPCommandUpdates, suffix: "DISABLE_ACP_COMMAND_UPDATES"},
