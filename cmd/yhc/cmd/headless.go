@@ -349,7 +349,11 @@ func configureHeadlessPermissions(engineCfg *engine.QueryEngineConfig, stderr io
 	engineCfg.CanUseTool = func(_ context.Context, toolName string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
 		// Only the operator can change YHC startup flags. The reason is sent to the model.
 		fmt.Fprintf(stderr, "[permission denied: %s] headless mode (use -y to auto-allow)\n", toolName)
-		return false, "headless mode: no interactive permission prompt available. Tool was not executed."
+		reason := "headless mode: no interactive permission prompt available. Tool was not executed."
+		if toolName == "Bash" {
+			reason += " Use an already authorized command verbatim in its approved directory. If unavailable or denied, report the blocker."
+		}
+		return false, reason
 	}
 }
 

@@ -12,6 +12,21 @@ import (
 
 const repeatedToolTicketExtraKey = "eino_internal_repeated_tool_ticket"
 
+// Keep the reason actionable without quoting file contents or advising a
+// cosmetic change to a command that may have been denied.
+func repeatedToolFeedback(name string, input map[string]any) string {
+	switch name {
+	case "Edit":
+		old, _ := input["old_string"].(string)
+		if old != "" && old == input["new_string"] {
+			return "old_string and new_string are identical. Skip if already correct, otherwise supply a distinct replacement."
+		}
+	case "Bash":
+		return "Use the previous result. If permission is missing, report the blocker instead of varying the command."
+	}
+	return "Change the tool or its input before retrying."
+}
+
 type repeatedToolDecision int
 
 const (

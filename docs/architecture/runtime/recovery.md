@@ -167,7 +167,15 @@ No startup, timer, offline, or automatic collection path exists.
 Native `length`, `max_tokens`, and `max_output_tokens` terminal reasons enter
 the same bounded cascade as explicit max-output API errors, including responses
 that contain only reasoning or terminal usage. A truncated response never
-commits its pending tools; complete usage receipts remain accounted for.
+commits its pending tools. Complete usage receipts remain accounted for.
+
+If a truncated tool call has incomplete JSON arguments, the continuation keeps
+the assistant's visible text and earlier rounds. It omits the rejected batch
+and its synthetic results together, and tells the model that no calls in that
+batch ran. The original rejection events remain available for diagnostics.
+New conversation checkpoints exclude this rejected exchange so later user
+turns cannot replay its malformed arguments.
+See the [recovery tests](../../../engine/output_recovery_test.go).
 
 1. Try the bounded override once if it can raise the prepared request's output limit.
 2. Add the continuation recovery message for a bounded number of retries.

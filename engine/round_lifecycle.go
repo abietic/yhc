@@ -477,6 +477,32 @@ type canonicalAfterModelResult struct {
 	modelRound canonicalModelRoundResult
 }
 
+// A length stop rejects the entire tool batch before dispatch. If even one
+// argument object was cut short, replaying the batch can make the next request
+// unparsable. Keep the original events intact and omit both sides of that
+// rejected batch only from the continuation.
+func outputRecoveryHistory(round canonicalModelRoundResult, notice *schema.Message) []*schema.Message {
+	history := make([]*schema.Message, 0, len(round.messagesForQuery)+len(round.assistantMessages)+len(round.toolResults)+1)
+	history = append(history, round.messagesForQuery...)
+	for _, msg := range round.assistantMessages {
+		if round.malformedTruncation && len(msg.ToolCalls) != 0 {
+			if msg.Content == "" && len(msg.AssistantGenMultiContent) == 0 {
+				continue
+			}
+			partial := *msg
+			partial.ToolCalls = nil
+			msg = &partial
+		}
+		history = append(history, msg)
+	}
+	if round.malformedTruncation {
+		notice.Content = "Output token limit hit. The interrupted tool calls were not executed. If still needed, issue complete calls with smaller inputs."
+	} else {
+		history = append(history, round.toolResults...)
+	}
+	return append(history, notice)
+}
+
 // surfaceWithheldRecovery preserves the native visible terminal path when a
 // configured recovery policy declines a later transformation.
 func surfaceWithheldRecovery(
@@ -699,31 +725,11 @@ func runCanonicalAfterModelRound(input canonicalAfterModelInput) canonicalAfterM
 				if maxResult.Reason == "max_output_tokens_recovery" {
 					state.MaxOutputTokensOverride = nil
 					state.MaxOutputTokensRecoveryCount = maxOutputTokensRecoveryCount + 1
-					nextMessages := make(
-						[]*schema.Message,
-						0,
-						len(messagesForQuery)+
-							len(assistantMessages)+
-							len(toolResults)+1,
-					)
-					nextMessages = append(nextMessages, messagesForQuery...)
-					nextMessages = append(
-						nextMessages,
-						assistantMessages...,
-					)
-					nextMessages = append(nextMessages, toolResults...)
-					if maxResult.RecoveryMessage != nil {
-						input.yield(QueryEvent{
-							Type: EventAttachment,
-							AttachmentMessage: maxResult.
-								RecoveryMessage,
-						})
-						nextMessages = append(
-							nextMessages,
-							maxResult.RecoveryMessage,
-						)
-					}
-					state.Messages = nextMessages
+					state.Messages = outputRecoveryHistory(modelRound, maxResult.RecoveryMessage)
+					input.yield(QueryEvent{
+						Type:              EventAttachment,
+						AttachmentMessage: maxResult.RecoveryMessage,
+					})
 					state.Transition = ContinueMaxOutputTokensRecovery
 				} else {
 					state.Messages = messagesForQuery
