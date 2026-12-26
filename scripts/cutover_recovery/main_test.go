@@ -64,9 +64,9 @@ func TestValidatePublicSeparationRejectsMappedRoots(t *testing.T) {
 func TestValidateExpectedRepositoriesRequiresCanonicalDistinctIdentities(t *testing.T) {
 	for name, input := range map[string]cutoverInput{
 		"same repository": {ExpectedPublicRepository: "abietic/yhc", ExpectedPrivateRepository: "abietic/yhc"},
-		"uppercase":       {ExpectedPublicRepository: "Abietic/YHC", ExpectedPrivateRepository: "abietic/yhc-private-history"},
-		"url":             {ExpectedPublicRepository: "https://github.com/abietic/yhc", ExpectedPrivateRepository: "abietic/yhc-private-history"},
-		"empty":           {ExpectedPrivateRepository: "abietic/yhc-private-history"},
+		"uppercase":       {ExpectedPublicRepository: "Abietic/YHC", ExpectedPrivateRepository: "example/private-archive"},
+		"url":             {ExpectedPublicRepository: "https://github.com/abietic/yhc", ExpectedPrivateRepository: "example/private-archive"},
+		"empty":           {ExpectedPrivateRepository: "example/private-archive"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := validateExpectedRepositories(input); err == nil {
@@ -74,7 +74,7 @@ func TestValidateExpectedRepositoriesRequiresCanonicalDistinctIdentities(t *test
 			}
 		})
 	}
-	if err := validateExpectedRepositories(cutoverInput{ExpectedPublicRepository: "abietic/yhc", ExpectedPrivateRepository: "abietic/yhc-private-history"}); err != nil {
+	if err := validateExpectedRepositories(cutoverInput{ExpectedPublicRepository: "abietic/yhc", ExpectedPrivateRepository: "example/private-archive"}); err != nil {
 		t.Fatalf("canonical distinct identities rejected: %v", err)
 	}
 }
@@ -175,7 +175,7 @@ func TestCLICaptureSealsAndStrictlyRereadsOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("strict manifest reread: %v", err)
 	}
-	if m.CapturedAt != "2026-08-16T02:03:04Z" || m.Public.OriginRepository != "abietic/yhc" || m.Private.OriginRepository != "abietic/yhc-private-history" {
+	if m.CapturedAt != "2026-08-16T02:03:04Z" || m.Public.OriginRepository != "abietic/yhc" || m.Private.OriginRepository != "example/private-archive" {
 		t.Fatalf("manifest identity=%+v %+v captured=%q", m.Public, m.Private, m.CapturedAt)
 	}
 	info, err := os.Stat(output)

@@ -1,8 +1,8 @@
 # P12–P21 Eino 替换条件
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-26; Eino-Agent master
-`1dbfc13c2e39a370a035bc2be91326d1e2d3085c`; Eino pinned `v0.9.12`;
+**Snapshot:** 2026-07-26; the YHC mainline at
+[`0711` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布); Eino pinned `v0.9.12`;
 latest stable Eino `v0.9.13`
 (`c5e6aef927cca02bea934541f8dff2ea711b2ca7`); Eino-ext main
 `c9a5dc923462375b020ed7b2bbbbef9971d9ce6b`
@@ -356,19 +356,18 @@ fixtures plus all repository gates before accepting the upgrades.
 
 ### Project Eino skills
 
-The official Eino-ext skills at
-`c9a5dc923462375b020ed7b2bbbbef9971d9ce6b` are:
+The following are upstream Eino-ext skill names at
+`c9a5dc923462375b020ed7b2bbbbef9971d9ce6b`. For skills currently shipped with YHC, see [skill routing](../../../../AGENTS.md#skill-routing).
 
 - `eino-agent`;
 - `eino-compose`;
 - `eino-guide`;
 - `eino-component`.
 
-The existing project `eino-agent` and `eino-compose` skill content already
-matches that upstream snapshot. The missing official `eino-guide` and
-`eino-component` skills are added project-locally. The upstream component skill
-does not yet include a detailed Agentic Claude component reference even though
-this project depends on it, so the project adds a bounded
+At the time of the review, the two local skills for agents and composition
+matched that snapshot. The project also installed the guide and component
+skills locally. The upstream component skill lacked a detailed Agentic Claude
+reference, so the project added a
 `reference/model/agenticclaude.md` supplement covering stable `v0.1.3`
 configuration, request options, authentication and qualification fixtures.
 

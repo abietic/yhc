@@ -144,7 +144,7 @@ func TestP235ACPStdioMultiServerFailureRollsBackEveryChild(t *testing.T) {
 		"rollback-private-value",
 	)
 	invalid := validACPStdioServer("invalid-server")
-	invalid.Stdio.Command = "/definitely/missing/eino-agent-mcp-server"
+	invalid.Stdio.Command = "/definitely/missing/yhc-mcp-server"
 
 	_, err := conn.NewSession(t.Context(), acpsdk.NewSessionRequest{
 		Cwd:        t.TempDir(),
@@ -667,7 +667,7 @@ func TestP235ACPStdioMCPHelper(*testing.T) {
 	}
 
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{
-		Name: "eino-agent-test-mcp", Version: "1",
+		Name: "yhc-test-mcp", Version: "1",
 	}, &sdkmcp.ServerOptions{
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Tools: &sdkmcp.ToolCapabilities{ListChanged: true},
@@ -836,7 +836,7 @@ func requireACPMCPSetupError(
 	for _, private := range []string{
 		"rollback-private-value",
 		"collision-private-value",
-		"/definitely/missing/eino-agent-mcp-server",
+		"/definitely/missing/yhc-mcp-server",
 	} {
 		if containsRequestErrorFact(requestErr, private) {
 			t.Fatalf("setup error leaked descriptor: %v", requestErr)

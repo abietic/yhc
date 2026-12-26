@@ -1,8 +1,8 @@
 # G8 终端通知
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-31; Eino-Agent
-`4506fdbc54e8bcd9a0fee8785d796a5e23b9bd8a`, Claude Code Ripe
+**Snapshot:** 2026-07-31; YHC
+[`0859`](https://github.com/abietic/yhc/commit/cf85aeafc48b084965fa502b7c9e96b66fa2b64d), Claude Code Ripe
 `4b9d30f79532`, OpenCode `411eff73f026`, Codex `66bd101fff6f`, Crush
 `2af939d8e900`, and Bubble Tea v2.0.8
 
@@ -14,7 +14,7 @@
 
 ## 当时的决定
 
-Use `combine`: preserve Eino-Agent's status-line placement, severity styling,
+Use `combine`: preserve YHC's status-line placement, severity styling,
 five-second default TTL, and newest-three stack semantics, while combining the
 references' explicit expiry wake-up with the project's existing Bubble
 Tea-owned callback boundary.
@@ -104,12 +104,12 @@ under reduced motion because TTL is state settlement rather than animation.
 
 | Source | Verified mechanism | Useful consequence | Boundary |
 |---|---|---|---|
-| Eino-Agent callback path | `tuiNotifyAdapter.Notify` directly mutates `NotificationStack`; no redraw or expiry message is scheduled | G8 is reproduced on the supported TUI entrypoint | Direct mutation must be removed, not mutex-protected |
-| Eino-Agent permission path | Background callbacks use typed `Program.Send` messages and `App.Update` owns presentation mutation | Reuse the existing cross-goroutine ownership boundary | A notification cannot inherit permission's intentional synchronous wait semantics |
-| Eino-Agent stack | Up to three notifications remain visible concurrently, each with severity and TTL | Preserve current user-visible stacking and styling | Render-triggered pruning and legacy toast fields are not compatibility requirements |
+| YHC callback path | `tuiNotifyAdapter.Notify` directly mutates `NotificationStack`; no redraw or expiry message is scheduled | G8 is reproduced on the supported TUI entrypoint | Direct mutation must be removed, not mutex-protected |
+| YHC permission path | Background callbacks use typed `Program.Send` messages and `App.Update` owns presentation mutation | Reuse the existing cross-goroutine ownership boundary | A notification cannot inherit permission's intentional synchronous wait semantics |
+| YHC stack | Up to three notifications remain visible concurrently, each with severity and TTL | Preserve current user-visible stacking and styling | Render-triggered pruning and legacy toast fields are not compatibility requirements |
 | Bubble Tea v2.0.8 | `Program.Send` injects into `Update` but blocks until receive; `tea.Tick` returns a future message and cannot be cancelled | Delivery and expiry can both wake the event loop | The callback needs a bounded non-blocking mailbox; stale ticks need generation fencing |
 | Claude Code Ripe | Notification state is updated through one App-state setter; explicit timeouts clear matching keys and are reset or invalidated when current state changes | Expiry needs an active wake-up and stale identity check | Its global module timeout, priority queue, folding, and eight-second default are not copied |
-| OpenCode | One store owns the current toast; `show` replaces the timeout and expiry clears the store after five seconds | Confirms explicit expiry instead of render-time pruning | Its single current toast would regress Eino-Agent's three-item stack |
+| OpenCode | One store owns the current toast; `show` replaces the timeout and expiry clears the store after five seconds | Confirms explicit expiry instead of render-time pruning | Its single current toast would regress YHC's three-item stack |
 | Codex and Crush | Named snapshots expose runtime/desktop notification paths but no matching in-app transient TTL owner was found | They do not add a better mechanism for this question | Absence is snapshot-scoped, not an upstream-current claim |
 
 ## Accepted Ownership and Ordering

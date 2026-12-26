@@ -146,7 +146,7 @@ Unresolved and deliberately excluded:
 
 ## 采纳决定
 
-`combine`: combine complementary Plan Mode behaviors behind one Eino-Agent
+`combine`: combine complementary Plan Mode behaviors behind one YHC
 contract. This decision is local to Plan Mode and does not combine it with the
 worktree subsystem.
 

@@ -9,7 +9,7 @@
 
 [对照研究](../README.md) · 现行说明　[布局和滚动](../../../architecture/tui/layout.md) · [相关交付](../../../history/tui/frame.md)
 
-[1. Crush Overview](#1-crush-overview) · [8. Logic Mapping to Eino-Agent](#8-logic-mapping-to-eino-agent)
+[1. Crush Overview](#1-crush-overview) · [8. Logic Mapping to YHC](#8-logic-mapping-to-yhc)
 
 The original research used Crush to identify efficient Go rendering patterns.
 Claude Code Ripe supplies broader workflow compatibility evidence, while Crush
@@ -87,7 +87,7 @@ Crush implements five distinct caching layers to minimize re-rendering work. Lis
 
 **Thread safety:** Mutex protection via `common.LockMarkdownRenderer()` — goldmark's internal `BlockStack` is stateful and not safe for concurrent use.
 
-**Eino-Agent M4.3 adaptation:** the Go port no longer uses Crush's blank-line
+**YHC M4.3 adaptation:** the Go port no longer uses Crush's blank-line
 walk-back as its primary boundary. `StreamingMarkdown` parses only the mutable
 suffix with the already-present Goldmark GFM parser and promotes every complete
 top-level block before the final block. This matches Claude Code's parser-level
@@ -271,7 +271,7 @@ The function walks **backward** through blank-line positions in the content:
 | `isLinkRefDefinition()`       | Detect `[label]: url` reference definitions          |
 | `prefixHasOpenHazard()`       | Check prefix for any open hazard constructs          |
 
-### Eino-Agent stable-region contract
+### YHC stable-region contract
 
 The current implementation uses four invariants:
 
@@ -320,11 +320,11 @@ Cache entries store both the `content` string and a pre-split `lines []string` s
 
 ---
 
-## 8. Logic Mapping to Eino-Agent
+## 8. Logic Mapping to YHC
 
 This table records implementation evidence, not product completion.
 
-| Rendering pattern | Eino-Agent evidence | Current judgment |
+| Rendering pattern | YHC evidence | Current judgment |
 |---|---|---|
 | Item `Version`/`Finished` contract | `internal/tui/chat.go:ChatItem` | Implemented, unverified against long-session scenarios |
 | Version-based render cache | `ChatView.renderItem` | Implemented |

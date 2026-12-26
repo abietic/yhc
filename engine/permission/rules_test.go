@@ -295,22 +295,22 @@ func TestRulesEvaluatePathField(t *testing.T) {
 
 func TestRulesMatchPatternDoubleStarPath(t *testing.T) {
 	engine := NewRulesEngine([]PermissionRule{
-		{ToolName: "Write", InputPattern: "*/eino-agent/**", Action: ActionAllow, Source: "test"},
+		{ToolName: "Write", InputPattern: "*/yhc/**", Action: ActionAllow, Source: "test"},
 	})
 
 	// Should match deep paths with ** wildcard
-	got := engine.Evaluate("Write", map[string]any{"file_path": "/home/user/eino-agent/internal/tui/app.go"})
+	got := engine.Evaluate("Write", map[string]any{"file_path": "/home/user/yhc/internal/tui/app.go"})
 	if got != ActionAllow {
 		t.Fatalf("expected ActionAllow for deep path with ** pattern, got %q", got)
 	}
 
 	// Should match single-level path too
-	got = engine.Evaluate("Write", map[string]any{"file_path": "/workspace/user/eino-agent/main.go"})
+	got = engine.Evaluate("Write", map[string]any{"file_path": "/workspace/user/yhc/main.go"})
 	if got != ActionAllow {
 		t.Fatalf("expected ActionAllow for single-level path with ** pattern, got %q", got)
 	}
 
-	// Should NOT match paths that don't contain eino-agent
+	// Should NOT match paths that don't contain yhc
 	got = engine.Evaluate("Write", map[string]any{"file_path": "/home/user/other-project/main.go"})
 	if got != ActionAsk {
 		t.Fatalf("expected ActionAsk for non-matching path, got %q", got)

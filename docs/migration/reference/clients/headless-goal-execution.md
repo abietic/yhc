@@ -1,7 +1,7 @@
 # 从无头进程继续目标
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-29; Eino-Agent `ee49540ff719`, Codex
+**Snapshot:** 2026-07-29; YHC [`0793`](https://github.com/abietic/yhc/commit/96a2b87dbb23b9d305ad3fedcb0b927ca7c3218e), Codex
 `66bd101fff6f`, Claude Code Ripe `4b9d30f79532`, OpenCode
 `411eff73f026`, and Crush `2af939d8e900`
 
@@ -11,18 +11,18 @@
 
 本文讨论专用进程的设计。实际参数、退出码与用量限制见[终端指南](../../../guides/terminal.md#继续已有-goal)。
 
-[Frozen Question](#frozen-question) · [Current Eino-Agent Boundary](#current-eino-agent-boundary) · [对照依据](#对照依据)
+[Frozen Question](#frozen-question) · [Boundary at the time of the study](#boundary-at-the-time-of-the-study) · [对照依据](#对照依据)
 
 ## 结论
 
-Eino-Agent needs a separate headless Goal runner, not a loop added to ordinary
+YHC needs a separate headless Goal runner, not a loop added to ordinary
 `exec` or compatibility `-p`. The runner should resume one saved root Session,
 consume only its existing durable Goal continuation, and stop on a durable
 Goal halt, an explicit process limit, cancellation, or failure.
 
 The recommendation is `combine` within P24's accepted `adapt` program:
 
-- preserve Eino-Agent's Goal state, cursor, exact usage ledger, budget,
+- preserve YHC's Goal state, cursor, exact usage ledger, budget,
   permission, and final-admission owners;
 - adapt Claude Code Ripe's explicit turn and budget bounds;
 - adapt Codex's exact turn-terminal and nonzero-failure process discipline;
@@ -30,7 +30,7 @@ The recommendation is `combine` within P24's accepted `adapt` program:
 - keep OpenCode's ordered JSON records as evidence for machine cleanliness,
   without adopting session-idle as Goal completion.
 
-The smallest safe surface is `eino-agent goal run`. It is an execution plane
+The smallest safe surface is `yhc goal run`. It is an execution plane
 for an already configured Goal, not another Goal control plane. It requires an
 exact saved Session ID and a positive continuation limit. Only a durable
 `complete` Goal is process success.
@@ -45,7 +45,7 @@ cancellation, permissions, persistence, and exit status. It excludes Goal
 creation/editing, daemonization, ACP negotiation, provider selection, and
 default-on rollout.
 
-## Current Eino-Agent Boundary
+## Boundary at the time of the study
 
 ### One-shot headless behavior
 
@@ -115,7 +115,7 @@ Session identity.
 
 This supports a bounded process contract and a structured final result. It
 does not justify copying a vendor USD budget, proactive/background-agent drain
-loop, or stream-JSON protocol. Eino-Agent already owns provider-neutral token
+loop, or stream-JSON protocol. YHC already owns provider-neutral token
 accounting and a durable Goal cursor.
 
 ### OpenCode: clean ordered records, but session idle is too weak
@@ -144,7 +144,7 @@ out of order.
 `run_stream_test.go` proves that tool-use and end-turn message parts do not
 terminate the process, foreign RunIDs cannot contaminate stdout, partial
 output is reconciled once, and a matching error returns failure. This is the
-right identity lesson. Eino-Agent should use its existing exact Goal cursor,
+right identity lesson. YHC should use its existing exact Goal cursor,
 Goal-turn identity, and durable terminal state rather than add Crush's
 client/server protocol or a second RunID store.
 
@@ -152,22 +152,24 @@ client/server protocol or a second RunID store.
 
 | Concern | Verified evidence | Project decision |
 |---|---|---|
-| Invocation | Eino-Agent `exec` and `-p` are one-shot; all references make non-interactive execution explicit. | Add distinct `goal run`; do not add a Goal flag or loop to ordinary one-shot commands. |
-| Durable target | Only Eino-Agent already has the accepted Goal state, exact cursor, usage ledger, and recovery owner. | Resume an existing saved root Goal; do not create, edit, resume, clear, or budget it in this slice. |
-| Process bound | Claude exposes explicit turn/budget bounds; Eino-Agent already requires a positive Goal token budget. | Require positive `--max-continuations`; keep the durable token budget authoritative. No implicit infinite loop or daemon. |
+| Invocation | YHC `exec` and `-p` are one-shot; all references make non-interactive execution explicit. | Add distinct `goal run`; do not add a Goal flag or loop to ordinary one-shot commands. |
+| Durable target | Only YHC already has the accepted Goal state, exact cursor, usage ledger, and recovery owner. | Resume an existing saved root Goal; do not create, edit, resume, clear, or budget it in this slice. |
+| Process bound | Claude exposes explicit turn/budget bounds; YHC already requires a positive Goal token budget. | Require positive `--max-continuations`; keep the durable token budget authoritative. No implicit infinite loop or daemon. |
 | Terminal identity | Codex waits for the exact turn; Crush filters by exact RunID and one authoritative completion event. | Drive only the exact claimed Goal item and decide process completion from the post-turn durable Goal snapshot. |
-| Machine output | Eino-Agent has a versioned final JSON envelope; OpenCode proves newline-clean structured stdout. | Emit one versioned final Goal result on stdout. Send progress and tool diagnostics to stderr. Do not add JSONL in P24.5b. |
+| Machine output | YHC has a versioned final JSON envelope; OpenCode proves newline-clean structured stdout. | Emit one versioned final Goal result on stdout. Send progress and tool diagnostics to stderr. Do not add JSONL in P24.5b. |
 | Success | Codex errors are nonzero; Goal completion is stricter than Session idle or turn completion. | Exit `0` only for durable `complete`; non-complete halts and process limits exit `1`. |
 | Cancellation | Existing CLI uses `130`; references cancel their owned run context. | Stop the admitted turn, let QueryEngine persist the cancellation outcome, emit a final cancelled result, and exit `130`. |
 | Permissions | Current headless has no interactive prompt owner. | Preserve fail-closed permission behavior. Waiting input is a nonzero resumable outcome, never an auto-approval. |
-| Recovery | Eino-Agent already reconciles cursor, receipt, rejection, and usage uncertainty. | Resume first, inspect exact state, and consume only an eligible recovered cursor. Never infer work from transcript prose. |
+| Recovery | YHC already reconciles cursor, receipt, rejection, and usage uncertainty. | Resume first, inspect exact state, and consume only an eligible recovered cursor. Never infer work from transcript prose. |
 
 ## Recommended Observable Contract
 
 ### Invocation
 
+The following syntax records the proposal using the public executable name. See the [CLI guide](../../../guides/terminal.md) for a current example.
+
 ```text
-eino-agent goal run \
+yhc goal run \
   --resume <saved-session-id> \
   --max-continuations <positive> \
   [--output-format text|json] \

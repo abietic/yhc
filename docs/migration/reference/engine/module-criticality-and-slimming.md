@@ -327,7 +327,7 @@ Evaluate only after source ownership is clean:
 
 1. split provider factories into build-tagged files or separate provider
    bundles;
-2. consider `eino-agent` and `eino-agent-full` artifacts;
+2. consider separate minimal and full builds;
 3. consider separate ACP/MCP server binaries if users do not need one universal
    executable;
 4. compare binary size, cold startup, build duration, support matrix, and user

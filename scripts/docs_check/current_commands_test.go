@@ -16,13 +16,13 @@ func TestCurrentCommandReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := collectMarkdown(filepath.Join(root, "docs"))
+	files, err := collectDocuments(filepath.Join(root, "docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Restrict the extra pages to published entrypoints and team skills.
 	// Acceptance fixtures also document unrelated HTTP routes such as /login.
-	extra, err := trackedMarkdown(t.Context(), root, ":(glob)*.md", ".github/*.md",
+	extra, err := trackedDocuments(t.Context(), root, ":(glob)*.md", ".github/*.md",
 		".agents/skills", "webui/README.md", ":(glob)desktop/*/README.md")
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +35,9 @@ func TestCurrentCommandReferences(t *testing.T) {
 	const catalog = "docs/architecture/capabilities/commands.md"
 	const section = "已移除命令的兼容处理"
 	for _, path := range files {
+		if !isMarkdown(path) {
+			continue
+		}
 		data, err := readFileConfined(root, path)
 		if err != nil {
 			t.Fatal(err)

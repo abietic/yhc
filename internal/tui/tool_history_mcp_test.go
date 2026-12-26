@@ -11,7 +11,7 @@ func TestMCPHistoryRendererDynamicToolProjections(t *testing.T) {
 		toolCallID: "mcp-call-1",
 		name:       "mcp__github__search_code",
 		input:      `{"query":"HistoryItem","limit":3,"access_token":"top-secret"}`,
-		output:     `{"count":2,"repository":"eino-agent","result":{"path":"internal/tui/chat.go"}}`,
+		output:     `{"count":2,"repository":"yhc","result":{"path":"internal/tui/chat.go"}}`,
 		status:     ToolSuccess,
 		version:    2,
 	}

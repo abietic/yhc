@@ -7,7 +7,7 @@ import (
 )
 
 func TestReadTool(t *testing.T) {
-	f, err := os.CreateTemp("", "eino-agent-test-read-*.txt")
+	f, err := os.CreateTemp("", "yhc-test-read-*.txt")
 	if err != nil {
 		t.Fatal(err)
 		return

@@ -7,7 +7,7 @@
 
 [对照研究](../README.md) · 现行说明　[计划审批](../../../architecture/capabilities/permissions.md#plan-的审批入口) · [相关交付](../../../history/permissions/plan-review.md)
 
-[要核实的行为](#要核实的行为) · [Audit-Snapshot Eino-Agent Findings](#audit-snapshot-eino-agent-findings) · [Important Source Evidence](#important-source-evidence)
+[要核实的行为](#要核实的行为) · [Audit-Snapshot YHC Findings](#audit-snapshot-yhc-findings) · [Important Source Evidence](#important-source-evidence)
 
 ## 要核实的行为
 
@@ -30,7 +30,7 @@ a shared state, approval, persistence record, or transition between them.
 
 | Repository | Revision | Working-tree evidence |
 |---|---|---|
-| Eino-Agent | `b2a8322eba36` | Current working tree, including the unmerged P19 candidate, was reviewed as the user-visible baseline. |
+| YHC | `b2a8322eba36` | Current working tree, including the unmerged P19 candidate, was reviewed as the user-visible baseline. |
 | Claude Code Ripe | `4b9d30f79532` | Reference source verified; only an unrelated `.DS_Store` is untracked. |
 | Codex | `66bd101fff6f` | Clean reference snapshot. |
 | Crush | `2af939d8e900` | Clean reference snapshot. |
@@ -42,7 +42,7 @@ These are local source snapshots, not claims about current upstream heads.
 
 ### 2026-07-25 Current-Source Revalidation
 
-Eino-Agent master `be1eef648426` was re-read after P19 closeout. P20-F1 is
+The YHC mainline at [`0692`](https://github.com/abietic/yhc/commit/2c24fae499ca8cae9d050ad3124f736dd7ea21d6) was re-read after P19 closeout. P20-F1 is
 unchanged: `wrapCanUseTool` evaluates an explicit ordinary `ask` before its
 later Plan Write/Edit auto-allow. Exact path and symlink containment,
 model-visible filtering, pre-tool hard denial, input-rewrite revalidation, and
@@ -53,7 +53,7 @@ promoted only P20.H0; it does not make later interaction slices executable.
 
 ### 2026-07-25 Post-P20.0 Presentation Revalidation
 
-Eino-Agent master `72ad8266e335` was re-read after P20.0 closeout. P20-F1 is
+The YHC mainline at [`0694`](https://github.com/abietic/yhc/commit/3f26854e03efcd6e4deb83f8f9b53731d34ba16d) was re-read after P20.0 closeout. P20-F1 is
 closed by P20.H0. P20-F2's permission semantics are closed by P20.0: every
 known non-Plan `ReturnMode` now survives approval and idle abandon. The
 remaining presentation still builds static AcceptEdits and Bypass choices, so
@@ -81,7 +81,7 @@ presentation primitive and is not changed.
 
 ### 2026-07-25 Post-P20.1 Feedback-Editor Revalidation
 
-Eino-Agent master `f29dba77e5f5` was re-read after P20.1 closeout. P20-F2's
+The YHC mainline at [`0695`](https://github.com/abietic/yhc/commit/59f29e2371a72f7513f88977abe2fd61d4273684) was re-read after P20.1 closeout. P20-F2's
 remaining duplicate-action presentation was closed by P20.1, while P20-F3
 remained: Feedback still used a widget-local string/rune cursor with no
 multiline textarea, paste/undo ownership, effective keymap hints, or semantic
@@ -104,7 +104,7 @@ remained reproduced and were owned by P20.3.
 
 ### 2026-07-25 Post-P20.3 External-Editor Revalidation
 
-Eino-Agent master `1ef0a9f2bbf7` and the locked Bubble Tea v1.3.10 and
+The YHC mainline at [`0697`](https://github.com/abietic/yhc/commit/6234a7ed897ed337ea2a8fced9835b9954950307) and the locked Bubble Tea v1.3.10 and
 `x/editor` v0.2.0 sources were re-read before implementation. Bubble Tea
 `ExecProcess` still restored alternate screen, paste, renderer focus, and
 resize, but not mouse. `x/editor` still parsed `EDITOR` arguments and
@@ -124,7 +124,7 @@ adapter boundary and was not changed.
 
 ### 2026-07-25 Post-P20.4 Completion Correction
 
-Eino-Agent master `cb36859` was re-read after the reported P20 closeout. The
+The YHC mainline at [`0708` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布) was re-read after the reported P20 closeout. The
 engine still rejects an unconfirmed bypass target and preserves exact
 request/revision/path/digest settlement, but supported adapters construct the
 confirmation flag without the required second user interaction:
@@ -160,7 +160,7 @@ A configured `light-daltonized` value silently falling back to Polar Night is
 a separate startup-theme compatibility gap, not P20. Unix nano remains the
 intentional `x/editor` fallback when neither `VISUAL` nor `EDITOR` is set.
 
-## Audit-Snapshot Eino-Agent Findings
+## Audit-Snapshot YHC Findings
 
 The table below preserves the failures reproduced when this audit was opened.
 The dated revalidation sections above are authoritative: original P20-F1-F7
@@ -203,11 +203,11 @@ boundaries.
 
 | Reference | Plan mutation authorization | Exit / further-planning interaction | External-editor and restoration evidence | Decision |
 |---|---|---|---|---|
-| Claude Code Ripe | Explicit deny is checked first; a current-session Plan path is then an internal editable path and returns `allow` before ordinary ask behavior. Its prefix match is broader than Eino-Agent's exact identity. | A sticky `Select` keeps actions visible while the Plan scrolls. “No, keep planning” is an input option backed by the shared selection/editor behavior. | `VISUAL` precedes `EDITOR`; terminal and GUI editors are distinguished. Terminal return explicitly re-enters alternate screen, restores mouse/focus/extended keys, resumes stdin, resets frames, and repaints. | `adapt` precedence, sticky actions, and restoration; `reject` prefix-wide Plan paths and product-specific options. |
-| Codex | Plan is a collaboration mode with strict non-mutation instructions. `apply_patch`/execution tools remain registered, so instruction text is not a sufficient Eino-Agent safety boundary. | A completed `<proposed_plan>` opens a three-choice popup: implement, clear context and implement, or stay in Plan. Staying returns to the normal composer rather than a custom feedback field. Mode switching during a running turn is rejected. | No Plan-specific external-editor round trip. | `adapt` canonical mode ownership, explicit mode-switch message, normal-composer reuse, and running-turn rejection; `reject` instruction-only mutation safety. |
+| Claude Code Ripe | Explicit deny is checked first; a current-session Plan path is then an internal editable path and returns `allow` before ordinary ask behavior. Its prefix match is broader than YHC's exact identity. | A sticky `Select` keeps actions visible while the Plan scrolls. “No, keep planning” is an input option backed by the shared selection/editor behavior. | `VISUAL` precedes `EDITOR`; terminal and GUI editors are distinguished. Terminal return explicitly re-enters alternate screen, restores mouse/focus/extended keys, resumes stdin, resets frames, and repaints. | `adapt` precedence, sticky actions, and restoration; `reject` prefix-wide Plan paths and product-specific options. |
+| Codex | Plan is a collaboration mode with strict non-mutation instructions. `apply_patch`/execution tools remain registered, so instruction text is not a sufficient YHC safety boundary. | A completed `<proposed_plan>` opens a three-choice popup: implement, clear context and implement, or stay in Plan. Staying returns to the normal composer rather than a custom feedback field. Mode switching during a running turn is rejected. | No Plan-specific external-editor round trip. | `adapt` canonical mode ownership, explicit mode-switch message, normal-composer reuse, and running-turn rejection; `reject` instruction-only mutation safety. |
 | Crush | No Plan Mode was found. Generic permissions support once/session decisions and first-wins settlement, but have no Plan phase or exact Plan capability. | No Plan approval/further-planning state. | Uses `tea.ExecProcess` for a generic editor and relies on Bubble Tea restoration; no explicit mouse/focus/viewport restoration. | `adapt` only generic scoped-decision concurrency; `reject` treating a normal permission dialog as Plan approval. |
 | Grok Build | Session state owns `Inactive/Pending/Active/ExitPending`. `should_auto_approve_edit` is the same predicate used by the edit gate and permission bypass, so exact Plan writes do not prompt. A compatibility carve-out for arbitrary Markdown is broader than the target contract. | Typed `Approve`, `Reject { feedback }`, and `Defer`. The approval UI has explicit `Preview`, `Prompt`, and `Commenting` focus and reuses the full prompt widget. | No equivalent external Plan editor was found, but focus and prompt state are explicit and stashed/restored. | `adapt` one predicate, typed decisions, focus state, and shared prompt editing; `reject` arbitrary-Markdown and yolo leakage during Plan. |
-| OpenCode | Plan is a distinct agent permission ruleset: edit is denied globally and allowed for Plan patterns; question and `plan_exit` are allowed. User rules merge later and can override the built-in patterns. | `plan_exit` asks Yes/No and switches to Build only after approval. “No” remains with the Plan agent; no inline feedback editor. | No Plan-specific external-editor lifecycle. | `adapt` permission-backed mode policy and explicit agent transition; retain Eino-Agent's stricter exact capability and engine-owned state. |
+| OpenCode | Plan is a distinct agent permission ruleset: edit is denied globally and allowed for Plan patterns; question and `plan_exit` are allowed. User rules merge later and can override the built-in patterns. | `plan_exit` asks Yes/No and switches to Build only after approval. “No” remains with the Plan agent; no inline feedback editor. | No Plan-specific external-editor lifecycle. | `adapt` permission-backed mode policy and explicit agent transition; retain YHC's stricter exact capability and engine-owned state. |
 | Pi | Core has no Plan Mode implementation; current source only notes that extensions may register a `--plan` flag. | No core Plan approval state. | Its generic editor stops the TUI, launches the editor, and unconditionally restarts plus requests a full render; terminal restart also refreshes dimensions. It does not preserve a Plan viewport. | `adapt` unconditional restart/repaint mechanics only; `reject` inferring a core Plan contract. |
 
 ## Important Source Evidence
@@ -237,7 +237,7 @@ boundaries.
 - `codex-rs/tui/src/chatwidget/input_flow.rs:199-222` rejects collaboration
   mode changes while a turn is running.
 - `codex-rs/core/src/tools/spec_plan.rs:745-749` still registers
-  `apply_patch` without a Plan-mode filter; Eino-Agent therefore must not rely
+  `apply_patch` without a Plan-mode filter; YHC therefore must not rely
   on instructions alone.
 
 ### Grok Build

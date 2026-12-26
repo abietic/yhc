@@ -34,7 +34,7 @@ opt-in harness gated by configuration, tool availability, and `/goal`
 activation. The current source proves a writer-thread pipeline, but this audit
 does not promote an unverified "only changed lines" algorithm to a contract.
 
-For Eino-Agent the overall verdict is `combine`: adopt the observable
+For YHC the overall verdict is `combine`: adopt the observable
 session/subagent/TUI semantics that close real UX gaps, while keeping the
 current Go/Eino runtime, Bubble Tea projection, tool package, and permission
 authority.
@@ -49,7 +49,7 @@ and every transport entrypoint are outside the decision boundary.
 The frozen question is:
 
 > How does Grok Build own a turn, tool stream, goal continuation, and child
-> agent from runtime through TUI, and which behavior should Eino-Agent adopt?
+> agent from runtime through TUI, and which behavior should YHC adopt?
 
 Claims below use these labels:
 
@@ -141,7 +141,7 @@ refresh and retry. Authentication errors, cancellation, deterministic context
 errors, and transient sampling failures therefore do not collapse into one
 generic retry loop.
 
-**Recommendation:** Eino-Agent should compare these outcome categories with
+**Recommendation:** YHC should compare these outcome categories with
 its existing `RecoveryManager` and terminal reasons. It should not migrate to
 an actor solely to obtain typed recovery.
 
@@ -154,7 +154,7 @@ cancellation does not retry.
 
 The important contract is propagation and terminal classification across the
 current model call, tool calls, child agents, background tasks, and session
-teardown. Go contexts and current Eino-Agent runtime identities are sufficient
+teardown. Go contexts and current YHC runtime identities are sufficient
 to implement that contract.
 
 ## Tool Runtime
@@ -194,7 +194,7 @@ handles waiters and cancellation. The guarantee depends on tool argument
 normalization and the call path. It is too broad to claim every same-file edit
 is globally serialized by one mutex.
 
-For Eino-Agent, per-resource serialization is worth considering only after the
+For YHC, per-resource serialization is worth considering only after the
 resource key, lock scope, cancellation, and multi-file operation semantics are
 defined.
 
@@ -228,7 +228,7 @@ This design supports long-running work, but it owns substantial complexity:
 - completion classification and false-positive resistance;
 - TUI state for the current role, progress, budget, and history.
 
-Eino-Agent should `defer` this harness until goal ownership, budget, recovery,
+YHC should `defer` this harness until goal ownership, budget, recovery,
 and human-control semantics are accepted. A generic desire for longer tasks is
 not enough to justify the mechanism.
 
@@ -331,7 +331,7 @@ The Pager makes child execution visible at several levels:
 6. Goal detail and status views expose active role and token usage separately
    from normal child task rows.
 
-This is a strong reference for Eino-Agent's TUI because it separates runtime
+This is a strong reference for YHC's TUI because it separates runtime
 truth from projection: the child remains a session even when no child view is
 materialized, and replay reconstructs the view later.
 
@@ -385,7 +385,7 @@ which performs blocking PTY writes outside the Tokio event loop.
 
 This does not remove backpressure. It creates a boundary where queue capacity,
 writer failure, drain timeout, and late-frame ordering can be controlled. A Go
-Bubble Tea program may already serialize rendering adequately; Eino-Agent
+Bubble Tea program may already serialize rendering adequately; YHC
 should measure slow-terminal behavior before adding another writer owner.
 
 ### Teardown ordering
@@ -400,7 +400,7 @@ should measure slow-terminal behavior before adding another writer owner.
 The ordering prevents a queued frame from arriving after
 `LeaveAlternateScreen` and corrupting the user's shell. Suspend and panic paths
 also contain explicit restoration behavior. This is directly relevant to
-Eino-Agent's terminal-lifecycle contract even if the writer-thread mechanism is
+YHC's terminal-lifecycle contract even if the writer-thread mechanism is
 not adopted.
 
 ## Distinctive Strengths And Hidden Costs
@@ -415,16 +415,16 @@ not adopted.
 | Writer thread | Keeps blocking PTY writes out of async event processing. | Adds queue ownership, drain timeout, and late-frame failure modes. |
 | Versioned tool ports | Hosts behavior-compatible tool families. | Namespace/alias/schema/permission combinations expand prompt and test surface. |
 
-## Comparison With Eino-Agent
+## Comparison With YHC
 
-Eino-Agent's current owners are documented in
+YHC's current owners are documented in
 [`query-engine.md`](../../../architecture/runtime/query-engine.md),
 [`tasks-and-agents.md`](../../../architecture/runtime/tasks-and-agents.md),
 [`events.md`](../../../architecture/tui/events.md),
 [`session-picker.md`](../../../architecture/tui/session-picker.md), and
 [`terminal-lifecycle.md`](../../../architecture/tui/terminal-lifecycle.md).
 
-| Concern | Grok Build snapshot | Eino-Agent current direction | Consequence |
+| Concern | Grok Build snapshot | YHC current direction | Consequence |
 |---|---|---|---|
 | Runtime authority | One `SessionActor` serializes commands and completions. | One `QueryEngine` owns a conversation; `queryLoop` owns turn execution. | Adapt single-owner invariants without replacing Go call structure with an actor migration. |
 | Cancellation | Typed command plus cooperative tokens across turns, tools, roles, and children. | Context chains, terminal reasons, and agent lifecycle events already exist. | Freeze descendant propagation and terminal ordering through focused traces. |
@@ -442,7 +442,7 @@ Eino-Agent's current owners are documented in
 | `preserve` | Runtime authority | Keep `engine/query.go:queryLoop` and `QueryEngine` as owners until an accepted slice proves replacement value. |
 | `adapt` | Session command ownership | Specify concurrent prompt, cancel, channel-close, and terminal-outcome ordering independent of actor implementation. |
 | `adapt` | Tool stream completeness | Require one terminal result or explicit cancellation/error for every visible tool execution; test missing terminal and MCP disconnect cases. |
-| `combine` | Async subagent runtime and TUI | Combine Grok's foreground/background, explicit `backgrounded` transition, lineage, terminal replay, completion dedup, child replay, peek/switch, and permission labeling with Eino-Agent identities and reducer events. |
+| `combine` | Async subagent runtime and TUI | Combine Grok's foreground/background, explicit `backgrounded` transition, lineage, terminal replay, completion dedup, child replay, peek/switch, and permission labeling with YHC identities and reducer events. |
 | `combine` | Terminal lifecycle | Add slow-PTY and late-frame teardown tests using Bubble Tea; adopt a writer thread only if measurement proves it necessary. |
 | `defer` | Goal harness | First accept goal state, budget, role, recovery, persistence, and human-control contracts. |
 | `reject` | Multi-namespace registry as product structure | Preserve the flat tool package and add behavior versions only for accepted compatibility requirements. |
@@ -459,6 +459,6 @@ any PLAN item.
 - [`codex.md`](codex.md)
 - [`crush.md`](crush.md)
 - [`opencode.md`](opencode.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)
 - [`subagent-runtime.md`](subagent-runtime.md)

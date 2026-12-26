@@ -90,7 +90,7 @@ func TestGlobToolInvalidPath(t *testing.T) {
 }
 
 func TestGlobToolNotADirectory(t *testing.T) {
-	f, err := os.CreateTemp("", "eino-agent-glob-test-*.txt")
+	f, err := os.CreateTemp("", "yhc-glob-test-*.txt")
 	if err != nil {
 		t.Fatal(err)
 		return

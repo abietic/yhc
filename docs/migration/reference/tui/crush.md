@@ -15,7 +15,7 @@ composer, sessions, permissions, tool renderers, and Agent tool presentation
 ## 主要结论
 
 Crush is the most directly applicable implementation reference for
-`eino-agent` because both are Go coding agents built around Bubble Tea. It shows
+YHC because both are Go coding agents built around Bubble Tea. It shows
 that a modern, efficient terminal UI does not require React or a remote app-
 server. Its most valuable implementation choices are:
 
@@ -139,7 +139,7 @@ second layout calculation.
 `Draw` clears the screen, draws base regions, then completions and dialogs last.
 The cursor is returned only when the editor is focused and not covered by a
 compact details overlay. This rectangle discipline prevents the repeated
-manual string overlay arithmetic present in `eino-agent`.
+manual string overlay arithmetic present in YHC.
 
 ## Lazy Chat Rendering and Caching
 
@@ -166,7 +166,7 @@ width method are unchanged, it reuses a previously decoded screen buffer and
 avoids parsing ANSI on every frame. It also pauses animations for off-screen
 items and restarts them when they become visible.
 
-These mechanisms are a near-direct blueprint for `eino-agent`:
+These mechanisms are a near-direct blueprint for YHC:
 
 - use item/version/width as the cache key;
 - freeze terminal items;
@@ -305,7 +305,7 @@ resume it, or resolve a child-specific permission. The child lifetime is
 bounded by the parent tool call.
 
 This design is excellent for a compact causal trace in the parent conversation
-and insufficient for first-class asynchronous subagents. `eino-agent` should
+and insufficient for first-class asynchronous subagents. YHC should
 keep the nested parent projection while adding a separate full Agent thread
 projection.
 
@@ -354,7 +354,7 @@ panics.
 - Session picker lacks lazy preview/fork depth.
 - External editor is blocked while work runs.
 - Subagents are nested tool executions, not first-class conversations.
-- A screen-buffer migration would be a larger change than `eino-agent` needs
+- A screen-buffer migration would be a larger change than YHC needs
   for its first Agent UX milestones.
 
 ## 适用于当时项目的决定
@@ -392,5 +392,5 @@ Do not copy as the target Agent model:
 
 - [`claude-code-ripe.md`](claude-code-ripe.md)
 - [`codex.md`](codex.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)

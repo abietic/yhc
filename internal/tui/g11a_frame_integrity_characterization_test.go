@@ -165,10 +165,10 @@ func TestG11AWidthMethodCurrentMatrix(t *testing.T) {
 }
 
 func TestG11ATableLifecycleAndResizeCharacterization(t *testing.T) {
-	const table = "| `eino-agent` | **Codebase** | Mixed |\n| --- | --- | --- |\n| 🏷 | क्ष | plain **bold** `code` suffix |"
+	const table = "| `yhc-client` | **Codebase** | Mixed |\n| --- | --- | --- |\n| 🏷 | क्ष | plain **bold** `code` suffix |"
 	stream := &StreamingMarkdown{}
 	incomplete := stream.Render(table, 72, ThemePolarNight)
-	if plain := xansi.Strip(incomplete); strings.Contains(plain, "╭") || !strings.Contains(plain, "| `eino-agent` |") {
+	if plain := xansi.Strip(incomplete); strings.Contains(plain, "╭") || !strings.Contains(plain, "| `yhc-client` |") {
 		t.Fatalf("cluster=table method/profile=streaming-incomplete expected=literal actual=%q layout-mode=standard terminal-width=72 row=active", plain)
 	}
 	semanticSource := table + "\n\nfollowing sibling"
@@ -180,12 +180,12 @@ func TestG11ATableLifecycleAndResizeCharacterization(t *testing.T) {
 	for _, width := range []int{32, 72} {
 		rendered := stream.Render(semanticSource, width, ThemePolarNight)
 		plain := xansi.Strip(rendered)
-		for _, want := range []string{"eino-agent", "Codebase", "plain", "bold", "code", "suffix"} {
+		for _, want := range []string{"yhc-client", "Codebase", "plain", "bold", "code", "suffix"} {
 			if !strings.Contains(plain, want) {
 				t.Fatalf("cluster=%q method/profile=finalized expected=visible actual=missing layout-mode=standard terminal-width=%d row=final", want, width)
 			}
 		}
-		if strings.Contains(plain, "`eino-agent`") || strings.Contains(plain, "**Codebase**") {
+		if strings.Contains(plain, "`yhc-client`") || strings.Contains(plain, "**Codebase**") {
 			t.Fatalf("cluster=markdown-marker method/profile=finalized expected=none actual=%q layout-mode=standard terminal-width=%d row=final", plain, width)
 		}
 	}
@@ -246,12 +246,12 @@ func TestG11D2WideAppTableSidebarProfileColumns(t *testing.T) {
 	}
 	explorer.Executions[0].Task = "live sidebar row"
 	installP313ExplorerSnapshot(app, &explorer)
-	app.chat.AppendOrUpdateAssistant("| `eino-agent` | **Codebase** |\n| --- | --- |\n| 🏷 | क्ष |")
+	app.chat.AppendOrUpdateAssistant("| `yhc-client` | **Codebase** |\n| --- | --- |\n| 🏷 | क्ष |")
 	app.chat.FinishAssistant()
 	updateAppSilent(app, tea.WindowSizeMsg{Width: 180, Height: 30})
 	view := app.renderView()
 	plain := xansi.Strip(view)
-	for _, want := range []string{"eino-agent", "Codebase", "🏷", "क्ष", "WORK", "RUN", "live sidebar row"} {
+	for _, want := range []string{"yhc-client", "Codebase", "🏷", "क्ष", "WORK", "RUN", "live sidebar row"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("cluster=%q method/profile=wide-app expected=visible actual=missing layout-mode=%s terminal-width=180 row=frame", want, app.layout.mode)
 		}

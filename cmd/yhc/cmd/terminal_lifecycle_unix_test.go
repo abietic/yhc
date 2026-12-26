@@ -36,7 +36,7 @@ func (panicLifecycleModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (panicLifecycleModel) View() tea.View {
 	view := tea.NewView("panic lifecycle test")
-	view.WindowTitle = "eino-agent-panic-test"
+	view.WindowTitle = "yhc-panic-test"
 	view.AltScreen = true
 	view.ReportFocus = true
 	view.MouseMode = tea.MouseModeCellMotion

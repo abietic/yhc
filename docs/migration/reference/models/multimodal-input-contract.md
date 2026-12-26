@@ -2,14 +2,14 @@
 
 **Status:** reference-snapshot
 **Assessed:** 2026-07-27
-**Current Eino-Agent:** `cfe2bc1a04a9`
-**Promotion refreshes:** P30.0 on 2026-07-29 at Eino-Agent
-`4afa0f17507a831b85a2f972aa1a04deadf32a4a`; P30.4 on 2026-07-30 at
-Eino-Agent `679db70451614789847239b172794495befd9bf2`; P30.5a on
-2026-07-30 at Eino-Agent `84dacd98fd65bbbca181274ba7548f1e484c5880`;
-P30.5b on 2026-07-30 at Eino-Agent
-`2ca5a63f51c180e946a08ad5df3bbd1a8d271b3e`; P30.6 on 2026-07-30 at
-Eino-Agent `5a5cef21ac961284ac59198a74fcf2f811eec01d`
+**YHC at the start of the study:** [`0750`](https://github.com/abietic/yhc/commit/27246192ab2d6ab0a222879e9da2a117ae8f3bc9)
+**Promotion refreshes:** P30.0 on 2026-07-29 at YHC
+[`0797`](https://github.com/abietic/yhc/commit/8282e0c49f69be0ca7b52137cd3204d4827e5bbb); P30.4 on 2026-07-30 at
+YHC [`0816`](https://github.com/abietic/yhc/commit/e2f72071dfc840eccf57648825ad3752b6058d1c); P30.5a on
+2026-07-30 at YHC [`0818`](https://github.com/abietic/yhc/commit/942b43f1bae58768c099534ae2edb34b469fc9ee);
+P30.5b on 2026-07-30 at YHC
+[`0820`](https://github.com/abietic/yhc/commit/49f867835da11544158f5c5e37bda2cd73a399a9); P30.6 on 2026-07-30 at
+YHC [`0822`](https://github.com/abietic/yhc/commit/e9be1f2a01313cb900da7de263674ff3d5387965)
 **Local reference snapshots:** OpenCode `411eff73f026`, Claude Code Ripe
 `4b9d30f79532`, Crush `2af939d8e900`, Codex `66bd101fff6f`
 
@@ -23,9 +23,9 @@ Eino-Agent `5a5cef21ac961284ac59198a74fcf2f811eec01d`
 
 The `combine` recommendation remains valid, but P23.H1 invalidated one original
 premise before P30.0 promotion. The 2026-07-27 snapshot below correctly
-describes `cfe2bc1a04a9`; it must not be read as the current ACP boundary.
+describes `0750`; it must not be read as the current ACP boundary.
 
-Current source at `4afa0f17507a831b85a2f972aa1a04deadf32a4a` establishes:
+Current source at `0797` establishes:
 
 | Boundary | Current verified behavior | P30.0 characterization |
 |---|---|---|
@@ -40,7 +40,7 @@ Direct reference revalidation also preserved the selected mechanisms:
 - OpenCode
   `packages/opencode/src/acp/content.ts::promptContentToParts` maps content in
   source order. Its empty result for unknown/invalid blocks remains rejected
-  because Eino-Agent requires an explicit whole-turn error.
+  because YHC requires an explicit whole-turn error.
 - Claude Code Ripe `src/utils/imageStore.ts::storeImage` creates the file with
   mode `0600` and calls `datasync`; `validateImagesForAPI` enforces the API
   base64-size boundary. P30 adapts the privacy and explicit-validation
@@ -72,7 +72,7 @@ and current-turn-safe recovery. This refresh asks one narrower question:
 
 ### Current production boundary
 
-At Eino-Agent `679db70451614789847239b172794495befd9bf2`:
+At YHC `0816`:
 
 | Boundary | Verified behavior | Consequence |
 |---|---|---|
@@ -138,7 +138,7 @@ P30.5a asks one narrower observable question:
 
 ### Current production and protocol boundary
 
-At Eino-Agent `84dacd98fd65bbbca181274ba7548f1e484c5880`:
+At YHC `0818`:
 
 | Boundary | Verified behavior | P30.5a consequence |
 |---|---|---|
@@ -154,7 +154,7 @@ Text and ResourceLink baseline prompt content and gate image and embedded
 resources behind independent advertised capabilities. Content remains ordered.
 The pinned `github.com/coder/acp-go-sdk v0.13.5` exposes the same five-way
 `ContentBlock` union, with embedded text/blob resource variants and optional
-image URI. The SDK's generated wire types do not perform Eino-Agent's base64,
+image URI. The SDK's generated wire types do not perform YHC's base64,
 MIME, size, route, or durability admission.
 
 ### Reference comparison
@@ -162,9 +162,9 @@ MIME, size, route, or durability admission.
 | Alternative | Useful evidence | Rejected boundary |
 |---|---|---|
 | OpenCode `promptContentToParts` and ACP service | Preserves source order, advertises image/embedded context, and maps embedded text/blob into typed session parts | It opens local/`zed://` ResourceLinks, accepts remote image URLs, silently returns no part for unsupported blocks, and stores provider-facing file URLs; those authority and error semantics are not adopted |
-| Codex typed user input and image preparation | Keeps text and images non-interchangeable through queueing and prepares images explicitly before provider use | Its app-server protocol and local-path authority are not ACP v1 or Eino-Agent Session contracts |
+| Codex typed user input and image preparation | Keeps text and images non-interchangeable through queueing and prepares images explicitly before provider use | Its app-server protocol and local-path authority are not ACP v1 or YHC Session contracts |
 | Crush tagged binary parts | Proves strict tagged durable unions can retain binary identity across persistence | Inline binary payloads would violate P30's bounded ref-only transcript contract |
-| Claude Code Ripe private image store | Provides private-file, flush, and early-size-validation evidence already adapted by P30.2 | It does not own ACP ResourceLink, embedded-resource, or Eino-Agent replay semantics |
+| Claude Code Ripe private image store | Provides private-file, flush, and early-size-validation evidence already adapted by P30.2 | It does not own ACP ResourceLink, embedded-resource, or YHC replay semantics |
 
 ### Recommendation: `project-native`
 
@@ -201,7 +201,7 @@ P30.5b asks the remaining historical-user-content question:
 
 ### Current production and protocol boundary
 
-At Eino-Agent `2ca5a63f51c180e946a08ad5df3bbd1a8d271b3e`:
+At YHC `0820`:
 
 | Boundary | Verified behavior | P30.5b consequence |
 |---|---|---|
@@ -226,13 +226,13 @@ provider-shaped approximation.
 
 | Reference mechanism | Useful evidence | Rejected boundary |
 |---|---|---|
-| Official Codex ACP `loadSession` / `streamThreadHistory` at `ba5bef59cfcea4229841fe9438d816696621307b` | Reads durable turns, maps every item through one history projector, awaits each ordered update, and responds only afterward | Image history is degraded to textual URI/path links; Codex thread storage and app-server input are not Eino-Agent Session authority |
+| Official Codex ACP `loadSession` / `streamThreadHistory` at `ba5bef59cfcea4229841fe9438d816696621307b` | Reads durable turns, maps every item through one history projector, awaits each ordered update, and responds only afterward | Image history is degraded to textual URI/path links; Codex thread storage and app-server input are not YHC Session authority |
 | Official Claude Agent ACP `loadSession` / `replaySessionHistory` / `toAcpNotifications` at `d7a65ce1d042a90d24a71279a319735cb9200bf8` | Reuses one live/replay content notification mapper, awaits every notification, preserves grouping, and keeps resume replay-free | Vendor SDK storage, CLI markers, filtering rules, and vendor message metadata are not adopted |
-| Eino-Agent P23.4a-P23.4b | Already owns immutable replay identity, ordered text/tool projection, restore staging, delivery settlement, registration, hooks, and response | A parallel rich replay loop or post-update validation would split ownership and weaken failure truth |
-| Eino-Agent P30.5a | Already owns strict typed durable identity and complete private-media lifecycle | Provider-lowered envelopes/images cannot recover original ResourceLink or embedded-resource kind |
+| YHC P23.4a-P23.4b | Already owns immutable replay identity, ordered text/tool projection, restore staging, delivery settlement, registration, hooks, and response | A parallel rich replay loop or post-update validation would split ownership and weaken failure truth |
+| YHC P30.5a | Already owns strict typed durable identity and complete private-media lifecycle | Provider-lowered envelopes/images cannot recover original ResourceLink or embedded-resource kind |
 
 Both live references support one content projector and awaited order, but
-neither preserves Eino-Agent's required private ref-backed logical identity.
+neither preserves YHC's required private ref-backed logical identity.
 The protocol supplies the wire shape, not the persistence owner.
 
 ### Recommendation: `project-native`
@@ -270,7 +270,7 @@ P30.6 asks only the program-closeout question:
 > the single untrusted/admitted/ref-backed owner model, and which missing
 > deterministic proof prevents G32 from closing?
 
-At Eino-Agent `5a5cef21ac961284ac59198a74fcf2f811eec01d`:
+At YHC `0822`:
 
 | Boundary | Verified current behavior | Closeout consequence |
 |---|---|---|
@@ -314,7 +314,7 @@ current source reachability and compatibility tests are the deciding evidence.
 
 ## Verdict
 
-Eino-Agent has a partial image path, not a complete multimodal input
+YHC has a partial image path, not a complete multimodal input
 capability.
 
 - The TUI can read a local or clipboard image, retain it in a draft and busy
@@ -557,7 +557,7 @@ At snapshot `411eff73f026`:
 
 The useful mechanism is one ordered part path shared by ACP, session state, and
 provider lowering. The silent default branch that returns no part for an
-unknown block should not be copied; Eino-Agent needs an explicit error.
+unknown block should not be copied; YHC needs an explicit error.
 
 ### Claude Code Ripe: session-private durable image bytes
 
@@ -570,7 +570,7 @@ At snapshot `4b9d30f79532`:
 - query and API error handling retain a dedicated image-size category.
 
 This is strong evidence for private blob storage and early size validation.
-Eino-Agent should not copy a globally shared content hash or reference-specific
+YHC should not copy a globally shared content hash or reference-specific
 cleanup policy because its transcript, runtime-input, branch, and session
 deletion owners differ.
 
@@ -583,7 +583,7 @@ it to a typed `FilePart`.
 
 The useful property is a versioned durable tagged union that does not pretend
 binary content is ordinary text. Inline raw bytes are not suitable for
-Eino-Agent's JSONL record budget, so the target union should store a durable
+YHC's JSONL record budget, so the target union should store a durable
 `MediaRef`, not copy Crush's payload layout.
 
 ### Codex: typed user input and bounded image preparation
@@ -598,7 +598,7 @@ At snapshot `66bd101fff6f`:
 - image preparation has explicit resize/error behavior instead of assuming an
   arbitrary path or payload is provider-ready.
 
-This supports a typed queue and a provider-preparation step. Eino-Agent should
+This supports a typed queue and a provider-preparation step. YHC should
 not import Codex's service protocol or legacy event schema.
 
 ### Eino v0.9.12: useful leaf schema, not a durable product contract
@@ -623,7 +623,7 @@ contract.
 
 ## Comparison Matrix
 
-| Observable property | Current Eino-Agent | OpenCode | Claude Code Ripe | Crush | Codex | Target |
+| Observable property | Current YHC | OpenCode | Claude Code Ripe | Crush | Codex | Target |
 |---|---|---|---|---|---|---|
 | TUI image input | Leader only | Supported | Supported | Supported | Supported | Preserve leader support; make ordering lossless |
 | ACP rich blocks | Text only; silent drop | Ordered image/embedded | Adapter-specific | Not primary evidence | Stateful ACP/app-server paths | Text/image/embedded support; ResourceLink preserved as a bounded no-fetch descriptor |

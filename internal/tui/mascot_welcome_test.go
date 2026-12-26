@@ -342,8 +342,9 @@ func TestWelcomeResponsiveWidthTiersAndHeightBudget(t *testing.T) {
 }
 
 func TestEnoCondensedWelcomeBudgetsProjectPathBeforeDimensions(t *testing.T) {
+	// Constructing the engine can create a transcript before the first turn.
 	eng := engine.NewQueryEngine(engine.QueryEngineConfig{
-		CWD: "/Users/yuhaichuan/Code/repos/eino-agent",
+		CWD: t.TempDir(),
 	})
 	defer eng.Close()
 

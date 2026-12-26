@@ -2,11 +2,11 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-harness_root=$(mktemp -d /tmp/eino-p23-5-sdk.XXXXXX)
+harness_root=$(mktemp -d /tmp/yhc-p23-5-sdk.XXXXXX)
 
 cleanup() {
 	case "$harness_root" in
-	/tmp/eino-p23-5-sdk.*)
+	/tmp/yhc-p23-5-sdk.*)
 		rm -rf -- "$harness_root"
 		;;
 	esac

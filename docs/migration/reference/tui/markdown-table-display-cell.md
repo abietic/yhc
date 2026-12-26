@@ -30,7 +30,7 @@ and final drawing.
 
 ## 要核实的行为
 
-How should Eino-Agent render a Markdown table so every border intersection
+How should YHC render a Markdown table so every border intersection
 occupies the same terminal column for ASCII, CJK, combining marks, variation
 selectors, emoji sequences, and ANSI-styled inline Markdown, during streaming
 and after finalization?

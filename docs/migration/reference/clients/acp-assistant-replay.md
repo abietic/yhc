@@ -1,8 +1,8 @@
 # G20 ACP 富媒体回放
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-08-01; Eino-Agent
-`2ce4edf08b6da81e9c2c7631229e763b7071b0d8`, Codex
+**Snapshot:** 2026-08-01; YHC
+[`0861`](https://github.com/abietic/yhc/commit/1c63ab9866f83bcf9ea963a164db0682b4347905), Codex
 `66bd101fff6f`, OpenCode `411eff73f026`, Claude Code Ripe
 `4b9d30f79532`, Crush `2af939d8e900`, and the pinned ACP v1 Go and
 TypeScript SDKs
@@ -114,16 +114,16 @@ can encode some of them.
 
 | Source | Verified mechanism | Decision consequence |
 |---|---|---|
-| Eino-Agent transcript and Session snapshot | Assistant entries retain the complete `schema.Message`; replay clones it without rewriting durable bytes | No new durable schema or reverse inference is required |
-| Eino-Agent Agentic adapter | Public text is accumulated in both `Content` and ordered text parts; reasoning text/signature is accumulated separately and in reasoning parts | Byte equality can validate the public projection while the original message remains the continuation owner |
-| Eino-Agent ACP adapter | The full replay projection is built before transport; any rich assistant part currently fails before the first update | Preserve fail-closed staging and replace only the over-broad rich-content rejection |
+| YHC transcript and Session snapshot | Assistant entries retain the complete `schema.Message`; replay clones it without rewriting durable bytes | No new durable schema or reverse inference is required |
+| YHC Agentic adapter | Public text is accumulated in both `Content` and ordered text parts; reasoning text/signature is accumulated separately and in reasoning parts | Byte equality can validate the public projection while the original message remains the continuation owner |
+| YHC ACP adapter | The full replay projection is built before transport; any rich assistant part currently fails before the first update | Preserve fail-closed staging and replace only the over-broad rich-content rejection |
 | ACP v1 SDK | Agent message updates support typed content blocks, but video has no block and thought/message identity fields are unstable | Use stable text chunks only; do not smuggle private data through thought or metadata fields |
 | Codex | Agent messages and reasoning summaries are distinct thread items | Public presentation must not be conflated with provider-private reasoning state |
 | OpenCode | Ordered message parts have stable message/part identity, while encrypted reasoning remains provider metadata and is skipped for incompatible providers | Separate presentation facts from provider-bound continuation material |
 | Claude Code Ripe | Thinking signatures are model-bound and are stripped or tombstoned across incompatible fallback boundaries | A signature is not portable client-visible content |
 | Crush | Its private protocol forwards reasoning text and signature explicitly | That capability is protocol-specific and cannot define ACP v1 semantics |
 
-No reference wins by identity. The accepted boundary takes Eino-Agent's
+No reference wins by identity. The accepted boundary takes YHC's
 current public text, identity, and load transaction; Eino's provider-fidelity
 message; the references' separation of presentation from continuation; and
 ACP v1's actual stable content surface.

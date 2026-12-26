@@ -2,8 +2,8 @@
 
 **Status:** reference-snapshot
 **Research date:** 2026-07-26
-**Eino-Agent snapshot:** `303a757fb186` (production Go unchanged since
-`46547f139b58`)
+**YHC snapshot:** [`0734` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布) (production Go unchanged since
+[`0732` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布))
 
 > **Ownership:** 怎样把引擎已有的文本流、工具事件与命令列表映射到 ACP，同时保留会话身份？
 
@@ -13,7 +13,7 @@
 
 ## Frozen Question
 
-How should Eino-Agent project its existing engine-owned text, tool lifecycle,
+How should YHC project its existing engine-owned text, tool lifecycle,
 commands, prompt content, and durable sessions into ACP v1 so that supporting
 IDE clients receive exact streaming bytes, complete raw tool data, command
 discovery, truthful capabilities, and replay-safe session behavior without
@@ -30,7 +30,7 @@ non-conformant.
 
 | Source | Snapshot | Role |
 |---|---|---|
-| Eino-Agent production source and tests | `303a757fb186`; `coder/acp-go-sdk v0.13.5` | Current behavior and reachability |
+| YHC production source and tests | `0734`; `coder/acp-go-sdk v0.13.5` | Current behavior and reachability |
 | [ACP v1 Latest](https://agentclientprotocol.com/protocol/v1/initialization) and [v2 Draft](https://agentclientprotocol.com/protocol/v2/migration) specification | verified 2026-07-26 | Normative v1 semantics and an explicit future migration boundary |
 | official [`agentclientprotocol/codex-acp`](https://github.com/agentclientprotocol/codex-acp/tree/ba5bef59cfcea4229841fe9438d816696621307b) | `ba5bef59cfce`; SDK 1.3.0 | Primary production evidence for complete setup, raw tool facts, commands, live/replay de-duplication, and lifecycle cleanup |
 | official [`agentclientprotocol/claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp/tree/53a0c36ce3b0b76929d11d8b9565e319da745608) | `53a0c36ce3b0`; SDK 1.3.0 | Primary production evidence for permission/tool ordering, terminal settlement, replay identity, and cancellation |
@@ -53,7 +53,7 @@ program. P23.5 promotion refreshed only the stdio-MCP question on 2026-07-28:
 
 | Source | Refreshed evidence | Consequence |
 |---|---|---|
-| Eino-Agent at `1b33ba2f5122` | `session/new`, `session/load`, and `session/resume` all reject non-empty `mcpServers`; load now otherwise replays and commits through restore staging | The remaining user gap is stdio MCP, but setup must preserve P23.4b replay/commit/register order |
+| YHC at [`0765`](https://github.com/abietic/yhc/commit/234569894332636754e0646a71f36ea78e68d384) | `session/new`, `session/load`, and `session/resume` all reject non-empty `mcpServers`; load now otherwise replays and commits through restore staging | The remaining user gap is stdio MCP, but setup must preserve P23.4b replay/commit/register order |
 | [ACP v1 session setup](https://agentclientprotocol.com/protocol/v1/session-setup), verified 2026-07-28 | New and load carry MCP lists; resume carries the reconnect list; every v1 agent supports stdio, while HTTP/SSE are capability-gated | A new-only implementation cannot close P23.5 or G17 |
 | official TypeScript SDK `f1c01412e2c3`, npm `1.3.0`, verified 2026-07-28 | `src/schema/types.gen.ts` retains `mcpServers` on `NewSessionRequest`, `LoadSessionRequest`, and `ResumeSessionRequest`; `src/examples/client.ts` provides the subprocess pipe pattern | Pin schema and client-wire proof without adopting experimental v2 |
 | Zed `3b79b56201f3`, verified 2026-07-28 | `crates/agent_servers/src/acp.rs` uses `mcp_servers_for_project` and `SessionDirectories::into_{new,load,resume}_session_request` to send the same project list on all three entrypoints | A real Zed smoke can prove the actual client path; unsupported HTTP must fail explicitly |
@@ -61,9 +61,9 @@ program. P23.5 promotion refreshed only the stdio-MCP question on 2026-07-28:
 | `zed-industries/codex-acp` `296069e84163`, verified 2026-07-28 | `src/codex_agent.rs::{build_session_config,new_session,load_session,resume_session}` maps the same setup surface | Secondary independent mapping evidence only |
 | local `.reference/opencode/packages/opencode/src/acp/service.ts` | `registerMcpServers` runs on new/load/resume but ignores individual registration errors | Reject its partial-success behavior |
 | local `.reference/crush/internal/agent/tools/mcp/{init.go,process_unix.go}` and `.reference/codex/codex-rs/rmcp-client/src/{stdio_server_launcher.rs,rmcp_client.rs}` | Dedicated stdio process owners use process groups or job/tree termination and explicit close/drop fallback | Adapt bounded descendant cleanup; do not copy their runtime or provider policy |
-| `github.com/modelcontextprotocol/go-sdk/mcp` v1.6.1 `mcp/cmd.go` and Eino-Agent `engine/mcp/sdk_client.go::buildTransport` | `CommandTransport.Close` closes stdin, waits, signals, and kills the direct child, but does not own a descendant process group | Keep the SDK protocol session while adding an `engine/mcp` OS-specific process-tree transport boundary |
+| `github.com/modelcontextprotocol/go-sdk/mcp` v1.6.1 `mcp/cmd.go` and YHC `engine/mcp/sdk_client.go::buildTransport` | `CommandTransport.Close` closes stdin, waits, signals, and kills the direct child, but does not own a descendant process group | Keep the SDK protocol session while adding an `engine/mcp` OS-specific process-tree transport boundary |
 
-Current Eino-Agent's `MCPToolManager.ConnectServer` publishes each client and
+Current YHC's `MCPToolManager.ConnectServer` publishes each client and
 tool set immediately. A later server failure does not roll back earlier
 connections; `RegisterToolsInRegistry` has no batch collision preflight; an
 unexpected connection close removes manager tools but not registry rows.
@@ -80,7 +80,7 @@ combined manager/registry generation through commit and make abort own its
 cleanup.
 
 **P23.5 decision: `combine`.** Combine normative ACP v1 new/load/resume setup,
-the existing Eino-Agent manager/registry/permission/staging owners, current Zed
+the existing YHC manager/registry/permission/staging owners, current Zed
 client behavior, and Codex/Crush process-tree cleanup evidence. Preserve the
 explicit rejection for HTTP/SSE/ACP transports, ACP v2, and malformed input.
 Reject reference-specific runtime/config stores, silent partial registration,
@@ -93,7 +93,7 @@ and negotiated protocol version must be tracked independently:
 
 | Project | SDK binding | Consequence for this audit |
 |---|---|---|
-| Eino-Agent | `github.com/coder/acp-go-sdk v0.13.5`, protocol v1 | This is the implementation target. Its generated types and connection dispatcher define the current Go wire path. |
+| YHC | `github.com/coder/acp-go-sdk v0.13.5`, protocol v1 | This is the implementation target. Its generated types and connection dispatcher define the current Go wire path. |
 | official TypeScript SDK | stable package entrypoint 1.3.0 targets v1; v2 requires `experimental/v2` | The official stable API is schema evidence. A v2 import is an explicit experimental adoption, not an automatic upgrade. |
 | official Codex and Claude adapters | `@agentclientprotocol/sdk 1.3.0` | Current first-party adapter mechanisms are stronger evidence than the older Rust Codex adapter, but their vendor runtime/storage owners are not copied. |
 | Gemini CLI and OpenCode | TypeScript SDK 0.16.1 and 0.21.0 | Independent mechanisms remain useful even though their SDK artifacts are older. |
@@ -164,7 +164,7 @@ The current failures do not require an SDK rewrite.
 
 This ledger separates required conformance from optional product scope:
 
-| v1 surface | Protocol status | Current Eino-Agent status | P23 disposition |
+| v1 surface | Protocol status | Current YHC status | P23 disposition |
 |---|---|---|---|
 | initialize/version negotiation | required | Always returns v1 and does not branch into another schema | Preserve v1; add an SDK wire fixture for requests at versions 1 and 2 |
 | agent implementation info | recommended | `agentInfo` omitted | Add stable name/title/version |
@@ -350,7 +350,7 @@ Combine:
   identity, terminal settlement, and raw-plus-rendered dual projection;
 - Zed evidence for client grouping, late raw-input updates, and complete command
   snapshots; and
-- Eino-Agent's project-owned QueryEngine, command registry, session service,
+- YHC's project-owned QueryEngine, command registry, session service,
   transcript, permission, and cancellation authorities.
 
 Preserve exact assistant bytes and the single QueryEngine execution owner.

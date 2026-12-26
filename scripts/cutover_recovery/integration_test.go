@@ -55,7 +55,7 @@ func TestIntegrationMoveRepairRollback(t *testing.T) {
 		runGit(t, root, "commit", "-m", "initial")
 	}
 	runGit(t, public, "remote", "add", "origin", "git@github.com:abietic/yhc.git")
-	runGit(t, private, "remote", "add", "origin", "git@github.com:abietic/yhc-private-history.git")
+	runGit(t, private, "remote", "add", "origin", "git@github.com:example/private-archive.git")
 	runGit(t, private, "worktree", "add", "-b", "linked", linked)
 	runGit(t, private, "worktree", "add", "-b", "prunable", prunable)
 	if err := os.RemoveAll(prunable); err != nil {
@@ -76,7 +76,7 @@ func TestIntegrationMoveRepairRollback(t *testing.T) {
 	input := cutoverInput{
 		SchemaVersion:             schemaVersion,
 		ExpectedPublicRepository:  "abietic/yhc",
-		ExpectedPrivateRepository: "abietic/yhc-private-history",
+		ExpectedPrivateRepository: "example/private-archive",
 		Mappings: []archiveMappingInput{
 			{Kind: "main_checkout", Source: private, Destination: archive},
 			{Kind: "linked_worktree", Source: linked, Destination: archiveLinked},
@@ -210,7 +210,7 @@ func TestIntegrationMoveRepairRollback(t *testing.T) {
 	if err := verifyLiveState(context.Background(), dependencies{Git: reader, Processes: unavailableProcessReader{}, Now: time.Now}, frozen, phasePostMove); err == nil || !strings.Contains(err.Error(), "private_repository") {
 		t.Fatalf("private remote mismatch accepted: %v", err)
 	}
-	runGit(t, archive, "remote", "set-url", "origin", "git@github.com:abietic/yhc-private-history.git")
+	runGit(t, archive, "remote", "set-url", "origin", "git@github.com:example/private-archive.git")
 	runGit(t, public, "remote", "set-url", "origin", "git@github.com:abietic/other-public.git")
 	if err := verifyLiveState(context.Background(), dependencies{Git: reader, Processes: unavailableProcessReader{}, Now: time.Now}, frozen, phasePostMove); err == nil || !strings.Contains(err.Error(), "public_repository") {
 		t.Fatalf("public remote mismatch accepted: %v", err)

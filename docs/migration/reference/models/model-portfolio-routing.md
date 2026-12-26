@@ -12,16 +12,16 @@
 The original portfolio comparison below remains the P29 program baseline. The
 [`P29.3 production role-call addendum`](#p293-production-role-call-addendum)
 updates the current-project side at snapshot
-`a7d457e06c85f386392dcc932cea4da9024c7e05` after P29.2; it does not refresh or
+[`0830`](https://github.com/abietic/yhc/commit/bf3d237877c0c749ed7b2295cd337e81bfcd54d1) after P29.2; it does not refresh or
 make floating-upstream claims about the reference repositories. The
 [`P29.4 production failover addendum`](#p294-production-failover-addendum)
 rechecks the merged P29.3 owner at
-`acb3cc99e5ec0c292eb2640174645b581e9a7742` and the already pinned Eino
+[`0832`](https://github.com/abietic/yhc/commit/f3b22f1029db193cef1ee7cbde9bb4a1054ba7e8) and the already pinned Eino
 v0.9.12 failover source. It makes no floating-upstream claim.
 
 ## 结果
 
-Eino-Agent already has a useful provider-neutral base: six provider-specific
+YHC already has a useful provider-neutral base: six provider-specific
 Agentic adapters, deterministic field precedence, one eagerly initialized main
 route, lazy cross-provider model switching, a built-in capability registry,
 manual TUI/ACP model control, one canonical model-round/tool-commit boundary,
@@ -47,7 +47,7 @@ wrong endpoint.
 
 The recommendation is `combine`:
 
-- preserve Eino-Agent's provider-specific adapters, complete-stream-before-tool
+- preserve YHC's provider-specific adapters, complete-stream-before-tool
   ordering, explicit model controls, redacted diagnostics, and legacy
   configuration precedence;
 - adapt Codex's profile/provider split, project-local endpoint protections, and
@@ -69,7 +69,7 @@ It does not describe current implementation and adds no `Ready` slice.
 
 | Source | Snapshot | Question answered |
 |---|---|---|
-| Eino-Agent | `ddaf0e4d646012b43206258e6bef18b1e87f33fc` | Current configuration, route identity, metadata, role selection, canonical model/tool ownership, retry/fallback, session, TUI, and ACP ownership |
+| YHC | [`0747`](https://github.com/abietic/yhc/commit/b3f29b706fb9a0820ae800016150ddffdb472914) | Current configuration, route identity, metadata, role selection, canonical model/tool ownership, retry/fallback, session, TUI, and ACP ownership |
 | Claude Code Ripe | `4b9d30f7953273e567a18eb819f4eddd45fcc877` | Retry versus model switch, partial stream/tool cleanup, thinking compatibility, visible fallback, and agent/model capability schema |
 | Codex | `66bd101fff6f0e7e05a594ec7bdb78b92f6b66d3` | Named profile/provider separation, project-local trust restrictions, model metadata, reasoning compatibility, and context-downshift compaction |
 | Crush | `2af939d8e900f15edb5e78d766ff0b74dd4fe87e` | Provider catalog, provider-local model selection, large/small preferences, reasoning defaults, and recent-model persistence |
@@ -82,7 +82,7 @@ provider-advertised quotas.
 
 ## P29.3 Production Role-Call Addendum
 
-**Current-project snapshot:** `a7d457e06c85f386392dcc932cea4da9024c7e05`
+**Current-project snapshot:** `0830`
 
 ### P29.3 audit result
 
@@ -164,7 +164,7 @@ services are listed as seams, not inferred as active routes.
 | Claude Code Ripe Explore and tool-summary paths prefer Haiku | A cheap explicit role can be valuable | `adapt` as user-owned profile binding; reject fixed provider/model identity |
 | Codex thread options carry model and reasoning effort independently of provider wire format | Provider-neutral admitted intent reaches the runtime with cancellation | `adapt` into one immutable role-call snapshot |
 | Crush separates large/small session choices and lowers reasoning through provider-specific request options | Role preference and adapter-owned lowering are separate concerns | `combine` with the five project roles; do not copy its coordinator |
-| Eino-Agent P29.2 inventory carries selector, provider/API model, metadata provenance, route digest, and reasoning default | Existing safe material for role admission and durable child binding | `project-native`; extend the existing inventory/runtime rather than add a router |
+| YHC P29.2 inventory carries selector, provider/API model, metadata provenance, route digest, and reasoning default | Existing safe material for role admission and durable child binding | `project-native`; extend the existing inventory/runtime rather than add a router |
 
 ### Frozen recommendation boundary
 
@@ -250,7 +250,7 @@ authorize P29.4 failover, P29.5 measurement decisions, or adaptive health.
 
 ## P29.4 Production Failover Addendum
 
-**Current snapshot:** `acb3cc99e5ec0c292eb2640174645b581e9a7742`
+**Current snapshot:** `0832`
 
 **Reference scope:** retained Claude Code Ripe
 `4b9d30f7953273e567a18eb819f4eddd45fcc877` evidence and repository-pinned

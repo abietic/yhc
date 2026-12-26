@@ -86,6 +86,7 @@ flowchart TD
 |---|---|---|
 | 指南、架构或索引 | `make docs-check-ci`，有本地参考树时再跑 `make docs-check` | [文档规则](documentation-policy.md)、队列、清单和迭代策略均通过。前者用 `check-ledger` 核对仓内账目，后者用 `check` 对照参考树 |
 | 仓库技能及其参考页 | 在 Git 工作树执行 `make docs-check-ci` | 同时校验 Git 跟踪的 `.agents/skills/` Markdown 内的本地链接和锚点。本机未跟踪的技能不参与，技能链接也不算文档导航。无 Git 索引的源码归档跳过这一项 |
+| 引用早期实现 | `make docs-check-ci`，再按[开发序号](../history/project/early-development.md#查一次改动)核对原文 | 检查器会拦截文档和受跟踪技能中指向旧仓库的 GitHub 地址，覆盖 Markdown、HTML、CSS 和 YAML。公开摘录没有对应文件时，写明证据范围，保留可核实的结论 |
 | 首页、贡献入口或安全政策 | 运行下方公开仓库检查 | 公开文件、固定链接和必要声明都在。两个文档目标都没有执行这条 Go 测试 |
 | 移动含长路径或模拟数据的示例 | `make publication-scan-expression PUBLICATION_ROOT=.` | 没有新增或失效的命中。遇到报告时按[发布审查](release.md#隐私与依赖检查)逐条核对 |
 | 命令、输出或图示 | 以文中前提重跑成功与失败示例，渲染图示 | 退出码、输出字段、分支条件互相吻合。链接检查无法证明这些行为 |

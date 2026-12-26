@@ -2,11 +2,13 @@
 
 **Status:** reference-snapshot
 
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-26
 
 > **Ownership:** 按问题查找研究时使用的源码版本、观察结果和适用范围。
 
 下表按问题查找研究。日期取自正文，带“起”的记录还列有其他日期。具体提交、补充核对和适用范围看研究原文。文中提到的“当前”“已支持”和“下一步”都以记录时为准。要判断今天的行为，先从各页的现行说明进入源码。要选下一项工作，查[执行队列](../PLAN.md)。
+
+下文统一用 YHC 和公开路径标注本项目。四位数是[早期开发序号](../../history/project/early-development.md#查一次改动)。有摘录的序号链接到对应的 Go 差异，标注“no excerpt”的序号只保留研究结论。外部项目仍按当时的版本号或提交标识查找。
 
 例如，研究[当时怎样规划持久目标](engine/durable-goal-lifecycle.md)，再对照[交付记录](../../history/sessions/goal.md)和[现在可以继续的入口](../../architecture/runtime/goals.md#哪些入口能继续)。这三份材料分别说明比较结果、采用经过和实际条件。
 
@@ -80,7 +82,7 @@
 | 以工作区为中心的布局怎样安排主对话、导航与辅助信息？ | [OpenCode 的终端界面](tui/opencode.md) | 2026-07-11 起 |
 | 精简的命令式内核如何把每轮事件交给界面，并安排工具执行？ | [Pi 的 Agent 内核与终端](tui/pi.md) | 2026-07-16 起 |
 | 多个会话和异步子 Agent 如何向终端交付状态与结果？ | [Grok Build 的 Agent 内核与终端](tui/grok-build.md) | 2026-07-16 起 |
-| 这次对照开始时，eino-agent 已经支持哪些界面行为？ | [2026-07-10 终端实现基线](tui/eino-agent-2026-07-10.md) | 2026-07-10 |
+| 这次对照开始时，YHC 已经支持哪些界面行为？ | [2026-07-10 终端实现基线](tui/baseline-2026-07-10.md) | 2026-07-10 |
 | 在相同的输入、浏览和状态提示任务下，各客户端做出了哪些不同选择？ | [编程 Agent 的终端交互对照](tui/modern-coding-agent-synthesis.md) | 2026-07-10 起 |
 | 不同实现怎样测量组合字符和表格列宽，如何避免渲染后边框错位？ | [Markdown 表格的布局](tui/markdown-table-display-cell.md) | 2026-07-24 起 |
 | 一条通知从引擎送到屏幕后，谁负责触发重绘、计时和清理？ | [G8 终端通知](tui/notification-lifecycle.md) | 2026-07-31 |
@@ -96,7 +98,7 @@
 
 | 仓库 | 当时的提交 |
 |---|---|
-| Eino-Agent | `026e6001ac24` |
+| YHC | [`0624`](https://github.com/abietic/yhc/commit/e66553dd29098d5df0af3ef7a3d1ed40c5527389) |
 | Claude Code Ripe | `4b9d30f79532` |
 | Codex | `800715d20165` |
 | Crush | `3446255daa02` |
@@ -106,6 +108,6 @@
 
 ## 原索引与正文不一致时
 
-[原索引](https://github.com/abietic/yhc/blob/76dffba97af90ccf07ae41e7d5866dff31d84e6c/docs/migration/reference/README.md)在持久化目标、宿主隔离和 DeepSeek Responses 三处列出的版本或日期与正文不一致。对应页保留了差异。复现时先确认原文列出的源码和适配器版本，无法确认时标明缺口。旧编号可能来自当时的项目历史，不保证可由当前仓库检出。
+[原索引](https://github.com/abietic/yhc/blob/76dffba97af90ccf07ae41e7d5866dff31d84e6c/docs/migration/reference/README.md)在持久化目标、宿主隔离和 DeepSeek Responses 三处列出的版本或日期与正文不一致。对应页保留了差异。复现时先确认原文列出的源码和适配器版本，无法确认时标明缺口。
 
 维护已有材料时保留原始结论和观察条件，在补充记录里写清重测了哪些项目和版本。新增对照先核对[参考仓库](../../contributing/reference-sync.md)，再按[项目方向](../../../PROJECT_DIRECTION.md)记录采纳建议。

@@ -1,7 +1,7 @@
 # P16 之后的命令精简
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-25; Eino-Agent `47d07aaf0111` and six local reference repositories
+**Snapshot:** 2026-07-25; YHC [`0710` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布) and six local reference repositories
 
 > **Ownership:** 命令已经能正确执行后，注册表中还有哪些重复入口和过时名称？
 
@@ -45,7 +45,7 @@ scope.
 
 | Repository | Verified revision | Command evidence reviewed |
 |---|---|---|
-| Eino-Agent | `47d07aaf0111` | Registry contract/defaults, strict dispatch, engine action owner, TUI admission/palette, bundled generation, focused tests, architecture and migration owners |
+| YHC | `0710` | Registry contract/defaults, strict dispatch, engine action owner, TUI admission/palette, bundled generation, focused tests, architecture and migration owners |
 | Claude Code Ripe | `4b9d30f79532` | `prompt`/`local`/`local-jsx` types, static and runtime gates, source attribution, user/model invocation, lazy implementations |
 | Codex | `66bd101fff6f` | Frequency-ordered built-ins, feature gates, active-task and side-conversation scopes, exact typed unavailable dispatch |
 | Crush | `2af939d8e900` | System/custom/MCP/skill categories, user/project/server namespaces, argument metadata, loader diagnostics boundary |
@@ -60,7 +60,7 @@ upstream releases.
 
 The 2026-07-18
 [`command-surface.md`](command-surface.md) remains the historical
-P16 decision basis. Its pre-P16 Eino-Agent current-state section is no longer
+P16 decision basis. Its pre-P16 YHC current-state section is no longer
 current, and five reference revisions have advanced.
 
 | Earlier conclusion | 2026-07-25 correction |
@@ -71,7 +71,7 @@ current, and five reference revisions have advanced.
 | Discovery and dispatch should use one capability snapshot. | They must use one typed rule set, but dispatch must revalidate live state so a stale palette snapshot cannot authorize execution. |
 | Approximately 24 static commands plus 2 workflows was a useful target. | Only the 2-workflow default is retained. Static family consolidation is deferred until real usage evidence shows a net benefit. |
 
-## Verified Current Eino-Agent Behavior
+## Behavior at the P21 baseline
 
 ### Reachable inventory
 
@@ -107,7 +107,7 @@ outcomes are broken.
 
 ## Reference Findings
 
-| Reference | Useful mechanism | Eino-Agent consequence | Rejected boundary |
+| Reference | Useful mechanism | YHC consequence | Rejected boundary |
 |---|---|---|---|
 | Claude Code Ripe | Separate prompt/local/UI command types, lazy local implementations, source/trust and user/model invocation metadata | Retain source/kind separation; consider lazy loading only after measured startup cost | Vendor auth, experiments, hosted workflows, and broad callback-owned local state |
 | Codex | Presentation order is intentionally frequency-based; feature, active-task, and side-conversation gates hide commands while exact typed invocation can return a precise reason | Add explicit display order and phase scope; separate discovery hiding from dispatch diagnostics | Copying the large TUI-specific enum or its product integrations |
@@ -222,13 +222,13 @@ remain unchanged.
 | Default workflow data | [`workflows.json`](../../../../engine/plugins/bundled/workflows.json) |
 | Atomic bundled generation | [`buildBundledWorkflowPack`](../../../../engine/plugins/bundled_workflows.go) |
 
-Focused evidence passed:
+The original focused checks passed. To exercise the same questions today, use the current context-filtering test and the shared cache wrapper.
 
 ```bash
-env GOCACHE=/tmp/eino-agent-go-cache go test ./engine/commands \
-  -run 'TestDefaultCommandContractAndAliasSnapshot|TestUnavailableCommandsReturnCompatibilityErrorsWithoutActions|TestRegistryDispatchRejectsMalformedQuotedInputBeforeExecution|TestListForContext'
+scripts/go-cache go test ./engine/commands \
+  -run 'DefaultCommandContract|UnavailableCommandsReturn|RegistryDispatchRejectsMalformed|SnapshotContextFiltering'
 
-env GOCACHE=/tmp/eino-agent-go-cache go test ./internal/tui \
+scripts/go-cache go test ./internal/tui \
   -run 'TestCommandPalette'
 ```
 

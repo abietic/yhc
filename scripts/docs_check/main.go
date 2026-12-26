@@ -36,6 +36,10 @@ var (
 	htmlTagRE        = regexp.MustCompile(`<[^>]+>`)
 	planLinkRE       = regexp.MustCompile(`\[[^]\n]+\]\(([^)\n]+)\)`)
 	skillNameRE      = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
+	// A retired origin can also appear in a clone command, reference
+	// definition, or import path that the local Markdown link walker skips.
+	retiredRepositoryRE = regexp.MustCompile(`(?i)\b(?:github\.com[/:](?:repos/)?|raw\.githubusercontent\.com/)` +
+		`(?:(?:abietic|yuhaichuan)/eino-agent|abietic/yhc-private-history)(?:\.git)?\.?(?:$|[^a-z0-9_.-])`)
 )
 
 const requiredSubSkillMarker = "**For agentic workers:** REQUIRED SUB-SKILL:"
@@ -92,11 +96,16 @@ func checkRepository(root string) checkResult {
 		return checkResult{errs: []error{err}}
 	}
 
-	docFiles, err := collectMarkdown(filepath.Join(root, "docs"))
+	allFiles, err := collectDocuments(filepath.Join(root, "docs"))
 	if err != nil {
 		return checkResult{errs: []error{err}}
 	}
-	allFiles := append([]string(nil), docFiles...)
+	var docFiles []string
+	for _, file := range allFiles {
+		if isMarkdown(file) {
+			docFiles = append(docFiles, file)
+		}
+	}
 	for _, extra := range []string{
 		filepath.Join(root, "README.md"),
 		filepath.Join(root, "AGENTS.md"),
@@ -110,7 +119,7 @@ func checkRepository(root string) checkResult {
 
 	// A skill may point into the manual, but cannot stand in for its navigation.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	skillFiles, err := trackedSkillMarkdown(ctx, root)
+	skillFiles, err := trackedDocuments(ctx, root, ".agents/skills")
 	cancel()
 	if err != nil {
 		return checkResult{errs: []error{err}}
@@ -130,6 +139,15 @@ func checkRepository(root string) checkResult {
 		data, readErr := readFileConfined(root, source)
 		if readErr != nil {
 			result.errs = append(result.errs, fmt.Errorf("%s: %w", displayPath(root, source), readErr))
+			continue
+		}
+		if match := retiredRepositoryRE.FindIndex(data); match != nil {
+			line := 1 + bytes.Count(data[:match[0]], []byte("\n"))
+			result.errs = append(result.errs, fmt.Errorf("%s:%d: retired repository reference: link to verified public evidence or describe what was omitted", displayPath(root, source), line))
+		}
+		// Static demos and metadata can contain old URLs but are not
+		// Markdown pages or navigation edges.
+		if !isMarkdown(source) {
 			continue
 		}
 		contentCache[source] = bytes.Clone(data)
@@ -821,11 +839,19 @@ func validateLocalLinkLabels(root, source string, data []byte) []error {
 	return errs
 }
 
-func trackedSkillMarkdown(ctx context.Context, root string) ([]string, error) {
-	return trackedMarkdown(ctx, root, ".agents/skills")
+func isMarkdown(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".md")
 }
 
-func trackedMarkdown(ctx context.Context, root string, paths ...string) ([]string, error) {
+func isDocument(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".html", ".css", ".yaml", ".yml":
+		return true
+	}
+	return false
+}
+
+func trackedDocuments(ctx context.Context, root string, paths ...string) ([]string, error) {
 	// Source archives have no index. Walking .agents would include private
 	// installations whose links are unrelated to the repository.
 	if _, err := os.Lstat(filepath.Join(root, ".git")); errors.Is(err, fs.ErrNotExist) {
@@ -849,24 +875,24 @@ func trackedMarkdown(ctx context.Context, root string, paths ...string) ([]strin
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}
-		return nil, fmt.Errorf("list tracked Markdown: %w", err)
+		return nil, fmt.Errorf("list tracked documents: %w", err)
 	}
 	var files []string
 	for name := range bytes.SplitSeq(out, []byte{0}) {
-		if strings.EqualFold(filepath.Ext(string(name)), ".md") {
+		if isDocument(string(name)) {
 			files = append(files, filepath.Join(root, filepath.FromSlash(string(name))))
 		}
 	}
 	return files, nil
 }
 
-func collectMarkdown(root string) ([]string, error) {
+func collectDocuments(root string) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".md") {
+		if entry.IsDir() || !isDocument(path) {
 			return nil
 		}
 		abs, err := filepath.Abs(path)

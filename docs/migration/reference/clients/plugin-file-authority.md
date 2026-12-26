@@ -1,8 +1,8 @@
 # 插件文件访问
 
 **Status:** reference-snapshot
-**Snapshot:** 2026-07-31; Eino-Agent
-`e334f06b995b6119d0792d44b8fc420bb661cffe`, Claude Code Ripe
+**Snapshot:** 2026-07-31; YHC
+[`0853`](https://github.com/abietic/yhc/commit/b488d2f44e396f533db0f210bae7a031131df18e), Claude Code Ripe
 `4b9d30f79532`, Codex `66bd101fff6f`, and Crush `2af939d8e900`
 
 > **Ownership:** 先检查路径再读取和通过 `os.Root` 访问文件，对目录变化的处理有何区别？
@@ -92,7 +92,7 @@ filesystems, `/proc` special files, or device files by itself.
 | Claude Code Ripe | Plugin copy resolves link targets and checks that copied links stay under the resolved source tree; skill identity uses `realpath` | Preserve the idea that link identity matters, but do not copy its string-prefix check or installation lifecycle |
 | Codex | Plugin manifests resolve paths relative to a typed plugin root; skill loading canonicalizes identities and namespaces; bundle archives reject symlink and hard-link entries | Preserve explicit plugin-root provenance and deterministic namespaces; do not import its marketplace/store model |
 | Crush | Filesystem lookup canonicalizes with `EvalSymlinks`, and walkers avoid following directory links | Use as evidence that lexical containment is inadequate; descriptor-relative opens are stronger for the current race boundary |
-| Eino-Agent | Whole prompt-command generations validate before one atomic replacement, and failed candidates retain the prior generation | Preserve exactly |
+| YHC | Whole prompt-command generations validate before one atomic replacement, and failed candidates retain the prior generation | Preserve exactly |
 | Go standard library | `os.Root` owns root-contained, descriptor-relative filesystem access on every supported release target | Adopt as the project-native authority |
 
 No reference wins by identity. The standard-library primitive fits the current

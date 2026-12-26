@@ -27,6 +27,18 @@ func TestCheckRepositoryAcceptsReachableLinksAndAnchors(t *testing.T) {
 	}
 }
 
+func trackFixtures(t *testing.T, root string, paths ...string) {
+	t.Helper()
+	for _, args := range [][]string{{"init", "-q"}, append([]string{"add", "--force", "--"}, paths...)} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = root
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+}
+
 func TestTrackedSkillLinks(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** docs index\n")
@@ -36,14 +48,7 @@ func TestTrackedSkillLinks(t *testing.T) {
 	writeFixture(t, root, skill, "[Guide](../../../docs/guide.md)\n")
 	writeFixture(t, root, example, "[Guide](../../../../docs/guide.md#retired)\n")
 	writeFixture(t, root, ".agents/skills/local/SKILL.md", "[Local](missing.md)\n")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "--force", "--", skill, example}} {
-		cmd := exec.CommandContext(t.Context(), "git", args...)
-		cmd.Dir = root
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
+	trackFixtures(t, root, skill, example)
 	// An inherited index must not hide the checked repository's skills.
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "other-index"))
 	result := checkRepository(root)
@@ -56,8 +61,65 @@ func TestTrackedSkillLinks(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if files, err := trackedSkillMarkdown(ctx, root); !errors.Is(err, context.Canceled) || len(files) != 0 {
+	if files, err := trackedDocuments(ctx, root, ".agents/skills"); !errors.Is(err, context.Canceled) || len(files) != 0 {
 		t.Fatalf("canceled skill lookup returned %v, %v", files, err)
+	}
+}
+
+func TestRetiredRepositoryReferences(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** index\n\n[Archive](archive.md)\n")
+	const archive = "# Archive\n\n**Status:** historical\n\n> **Ownership:** evidence\n\n"
+	const skill = ".agents/skills/example/SKILL.md"
+	writeFixture(t, root, "docs/archive.md", archive+"[Old](https://github.com/abietic/eino-agent/pull/73)\n")
+	writeFixture(t, root, skill, "git clone git@github.com:Abietic/YHC-private-history.git\n")
+	writeFixture(t, root, "README.md", "`github.com/yuhaichuan/eino-agent/internal/tui`\n")
+	trackFixtures(t, root, skill)
+	got := errorsText(checkRepository(root).errs)
+	for _, path := range []string{"docs/archive.md:7", skill + ":1", "README.md:1"} {
+		if !strings.Contains(got, path+": retired repository") {
+			t.Errorf("missing retired origin at %s in %q", path, got)
+		}
+	}
+
+	writeFixture(t, root, "README.md", "`github.com/abietic/yhc/internal/tui`\n")
+	writeFixture(t, root, skill, "Use the read-only `.eino-agent` directory for migration.\n")
+	writeFixture(t, root, "docs/archive.md", archive+
+		"[Excerpts](https://github.com/abietic/yhc/tree/history/pre-public-v1)\n"+
+		"https://github.com/another/eino-agent\nhttps://github.com/abietic/eino-agent-example\n")
+	if errs := checkRepository(root).errs; len(errs) != 0 {
+		t.Fatalf("compatibility or independent origin rejected: %v", errs)
+	}
+}
+
+func TestRetiredOriginsInStaticDocsAndSkillMetadata(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", "# Docs\n\n**Status:** current\n\n> **Ownership:** index\n")
+	const template = ".agents/skills/example/assets/guide.html"
+	const metadata = ".agents/skills/example/agents/openai.yaml"
+	files := map[string]string{
+		"docs/history/demo/index.html":      `<a href="https://github.com/abietic/eino-agent">code</a>`,
+		"docs/history/demo/assets/demo.css": "/* https://raw.githubusercontent.com/abietic/eino-agent/master/demo.css */",
+		"docs/migration/reference.yaml":     "repo: git@github.com:abietic/yhc-private-history.git",
+		template:                            "https://github.com/abietic/eino-agent.",
+		metadata:                            "description: https://api.github.com/repos/abietic/yhc-private-history",
+	}
+	for path, content := range files {
+		writeFixture(t, root, path, "\n"+content+"\n")
+	}
+	writeFixture(t, root, ".agents/skills/local/agents/openai.yaml", files[metadata])
+	trackFixtures(t, root, template, metadata)
+	result := checkRepository(root)
+	got := errorsText(result.errs)
+	for path := range files {
+		if !strings.Contains(got, path+":2: retired repository") {
+			t.Errorf("missing retired origin in %s: %s", path, got)
+		}
+		// These are not Markdown. Do not follow Markdown-like text as links.
+		writeFixture(t, root, path, "https://github.com/abietic/eino-agent.example [text](missing)\n")
+	}
+	if result := checkRepository(root); len(result.errs) != 0 || result.markdownFiles != 1 || result.reachable != 1 || result.links != 0 {
+		t.Fatalf("static files affected Markdown validation: %+v", result)
 	}
 }
 
@@ -97,10 +159,8 @@ func TestPublicGovernanceFilesAndCanonicalLinks(t *testing.T) {
 				t.Errorf("%s does not contain %q", path, text)
 			}
 		}
-		for _, forbidden := range []string{"github.com/abietic/eino-agent", "github.com/abietic/yhc-private-history", "Private — all rights reserved."} {
-			if strings.Contains(string(data), forbidden) {
-				t.Errorf("%s retains private-release text %q", path, forbidden)
-			}
+		if retiredRepositoryRE.Match(data) || strings.Contains(string(data), "Private — all rights reserved.") {
+			t.Errorf("%s retains private-release text", path)
 		}
 	}
 	license, err := os.ReadFile(filepath.Join(root, "LICENSE"))

@@ -122,9 +122,8 @@ func TestCurrentIdentityAllowsLegacyOnlyForHistoryMappingAndCompatibility(t *tes
 			t.Fatal(err)
 		}
 	}
+	// Historical copy is optional. The role test above covers both archive policies.
 	for _, policyID := range []string{
-		identityPolicyHistory,
-		identityPolicySourceMapping,
 		identityPolicyLegacyState,
 		identityPolicyLegacyEnvironment,
 		identityPolicyLegacyProtocol,
@@ -274,6 +273,26 @@ func TestCompatibilityPoliciesRejectMixedCurrentCopy(t *testing.T) {
 		path string
 		line string
 	}{
+		{
+			name: "retired ACP agent name in current documentation",
+			path: "docs/architecture/platform/acp-adapter.md",
+			line: "reports the stable `eino-agent` name, `Eino Agent` title",
+		},
+		{
+			name: "retired ACP title in initialization",
+			path: "server/acp/agent.go",
+			line: `title := "Eino Agent"`,
+		},
+		{
+			name: "retired MCP initialization",
+			path: "server/mcp/server.go",
+			line: `Name:    "eino-agent"`,
+		},
+		{
+			name: "retired MCP client name",
+			path: "engine/mcp/sdk_client.go",
+			line: `Name:    "eino-agent"`,
+		},
 		{
 			name: "legacy product copy beside a state path",
 			path: "docs/guides/sessions.md",

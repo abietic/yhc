@@ -54,7 +54,7 @@ func TestCollectGitInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inventory.Repository.OriginRepository != "abietic/yhc-private-history" {
+	if inventory.Repository.OriginRepository != "example/private-archive" {
 		t.Fatalf("private origin = %q", inventory.Repository.OriginRepository)
 	}
 	if len(inventory.Refs) != 2 || len(inventory.Worktrees) != 2 || len(inventory.ArchiveMapping) != 2 {
@@ -355,7 +355,7 @@ func TestSymbolicBranchRejectsEmptySuccessAndNonCanonicalPath(t *testing.T) {
 }
 
 func testCutoverInput(private, linked, archive string) cutoverInput {
-	return cutoverInput{SchemaVersion: schemaVersion, ExpectedPrivateRepository: "abietic/yhc-private-history", ExpectedPublicRepository: "abietic/yhc", Mappings: []archiveMappingInput{{Kind: "main_checkout", Source: private, Destination: archive}, {Kind: "linked_worktree", Source: linked, Destination: filepath.Join(filepath.Dir(archive), "linked-archive")}}, Defaults: []classificationDefault{{Kind: "ref", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}, {Kind: "worktree", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}, {Kind: "dirty_path", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}, {Kind: "stash", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}}}
+	return cutoverInput{SchemaVersion: schemaVersion, ExpectedPrivateRepository: "example/private-archive", ExpectedPublicRepository: "abietic/yhc", Mappings: []archiveMappingInput{{Kind: "main_checkout", Source: private, Destination: archive}, {Kind: "linked_worktree", Source: linked, Destination: filepath.Join(filepath.Dir(archive), "linked-archive")}}, Defaults: []classificationDefault{{Kind: "ref", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}, {Kind: "worktree", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}, {Kind: "dirty_path", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}, {Kind: "stash", Classification: "private_recovery", Owner: "operator", RestoreDisposition: "preserve", ChecksumPolicy: "omit_sensitive"}}}
 }
 
 func inventoryReader(private, linked string) fakeGitReader {
@@ -369,7 +369,7 @@ func inventoryReader(private, linked string) fakeGitReader {
 		add(root, ".git\n", "rev-parse", "--git-common-dir")
 	}
 	add(linked, strings.Repeat("b", 40)+"\n", "rev-parse", "--verify", "HEAD")
-	add(private, "git@github.com:abietic/yhc-private-history.git\n", "remote", "get-url", "--all", "origin")
+	add(private, "git@github.com:example/private-archive.git\n", "remote", "get-url", "--all", "origin")
 	add(private, "refs/heads/main\x00"+strings.Repeat("a", 40)+"\x00\nrefs/tags/v1\x00"+strings.Repeat("b", 40)+"\x00\n", "for-each-ref", "--format=%(refname)%00%(objectname)%00")
 	add(private, "worktree "+private+"\x00HEAD "+strings.Repeat("a", 40)+"\x00branch refs/heads/main\x00\x00worktree "+linked+"\x00HEAD "+strings.Repeat("b", 40)+"\x00detached\x00locked\x00\x00", "worktree", "list", "--porcelain", "-z")
 	add(private, "R  new name\nfile\x00old name\x00 M space file\x00", "status", "--porcelain=v1", "-z", "--untracked-files=all")

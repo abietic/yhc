@@ -26,7 +26,7 @@ external AppState store, task objects, virtualized message list, prompt input
 subsystem, and tool-specific permission components isolate the most expensive
 or stateful behavior.
 
-For `eino-agent`, the most valuable ideas are:
+For YHC, the most valuable ideas are:
 
 1. treat a local agent as retained task state with messages and progress;
 2. let the same input surface target the leader or a viewed agent;
@@ -162,7 +162,7 @@ The important transferable invariant is:
 > Work per frame should be proportional to the visible or changing region, not
 > to total transcript size.
 
-`eino-agent` can preserve this invariant with item-version caches and visible-
+YHC can preserve this invariant with item-version caches and visible-
 row rendering without adopting React virtualization.
 
 ## Streaming Behavior
@@ -352,5 +352,5 @@ Do not copy:
 
 - [`codex.md`](codex.md)
 - [`crush.md`](crush.md)
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md)
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md)
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)

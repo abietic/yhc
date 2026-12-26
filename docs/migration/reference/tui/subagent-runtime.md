@@ -2,7 +2,7 @@
 
 **Status:** reference-snapshot
 **Date:** 2026-07-10（原索引另记 2026-07-12 更正）
-**Scope:** `.reference/claude-code-ripe`, `.reference/crush`, `.reference/codex`, `.reference/opencode`, and current `eino-agent`
+**Scope:** `.reference/claude-code-ripe`, `.reference/crush`, `.reference/codex`, `.reference/opencode`, and current YHC
 
 > **Ownership:** 不同运行时如何处理子任务的启动、完成通知和主会话恢复？
 
@@ -65,8 +65,8 @@ into the following source-backed reports:
   `d20e29ae7500`
 - [`opencode.md`](opencode.md) at local reference commit
   `9976269ab`
-- [`eino-agent-2026-07-10.md`](eino-agent-2026-07-10.md) at repository commit
-  `630750541ea1`
+- [`baseline-2026-07-10.md`](baseline-2026-07-10.md) at position
+  [`0559` · no excerpt](../../../history/project/early-development.md#哪些内容没有按源码发布)
 - [`pi.md`](pi.md) at local reference commit `c6d8371521fc`
 - [`grok-build.md`](grok-build.md) at local reference commit `b189869b7755`
 - [`modern-coding-agent-synthesis.md`](modern-coding-agent-synthesis.md)
@@ -93,7 +93,7 @@ The user-facing target is:
 - Parent, child, tool call, session, transcript, and output-file lineage remain
   understandable and durable enough for resume/debugging.
 
-## `eino-agent` Baseline at the Snapshot
+## YHC Baseline at the Snapshot
 
 The Go port already has important foundations:
 
@@ -163,7 +163,7 @@ Design observations:
    Viewing a local agent can retain its messages to avoid evicting the state the
    user is inspecting.
 
-Applicable lesson for `eino-agent`:
+Applicable lesson for YHC:
 
 - Do not start with a purely visual TUI rewrite. First make the agent runtime
   expose a live task state with progress, messages, output file, display mode,
@@ -192,7 +192,7 @@ Design observations:
    The UI model can load/switch sessions and report the current session without
    blocking on backend execution.
 
-Applicable lesson for `eino-agent`:
+Applicable lesson for YHC:
 
 - Keep the global background panel, but also plan for nested sub-agent trace
   under the parent `Agent` tool call. This is the clearest way to understand
@@ -259,7 +259,7 @@ Design observations:
    unresolved interactive requests. Closed Agent threads remain inspectable in
    stable first-seen order.
 
-Applicable lesson for `eino-agent`:
+Applicable lesson for YHC:
 
 - Short term: adopt the control-plane ideas with current Go primitives:
   stable agent ID/name routing, parent tool-use lineage, progress, transcript,
@@ -341,7 +341,7 @@ Design observations:
    to the parent, and `task_id` resumes a prior child. The top-level session
    picker filters children, so lineage navigation is the intended route.
 
-Applicable lesson for `eino-agent`:
+Applicable lesson for YHC:
 
 - Already satisfied: semantic typed history/tool renderers, structured
   questions, per-thread drafts, command routing, child transcript switching,
@@ -384,7 +384,7 @@ The common pattern across the references:
    A compact event log is enough to unlock replay, nested rendering, detail
    panels, and session debugging.
 
-## Historical `eino-agent` Direction
+## Historical YHC Direction
 
 The P0-P2 direction below has been implemented and is retained as design
 history. It is not the current execution queue.
