@@ -150,7 +150,7 @@ flowchart TD
 
 [`ResumeInfoWithRecoveryProof`](../../../engine/session_recovery_proof.go) 额外检查用量覆盖、运行状态和完整回合。待处理的用户输入、未完成的工具调用或缺少最后助手回复的工具结果都会留下 `native_turn_incomplete`。元数据和错误提示无法结束回合。
 
-唯一配对且已提交的工具结果尾部可产生 `tool_boundary`，包括不含内容的摘要、调用数、工具名和文件目标范围核对。这个证明本身不能恢复进程内的工具状态或允许付费调用。
+唯一配对且已提交的工具结果尾部可产生 `tool_boundary`，包括不含内容的摘要、调用数、工具名和文件目标范围核对。这个证明本身不能恢复进程内的工具状态或允许付费调用。普通会话即使已经[核对工具结果并结算旧批准](../runtime/input-queue.md#权限决定在崩溃后能否继续)，缺少最后的助手回复时仍不满足完整回合的要求。
 
 [专用的新回合交接](../../../engine/session_cold_tool_handoff.go)先取得来源调用锁，再核对本地边界、来源检查点、已固定的调用回执与用量。它恢复隔离的[文件读取保护](../capabilities/tool-registry.md)，并在返回前登记来源调用已使用。暂停状态仍禁止发送，实际流程见[评测工作区恢复](../../contributing/evaluation/restore-workspace.md)。
 

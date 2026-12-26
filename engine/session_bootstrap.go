@@ -38,17 +38,30 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, construction queryEngineConstructionOptions) {
 	config := e.config
 	scope := RuntimeInputScope{SessionID: config.SessionID, ThreadID: config.ThreadID, AgentID: config.AgentID}
-	e.inputCoordinator, e.inputCoordinatorErr = e.prepareSessionInputs(scope, e.transcript, loaded)
 	e.projectGraphCheckpoint, e.projectGraphCheckpointErr = newProjectGraphCheckpointBinding(
 		e.transcript,
 		scope,
 		config.Clock,
 	)
+	e.inputCoordinator, e.inputCoordinatorErr = e.prepareSessionInputs(scope, e.transcript, loaded, e.projectGraphCheckpoint)
 	if e.inputCoordinatorErr == nil {
 		e.inputCoordinatorErr = e.inputCoordinator.validateRestoredGraphDecision(e.projectGraphCheckpoint)
 	}
 	if e.inputCoordinatorErr == nil && !construction.restoreStaging {
+		recoveringResults := e.inputCoordinator.graphRecovery != nil
 		e.inputCoordinatorErr = e.inputCoordinator.commitDeferredRecovery()
+		if e.inputCoordinatorErr == nil && recoveringResults {
+			// Match explicit ResumeSession. The verified batch is already
+			// paired and must not acquire a synthetic continuation prompt.
+			e.messages = append([]*schema.Message(nil), loaded.Messages...)
+			e.bindSessionPreviewHistory(e.messages, loaded)
+			e.sessionStatus = "interrupted"
+		}
+	}
+	if e.inputCoordinatorErr != nil {
+		// Failed bootstrap never owns this session. In particular, Close
+		// must not checkpoint temporary metadata over a rejected source.
+		e.inputCoordinator = nil
 	}
 }
 

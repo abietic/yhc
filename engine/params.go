@@ -148,6 +148,7 @@ type QueryParams struct {
 	ProjectGraphCheckpoint    *projectGraphCheckpointStore
 	ProjectGraphHITLEnabled   bool
 	RuntimePermissionDecision *RuntimePermissionDecision
+	recordGraphResults        func(projectGraphRound, canonicalToolRoundResult, *graphResultReceipt) error
 	ToolRegistry              *tools.Registry
 	ToolExecutor              ToolExecutor
 	TransitionPermissionMode  PermissionModeTransition

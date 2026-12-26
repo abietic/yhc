@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/scheduling"
@@ -259,6 +260,7 @@ type RuntimeInputCoordinatorConfig struct {
 	// restore-staging owner commits.
 	DeferRecoveryPersistence bool
 	mediaStore               *mediastore.Store
+	graphSource              *graphResultSource
 }
 
 type runtimeInputEnvelope struct {
@@ -267,6 +269,7 @@ type runtimeInputEnvelope struct {
 	Revision          uint64                         `json:"revision"`
 	NextSequence      uint64                         `json:"next_sequence"`
 	Items             []RuntimeItem                  `json:"items"`
+	GraphResults      *graphResultReceipt            `json:"graph_results,omitempty"`
 	AdmissionReceipts []runtimeInputAdmissionReceipt `json:"admission_receipts,omitempty"`
 }
 
@@ -305,6 +308,9 @@ type RuntimeInputCoordinator struct {
 	promptWriter      *runtimePromptWriter
 	submitting        map[string]struct{}
 	recoveryPending   bool
+	graphResults      *graphResultReceipt
+	ledgerLease       *filelease.EmptyLock
+	graphRecovery     *graphResultRecovery
 	notify            chan struct{}
 	goalNotify        chan struct{}
 	queueOrder        scheduling.QueueOrder
@@ -392,6 +398,13 @@ func NewRuntimeInputCoordinator(
 		receiptSequences[receipt.Sequence] = receipt.ID
 		coordinator.admissionReceipts[receipt.ID] = receipt
 	}
+	if envelope.GraphResults != nil {
+		if err := coordinator.prepareGraphResultRecovery(config.graphSource, envelope.GraphResults); err != nil {
+			return nil, err
+		}
+	} else if err := config.graphSource.checkUnstartedBatch(); err != nil {
+		return nil, err
+	}
 	ledgerIDs := make([]string, 0, len(coordinator.items))
 	for _, item := range coordinator.items {
 		if graphDecisionNeedsReview(item) {
@@ -408,7 +421,7 @@ func NewRuntimeInputCoordinator(
 	}
 
 	recovered := make([]RuntimeItem, 0, len(coordinator.items))
-	changed := envelope.Version != runtimeInputEnvelopeVersion
+	changed := envelope.Version != runtimeInputEnvelopeVersion || coordinator.graphRecovery != nil
 	for _, item := range coordinator.items {
 		if item.UserPrompt != nil && item.UserPrompt.durablePrompt != nil {
 			item.UserPrompt.writer = coordinator.promptWriter
@@ -487,6 +500,15 @@ func (c *RuntimeInputCoordinator) commitDeferredRecovery() error {
 	if !c.recoveryPending {
 		return nil
 	}
+	if c.graphRecovery != nil {
+		if err := c.acquireLedgerLeaseLocked(); err != nil {
+			return err
+		}
+		defer c.releaseLedgerLeaseLocked()
+		if err := c.graphRecovery.commit(); err != nil {
+			return fmt.Errorf("settle recorded graph results: %w", err)
+		}
+	}
 	if err := c.persistLocked(
 		c.items,
 		c.nextSequence,
@@ -496,6 +518,7 @@ func (c *RuntimeInputCoordinator) commitDeferredRecovery() error {
 	}
 	c.revision++
 	c.recoveryPending = false
+	c.graphRecovery = nil
 	return nil
 }
 
@@ -1885,6 +1908,11 @@ func (c *RuntimeInputCoordinator) persistStateLocked(
 		NextSequence:      nextSequence,
 		Items:             cloneRuntimeItems(items),
 		AdmissionReceipts: orderedRuntimeInputAdmissionReceipts(admissionReceipts),
+	}
+	if c.graphResults != nil {
+		if _, present := runtimeItemByID(items, c.graphResults.DecisionID); present {
+			envelope.GraphResults = c.graphResults
+		}
 	}
 	data, err := json.MarshalIndent(envelope, "", "  ")
 	if err != nil {

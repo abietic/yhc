@@ -46,6 +46,11 @@ func TryEmpty(path string) (*EmptyLock, error) {
 	return lock, nil
 }
 
+// ValidFor checks that a retained lease still guards the same path and inode.
+func (l *EmptyLock) ValidFor(path string) bool {
+	return l != nil && l.file != nil && l.file.Name() == path && l.valid()
+}
+
 func (l *EmptyLock) valid() bool {
 	opened, err := l.file.Stat()
 	current, statErr := os.Lstat(l.file.Name())

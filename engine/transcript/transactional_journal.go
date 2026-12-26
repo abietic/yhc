@@ -159,6 +159,10 @@ func (j *transactionalJournal) RecordMetadata(key, value string) error {
 	return j.write(func() error { return j.native.RecordMetadata(key, value) })
 }
 
+func (j *transactionalJournal) CommitMetadataAtRevision(expected TranscriptRevision, entry *MetadataEntry) error {
+	return j.write(func() error { return j.native.CommitMetadataAtRevision(expected, entry) })
+}
+
 func (j *transactionalJournal) RecordAuxiliaryUsage(usage UsageSummary) error {
 	return j.write(func() error { return j.native.RecordAuxiliaryUsage(usage) })
 }
