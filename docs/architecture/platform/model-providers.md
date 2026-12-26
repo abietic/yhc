@@ -1,7 +1,7 @@
 # 模型路由、账号与凭据
 
 **Status:** current
-**Last verified:** 2026-12-24
+**Last verified:** 2026-12-26
 
 > **Ownership:** 从用户设置选择模型，确定每次请求的身份、切换条件和可恢复状态。
 
@@ -30,6 +30,8 @@ CLI 和 ACP 都用 `NewConfiguredRuntime` 编译配置。启动时构造选中�
 [`resolveProviderInput`](../../../cmd/yhc/cmd/root_runtime.go) 只从常规设置传入提供方、模型、端点和别名。[库级解析器](../../../engine/provider/resolver.go)接受调用方提供的密钥和输出上限。把 `api_key` 或 `max_tokens` 写入常规 `settings.json` 不会为 CLI 设置这两个值。
 
 提供方和模型按来源一起比较。模型自带或能推断出的提供方沿用模型的来源等级，可覆盖低等级的提供方。高等级的提供方与模型冲突时，清除冲突的模型，使用该提供方的默认模型。通用密钥和端点只在 `PROV` 为空或与目标提供方一致时适用。跨提供方解析备用路由时，清除通用环境值。
+
+[OpenCode Go](../../guides/models.md#使用-opencode-go-订阅) 在同一订阅下提供多个厂商的模型。选中 `opencode-go` 后，未带提供方前缀的模型名属于该订阅。解析器识别 `opencode-go/` 和 `opencode-go:` 前缀，发送请求时保留服务端 ID。Go 与直连账号共用模型名时，[备用选择器](../../../engine/provider/inventory.go)保留提供方，避免派发时重新选中主账号。
 
 ## 编译受信任的模型配置
 
@@ -98,6 +100,7 @@ CLI 或 ACP 显式开启影子评审后，[`NewApprovalReviewer`](../../../engin
 |---|---|---|
 | Claude | `low`、`medium`、`high`、`xhigh`、`max` | `output_config.effort` |
 | OpenAI Responses | `none`、`minimal`、`low`、`medium`、`high`、`xhigh` | Responses 推理选项 |
+| OpenCode Go | 按[确切型号](../../../engine/model/opencode_go.go)取子集，例如 `kimi-k3` 仅 `max`，`deepseek-v4-pro` 支持 `high`、`max` | Responses `reasoning.effort` |
 | Ark Responses | `minimal`、`low`、`medium`、`high` | Ark 推理选项 |
 | Gemini | `low`、`high` | Gemini thinking level |
 | DeepSeek Flash、V4 Pro 和兼容的 Flash 名称 | `none`、`low`、`high`、`max` | Responses `reasoning.effort`，不发旧版 thinking 字段 |

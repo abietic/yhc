@@ -401,6 +401,11 @@ func compileProfiles(
 			return nil, fmt.Errorf("model profile %q references missing or disabled account %q", id, accountID)
 		}
 		apiModel := strings.TrimSpace(profile.APIModel)
+		if account.Provider == string(enginemodel.ProviderOpenCodeGo) {
+			if wire, qualified := enginemodel.SplitOpenCodeGoSelector(apiModel); qualified {
+				apiModel = wire
+			}
+		}
 		if apiModel == "" {
 			return nil, fmt.Errorf("model profile %q api_model must not be empty", id)
 		}
@@ -592,6 +597,8 @@ func validateAccountAuth(auth AccountAuthConfig) (string, string, error) {
 
 func normalizePortfolioProvider(raw string) (enginemodel.ProviderID, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "opencode-go", "agenticopencodego":
+		return enginemodel.ProviderOpenCodeGo, nil
 	case "anthropic", "claude", "agenticclaude":
 		return enginemodel.ProviderAnthropic, nil
 	case "openai", "agenticopenai":

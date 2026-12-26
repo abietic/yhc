@@ -1,7 +1,7 @@
 # 模型请求、输入转换与适配器
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-26
 
 > **Ownership:** 说明引擎在派发前检查什么，各适配器怎样处理媒体、流式结果和用量。
 
@@ -42,7 +42,7 @@ Hook 只看到拼接后的文字。若改写了文字，输入必须恰好含一
 
 派发前重新解析凭据。路由表按解析次序发布不可变客户端，并维护账号当前版本，防止更早的解析覆盖较新的账号配置。转换前同时验证两者，只为该客户端的本次尝试生成内部凭据。只有来源完全匹配时，克隆的消息才带类型化的 `AgenticResponseMeta.OpenAIExtension`。公开的 `Message.Extra` 不能授予续接权限。
 
-- 缺失、损坏、不匹配或旧版记录仍可打开。发往 OpenAI 前移除未经验证的推理和签名。
+- 缺失、损坏、不匹配或旧版记录仍可打开。发往 OpenAI 或 OpenCode Go 前移除未经验证的推理和签名。两者使用相同的 Responses 协议，仍分别检查提供方身份，不能跨提供方续接私有推理。
 - 失败、取消、部分输出或持久化失败不产生来源。打开、创建分支、重写、修复或恢复时，必须从已验证的物理来源重新绑定。摘要和已改写的消息不能继承。
 - 私有记录、标记、推理和签名不进入公开持久化条目、导出、ACP 线路或客户端与任务展示。拒绝时仅报告有界计数和原因码。参见[输入转换和来源验证的交付记录](../../history/models/message-origin.md)。
 
@@ -55,6 +55,12 @@ Hook 只看到拼接后的文字。若改写了文字，输入必须恰好含一
 | [DeepSeek](#deepseek-responses) | Flash 支持图文，V4 Pro 只接收文本 | 有序到达 `response.completed` 或 `response.incomplete`，后者仍须判定是否截断 |
 | [GLM](#glm-chat-completions) | 5.3 系列，只有 Flash 和 FlashX 接收多模态输入 | 必须有结束原因及 `[DONE]` |
 | [Kimi](#kimi-k3) | K3 文本、普通推理和函数工具 | 核对响应 ID、事件顺序和终态快照，完成后才交付函数调用 |
+
+### OpenCode Go
+
+[官方协议入口](https://opencode.ai/docs/console/harnesses#base-urls)支持 Responses。`agenticopencodego` 默认向 `https://opencode.ai/inference/go/openai/v1/responses` 发送请求。[客户端](../../../engine/provider/provider.go)使用已解析的 Go 端点、凭据和模型，通过 Eino 的 Responses 实现发送文本、支持的图片和函数工具，SDK 自动重试次数为零。流式用量和结束信息走现有 Responses 转换。[离线测试](../../../engine/provider/opencode_go_test.go)覆盖单次请求、流式结果、同名备用路由和推理来源。
+
+[能力表](../../../engine/model/opencode_go.go)以订阅目录中的确切型号为准。未知型号不继承同名原厂模型的档位、图片能力和价格。账号可用性、配额和实际计费请查 [OpenCode Go](https://opencode.ai/docs/console/go/)。
 
 ### Claude 兼容端点
 

@@ -10,7 +10,7 @@ test('provider dialog preserves every supported saved selection and never preloa
   const start = app.indexOf('function openProviderDialog(');
   const end = app.indexOf('function closeProviderDialog(', start);
   assert.ok(start >= 0 && end > start);
-  const providers = ['anthropic', 'openai', 'google', 'deepseek', 'glm', 'kimi', 'qwen', 'ark'];
+  const providers = ['anthropic', 'openai', 'google', 'deepseek', 'glm', 'kimi', 'qwen', 'ark', 'opencode-go'];
   for (const provider of [...providers, 'unknown-provider']) {
     const nodes = new Map();
     const node = id => {
@@ -50,6 +50,7 @@ test('renderer exposes a semantic Desktop provider setup and reachable history',
   assert.match(html, /id="toggle-session-history"/);
   assert.match(html, /<dialog id="provider-dialog"/);
   assert.match(html, /id="provider-select"/);
+  assert.match(html, /<option value="opencode-go">OpenCode Go<\/option>/);
   assert.match(html, /id="provider-model"/);
   assert.match(html, /id="provider-base-url"/);
   assert.match(html, /id="provider-api-key"[^>]*type="password"/s);

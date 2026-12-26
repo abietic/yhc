@@ -482,7 +482,7 @@ func TestConfiguredRuntimeRedactsNamedConstructionFailure(t *testing.T) {
 	}
 }
 
-func TestConfiguredRuntimeLowersNamedProfilesThroughSevenAdapters(t *testing.T) {
+func TestConfiguredRuntimeLowersNamedProfilesThroughAdapters(t *testing.T) {
 	t.Setenv("PORTFOLIO_ADAPTER_TEST_KEY", portfolioRuntimeSecret)
 	cases := []struct {
 		provider string
@@ -496,6 +496,7 @@ func TestConfiguredRuntimeLowersNamedProfilesThroughSevenAdapters(t *testing.T) 
 		{"glm", "glm-5.3-flash", ProviderAgenticGLM},
 		{"qwen", "qwen-max", ProviderAgenticQwen},
 		{"ark", "doubao-1.5-pro-32k", ProviderAgenticArk},
+		{"opencode-go", "opencode-go/kimi-k3", ProviderAgenticOpenCodeGo},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.provider, func(t *testing.T) {
@@ -528,7 +529,7 @@ func TestConfiguredRuntimeLowersNamedProfilesThroughSevenAdapters(t *testing.T) 
 			if err != nil {
 				t.Fatalf("named %s adapter construction: %v", testCase.provider, err)
 			}
-			if runtime.Main.Provider != testCase.want || runtime.Main.Model != testCase.model {
+			if runtime.Main.Provider != testCase.want || runtime.Main.Model != strings.TrimPrefix(testCase.model, "opencode-go/") {
 				t.Fatalf("named %s route = %#v", testCase.provider, runtime.Main)
 			}
 			if runtime.Main.APIKey != "" {

@@ -5,7 +5,7 @@ const {randomUUID} = require('node:crypto');
 
 function liveProviderEnvironment(env) {
   const {PROV, PROV_MODEL, PROV_API_KEY, PROV_BASE_URL} = env;
-  if (!PROV_API_KEY || !['anthropic','deepseek','openai','kimi','glm','google','qwen','ark'].includes(PROV)) {
+  if (!PROV_API_KEY || !['anthropic','deepseek','openai','kimi','glm','google','qwen','ark','opencode-go'].includes(PROV)) {
     throw new Error('live selection requires a configured PROV and PROV_API_KEY');
   }
   const provider = {PROV, PROV_API_KEY, CLAUDE_MAX_TURNS:'12'};

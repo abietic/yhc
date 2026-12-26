@@ -52,35 +52,38 @@ var providerPriority = []Provider{
 	ProviderAgenticQwen,
 	ProviderAgenticArk,
 	ProviderAgenticKimi,
+	ProviderAgenticOpenCodeGo,
 }
 
 // PublicProviderNames groups the supported short names for CLI help and diagnostics.
-const PublicProviderNames = "anthropic/claude, openai, google/gemini, deepseek, glm/zhipu/zai, kimi/moonshot, qwen/dashscope, ark/volcengine"
+const PublicProviderNames = "anthropic/claude, openai, google/gemini, deepseek, glm/zhipu/zai, kimi/moonshot, qwen/dashscope, ark/volcengine, opencode-go"
 
 var providerAliases = map[string]Provider{
-	"anthropic":       ProviderAgenticClaude,
-	"claude":          ProviderAgenticClaude,
-	"agenticclaude":   ProviderAgenticClaude,
-	"openai":          ProviderAgenticOpenAI,
-	"agenticopenai":   ProviderAgenticOpenAI,
-	"google":          ProviderAgenticGemini,
-	"gemini":          ProviderAgenticGemini,
-	"agenticgemini":   ProviderAgenticGemini,
-	"deepseek":        ProviderAgenticDeepSeek,
-	"agenticdeepseek": ProviderAgenticDeepSeek,
-	"glm":             ProviderAgenticGLM,
-	"zhipu":           ProviderAgenticGLM,
-	"zai":             ProviderAgenticGLM,
-	"agenticglm":      ProviderAgenticGLM,
-	"kimi":            ProviderAgenticKimi,
-	"moonshot":        ProviderAgenticKimi,
-	"agentickimi":     ProviderAgenticKimi,
-	"qwen":            ProviderAgenticQwen,
-	"dashscope":       ProviderAgenticQwen,
-	"agenticqwen":     ProviderAgenticQwen,
-	"ark":             ProviderAgenticArk,
-	"volcengine":      ProviderAgenticArk,
-	"agenticark":      ProviderAgenticArk,
+	"opencode-go":       ProviderAgenticOpenCodeGo,
+	"agenticopencodego": ProviderAgenticOpenCodeGo,
+	"anthropic":         ProviderAgenticClaude,
+	"claude":            ProviderAgenticClaude,
+	"agenticclaude":     ProviderAgenticClaude,
+	"openai":            ProviderAgenticOpenAI,
+	"agenticopenai":     ProviderAgenticOpenAI,
+	"google":            ProviderAgenticGemini,
+	"gemini":            ProviderAgenticGemini,
+	"agenticgemini":     ProviderAgenticGemini,
+	"deepseek":          ProviderAgenticDeepSeek,
+	"agenticdeepseek":   ProviderAgenticDeepSeek,
+	"glm":               ProviderAgenticGLM,
+	"zhipu":             ProviderAgenticGLM,
+	"zai":               ProviderAgenticGLM,
+	"agenticglm":        ProviderAgenticGLM,
+	"kimi":              ProviderAgenticKimi,
+	"moonshot":          ProviderAgenticKimi,
+	"agentickimi":       ProviderAgenticKimi,
+	"qwen":              ProviderAgenticQwen,
+	"dashscope":         ProviderAgenticQwen,
+	"agenticqwen":       ProviderAgenticQwen,
+	"ark":               ProviderAgenticArk,
+	"volcengine":        ProviderAgenticArk,
+	"agenticark":        ProviderAgenticArk,
 }
 
 // NormalizeProvider accepts both public short names and internal agentic names.
@@ -145,7 +148,7 @@ func ResolveConfig(input ResolveInput) (ResolvedConfig, error) {
 		}
 	}
 
-	detectedProvider := providerFromModel(modelValue)
+	detectedProvider := inferModelProvider(providerValue, modelValue)
 	desktopEndpoint := ""
 	if providerValue == "" && detectedProvider != "" {
 		providerValue = detectedProvider
@@ -276,6 +279,13 @@ func ResolveConfig(input ResolveInput) (ResolvedConfig, error) {
 
 func splitProviderModel(value string) (Provider, string, error) {
 	trimmed := strings.TrimSpace(value)
+	// Support OpenCode's own selector without changing other slash-qualified IDs.
+	if id, ok := enginemodel.SplitOpenCodeGoSelector(trimmed); ok {
+		if id == "" {
+			return "", "", fmt.Errorf("provider-qualified model %q has an empty model name", value)
+		}
+		return ProviderAgenticOpenCodeGo, id, nil
+	}
 	idx := strings.Index(trimmed, ":")
 	if idx <= 0 {
 		return "", trimmed, nil
@@ -292,8 +302,15 @@ func splitProviderModel(value string) (Provider, string, error) {
 	return provider, modelName, nil
 }
 
-func providerFromModel(modelName string) Provider {
+// Go is a gateway. An unqualified model name identifies a model within
+// the selected subscription, even if a direct provider uses the same ID.
+func inferModelProvider(selected Provider, modelName string) Provider {
+	if selected == ProviderAgenticOpenCodeGo {
+		return selected
+	}
 	switch enginemodel.DetectProvider(modelName) {
+	case enginemodel.ProviderOpenCodeGo:
+		return ProviderAgenticOpenCodeGo
 	case enginemodel.ProviderAnthropic:
 		return ProviderAgenticClaude
 	case enginemodel.ProviderOpenAI:
@@ -317,6 +334,8 @@ func providerFromModel(modelName string) Provider {
 
 func providerID(provider Provider) enginemodel.ProviderID {
 	switch provider {
+	case ProviderAgenticOpenCodeGo:
+		return enginemodel.ProviderOpenCodeGo
 	case ProviderAgenticClaude:
 		return enginemodel.ProviderAnthropic
 	case ProviderAgenticOpenAI:

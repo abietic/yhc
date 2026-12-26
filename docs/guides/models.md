@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-24
+**Last verified:** 2026-12-26
 
 > **Ownership:** 选择模型与端点，检查凭据来源，修改用户或项目默认值。
 
@@ -49,8 +49,25 @@ yhc doctor
 | `kimi` · `kimi-k3` | `MOONSHOT_API_KEY`、`KIMI_API_KEY` | `KIMI_BASE_URL` |
 | `qwen` · `qwen-max` | `DASHSCOPE_API_KEY`、`QWEN_API_KEY` | `QWEN_BASE_URL` |
 | `ark` · `doubao-1.5-pro-32k` | `ARK_API_KEY` | `ARK_BASE_URL` |
+| `opencode-go` · `kimi-k3` | `OPENCODE_GO_API_KEY`、`OPENCODE_API_KEY` | `OPENCODE_GO_BASE_URL` |
 
 当前会话可用 `/model list` 查模型，用 `/model openai:gpt-4o` 请求切换。`/effort` 仅在当前适配器与模型有共同支持的推理档位时显示。多模态输入、回放与适配器差异见[模型运行时](../architecture/platform/model-providers.md)。
+
+### 使用 OpenCode Go 订阅
+
+在 [OpenCode Console](https://opencode.ai/docs/console/go/) 确认工作区已开通 Go，并通过密钥管理器注入 `OPENCODE_GO_API_KEY`。Desktop 可以在凭据设置中选择 **OpenCode Go**，填写工作区 API key。使用官方服务时端点留空，模型留空时默认 `kimi-k3`。切换前清除不适用的 `PROV_API_KEY`、`PROV_BASE_URL` 和设置中的 `api_base_url`。
+
+```sh
+export PROV=opencode-go
+yhc config show --output-format json
+yhc doctor
+```
+
+没有其他覆盖时，应看到 `agenticopencodego`、`kimi-k3` 和 `env:OPENCODE_GO_API_KEY`。以上命令只检查配置。显式开启预检时，默认地址查询[公开模型目录](https://opencode.ai/inference/go/v1/models)，能连通也不保证账号有额度或模型权限。
+
+- 在 Go 路由内，直接填写 `deepseek-v4.1-flash`、`glm-5.4` 等服务端模型 ID。也可用 `opencode-go/kimi-k3` 或 `opencode-go:kimi-k3` 明确指定提供方。切回原厂时用 `kimi:kimi-k3` 并配置原厂凭据。
+- 使用[命名 profile](#检查命名-profile)时，账号的 `provider` 填 `opencode-go`，环境变量认证的 `name` 填 `OPENCODE_GO_API_KEY`，profile 的 `api_model` 填服务端 ID。选用 profile 前先取消普通路由的 `PROV` 等覆盖。
+- [内置列表](../../engine/model/opencode_go.go)只收录部分支持工具调用的模型。其他 ID 可以手动指定，能力与额度以工作区为准。配置自定义端点时填写 Responses 的基础地址，省略末尾的 `/responses`。
 
 ## 为什么改了文件还用旧模型
 

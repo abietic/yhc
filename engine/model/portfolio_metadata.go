@@ -78,6 +78,9 @@ func ResolvePortfolioMetadataForProvider(
 	overrides MetadataOverrides,
 ) (EffectiveModelMetadata, error) {
 	metadata := unknownPortfolioMetadata()
+	if isOpenCodeGo(provider) {
+		modelID = OpenCodeGoSelector(modelID)
+	}
 	if capabilities, ok := knownPortfolioCapabilities(modelID); ok {
 		source := "built-in"
 		metadata.ContextWindowTokens = MetadataField[int]{Value: capabilities.ContextWindow, Source: source}
@@ -217,6 +220,10 @@ func applyBoolOverride(field *MetadataField[bool], value *bool) {
 
 func knownPortfolioCapabilities(modelID string) (*ModelCapabilities, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(modelID))
+	if id, ok := SplitOpenCodeGoSelector(normalized); ok {
+		capability, _ := openCodeGoCapabilities(id)
+		return capability, capability != nil
+	}
 	normalized, explicitWindow := splitContextSuffix(normalized)
 	if capability, ok := modelTable[normalized]; ok {
 		return withExplicitContextWindow(capability, explicitWindow), true
@@ -242,6 +249,10 @@ func knownPortfolioCapabilities(modelID string) (*ModelCapabilities, bool) {
 
 func knownExactPortfolioCapabilities(modelID string) (*ModelCapabilities, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(modelID))
+	if id, ok := SplitOpenCodeGoSelector(normalized); ok {
+		capability, _ := openCodeGoCapabilities(id)
+		return capability, capability != nil
+	}
 	normalized, explicitWindow := splitContextSuffix(normalized)
 	if capability, ok := modelTable[normalized]; ok {
 		return withExplicitContextWindow(capability, explicitWindow), true

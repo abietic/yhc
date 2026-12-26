@@ -8,15 +8,16 @@ import "strings"
 type ProviderID string
 
 const (
-	ProviderAnthropic ProviderID = "anthropic"
-	ProviderOpenAI    ProviderID = "openai"
-	ProviderGoogle    ProviderID = "google"
-	ProviderDeepSeek  ProviderID = "deepseek"
-	ProviderGLM       ProviderID = "glm"
-	ProviderKimi      ProviderID = "kimi"
-	ProviderQwen      ProviderID = "qwen"
-	ProviderArk       ProviderID = "ark"
-	ProviderUnknown   ProviderID = "unknown"
+	ProviderAnthropic  ProviderID = "anthropic"
+	ProviderOpenAI     ProviderID = "openai"
+	ProviderGoogle     ProviderID = "google"
+	ProviderDeepSeek   ProviderID = "deepseek"
+	ProviderGLM        ProviderID = "glm"
+	ProviderKimi       ProviderID = "kimi"
+	ProviderQwen       ProviderID = "qwen"
+	ProviderArk        ProviderID = "ark"
+	ProviderOpenCodeGo ProviderID = "opencode-go"
+	ProviderUnknown    ProviderID = "unknown"
 )
 
 // ProviderEnvConfig describes provider-specific environment variable sources
@@ -37,6 +38,13 @@ type ProviderEnvConfig struct {
 
 // providerEnvConfigs maps provider IDs to their environment configuration.
 var providerEnvConfigs = map[ProviderID]*ProviderEnvConfig{
+	ProviderOpenCodeGo: {
+		Provider:       ProviderOpenCodeGo,
+		APIKeyEnvVars:  []string{"OPENCODE_GO_API_KEY", "OPENCODE_API_KEY", "PROV_API_KEY"},
+		BaseURLEnvVar:  "OPENCODE_GO_BASE_URL",
+		DefaultBaseURL: "https://opencode.ai/inference/go/openai/v1",
+		DefaultModel:   "kimi-k3",
+	},
 	ProviderAnthropic: {
 		Provider:       ProviderAnthropic,
 		APIKeyEnvVars:  []string{"ANTHROPIC_API_KEY", "PROV_API_KEY"},
@@ -111,6 +119,9 @@ func DetectProvider(modelName string) ProviderID {
 	}
 
 	normalized := strings.ToLower(strings.TrimSpace(modelName))
+	if _, ok := SplitOpenCodeGoSelector(normalized); ok {
+		return ProviderOpenCodeGo
+	}
 
 	// Strip provider prefix if present (e.g., "agenticclaude:claude-sonnet-4-6")
 	if idx := strings.Index(normalized, ":"); idx >= 0 {

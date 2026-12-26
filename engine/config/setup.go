@@ -169,6 +169,7 @@ func SuggestProvider() (model.ProviderID, string) {
 		model.ProviderQwen,
 		model.ProviderArk,
 		model.ProviderKimi,
+		model.ProviderOpenCodeGo,
 	}
 
 	for _, p := range priority {
