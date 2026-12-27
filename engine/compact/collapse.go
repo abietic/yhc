@@ -2,6 +2,7 @@ package compact
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
@@ -51,6 +52,24 @@ type CollapseState struct {
 	TotalTokensFreed int
 }
 
+// Entry indexes refer to the original, append-only sequence of immutable
+// messages. A projected or replaced history cannot reuse those indexes.
+func (state *CollapseState) matches(messages []*schema.Message) bool {
+	if state == nil || (len(state.Committed) == 0 && len(state.Staged) == 0) {
+		return true
+	}
+	limit := unconsumedToolRoundStart(messages)
+	for _, entries := range [][]*CollapseEntry{state.Committed, state.Staged} {
+		for _, entry := range entries {
+			if entry == nil || entry.StartIndex < 0 || entry.EndIndex <= entry.StartIndex || entry.EndIndex > limit ||
+				!slices.Equal(messages[entry.StartIndex:entry.EndIndex], entry.Messages) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // NewCollapseState creates a fresh empty collapse state.
 func NewCollapseState() *CollapseState {
 	return &CollapseState{
@@ -83,10 +102,10 @@ func ApplyCollapsesIfNeeded(
 // potential collapse, and commits oldest staged entries when above threshold.
 //
 // Parameters:
-//   - messages: current conversation messages
+//   - messages: original conversation messages, with new turns appended
 //   - querySource: the query source identifier (skips collapse for "compact")
 //   - modelName: model name for threshold calculation (empty uses default)
-//   - state: existing collapse state (nil creates ephemeral state)
+//   - state: state for those same messages. A different history starts fresh.
 //
 // Returns a CollapseResult with the projected message view and updated state.
 func ApplyCollapsesWithState(
@@ -115,8 +134,8 @@ func ApplyCollapsesForContextWindow(
 		return &CollapseResult{Messages: messages, State: state}
 	}
 
-	// Initialize state if not provided
-	if state == nil {
+	// Never project old ranges over a shortened or already summarized history.
+	if state == nil || !state.matches(messages) {
 		state = NewCollapseState()
 	}
 
@@ -131,7 +150,6 @@ func ApplyCollapsesForContextWindow(
 	// Stage new collapsible groups that aren't already tracked
 	stageNewGroups(groups, state)
 
-	// Check if we're above the collapse commit threshold
 	// Reused state indexes the original history, including already committed groups.
 	tokenCount := EstimateTokenCount(messages) - state.TotalTokensFreed
 	threshold := getCollapseThresholdForContextWindow(modelName, contextWindow)
@@ -156,6 +174,9 @@ func CommitStagedCollapses(
 ) *CollapseResult {
 	if state == nil {
 		return &CollapseResult{Messages: messages, State: nil}
+	}
+	if !state.matches(messages) {
+		return &CollapseResult{Messages: messages, State: NewCollapseState()}
 	}
 	if len(state.Staged) == 0 {
 		return &CollapseResult{Messages: messages, State: state}
@@ -197,6 +218,10 @@ func RecoverFromOverflowWithState(
 	}
 	if len(messages) <= collapsePreservedTailMessages {
 		return &DrainResult{Committed: 0, Messages: messages, State: state}
+	}
+
+	if !state.matches(messages) {
+		return &DrainResult{Messages: messages, State: NewCollapseState()}
 	}
 
 	// If we have state with staged entries, commit them first

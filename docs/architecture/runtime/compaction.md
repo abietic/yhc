@@ -34,6 +34,9 @@ pipeline or its retry counters.
    Count only the tokens saved after replacing each consumed tool group with
    its summary. Stop when the projected history is below the threshold or
    no more groups can reduce it. Preserve the latest unconsumed round.
+   Reuse staged indexes only against the original immutable messages with
+   later turns appended. Preparing a projected history starts fresh. Direct
+   commit and overflow recovery leave messages untouched on an index mismatch.
 6. Run pre-compact hooks and optional auto-compaction.
 7. On auto-compaction, run post-compact hooks, build post-compact messages,
    clean up, and re-inject file/plan context.

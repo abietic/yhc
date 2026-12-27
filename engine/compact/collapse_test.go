@@ -119,3 +119,60 @@ func TestCollapseAccountsForSummaryBeforeChoosingPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestCollapseDoesNotReapplyStaleIndexes(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+	window := 32768
+	history := []*schema.Message{schema.UserMessage("task")}
+	for _, id := range []string{"large", "small", "latest"} {
+		body := id
+		if id == "large" {
+			body = strings.Repeat("a", 64000)
+		}
+		call := schema.ToolCall{ID: id, Function: schema.FunctionCall{Name: "Read"}}
+		history = append(history, schema.AssistantMessage("", []schema.ToolCall{call}), schema.ToolMessage(body, id))
+	}
+	for _, mode := range []string{"prepare", "commit", "recovery"} {
+		t.Run(mode, func(t *testing.T) {
+			first := ApplyCollapsesForContextWindow(history, "sdk", "", nil, &window)
+			if len(first.State.Committed) != 1 || len(first.State.Staged) != 1 {
+				t.Fatal("expected one summary, one pending round and the protected latest round")
+			}
+			var got []*schema.Message
+			switch mode {
+			case "prepare":
+				got = ApplyCollapsesForContextWindow(first.Messages, "sdk", "", first.State, &window).Messages
+			case "commit":
+				got = CommitStagedCollapses(first.Messages, first.State).Messages
+			case "recovery":
+				got = RecoverFromOverflowWithState(first.Messages, "sdk", first.State).Messages
+			}
+			if len(got) != 6 || got[2] != history[3] || got[3] != history[4] || got[4] != history[5] || got[5] != history[6] {
+				t.Fatal("stale tool indexes replaced retained messages")
+			}
+		})
+	}
+}
+
+func TestCollapseReplacedResultAtSameIndex(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+	window := 32768
+	history := []*schema.Message{
+		schema.AssistantMessage("", []schema.ToolCall{{ID: "read", Function: schema.FunctionCall{Name: "Read"}}}),
+		schema.ToolMessage(strings.Repeat("a", 64000), "read"),
+		schema.AssistantMessage("observed", nil),
+	}
+	first := ApplyCollapsesForContextWindow(history, "sdk", "", nil, &window)
+	if len(first.State.Committed) != 1 {
+		t.Fatal("expected the large result to be collapsed")
+	}
+	// The call ID and indexes are unchanged but the returned evidence is new.
+	replaced := append([]*schema.Message(nil), history...)
+	replaced[1] = schema.ToolMessage("updated evidence", "read")
+	second := ApplyCollapsesForContextWindow(replaced, "sdk", "", first.State, &window)
+	if second.State.TotalTokensFreed != 0 || len(second.Messages) != len(replaced) || second.Messages[1] != replaced[1] {
+		t.Fatal("an obsolete summary hid a replacement result")
+	}
+}
