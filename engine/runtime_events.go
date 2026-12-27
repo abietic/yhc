@@ -41,6 +41,13 @@ func newTurnEventEmitter(ctx context.Context, engine *QueryEngine, events chan<-
 	}
 }
 
+func (e *turnEventEmitter) ownsGoalTurn() bool {
+	return e.identity.GoalID != "" &&
+		e.identity.SessionID == e.identity.GoalRootSessionID &&
+		e.identity.ThreadID == e.identity.GoalRootThreadID &&
+		e.identity.AgentID == e.identity.GoalRootAgentID
+}
+
 // Emit decorates and reduces an event before publishing it. Interactive and
 // terminal events use lossless delivery. Replaceable tool progress can skip
 // publication when the subscriber queue fills.
@@ -53,10 +60,7 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	if e.closed {
 		return false
 	}
-	ownsGoalTurn := e.identity.GoalID != "" &&
-		e.identity.SessionID == e.identity.GoalRootSessionID &&
-		e.identity.ThreadID == e.identity.GoalRootThreadID &&
-		e.identity.AgentID == e.identity.GoalRootAgentID
+	ownsGoalTurn := e.ownsGoalTurn()
 	if evt.Type == EventPermissionRequest &&
 		evt.PermissionRequest != nil &&
 		ownsGoalTurn {
@@ -81,32 +85,8 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 			_, _, delivered := e.emitOneLocked(evt)
 			return delivered
 		}
-		goalEvent, terminalEvent, err := e.engine.commitGoalTerminalEvents(
-			e.turnID,
-			e.identity,
-			e.clock,
-			evt,
-		)
-		if err != nil {
-			e.engine.goalService.abandonTurn(e.identity.GoalTurnID)
-			failure := Terminal{
-				Reason:    TerminalPersistenceError,
-				TurnCount: evt.TerminalInfo.TurnCount,
-				MaxTurns:  evt.TerminalInfo.MaxTurns,
-				Err:       fmt.Errorf("commit Goal terminal boundary: %w", err),
-			}
-			_, _, delivered := e.emitOneLocked(QueryEvent{
-				Type:         EventTerminal,
-				TerminalInfo: &failure,
-			})
-			return delivered
-		}
-		// The Goal commit already reduced this pair. Observe its accepted
-		// terminal without applying the canonical reducer a second time.
-		e.engine.recordExecutionTurnEvent(terminalEvent)
-		e.events <- goalEvent
-		e.events <- terminalEvent
-		return true
+		delivered, _ := e.emitGoalTerminalLocked(evt, nil)
+		return delivered
 	}
 	decorated, reducerAccepted, delivered := e.emitOneLocked(evt)
 	if reducerAccepted {
@@ -131,6 +111,42 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 		}
 	}
 	return delivered
+}
+
+// Return whether the caller may notify success. A delivered storage error
+// closes the event stream too, but must never trigger that notification.
+func (e *turnEventEmitter) emitGoalGraphTerminal(terminal Terminal, answer *graphTurnAnswer) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return false
+	}
+	_, committed := e.emitGoalTerminalLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}, answer)
+	return committed
+}
+
+func (e *turnEventEmitter) emitGoalTerminalLocked(evt QueryEvent, answer *graphTurnAnswer) (delivered, committed bool) {
+	events, err := e.engine.commitGoalTerminalEvents(e.turnID, e.identity, e.clock, evt, answer)
+	if err != nil {
+		if answer != nil {
+			e.engine.blockRuntimeInput(answer.coordinator, fmt.Errorf("%w: %w", errGraphTurnCommit, err))
+		}
+		e.engine.goalService.abandonTurn(e.identity.GoalTurnID)
+		failure := Terminal{
+			Reason:    TerminalPersistenceError,
+			TurnCount: evt.TerminalInfo.TurnCount,
+			MaxTurns:  evt.TerminalInfo.MaxTurns,
+			Err:       fmt.Errorf("commit Goal terminal boundary: %w", err),
+		}
+		_, _, delivered = e.emitOneLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &failure})
+		return delivered, false
+	}
+	// The transaction has already reduced these ordered events.
+	e.engine.recordExecutionTurnEvent(events[len(events)-1])
+	for _, event := range events {
+		e.events <- event
+	}
+	return true, true
 }
 
 func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool) {

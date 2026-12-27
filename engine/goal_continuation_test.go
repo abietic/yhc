@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/cloudwego/eino/schema"
 )
@@ -655,12 +656,20 @@ func TestP243QueueFailureKeepsOneRecoverableCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	originalPath := coordinator.path
-	brokenPath := t.TempDir()
-	coordinator.mu.Lock()
-	coordinator.path = brokenPath
-	coordinator.mu.Unlock()
-	finishP243EligibleTurn(t, eng, "p24-3-queue-failure", &now)
+	// Fail the dormant enqueue only, after the turn acquired its ledger
+	// lease. Keep the original path and lock identity for the retry.
+	const turnID = "p24-3-queue-failure"
+	events := make(chan QueryEvent, 16)
+	emitter := beginP242aGoalTurn(t, eng, events, turnID, true, now)
+	if err := os.Mkdir(coordinator.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	if !emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &Terminal{Reason: TerminalCompleted}}) {
+		t.Fatal("eligible Goal terminal was rejected")
+	}
+	emitter.Close()
+	eng.endPlanTurn(turnID)
 	state := eng.goalService.snapshot()
 	if state.Continuation == nil ||
 		state.ContinuationOrdinal != 1 ||
@@ -674,9 +683,9 @@ func TestP243QueueFailureKeepsOneRecoverableCursor(t *testing.T) {
 		!strings.Contains(err.Error(), "persist Goal continuation item") {
 		t.Fatalf("queue failure diagnostic = %v", err)
 	}
-	coordinator.mu.Lock()
-	coordinator.path = originalPath
-	coordinator.mu.Unlock()
+	if err := os.Remove(coordinator.path); err != nil {
+		t.Fatal(err)
+	}
 	warnings, err := eng.reconcileRestoredGoalContinuation(coordinator)
 	if err != nil {
 		t.Fatal(err)
@@ -1026,15 +1035,13 @@ func TestP243UserInputRejectionCheckpointFailureRemainsRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcriptPath := eng.transcript.Path()
-	if err := eng.transcript.Close(); err != nil {
+	// Keep the admission snapshot readable but reject the subsequent
+	// permanent rejection checkpoint, as a competing publisher would.
+	gate, err := filelease.TryTranscript(transcriptPath, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(transcriptPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(transcriptPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	defer gate.Close()
 
 	now = now.Add(time.Second)
 	events, _ := eng.submitGoalContinuation(context.Background(), claimed)

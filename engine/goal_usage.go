@@ -581,15 +581,10 @@ func reconcileGoalUsageState(
 	}
 	record, found := records[current.PendingUsageAdmission.LedgerRevision]
 	if !found {
-		next, revisionErr := nextGoalRevision(current, now)
-		if revisionErr != nil {
-			return cloneGoalState(current), false, revisionErr
-		}
-		next.Status = goalStatusUsageLimited
-		next.StatusReasonCode = goalReasonUsageCoverageIncomplete
-		next.StatusReason = "pending provider admission has no exact durable usage record"
-		resetGoalTurnEvidence(next)
-		return next, true, errGoalUsageCoverageIncomplete
+		limited, changed, limitErr := usageLimitedGoalState(
+			current, now, "pending provider admission has no exact durable usage record",
+		)
+		return limited, changed, errors.Join(errGoalUsageCoverageIncomplete, limitErr)
 	}
 	next, err := applyGoalUsageRecord(current, record, now)
 	if err != nil {
@@ -600,6 +595,14 @@ func reconcileGoalUsageState(
 		)
 		return limited, changed, errors.Join(err, limitErr)
 	}
+	// A failed acknowledgement keeps the original process fenced. Only a
+	// matching durable record clears this admission on recovery. It cannot
+	// authorize another turn, and an exhausted budget still takes priority.
+	if next.Status == goalStatusUsageLimited && next.StatusReasonCode == goalReasonUsageCoverageIncomplete {
+		next.Status = goalStatusPaused
+		next.StatusReasonCode = goalReasonColdContinuationUnavailable
+		next.StatusReason = "provider usage recovered; resume the Goal explicitly"
+	}
 	return next, true, nil
 }
 
@@ -608,7 +611,9 @@ func usageLimitedGoalState(
 	now time.Time,
 	reason string,
 ) (*goalState, bool, error) {
-	if current == nil || current.Status == goalStatusComplete {
+	if current == nil || current.Status == goalStatusComplete ||
+		(current.Status == goalStatusUsageLimited &&
+			current.StatusReasonCode == goalReasonUsageCoverageIncomplete && current.StatusReason == reason) {
 		return cloneGoalState(current), false, nil
 	}
 	next, err := nextGoalRevision(current, now)
@@ -619,6 +624,11 @@ func usageLimitedGoalState(
 	next.StatusReasonCode = goalReasonUsageCoverageIncomplete
 	next.StatusReason = reason
 	resetGoalTurnEvidence(next)
+	if cursor := next.Continuation; cursor.awaitsDelivery() {
+		cursor.Disposition = goalContinuationDispositionRejected
+		cursor.DispositionReason = "usage-coverage-incomplete"
+		cursor.DispositionAt = next.UpdatedAt
+	}
 	return next, true, nil
 }
 

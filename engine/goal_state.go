@@ -286,7 +286,6 @@ func (s *goalService) clearForTurn(ownerTurnID string) error {
 		return errGoalNotFound
 	}
 	e := s.engine
-	coordinator, _, coordinatorErr := e.runtimeInputOwner()
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
@@ -308,12 +307,16 @@ func (s *goalService) clearForTurn(ownerTurnID string) error {
 	if err := e.validateGoalScopeLocked(); err != nil {
 		return err
 	}
-	if e.goalState.Continuation != nil &&
-		(e.goalState.Continuation.Disposition == goalContinuationDispositionPending ||
-			e.goalState.Continuation.Disposition == goalContinuationDispositionAdmitting) {
-		if coordinatorErr != nil {
-			return coordinatorErr
-		}
+	coordinator, _, err := e.runtimeInputOwner()
+	if err != nil {
+		return err
+	}
+	release, err := e.guardGoalMutationLocked(coordinator)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if e.goalState.Continuation.awaitsDelivery() {
 		e.mu.Lock()
 		clock := e.config.Clock
 		e.mu.Unlock()
@@ -385,7 +388,6 @@ func (s *goalService) transition(
 		return nil, errGoalUnsupportedScope
 	}
 	e := s.engine
-	coordinator, _, coordinatorErr := e.runtimeInputOwner()
 	e.goalProviderBoundary.Lock()
 	defer e.goalProviderBoundary.Unlock()
 	e.planMu.Lock()
@@ -425,14 +427,17 @@ func (s *goalService) transition(
 		next.Revision == e.goalState.Revision {
 		return cloneGoalState(e.goalState), nil
 	}
+	coordinator, _, err := e.runtimeInputOwner()
+	if err != nil {
+		return nil, err
+	}
+	release, err := e.guardGoalMutationLocked(coordinator)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var retiredContinuation *goalContinuationCursor
-	if e.goalState != nil &&
-		e.goalState.Continuation != nil &&
-		(e.goalState.Continuation.Disposition == goalContinuationDispositionPending ||
-			e.goalState.Continuation.Disposition == goalContinuationDispositionAdmitting) {
-		if coordinatorErr != nil {
-			return nil, coordinatorErr
-		}
+	if e.goalState != nil && e.goalState.Continuation.awaitsDelivery() {
 		next.Continuation = cloneGoalContinuationCursor(e.goalState.Continuation)
 		next.Continuation.Disposition = goalContinuationDispositionRejected
 		next.Continuation.DispositionReason = goalContinuationTransitionRejection(phase)

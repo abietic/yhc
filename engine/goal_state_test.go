@@ -62,6 +62,10 @@ func TestP49ResumeLegacyPausedDraftWithoutBudget(t *testing.T) {
 	eng.goalMu.Lock()
 	eng.goalState = cloneGoalState(restored)
 	eng.goalMu.Unlock()
+	// As in ResumeSession, persist the upgraded draft before editing it.
+	if err := eng.persistRestoredCheckpoint(); err != nil {
+		t.Fatal(err)
+	}
 	resumed, err := eng.goalService.resume()
 	if err != nil {
 		t.Fatal(err)
@@ -421,10 +425,8 @@ func TestP241FailedCheckpointDoesNotPublishGoalMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcriptDir := filepath.Dir(recorder.Path())
-	if err := os.Remove(recorder.Path()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(transcriptDir); err != nil {
+	// Move the transcript and its stable lock file out of the way together.
+	if err := os.Rename(transcriptDir, transcriptDir+".saved"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(transcriptDir, []byte("not a directory"), 0o600); err != nil {

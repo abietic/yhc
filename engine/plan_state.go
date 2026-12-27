@@ -121,6 +121,10 @@ func (e *QueryEngine) endPlanTurn(turnID string) {
 	}
 	e.planMu.Lock()
 	if e.planActiveTurnID == strings.TrimSpace(turnID) {
+		if e.releaseGoalTurnLease != nil {
+			e.releaseGoalTurnLease()
+			e.releaseGoalTurnLease = nil
+		}
 		e.planActiveTurnID = ""
 	}
 	e.planMu.Unlock()

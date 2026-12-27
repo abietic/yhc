@@ -309,6 +309,7 @@ type RuntimeInputCoordinator struct {
 	submitting        map[string]struct{}
 	recoveryPending   bool
 	graphResults      *graphResultReceipt
+	releaseGraphLease func()
 	ledgerLease       *filelease.EmptyLock
 	graphRecovery     *graphResultRecovery
 	notify            chan struct{}
@@ -501,10 +502,11 @@ func (c *RuntimeInputCoordinator) commitDeferredRecovery() error {
 		return nil
 	}
 	if c.graphRecovery != nil {
-		if err := c.acquireLedgerLeaseLocked(); err != nil {
+		release, err := c.borrowLedgerLeaseLocked()
+		if err != nil {
 			return err
 		}
-		defer c.releaseLedgerLeaseLocked()
+		defer release()
 		if err := c.graphRecovery.commitSettlement(); err != nil {
 			return fmt.Errorf("settle recorded graph results: %w", err)
 		}

@@ -230,6 +230,15 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	if activation.runtimePublished {
 		return e.finishStagedProjectBindings(lifecycle)
 	}
+	var applied *session.PersistedGoalState
+	if lifecycle.state == restoreStagingStateCommitting {
+		applied = persistedGoalState(e.goalService.snapshot())
+	}
+	releaseGoal, err := activation.rebind.inputs.holdGoalLease(activation.metadata.GoalState != nil)
+	if err != nil {
+		return fmt.Errorf("%w: acquire restored Goal: %w", ErrRestoreStagingTransition, err)
+	}
+	defer releaseGoal()
 	if activation.rebind.mcp.prepared == nil && activation.rebind.mcp.config == nil && !e.administrationOnly {
 		if err := e.prepareProjectMCP(activation.rebind.cwd, false, &activation.rebind.mcp); err != nil {
 			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)
@@ -250,7 +259,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		}
 		activation.executor = child
 	}
-	if err := activation.rebind.inputs.commitDeferredRecovery(); err != nil {
+	if err := activation.rebind.inputs.commitRestoredInputs(e.GetTranscript(), activation.metadata.GoalState, applied); err != nil {
 		return fmt.Errorf(
 			"%w: commit runtime input recovery: %w",
 			ErrRestoreStagingTransition,
@@ -258,7 +267,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		)
 	}
 	if activation.persistGoalCheckpoint {
-		if err := e.persistSessionCheckpoint(""); err != nil {
+		if err := e.persistRestoredCheckpoint(); err != nil {
 			return fmt.Errorf(
 				"%w: persist normalized Goal checkpoint: %w",
 				ErrRestoreStagingTransition,

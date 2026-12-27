@@ -23,6 +23,8 @@
 
 一个根线程最多有一个未完成的目标。活动或等待审批的 Plan 与活动 Goal 互斥。引擎在修改前核对身份和修订，将候选状态随完整会话检查点写入成功后再发布。激活和恢复还须先排除无关的后台模型调用，再按 `planMu → goalMu → QueryEngine.mu` 顺序取锁。
 
+用已有会话 ID 构造引擎只会加载历史。会话中已有 Goal 时，先调用 `ResumeSession`，再提交输入或修改目标。[恢复和目标编辑](../../../engine/goal_checkpoint.go)会在输入账本锁内对照已保存的 Goal。即使队列没有变化，旧进程也不能覆盖其他进程改过的预算。遇到 `saved Goal changed` 时，重新打开会话后核对新值。
+
 | 看到什么 | 应当核对什么 |
 |---|---|
 | `active` 但静止 | 有无待处理输入、权限或 Plan，是否存在匹配的续跑项。老记录缺少预算时还要查[保存版本](../state/sessions.md#根会话的目标与子会话绑定) |
@@ -35,10 +37,16 @@
 
 ## 一次续跑怎样避免重复投递
 
-1. 若因权限返回 `waiting_input`，本次查询已经结束，但目标的逻辑轮次保留。针对该中断的决定可以恢复同一轮。等待人工或前台子任务的时间不计入 `RootActiveTimeMillis`。终态检查点写失败产生 `persistence_error`，不会推进目标终态游标。
-2. 匹配的查询正常完成且目标可继续时，先写入对话、目标修订和续跑游标，再向[输入队列](input-queue.md)写入确定身份的条目。普通队列通知和安全点不能消费它。
+1. 若因权限返回 `waiting_input`，本次查询释放写锁，保留目标的逻辑轮次。提交审批决定时，引擎先重新取锁、核对保存的目标。若另一进程已修改预算或目标，旧客户端会在执行工具前停止，须重新打开会话。等待人工或前台子任务的时间不计入 `RootActiveTimeMillis`。
+2. 匹配的查询正常完成且目标可继续时，先写入对话、目标修订和续跑游标，再向[输入队列](input-queue.md)写入确定身份的条目。两次写入之间退出，重启只补建同一个条目。普通队列通知和安全点不能消费它。
 3. `ClaimNextGoalContinuation` 领取后，`SubmitGoalContinuation` 重新核对目标和修订、前一轮终态、账目、预算、权限、Plan、取消和新输入。暂停、编辑或用户抢先提交时，先持久化对旧项的拒绝，再结算队列。
-4. 通过后先写入对话回执，结算条目并记录 `delivered`，之后才能调用模型。重启核对游标、队列和回执，最多重建同一待处理项。已投递、已拒绝、证据冲突或损坏的项不能再次执行。
+4. 通过后先写入对话回执，结算条目并记录 `delivered`，之后才能调用模型。已投递或已拒绝的游标只记录上一轮事实。即使后续用量和终态序号变化，也不能再次领取它。
+
+审批后的工具结果已能逐项核对时，根 Goal 按[终答提交顺序](input-queue.md#审批后的终答何时算成功)保存结果。它在自己的终态事务里核对用量、排队的用户输入和结算后的队列修订，把最终回答和目标检查点一起发布。确认成功后才依次发布命令完成、`turn_finished` 和查询终态。
+
+若收到 `persistence_error`，旧进程不会推进游标。重新打开会话，以存储主本为准。只有工具结果时，缺少续跑游标的活动目标会暂停。若最终写入已提交、只是确认丢失，则能读到对应回答和目标状态。
+
+根目标从准入到回合结束持有[输入账本的写锁](../../../engine/goal_checkpoint.go)，包括模型请求、工具执行、用量结算和续跑入队。其他进程须等它释放后再恢复，以免把尚在运行的请求当作崩溃遗留。进程退出会释放文件锁。单独修改预算可能不改变输入账本，旧客户端写检查点前还要核对存储中的目标。
 
 ## 用量是否已经结清
 
@@ -48,6 +56,8 @@
 
 收到最终累计用量后，将归一化记录追加到 `goal-provider-usage` 并同步到磁盘，再更新总量、账本修订和预算状态，清除未决项。能证明未派发才可直接释放。可能已发出时，恢复只应用完全匹配的持久记录一次。证据缺失、冲突或持久性不确定会阻止后续根与子请求，不能用会话的 `UsageSummary` 补账。
 
+例如，首个请求已结算 11 token，第二个请求的 22 token 已写入，进程在汇总前退出或未收到写入确认。重启核对通过后，总量为 33，再次打开仍为 33。预算耗尽时进入 `budget_limited`，还有余额且没有续跑项时为 `paused`，可手动恢复。若第二笔只有准入记录，总量仍为 11，状态为 `usage_limited`。
+
 ## 源码入口
 
 | 排查点 | 代码与测试 |
@@ -55,6 +65,7 @@
 | 能力和控制 | [入口条件](../../../engine/goal_capability.go) · [状态变更](../../../engine/goal_state.go) · [ApplyGoalControl](../../../engine/goal_control.go) · [配置](../../../engine/config/goal_test.go) |
 | 入口差异 | [Plain](../../../cmd/yhc/cmd/plain_input.go) · [桌面控制](../../../server/appserver/goal.go)与[队列](../../../server/appserver/runtime_queue.go) · [桌面测试](../../../server/appserver/goal_test.go) · [专用进程](../../../cmd/yhc/cmd/headless_goal.go) · [ACP](../../../server/acp/goal_extension.go) |
 | 终态与重启 | [GoalSnapshot](../../../engine/goal_runtime.go) · [绑定](../../../engine/goal_binding.go) · [保存与恢复](../../../engine/goal_persistence.go) · [目标工具与阻塞测试](../../../engine/goal_workflow_test.go) |
+| 审批后进程退出 | [提交与结算](../../../engine/graph_turn_commit.go) · [JSONL 与 SQLite 跨进程测试](../../../engine/goal_graph_recovery_test.go) |
 | 投递与用量 | [领取](../../../engine/queued_input.go) · [提交](../../../engine/input_sources.go) · [续跑游标](../../../engine/goal_continuation.go) · [用量结算](../../../engine/goal_usage.go) · [恢复测试](../../../engine/goal_usage_test.go) |
 
 [返回查询流程](query-engine.md) · [追溯默认开启与预算变更](../../history/sessions/goal.md)

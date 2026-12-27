@@ -36,11 +36,12 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
-	err := e.persistSessionCheckpointMessagesLocked(
-		status,
-		checkpointMessages,
-		e.goalState,
-	)
+	release, err := e.guardCheckpointGoalLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = e.persistSessionCheckpointMessagesLocked(status, checkpointMessages, e.goalState)
 	if err == nil && checkpointMessages != nil {
 		e.clearContextModelDispatchBlock(checkpointMessages)
 	}
@@ -86,6 +87,11 @@ func (e *QueryEngine) persistModelControlCheckpointLocked(
 	}
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
+	release, err := e.guardCheckpointGoalLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
 	return e.persistSessionCheckpointMessagesLockedWithModel(
 		"",
 		nil,
@@ -96,6 +102,19 @@ func (e *QueryEngine) persistModelControlCheckpointLocked(
 			provider: modelProvider,
 		},
 	)
+}
+
+// Unrelated settings and session writes also include a copy of the Goal.
+// Outside a Goal query, fence that copy just like a direct budget edit.
+func (e *QueryEngine) guardCheckpointGoalLocked() (func(), error) {
+	if e.goalState == nil || e.releaseGoalTurnLease != nil {
+		return func() {}, nil
+	}
+	c, _, err := e.runtimeInputOwner()
+	if err != nil {
+		return nil, err
+	}
+	return e.guardGoalMutationLocked(c)
 }
 
 func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
@@ -132,7 +151,9 @@ func (e *QueryEngine) sessionCheckpointLocked(
 ) (*transcript.Recorder, *session.SessionMetadataFull, error) {
 	planState := e.planState
 	e.mu.Lock()
-	if errors.Is(e.inputCoordinatorErr, errGraphTurnCommit) {
+	if errors.Is(e.inputCoordinatorErr, errGraphTurnCommit) ||
+		errors.Is(e.inputCoordinatorErr, errGoalResumeRequired) ||
+		errors.Is(e.inputCoordinatorErr, errGoalSnapshotChanged) {
 		err := e.inputCoordinatorErr
 		e.mu.Unlock()
 		return nil, nil, err

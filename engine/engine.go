@@ -73,6 +73,7 @@ type QueryEngine struct {
 	goalTurnRuntime              *goalTurnRuntime
 	goalService                  *goalService
 	planActiveTurnID             string
+	releaseGoalTurnLease         func() // guarded by planMu, scoped to this query (including its terminal)
 	messages                     []*schema.Message
 	usageSummary                 transcript.UsageSummary
 	usagePersistenceMu           sync.Mutex
@@ -927,6 +928,20 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		// process-local Goal identity without advancing Goal revision or
 		// treating the decision as user steering.
 		emitter.BindGoal(e.currentGoalExecutionIdentity())
+		if err := e.holdGoalForGraphResume(turnID); err != nil {
+			e.releaseRuntimeItem(initialRuntimeItemID)
+			if errors.Is(err, errGoalSnapshotChanged) && emitter.ownsGoalTurn() {
+				e.goalService.abandonTurn(emitter.identity.GoalTurnID)
+			}
+			terminal := Terminal{Reason: TerminalPersistenceError, Err: err}
+			go func() {
+				defer close(events)
+				defer emitter.Close()
+				defer e.endPlanTurn(turnID)
+				emitter.emitCheckpointedTerminal(terminal)
+			}()
+			return events, terminal
+		}
 	}
 	if !isGraphResume &&
 		turnKernel.kind() == queryKernelProjectGraph &&
@@ -1576,6 +1591,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		params.modelDispatchGuard = e.checkModelDispatch
 		params.modelCompactionGuard = e.checkModelCompaction
+		ownsGoal := emitter.ownsGoalTurn()
 		graphBatchEnd := -1
 		if isGraphResume {
 			defer inputCoordinator.releaseGraphResults()
@@ -1598,13 +1614,21 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				}
 				if inputCoordinator.hasGraphResults(initialRuntimeItemID) {
 					graphBatchEnd = len(messages)
+					if ownsGoal {
+						// Goal admission and usage checkpoints sample e.messages.
+						// Keep them at the verified batch while the next model
+						// request runs, even if that process never returns.
+						e.mu.Lock()
+						e.messages = append([]*schema.Message(nil), messages...)
+						e.mu.Unlock()
+					}
 				}
 				return nil
 			}
 		}
 		compactBoundaryCheckpointPending := false
 		pendingGraphAnswer := func(messages []*schema.Message) bool {
-			if !isGraphResume || emitter.identity.GoalID != "" || compactBoundaryCheckpointPending ||
+			if !isGraphResume || (emitter.identity.GoalID != "" && !ownsGoal) || compactBoundaryCheckpointPending ||
 				transcriptNeedsCheckpoint || transcriptPersistenceErr != nil || fileStateSnapshotRepairRequired.Load() ||
 				graphBatchEnd != persistedMessageCount || len(messages) != graphBatchEnd+1 ||
 				!inputCoordinator.hasGraphResults(initialRuntimeItemID) {
@@ -1809,8 +1833,17 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		finalMessages := history.Messages()
 		graphCommit := terminal.Reason == TerminalCompleted && terminal.Err == nil &&
 			pendingGraphAnswer(finalMessages)
+		var goalAnswer *graphTurnAnswer
 		if graphCommit {
-			if err := e.commitGraphAnswer(turnAbortController.Ctx, turnID, emitter.identity, inputCoordinator, initialRuntimeItemID, finalMessages); err != nil {
+			answer := &graphTurnAnswer{
+				ctx: turnAbortController.Ctx, coordinator: inputCoordinator,
+				decisionID: initialRuntimeItemID, messages: finalMessages,
+			}
+			if ownsGoal {
+				// Only the Goal terminal transaction knows the final sequence,
+				// accounting revision and continuation identity.
+				goalAnswer = answer
+			} else if err := e.commitGraphAnswer(turnID, emitter.identity, answer); err != nil {
 				terminal = Terminal{
 					Reason: TerminalPersistenceError, TurnCount: terminal.TurnCount, MaxTurns: terminal.MaxTurns,
 					Err: err,
@@ -1956,7 +1989,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			})
 		}
 
-		if initialRuntimeItemID != "" && transcriptPersistenceErr == nil {
+		if initialRuntimeItemID != "" && transcriptPersistenceErr == nil && goalAnswer == nil {
 			emitter.Emit(QueryEvent{
 				Type: EventCommandLifecycle,
 				CommandLifecycle: &CommandLifecycleEvent{
@@ -1968,7 +2001,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 
 		finishPromptHooks()
 		// Emit terminal as the final event so callers can observe why the loop ended.
-		if graphCommit || !isGraphResume && emitter.identity.GoalID == "" && terminal.Reason == TerminalCompleted {
+		if goalAnswer != nil {
+			if !emitter.emitGoalGraphTerminal(terminal, goalAnswer) {
+				return
+			}
+		} else if graphCommit || !isGraphResume && emitter.identity.GoalID == "" && terminal.Reason == TerminalCompleted {
 			emitter.emitCheckpointedTerminal(terminal)
 		} else {
 			emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
@@ -4787,11 +4824,16 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	activeWork := e.logicalWorkAdapter
 	var releaseLogicalWorkActivation func()
 	if !stagedRestore {
+		releaseGoal, leaseErr := rebind.inputs.holdGoalLease(resumed.Metadata.GoalState != nil)
+		if leaseErr != nil {
+			return nil, fmt.Errorf("acquire restored Goal: %w", leaseErr)
+		}
+		defer releaseGoal()
 		commitInputs := func() error {
 			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("resume canceled before activation: %w", err)
 			}
-			return rebind.inputs.commitDeferredRecovery()
+			return rebind.inputs.commitRestoredInputs(recorder, resumed.Metadata.GoalState, nil)
 		}
 		if e.administrationOnly {
 			err = commitInputs()
@@ -4956,7 +4998,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		// services. Close separately skips the synthetic host checkpoint.
 		e.planMu.Unlock()
 		planLocked = false
-		if checkpointErr := e.persistSessionCheckpoint(""); checkpointErr != nil {
+		if checkpointErr := e.persistRestoredCheckpoint(); checkpointErr != nil {
 			resumed.Warnings = append(
 				resumed.Warnings,
 				"could not persist restored Session checkpoint: "+checkpointErr.Error(),
@@ -4975,7 +5017,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	}
 	e.planMu.Unlock()
 	planLocked = false
-	if checkpointErr := e.persistSessionCheckpoint(""); checkpointErr != nil {
+	if checkpointErr := e.persistRestoredCheckpoint(); checkpointErr != nil {
 		resumed.Warnings = append(
 			resumed.Warnings,
 			"could not persist restored Session checkpoint: "+checkpointErr.Error(),

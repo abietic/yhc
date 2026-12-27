@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"reflect"
 
 	"github.com/cloudwego/eino/schema"
 
@@ -12,6 +14,20 @@ import (
 )
 
 var errGraphTurnCommit = errors.New("could not confirm the final answer. Reopen the session before continuing")
+
+type graphTurnAnswer struct {
+	ctx         context.Context
+	coordinator *RuntimeInputCoordinator
+	decisionID  string
+	messages    []*schema.Message
+}
+
+// The Goal owner prepares its candidate under the same input lock that
+// retires the decision. No queue write can slip between these observations.
+type goalGraphTerminal struct {
+	current, next *goalState
+	prepare       func(steering bool, revision uint64) error
+}
 
 // Keep only a prospective final answer out of the durable history. A new
 // tool node, hook continuation or compact boundary still checkpoints normally.
@@ -26,14 +42,21 @@ func (c *RuntimeInputCoordinator) hasGraphResults(id string) bool {
 // mutex across provider I/O. The coordinator owns the input lease until
 // both publications have returned.
 func (e *QueryEngine) commitGraphAnswer(
-	ctx context.Context, turnID string, identity RuntimeEventEnvelope, c *RuntimeInputCoordinator,
-	id string, messages []*schema.Message,
-) (err error) {
+	turnID string, identity RuntimeEventEnvelope, answer *graphTurnAnswer,
+) error {
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
+	return e.commitGraphAnswerLocked(turnID, identity, answer, nil)
+}
 
+// Both callers hold planMu and goalMu. A Goal additionally owns its
+// provider boundary and runtime sequence until the terminal pair is reduced.
+func (e *QueryEngine) commitGraphAnswerLocked(
+	turnID string, identity RuntimeEventEnvelope, answer *graphTurnAnswer, goal *goalGraphTerminal,
+) (err error) {
+	c, messages := answer.coordinator, answer.messages
 	e.mu.Lock()
 	checkpoint := e.projectGraphCheckpoint
 	active := e.planActiveTurnID == turnID && e.inputCoordinator == c && e.inputCoordinatorErr == nil &&
@@ -67,7 +90,7 @@ func (e *QueryEngine) commitGraphAnswer(
 		checkpoint.path != projectGraphCheckpointPath(recorder.Path()) {
 		return errRuntimeInputChanged
 	}
-	err = c.commitGraphAnswer(ctx, checkpoint, id, recorder, completed, messages)
+	err = c.commitGraphAnswer(answer, checkpoint, recorder, completed, goal)
 	if err != nil {
 		return err
 	}
@@ -85,11 +108,12 @@ func (e *QueryEngine) commitGraphAnswer(
 }
 
 func (c *RuntimeInputCoordinator) commitGraphAnswer(
-	ctx context.Context, checkpoint *projectGraphCheckpointStore, id string, recorder *transcript.Recorder,
-	completed *session.SessionMetadataFull, messages []*schema.Message,
+	answer *graphTurnAnswer, checkpoint *projectGraphCheckpointStore, recorder *transcript.Recorder,
+	completed *session.SessionMetadataFull, goal *goalGraphTerminal,
 ) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	ctx, id, messages := answer.ctx, answer.decisionID, answer.messages
 	receipt := c.graphResults
 	item, ok := runtimeItemByID(c.items, id)
 	_, reserved := c.submitting[id]
@@ -131,6 +155,20 @@ func (c *RuntimeInputCoordinator) commitGraphAnswer(
 	}
 	if err := checkBinding(); err != nil {
 		return err
+	}
+	if goal != nil {
+		if c.revision == math.MaxUint64 || !reflect.DeepEqual(meta.GoalState, completed.GoalState) {
+			return errRuntimeInputChanged
+		}
+		if _, err := inspectGoalUsageLedger(goal.current, loaded); err != nil {
+			return fmt.Errorf("verify Goal usage before terminal: %w", err)
+		}
+		// Settle removes exactly this decision in one ledger revision.
+		// The subsequent dormant enqueue is a separate, retryable write.
+		if err := goal.prepare(hasPendingGoalSteering(c.items), c.revision+1); err != nil {
+			return err
+		}
+		completed.GoalState = persistedGoalState(goal.next)
 	}
 	completed.GraphInterrupt = nil
 	completed.PendingRequestIDs = proof.withoutRequest(completed.PendingRequestIDs)

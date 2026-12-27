@@ -321,15 +321,6 @@ func (s *goalService) beginTurn(
 	}
 	now = now.UTC()
 	e := s.engine
-	var coordinator *RuntimeInputCoordinator
-	var scope RuntimeInputScope
-	if continuation != nil || userSteering {
-		var ownerErr error
-		coordinator, scope, ownerErr = e.runtimeInputOwner()
-		if ownerErr != nil {
-			return QueryEvent{}, nil, ownerErr
-		}
-	}
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
@@ -340,6 +331,10 @@ func (s *goalService) beginTurn(
 			turnID,
 			e.planActiveTurnID,
 		)
+	}
+	coordinator, scope, err := e.runtimeInputOwner()
+	if err != nil {
+		return QueryEvent{}, nil, err
 	}
 	current := e.goalState
 	if current == nil || current.unavailable || current.Status != goalStatusActive {
@@ -357,8 +352,10 @@ func (s *goalService) beginTurn(
 			e.goalTurnRuntime.identity.GoalTurnID,
 		)
 	}
+	if err := e.holdGoalTurnLocked(coordinator); err != nil {
+		return QueryEvent{}, nil, err
+	}
 	var next *goalState
-	var err error
 	if continuation != nil {
 		next, err = s.beginContinuationTurn(
 			turnID,
@@ -374,9 +371,7 @@ func (s *goalService) beginTurn(
 			if userSteering {
 				resetGoalTurnEvidence(next)
 			}
-			if next.Continuation != nil &&
-				(next.Continuation.Disposition == goalContinuationDispositionPending ||
-					next.Continuation.Disposition == goalContinuationDispositionAdmitting) {
+			if next.Continuation.awaitsDelivery() {
 				next.Continuation = cloneGoalContinuationCursor(next.Continuation)
 				next.Continuation.Disposition = goalContinuationDispositionRejected
 				next.Continuation.DispositionReason = "superseded-by-new-goal-turn"
@@ -704,9 +699,10 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 	identity RuntimeEventEnvelope,
 	clock func() time.Time,
 	terminal QueryEvent,
-) (QueryEvent, QueryEvent, error) {
+	answer *graphTurnAnswer,
+) ([]QueryEvent, error) {
 	if e == nil || terminal.TerminalInfo == nil {
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf("goal terminal event is incomplete")
+		return nil, fmt.Errorf("goal terminal event is incomplete")
 	}
 	if clock == nil {
 		clock = time.Now
@@ -730,7 +726,7 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		runtime.identity.GoalTurnID != identity.GoalTurnID ||
 		current.GoalID != identity.GoalID ||
 		current.ObjectiveRevision != identity.GoalObjectiveRevision {
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf("goal terminal identity is stale")
+		return nil, fmt.Errorf("goal terminal identity is stale")
 	}
 	sequence := e.runtimeSequences[identity.ThreadID]
 	if e.runtimeState != nil {
@@ -738,13 +734,22 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 			sequence = shared
 		}
 	}
-	if sequence > math.MaxUint64-2 {
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf("runtime sequence exhausted")
+	eventCount := uint64(2)
+	if answer != nil {
+		// Delay command completion until its approval is durably retired.
+		// Keep turn_finished and the terminal adjacent, in that order.
+		if coordinatorErr != nil || coordinator != answer.coordinator || terminal.TerminalInfo.Reason != TerminalCompleted {
+			return nil, errRuntimeInputChanged
+		}
+		eventCount++
 	}
-	terminalSequence := sequence + 2
+	if sequence > math.MaxUint64-eventCount {
+		return nil, fmt.Errorf("runtime sequence exhausted")
+	}
+	terminalSequence := sequence + eventCount
 	next, err := nextGoalRevision(current, at)
 	if err != nil {
-		return QueryEvent{}, QueryEvent{}, err
+		return nil, err
 	}
 	previousActiveSince := runtime.activeSince
 	e.goalService.stopActiveIntervalLocked(next, at)
@@ -754,52 +759,47 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		next.PendingCompleteTurnID = ""
 		next.PendingCompleteObjectiveRevision = 0
 	}
-	if completeEnabled &&
-		terminal.TerminalInfo.Reason == TerminalCompleted &&
-		next.PendingCompleteTurnID == identity.GoalTurnID &&
-		next.PendingCompleteObjectiveRevision == identity.GoalObjectiveRevision &&
-		next.PendingUsageAdmission == nil &&
-		coordinatorErr == nil &&
-		coordinator != nil &&
-		!hasPendingGoalSteering(coordinator.Snapshot(scope)) &&
-		len(runtime.waiting) == 0 {
-		next.Status = goalStatusComplete
-		next.StatusReasonCode = ""
-		next.StatusReason = "matching completion request reached the safe terminal boundary"
-		resetGoalTurnEvidence(next)
-	}
-	if goalContinuationEligible(next, runtime, *terminal.TerminalInfo) {
-		if coordinatorErr != nil || coordinator == nil {
-			if coordinatorErr == nil {
-				coordinatorErr = fmt.Errorf(
-					"runtime input coordinator is unavailable",
-				)
-			}
-			runtime.activeSince = previousActiveSince
-			return QueryEvent{}, QueryEvent{}, coordinatorErr
+	prepare := func(steering bool, revision uint64) error {
+		if completeEnabled &&
+			terminal.TerminalInfo.Reason == TerminalCompleted &&
+			next.PendingCompleteTurnID == identity.GoalTurnID &&
+			next.PendingCompleteObjectiveRevision == identity.GoalObjectiveRevision &&
+			next.PendingUsageAdmission == nil && coordinatorErr == nil &&
+			!steering && len(runtime.waiting) == 0 {
+			next.Status = goalStatusComplete
+			next.StatusReasonCode = ""
+			next.StatusReason = "matching completion request reached the safe terminal boundary"
+			resetGoalTurnEvidence(next)
 		}
-		cursor, cursorErr := newGoalContinuationCursor(
-			next,
-			scope,
-			*terminal.TerminalInfo,
-			terminalSequence,
-			at,
-			coordinator.Revision(),
+		if !goalContinuationEligible(next, runtime, *terminal.TerminalInfo) {
+			return nil
+		}
+		if coordinatorErr != nil {
+			return coordinatorErr
+		}
+		cursor, err := newGoalContinuationCursor(
+			next, scope, *terminal.TerminalInfo, terminalSequence, at, revision,
 		)
-		if cursorErr != nil {
-			runtime.activeSince = previousActiveSince
-			return QueryEvent{}, QueryEvent{}, cursorErr
+		if err != nil {
+			return err
 		}
 		next.ContinuationOrdinal = cursor.ContinuationOrdinal
 		next.Continuation = cursor
+		return nil
 	}
-	if err := e.persistSessionCheckpointMessagesLocked(
-		string(terminal.TerminalInfo.Reason),
-		nil,
-		next,
-	); err != nil {
+	if answer != nil {
+		err = e.commitGraphAnswerLocked(turnID, identity, answer, &goalGraphTerminal{
+			current: current, next: next, prepare: prepare,
+		})
+	} else {
+		steering := next.PendingCompleteTurnID != "" && hasPendingGoalSteering(coordinator.Snapshot(scope))
+		if err = prepare(steering, coordinator.Revision()); err == nil {
+			err = e.persistSessionCheckpointMessagesLocked(string(terminal.TerminalInfo.Reason), nil, next)
+		}
+	}
+	if err != nil {
 		runtime.activeSince = previousActiveSince
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"persist Goal terminal boundary: %w",
 			err,
 		)
@@ -822,6 +822,17 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 	}
 
 	fixedClock := func() time.Time { return at }
+	events := make([]QueryEvent, 0, eventCount)
+	if answer != nil {
+		command, err := e.decorateRuntimeEventWithIdentityLocked(turnID, identity, fixedClock, QueryEvent{
+			Type:             EventCommandLifecycle,
+			CommandLifecycle: &CommandLifecycleEvent{CommandUUID: answer.decisionID, Phase: CommandLifecycleCompleted},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("goal command projection was rejected: %w", err)
+		}
+		events = append(events, command)
+	}
 	goalEvent, err := e.decorateRuntimeEventWithIdentityLocked(
 		turnID,
 		identity,
@@ -829,7 +840,7 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		goalLifecycleQueryEvent(GoalLifecycleTurnFinished, next),
 	)
 	if err != nil {
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"goal turn-finished projection was rejected: %w", err,
 		)
 	}
@@ -840,14 +851,14 @@ func (e *QueryEngine) commitGoalTerminalEvents(
 		terminal,
 	)
 	if err != nil {
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf("goal terminal projection was rejected: %w", err)
+		return nil, fmt.Errorf("goal terminal projection was rejected: %w", err)
 	}
 	if terminalEvent.Sequence != terminalSequence {
-		return QueryEvent{}, QueryEvent{}, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"goal terminal projection sequence mismatch",
 		)
 	}
-	return goalEvent, terminalEvent, nil
+	return append(events, goalEvent, terminalEvent), nil
 }
 
 func hasPendingGoalSteering(items []RuntimeItem) bool {

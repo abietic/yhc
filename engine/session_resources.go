@@ -125,7 +125,7 @@ func (e *QueryEngine) checkpointClosingSession() {
 		if lock != nil {
 			defer lock.Close()
 		}
-		_ = e.persistSessionCheckpoint("")
+		e.persistClosingCheckpoint()
 	}
 	e.closeActiveRecorder(true)
 }
