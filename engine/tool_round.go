@@ -268,6 +268,12 @@ func runCanonicalToolRound(
 		if outcome.usageErr != nil {
 			usageErr = errors.Join(usageErr, outcome.usageErr)
 		}
+		// Observe in model order after parallel workers finish. Attach advice
+		// only at the end of the batch, without changing any tool result.
+		if hint := input.params.repeatedToolGuard.observeSearch(outcome.search, index == len(schedule.Calls)-1); hint != nil {
+			toolResult.AfterMessages = append(toolResult.AfterMessages, hint)
+			outcome.AfterResults = append(outcome.AfterResults, hint)
+		}
 		result.outcomes = append(result.outcomes, toolRoundOutcome{
 			CallID:  planned.CallID,
 			Outcome: outcome,

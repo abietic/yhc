@@ -27,6 +27,8 @@ type toolExecutionOutcome struct {
 	// Set only at the executor boundary, after hook edits and permission checks.
 	// A synthetic, cancelled or rejected outcome cannot certify execution.
 	effectiveInputDigest string
+	// Search feedback uses only successful results, independent of approval receipts.
+	search searchObservation
 	// usageErr retains the typed admission/settlement failure through the
 	// complete tool round. It is control state, never model-visible metadata.
 	usageErr error
@@ -556,6 +558,12 @@ func executeToolCall(
 	}
 
 	outcome.Result = newToolResultMessage(toolCall, finalResult, false)
+	if params.repeatedToolGuard != nil && (canonicalToolName == "Grep" || canonicalToolName == "Glob") &&
+		len(outcome.BeforeResults) == 0 && len(outcome.AfterResults) == 0 {
+		outcome.search = searchObservation{
+			tool: canonicalToolName, input: toolArgumentsDigest(jsonInput), result: toolArgumentsDigest(finalResult),
+		}
+	}
 	if mode, ok := planModeTransition(
 		toolName,
 		toolUseID,
