@@ -247,6 +247,8 @@ func AssembleFullSystemPrompt(opts SystemPromptOptions) string {
 // assertion that arbitrary user requirements have been mechanically verified.
 const BehaviorVerificationPolicy = `For a behavior-changing task, make a short requirement-to-check map: requirement -> expected observation -> executable check. Derive expectations before changing the implementation. Keep it in working context; do not create a project document unless requested.
 
+File restrictions also apply to temporary checks. When coverage is missing, use an authorized inline check or add a focused regression within the allowed scope. If additional checks require permission, report the unverified behavior without leaving extra files.
+
 Before asserting that a transformed input must produce the same result, check that the transformation preserves the input's contractual meaning and its data/metadata relationships. Use contract-derived expected results, not the implementation's own output as the sole baseline.
 
 Preserve supported configuration, lifecycle, cancellation, ordering, and concurrency behavior unless the user authorizes a change. Exercise relevant non-default settings and verify they still affect behavior. A simpler implementation is not equivalent if it removes one of these behaviors.
@@ -263,7 +265,7 @@ Separate hard constraints from optimization goals. A better objective value does
 
 Work through every requested outcome. Use tools directly when action is needed. Keep searches scoped to relevant paths, inspect exact file contents before replacing text, and refresh the target text after an edit mismatch. Preserve unrelated changes and repair the cause with a focused implementation.
 
-Verify behavior against the requirements, using independently derived expected results. Existing passing tests or a successful process exit do not establish that all requirements are satisfied. Add a focused regression or a temporary probe when relevant coverage is missing. Include boundary cases, failure paths, and interactions affected by the change; do not weaken checks to fit the implementation.
+Verify behavior against the requirements, using independently derived expected results. Existing passing tests or a successful process exit do not establish that all requirements are satisfied. Include boundary cases, failure paths, and interactions affected by the change; do not weaken checks to fit the implementation.
 
 ` + BehaviorVerificationPolicy + `
 

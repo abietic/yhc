@@ -73,6 +73,9 @@ func TestRepeatedToolAlternatingSearchFeedback(t *testing.T) {
 	run := func(wantHint bool, calls ...*schema.ToolCall) {
 		t.Helper()
 		step++
+		for i, call := range calls {
+			call.ID = fmt.Sprintf("round-%d-%d", step, i)
+		}
 		before := executions.Load()
 		round, err := runCanonicalToolRound(t.Context(), canonicalToolRoundInput{params: params, toolCalls: calls})
 		if err != nil {
@@ -124,5 +127,28 @@ func TestRepeatedToolAlternatingSearchFeedback(t *testing.T) {
 	for i := range 3 {
 		run(false, glob("x"))
 		run(i == 2, grep("private"))
+	}
+	for _, search := range []func(string) *schema.ToolCall{grep, glob} {
+		guard.reset()
+		// Refining one half of a same-tool batch can legitimately yield
+		// the same files. Neither suppress calls nor warn on those refinements.
+		for _, p := range []string{"a", "b", "c"} {
+			run(false, search("private"), search(p))
+		}
+		for i := range 4 {
+			run(i == 2, search("private"), search("other"))
+		}
+		guard.reset()
+		run(false, search("private"), search("other"))
+		run(false, search("private"), search("other"))
+		run(false, repeatedToolTestCall("edit", "Edit", `{"file_path":"x","old_string":"a","new_string":"b"}`))
+		run(false, search("private"), search("other"))
+	}
+	guard.reset()
+	run(false, grep("first"), grep("second"))
+	run(false, grep("first"), grep("second"))
+	grepResult = "Found a new match"
+	for i := range 3 {
+		run(i == 2, grep("first"), grep("second"))
 	}
 }

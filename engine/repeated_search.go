@@ -12,13 +12,18 @@ type searchHistory struct {
 	warned bool
 }
 
-// Match three alternating Grep/Glob pairs. Both tools must keep returning
-// the same evidence and at least one must repeat its exact query. Different
-// searches can legitimately find the same files, so never deny a call here.
+// Compare each position in three search pairs. Two searches with the same
+// tool can legitimately find the same files while refining their arguments.
+// In that case require an exact cycle of two distinct queries.
 func (h *searchHistory) repeating() bool {
 	a := h.recent
-	if a[0].tool == "" || a[0].tool == a[1].tool {
+	if a[0].tool == "" {
 		return false
+	}
+	if a[0].tool == a[1].tool {
+		return a[0].input != a[1].input &&
+			a[0] == a[2] && a[2] == a[4] &&
+			a[1] == a[3] && a[3] == a[5]
 	}
 	for i := 2; i < len(a); i++ {
 		if a[i].tool != a[i-2].tool || a[i].result != a[i-2].result {
@@ -50,9 +55,13 @@ func (g *repeatedToolCallGuard) observeSearch(next searchObservation, last bool)
 		return nil
 	}
 	h.warned = true
+	content := "The last three Grep/Glob search pairs returned the same results. Use the evidence already available, or identify what is missing and try a different approach."
+	if h.recent[0].tool == h.recent[1].tool {
+		content = "The same two searches returned unchanged results three times. Use the matches already found. Read the relevant source or change the query if evidence is missing."
+	}
 	return &schema.Message{
 		Role:    schema.User,
-		Content: "The last three Grep/Glob search pairs returned the same results. Use the evidence already available, or identify what is missing and try a different approach.",
+		Content: content,
 		Extra:   map[string]any{"is_meta": true, "attachment_kind": "repeated_search"},
 	}
 }
