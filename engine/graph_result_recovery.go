@@ -30,6 +30,7 @@ type graphResultRecovery struct {
 	revision       transcript.TranscriptRevision
 	interrupt      *session.PersistedGraphInterrupt
 	settlementBase []transcript.DurableEntry
+	settlement     *transcript.MetadataEntry
 }
 
 // A result in the original transcript can contradict an older queue snapshot
@@ -87,7 +88,7 @@ func (c *RuntimeInputCoordinator) prepareGraphResultRecovery(source *graphResult
 	}
 	if item.Version != runtimeItemVersion || item.Sequence == 0 || item.Sequence > c.nextSequence ||
 		!runtimeScopesEqual(item.Scope, c.scope) || receipt.digest(item) != receipt.Digest ||
-		!receipt.matchesHistory(source.loaded.Messages, source.recorder) {
+		!receipt.matchesHistory(source.loaded.Messages, source.recorder.LatestMessageEntryIdentity) {
 		return uncertain
 	}
 	meta := session.ReadSessionMetadataFull(source.loaded)
@@ -142,10 +143,24 @@ func (r *graphResultRecovery) withoutRequest(ids []string) []string {
 	return slices.DeleteFunc(ids, func(id string) bool { return id == r.item.PermissionDecision.RequestID })
 }
 
-// commit runs under the verified ledger lease. First hide the old permission
-// in durable session metadata, then delete its checkpoint. The coordinator
-// removes the dispatch last. The settlement digest makes both cuts retryable.
-func (r *graphResultRecovery) commit() error {
+// Only this activation's own settlement append may have advanced the
+// revision that was replayed. Check both the original prefix and exact entry.
+func (r *graphResultRecovery) matchesRevision(loaded *transcript.LoadResult) bool {
+	if loaded.Revision == r.revision {
+		return true
+	}
+	n := len(r.settlementBase)
+	if r.settlement == nil || n == 0 || len(loaded.Entries) != n+1 {
+		return false
+	}
+	last := loaded.Entries[n]
+	return last.Kind == "metadata" && last.MetaKey == r.settlement.Key && last.MetaValue == r.settlement.Value &&
+		reflect.DeepEqual(r.settlementBase, loaded.Entries[:n])
+}
+
+// Under the ledger lease, hide the old permission in durable metadata.
+// A lost acknowledgement must remain retryable without a duplicate append.
+func (r *graphResultRecovery) commitSettlement() error {
 	current, err := newProjectGraphCheckpointStore(r.checkpoint.path, r.item.Scope, r.checkpoint.clock)
 	if err != nil {
 		return err
@@ -155,18 +170,8 @@ func (r *graphResultRecovery) commit() error {
 		return err
 	}
 	meta := session.ReadSessionMetadataFull(loaded)
-	if !r.matches(current, meta) || len(loaded.Corruptions) != 0 {
+	if !r.matches(current, meta) || len(loaded.Corruptions) != 0 || !r.matchesRevision(loaded) {
 		return graphDecisionReviewError(r.item)
-	}
-	// Even a previously settled source must still match the revision that
-	// was replayed. Only this activation's own metadata append may advance
-	// it on a retry after an interrupted commit.
-	if loaded.Revision != r.revision {
-		n := len(r.settlementBase)
-		if meta.GraphResultSettlement == "" || n == 0 || len(loaded.Entries) != n+1 ||
-			!reflect.DeepEqual(r.settlementBase, loaded.Entries[:n]) {
-			return graphDecisionReviewError(r.item)
-		}
 	}
 	var entry *transcript.MetadataEntry
 	if meta.GraphResultSettlement == "" {
@@ -179,12 +184,33 @@ func (r *graphResultRecovery) commit() error {
 		if err != nil {
 			return err
 		}
+		r.settlement = entry
 	}
 	if err := r.recorder.CommitMetadataAtRevision(loaded.Revision, entry); err != nil {
 		if errors.Is(err, transcript.ErrTranscriptRevisionChanged) || errors.Is(err, filelease.ErrBusy) || errors.Is(err, errors.ErrUnsupported) {
 			return fmt.Errorf("%w: %w", graphDecisionReviewError(r.item), err)
 		}
 		return err
+	}
+	return nil
+}
+
+// A transaction can release its descriptor before the provider returns.
+// Confirm the authoritative settlement again under the stable write lease,
+// then retain that lease until the ledger has retired the dispatch too.
+func (r *graphResultRecovery) retireCheckpoint() error {
+	loaded, err := r.recorder.LoadRefProjection()
+	if err != nil {
+		return err
+	}
+	current, err := newProjectGraphCheckpointStore(r.checkpoint.path, r.item.Scope, r.checkpoint.clock)
+	if err != nil {
+		return err
+	}
+	meta := session.ReadSessionMetadataFull(loaded)
+	if len(loaded.Corruptions) != 0 || !r.matchesRevision(loaded) ||
+		!r.matches(current, meta) || meta.GraphResultSettlement != r.receipt.Digest {
+		return graphDecisionReviewError(r.item)
 	}
 	return current.Delete(context.Background(), current.checkpointID)
 }

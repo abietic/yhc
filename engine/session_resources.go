@@ -108,12 +108,26 @@ func (e *QueryEngine) stopSessionHooks() {
 }
 
 func (e *QueryEngine) checkpointClosingSession() {
-	if e.lifetime.persist && !e.administrationOnly {
+	if !e.lifetime.persist {
+		return
+	}
+	if !e.administrationOnly {
+		c, _, err := e.runtimeInputOwner()
+		if err != nil {
+			e.closeActiveRecorder(false)
+			return
+		}
+		lock, err := c.takeClosingLease()
+		if err != nil {
+			e.closeActiveRecorder(false)
+			return
+		}
+		if lock != nil {
+			defer lock.Close()
+		}
 		_ = e.persistSessionCheckpoint("")
 	}
-	if e.lifetime.persist {
-		e.closeActiveRecorder(true)
-	}
+	e.closeActiveRecorder(true)
 }
 
 func (e *QueryEngine) stopSettingsWatcher() {

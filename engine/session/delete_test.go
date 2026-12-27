@@ -204,7 +204,7 @@ func TestDeleteSession_PreflightRejectsUnsafeOwnedTargetsWithoutMutation(t *test
 		t.Fatal(err)
 	}
 
-	for _, suffix := range []string{"", ".tmp", runtimeInputSidecarSuffix, runtimeInputLockSuffix, projectGraphSidecarSuffix} {
+	for _, suffix := range []string{"", ".tmp", runtimeInputSidecarSuffix, runtimeInputLockSuffix, transcriptLockSuffix, projectGraphSidecarSuffix} {
 		t.Run(suffix, func(t *testing.T) {
 			id := "unsafe" + strings.ReplaceAll(suffix, ".", "-")
 			transcriptPath := filepath.Join(dir, id+".jsonl")
@@ -393,18 +393,20 @@ func TestDeleteSession_RemovesRuntimeAndProjectGraphSidecars(t *testing.T) {
 		}
 	}
 
-	lockPath := rec.Path() + runtimeInputLockSuffix
-	if err := os.WriteFile(lockPath, []byte("unrelated"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DeleteSession(DeleteOptions{SessionID: sessionID, Dir: dir}); err == nil {
-		t.Fatal("nonempty lock must prevent deletion")
-	}
-	if _, err := os.Stat(rec.Path()); err != nil {
-		t.Fatalf("preflight removed transcript: %v", err)
-	}
-	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
-		t.Fatal(err)
+	for _, suffix := range []string{runtimeInputLockSuffix, transcriptLockSuffix} {
+		lockPath := rec.Path() + suffix
+		if err := os.WriteFile(lockPath, []byte("unrelated"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DeleteSession(DeleteOptions{SessionID: sessionID, Dir: dir}); err == nil {
+			t.Fatalf("nonempty %s must prevent deletion", suffix)
+		}
+		if _, err := os.Stat(rec.Path()); err != nil {
+			t.Fatalf("preflight removed transcript: %v", err)
+		}
+		if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := DeleteSession(DeleteOptions{
 		SessionID: sessionID,
@@ -415,6 +417,7 @@ func TestDeleteSession_RemovesRuntimeAndProjectGraphSidecars(t *testing.T) {
 	for _, suffix := range []string{
 		runtimeInputSidecarSuffix,
 		runtimeInputLockSuffix,
+		transcriptLockSuffix,
 		projectGraphSidecarSuffix,
 	} {
 		if _, err := os.Stat(rec.Path() + suffix); !os.IsNotExist(err) {

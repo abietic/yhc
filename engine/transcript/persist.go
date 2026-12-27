@@ -472,6 +472,8 @@ func loadTranscriptFileContext(
 	return loadTranscriptFileContextMode(ctx, path, true)
 }
 
+const maxTranscriptLine = 8 * 1024 * 1024
+
 func loadTranscriptFileContextMode(
 	ctx context.Context,
 	path string,
@@ -494,7 +496,7 @@ func loadTranscriptFileContextMode(
 
 	revisionHash := sha256.New()
 	scanner := bufio.NewScanner(io.TeeReader(f, revisionHash))
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxTranscriptLine)
 	result := &LoadResult{
 		Entries:                 make([]DurableEntry, 0),
 		Messages:                make([]*schema.Message, 0),
@@ -1270,7 +1272,7 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 // Recovery owns the ledger lease until the graph checkpoint and decision
 // are retired. A rewrite cannot supersede its newly confirmed transcript
 // during that interval, even after the recorder closes the descriptor.
-func lockTranscriptRewrite(path string) (*filelease.EmptyLock, error) {
+func lockTranscriptRewrite(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -1278,7 +1280,15 @@ func lockTranscriptRewrite(path string) (*filelease.EmptyLock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lock transcript for replacement: %w", err)
 	}
-	return lock, nil
+	gate, err := filelease.TryTranscript(path, true)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() {
+		gate.Close()
+		lock.Close()
+	}, nil
 }
 
 func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Replacement) error {
@@ -1286,11 +1296,11 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 	if path == "" {
 		return nil
 	}
-	lock, err := lockTranscriptRewrite(path)
+	unlock, err := lockTranscriptRewrite(path)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer unlock()
 	if r.file != nil {
 		_ = r.file.Close()
 		r.file = nil
@@ -1583,6 +1593,11 @@ func (r *Recorder) ensureFileOpen() error {
 		return nil
 	}
 	if r.partialLineRepairPending {
+		lock, err := filelease.TryTranscript(path, true)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
 		if err := truncatePartialJSONLLine(path); err != nil &&
 			!errors.Is(err, os.ErrNotExist) {
 			return err
@@ -1722,17 +1737,25 @@ func truncatePartialJSONLLine(path string) error {
 	return file.Truncate(0)
 }
 
+func (r *Recorder) syncTranscriptFile(file *os.File) error {
+	if r.syncFile != nil {
+		return r.syncFile(file)
+	}
+	return file.Sync()
+}
+
+func (r *Recorder) syncTranscriptDir(dir string) error {
+	if r.syncDir != nil {
+		return r.syncDir(dir)
+	}
+	return syncDirectory(dir)
+}
+
 func (r *Recorder) syncOpenFileAndParent() error {
 	if r == nil || r.file == nil {
 		return nil
 	}
-	syncFile := r.syncFile
-	if syncFile == nil {
-		syncFile = func(file *os.File) error {
-			return file.Sync()
-		}
-	}
-	if err := syncFile(r.file); err != nil {
+	if err := r.syncTranscriptFile(r.file); err != nil {
 		return &DurabilityUncertainError{
 			Operation: "sync transcript file",
 			Err:       err,
@@ -1741,12 +1764,7 @@ func (r *Recorder) syncOpenFileAndParent() error {
 	if !r.parentDirSyncPending {
 		return nil
 	}
-	syncDir := r.syncDir
-	if syncDir == nil {
-		syncDir = syncDirectory
-	}
-	parent := filepath.Dir(r.Path())
-	if err := syncDir(parent); err != nil {
+	if err := r.syncTranscriptDir(filepath.Dir(r.Path())); err != nil {
 		return &DurabilityUncertainError{
 			Operation: "sync transcript directory",
 			Err:       err,
@@ -1793,11 +1811,11 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 	if path == "" {
 		return nil
 	}
-	lock, err := lockTranscriptRewrite(path)
+	unlock, err := lockTranscriptRewrite(path)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer unlock()
 
 	// Close existing handle so rename works.
 	if r.file != nil {
@@ -2143,11 +2161,7 @@ func (r *Recorder) branchProjectionWithState(
 		}
 	}
 
-	syncFile := r.syncFile
-	if syncFile == nil {
-		syncFile = func(file *os.File) error { return file.Sync() }
-	}
-	if err := syncFile(f); err != nil {
+	if err := r.syncTranscriptFile(f); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("sync: %w", err)
 	}
@@ -2164,11 +2178,7 @@ func (r *Recorder) branchProjectionWithState(
 		}
 		return nil, fmt.Errorf("commit fork transcript: %w", err)
 	}
-	syncDir := r.syncDir
-	if syncDir == nil {
-		syncDir = syncDirectory
-	}
-	if err := syncDir(filepath.Dir(newPath)); err != nil {
+	if err := r.syncTranscriptDir(filepath.Dir(newPath)); err != nil {
 		return nil, &DurabilityUncertainError{
 			Operation: "sync fork transcript directory",
 			Err:       err,

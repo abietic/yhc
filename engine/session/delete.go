@@ -22,6 +22,7 @@ import (
 const (
 	runtimeInputSidecarSuffix = filelease.RuntimeInputSuffix
 	runtimeInputLockSuffix    = filelease.RuntimeInputLockSuffix
+	transcriptLockSuffix      = filelease.TranscriptLockSuffix
 	projectGraphSidecarSuffix = ".project-graph-checkpoint.json"
 	mediaSidecarSuffix        = ".media"
 	maxMediaDeleteEntries     = 262_144
@@ -158,7 +159,7 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		// Recover the validated, transcript-owned small sidecars on retry.
 		resumeCleanup := false
 		if opts.transcriptOnly {
-			for _, suffix := range []string{".tmp", runtimeInputSidecarSuffix, runtimeInputLockSuffix, projectGraphSidecarSuffix} {
+			for _, suffix := range []string{".tmp", runtimeInputSidecarSuffix, runtimeInputLockSuffix, transcriptLockSuffix, projectGraphSidecarSuffix} {
 				if _, statErr := os.Lstat(transcriptPath + suffix); statErr == nil {
 					resumeCleanup = true
 					break
@@ -245,6 +246,11 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 		return nil, fmt.Errorf("lock session inputs before deletion: %w", err)
 	}
 	defer inputLock.Close()
+	writeLock, err := filelease.TryTranscript(transcriptPath, true)
+	if err != nil {
+		return nil, fmt.Errorf("lock transcript before deletion: %w", err)
+	}
+	defer writeLock.Close()
 
 	// Remove the transcript file.
 	transcriptRemoved := false
@@ -290,6 +296,9 @@ func DeleteSession(opts DeleteOptions) (*DeleteResult, error) {
 				removeErr,
 			))
 		}
+	}
+	if err := writeLock.Remove(); err != nil {
+		return cleanupFailure(fmt.Errorf("remove transcript write lock: %w", err))
 	}
 	if err := inputLock.Remove(); err != nil {
 		return cleanupFailure(fmt.Errorf("remove session input lock: %w", err))
@@ -822,6 +831,7 @@ func preflightSessionDeleteTargets(
 		{path: transcriptPath + ".tmp", description: "sidecar \".tmp\""},
 		{path: transcriptPath + runtimeInputSidecarSuffix, description: "sidecar \"" + runtimeInputSidecarSuffix + "\""},
 		{path: transcriptPath + runtimeInputLockSuffix, description: "runtime input lock"},
+		{path: transcriptPath + transcriptLockSuffix, description: "transcript write lock"},
 		{path: transcriptPath + projectGraphSidecarSuffix, description: "sidecar \"" + projectGraphSidecarSuffix + "\""},
 	}
 
@@ -844,8 +854,8 @@ func preflightSessionDeleteTargets(
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return "", nil, fmt.Errorf("preflight session %s is not a regular file", target.description)
 		}
-		if target.path == transcriptPath+runtimeInputLockSuffix && info.Size() != 0 {
-			return "", nil, errors.New("preflight session runtime input lock is not empty")
+		if (target.path == transcriptPath+runtimeInputLockSuffix || target.path == transcriptPath+transcriptLockSuffix) && info.Size() != 0 {
+			return "", nil, fmt.Errorf("preflight session %s is not empty", target.description)
 		}
 		if target.path == transcriptPath {
 			transcriptInfo = info

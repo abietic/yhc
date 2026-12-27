@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +12,31 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/tools"
 )
+
+func TestTerminalCheckpointFailurePrecedesReduction(t *testing.T) {
+	eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), TranscriptDir: t.TempDir()})
+	defer eng.Close()
+	// This command has no earlier model-loop checkpoint. Its only terminal
+	// write fails before any byte can be recorded.
+	if err := os.Mkdir(eng.GetTranscript().Path(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	events := drainRuntimeEvents(t, eng, "/help")
+	snapshot := eng.RuntimeSnapshot()
+	last := snapshot.Threads[snapshot.ActiveThreadID].LastTerminal
+	terminals := 0
+	for _, event := range events {
+		if event.Type == EventTerminal {
+			terminals++
+			if event.TerminalInfo == nil || event.TerminalInfo.Reason != TerminalPersistenceError || event.TerminalInfo.Err == nil {
+				t.Fatalf("unexpected terminal: %+v", event.TerminalInfo)
+			}
+		}
+	}
+	if terminals != 1 || last == nil || last.Reason != TerminalPersistenceError || eng.RuntimeStateError() != nil {
+		t.Fatalf("terminal count %d, reducer=%+v, error=%v", terminals, last, eng.RuntimeStateError())
+	}
+}
 
 func TestQueryEngineEmitsStableRuntimeIdentityAcrossTurns(t *testing.T) {
 	fixed := time.Date(2026, 7, 10, 14, 0, 0, 0, time.FixedZone("CST", 8*60*60))

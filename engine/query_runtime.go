@@ -39,6 +39,9 @@ type canonicalQueryRuntime struct {
 	// Later tool nodes in the same invocation must keep the history accumulated
 	// after resume instead of resetting to the submit-time message snapshot.
 	projectGraphResumeRestored bool
+	// The tool node owns the original outcomes. Reconciliation adds queued
+	// input and attachments to the same model-visible history before sealing it.
+	recordReconciledResults func() error
 }
 
 func newCanonicalQueryRuntime(

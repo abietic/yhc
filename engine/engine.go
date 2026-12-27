@@ -1576,6 +1576,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		params.modelDispatchGuard = e.checkModelDispatch
 		params.modelCompactionGuard = e.checkModelCompaction
+		graphBatchEnd := -1
 		if isGraphResume {
 			defer inputCoordinator.releaseGraphResults()
 			params.recordGraphResults = func(round projectGraphRound, tool canonicalToolRoundResult, previous *graphResultReceipt) error {
@@ -1585,8 +1586,32 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					// No fully committed batch. A crash still requires review.
 					return nil
 				}
-				return inputCoordinator.recordGraphResults(params.ProjectGraphCheckpoint, e.transcript, messages, round, tool, previous)
+				if active, ok := params.ProjectGraphCheckpoint.ActiveInterrupt(); ok && active.PlanApproval != nil {
+					// A Plan transition may have checkpointed the pre-tool
+					// conversation. Seal the new mode with its actual result count.
+					if err := e.persistSessionCheckpointMessages("running", messages); err != nil {
+						return err
+					}
+				}
+				if err := inputCoordinator.recordGraphResults(params.ProjectGraphCheckpoint, e.transcript, messages, round, tool, previous); err != nil {
+					return err
+				}
+				if inputCoordinator.hasGraphResults(initialRuntimeItemID) {
+					graphBatchEnd = len(messages)
+				}
+				return nil
 			}
+		}
+		compactBoundaryCheckpointPending := false
+		pendingGraphAnswer := func(messages []*schema.Message) bool {
+			if !isGraphResume || emitter.identity.GoalID != "" || compactBoundaryCheckpointPending ||
+				transcriptNeedsCheckpoint || transcriptPersistenceErr != nil || fileStateSnapshotRepairRequired.Load() ||
+				graphBatchEnd != persistedMessageCount || len(messages) != graphBatchEnd+1 ||
+				!inputCoordinator.hasGraphResults(initialRuntimeItemID) {
+				return false
+			}
+			last := messages[persistedMessageCount]
+			return last != nil && last.Role == schema.Assistant && len(last.ToolCalls) == 0 && !isAPIErrorMessage(last)
 		}
 		params.commitProviderOrigin = func(origin providerorigin.Origin) error {
 			messages := history.Messages()
@@ -1604,6 +1629,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}
 			if err := e.transcript.StageAssistantOrigin(assistant, origin); err != nil {
 				return err
+			}
+			if pendingGraphAnswer(messages) {
+				return nil
 			}
 			fullCheckpoint := transcriptNeedsCheckpoint ||
 				fileStateSnapshotRepairRequired.Load() ||
@@ -1676,7 +1704,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			}
 		}
 
-		compactBoundaryCheckpointPending := false
 		terminal := queryWithKernel(queryCtx, params, func(evt QueryEvent) {
 			eventTranscriptPersisted := false
 			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
@@ -1730,6 +1757,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			} else if !compactBoundaryCheckpointPending &&
 				shouldCheckpointTranscript(evt) {
 				checkpointMessages := history.Messages()
+				if evt.Type == EventAssistant && pendingGraphAnswer(checkpointMessages) {
+					emitter.Emit(evt)
+					return
+				}
 				var err error
 				fullCheckpoint := transcriptNeedsCheckpoint ||
 					fileStateSnapshotRepairRequired.Load() ||
@@ -1776,104 +1807,118 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			return
 		}
 		finalMessages := history.Messages()
-		var finalTranscriptErr error
-		if compactBoundaryCheckpointPending {
-			finalTranscriptErr = e.recordTranscriptBoundary(
-				transcript.LifecycleCompact,
-				finalMessages,
-			)
-			if finalTranscriptErr == nil {
-				fileStateSnapshotRepairRequired.Store(false)
-			}
-		} else if transcriptNeedsCheckpoint ||
-			fileStateSnapshotRepairRequired.Load() ||
-			len(finalMessages) < persistedMessageCount {
-			finalTranscriptErr = e.recordTranscriptBoundary(
-				transcript.LifecycleCheckpoint,
-				finalMessages,
-			)
-			if finalTranscriptErr == nil {
-				fileStateSnapshotRepairRequired.Store(false)
+		graphCommit := terminal.Reason == TerminalCompleted && terminal.Err == nil &&
+			pendingGraphAnswer(finalMessages)
+		if graphCommit {
+			if err := e.commitGraphAnswer(turnAbortController.Ctx, turnID, emitter.identity, inputCoordinator, initialRuntimeItemID, finalMessages); err != nil {
+				terminal = Terminal{
+					Reason: TerminalPersistenceError, TurnCount: terminal.TurnCount, MaxTurns: terminal.MaxTurns,
+					Err: err,
+				}
+				finishPromptHooks()
+				emitter.emitCheckpointedTerminal(terminal)
+				return
 			}
 		} else {
-			finalTranscriptErr = e.recordTranscriptMessages(
-				finalMessages[persistedMessageCount:],
-			)
-		}
-		if finalTranscriptErr == nil {
-			transcriptPersistenceErr = nil
-			if checkpointErr := e.persistSessionCheckpointMessages(
-				string(terminal.Reason),
-				finalMessages,
-			); checkpointErr != nil {
-				transcriptPersistenceErr = checkpointErr
-				terminal = Terminal{
-					Reason:    TerminalPersistenceError,
-					TurnCount: terminal.TurnCount,
-					MaxTurns:  terminal.MaxTurns,
-					Err: fmt.Errorf(
-						"persist final session checkpoint: %w",
-						checkpointErr,
-					),
+			var finalTranscriptErr error
+			if compactBoundaryCheckpointPending {
+				finalTranscriptErr = e.recordTranscriptBoundary(
+					transcript.LifecycleCompact,
+					finalMessages,
+				)
+				if finalTranscriptErr == nil {
+					fileStateSnapshotRepairRequired.Store(false)
 				}
-			}
-		} else {
-			transcriptPersistenceErr = finalTranscriptErr
-			terminal = Terminal{
-				Reason:    TerminalPersistenceError,
-				TurnCount: terminal.TurnCount,
-				MaxTurns:  terminal.MaxTurns,
-				Err: fmt.Errorf(
-					"persist final transcript checkpoint: %w",
-					finalTranscriptErr,
-				),
-			}
-		}
-
-		e.mu.Lock()
-		e.messages = finalMessages
-		e.transcriptCheckpointRequired = transcriptPersistenceErr != nil
-		e.mu.Unlock()
-
-		if transcriptPersistenceErr == nil &&
-			turnKernel.kind() == queryKernelProjectGraph &&
-			e.projectGraphCheckpoint != nil &&
-			terminal.Reason != TerminalWaitingInput {
-			if checkpointErr := e.projectGraphCheckpoint.Delete(
-				context.WithoutCancel(queryCtx),
-				e.projectGraphCheckpoint.checkpointID,
-			); checkpointErr != nil {
-				transcriptPersistenceErr = checkpointErr
-				terminal = Terminal{
-					Reason:    TerminalPersistenceError,
-					TurnCount: terminal.TurnCount,
-					MaxTurns:  terminal.MaxTurns,
-					Err: fmt.Errorf(
-						"delete completed project graph checkpoint: %w",
-						checkpointErr,
-					),
+			} else if transcriptNeedsCheckpoint ||
+				fileStateSnapshotRepairRequired.Load() ||
+				len(finalMessages) < persistedMessageCount {
+				finalTranscriptErr = e.recordTranscriptBoundary(
+					transcript.LifecycleCheckpoint,
+					finalMessages,
+				)
+				if finalTranscriptErr == nil {
+					fileStateSnapshotRepairRequired.Store(false)
 				}
+			} else {
+				finalTranscriptErr = e.recordTranscriptMessages(
+					finalMessages[persistedMessageCount:],
+				)
 			}
-		}
-		if isGraphResume && initialRuntimeItemID != "" {
-			if transcriptPersistenceErr == nil {
-				if settleErr := inputCoordinator.Settle(initialRuntimeItemID); settleErr != nil {
-					transcriptPersistenceErr = settleErr
+			if finalTranscriptErr == nil {
+				transcriptPersistenceErr = nil
+				if checkpointErr := e.persistSessionCheckpointMessages(
+					string(terminal.Reason),
+					finalMessages,
+				); checkpointErr != nil {
+					transcriptPersistenceErr = checkpointErr
 					terminal = Terminal{
 						Reason:    TerminalPersistenceError,
 						TurnCount: terminal.TurnCount,
 						MaxTurns:  terminal.MaxTurns,
 						Err: fmt.Errorf(
-							"settle project graph decision: %w",
-							settleErr,
+							"persist final session checkpoint: %w",
+							checkpointErr,
+						),
+					}
+				}
+			} else {
+				transcriptPersistenceErr = finalTranscriptErr
+				terminal = Terminal{
+					Reason:    TerminalPersistenceError,
+					TurnCount: terminal.TurnCount,
+					MaxTurns:  terminal.MaxTurns,
+					Err: fmt.Errorf(
+						"persist final transcript checkpoint: %w",
+						finalTranscriptErr,
+					),
+				}
+			}
+
+			e.mu.Lock()
+			e.messages = finalMessages
+			e.transcriptCheckpointRequired = transcriptPersistenceErr != nil
+			e.mu.Unlock()
+
+			if transcriptPersistenceErr == nil &&
+				turnKernel.kind() == queryKernelProjectGraph &&
+				e.projectGraphCheckpoint != nil &&
+				terminal.Reason != TerminalWaitingInput {
+				if checkpointErr := e.projectGraphCheckpoint.Delete(
+					context.WithoutCancel(queryCtx),
+					e.projectGraphCheckpoint.checkpointID,
+				); checkpointErr != nil {
+					transcriptPersistenceErr = checkpointErr
+					terminal = Terminal{
+						Reason:    TerminalPersistenceError,
+						TurnCount: terminal.TurnCount,
+						MaxTurns:  terminal.MaxTurns,
+						Err: fmt.Errorf(
+							"delete completed project graph checkpoint: %w",
+							checkpointErr,
 						),
 					}
 				}
 			}
-			if transcriptPersistenceErr != nil {
-				// A failed commit must never turn a dispatch back into permission
-				// to execute. Leave the original phase for cold recovery.
-				e.blockRuntimeInput(inputCoordinator, transcriptPersistenceErr)
+			if isGraphResume && initialRuntimeItemID != "" {
+				if transcriptPersistenceErr == nil {
+					if settleErr := inputCoordinator.Settle(initialRuntimeItemID); settleErr != nil {
+						transcriptPersistenceErr = settleErr
+						terminal = Terminal{
+							Reason:    TerminalPersistenceError,
+							TurnCount: terminal.TurnCount,
+							MaxTurns:  terminal.MaxTurns,
+							Err: fmt.Errorf(
+								"settle project graph decision: %w",
+								settleErr,
+							),
+						}
+					}
+				}
+				if transcriptPersistenceErr != nil {
+					// A failed commit must never turn a dispatch back into permission
+					// to execute. Leave the original phase for cold recovery.
+					e.blockRuntimeInput(inputCoordinator, transcriptPersistenceErr)
+				}
 			}
 		}
 
@@ -1923,11 +1968,15 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 
 		finishPromptHooks()
 		// Emit terminal as the final event so callers can observe why the loop ended.
-		emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
+		if graphCommit || !isGraphResume && emitter.identity.GoalID == "" && terminal.Reason == TerminalCompleted {
+			emitter.emitCheckpointedTerminal(terminal)
+		} else {
+			emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
+		}
 
 		// Send completion notification.
 		if e.config.NotifyManager != nil &&
-			terminal.Reason != TerminalWaitingInput {
+			terminal.Reason != TerminalWaitingInput && terminal.Reason != TerminalPersistenceError {
 			notify.NotifyCompletion(e.config.NotifyManager, e.config.SessionID, "Turn completed")
 		}
 	}()
@@ -2291,6 +2340,7 @@ func (e *QueryEngine) Close() {
 	persist = persist && (e.inputCoordinator != nil || e.inputCoordinatorErr == nil) &&
 		!errors.Is(e.inputCoordinatorErr, ErrToolExecutionUncertain) &&
 		!errors.Is(e.inputCoordinatorErr, errGraphResultsNotRecorded) &&
+		!errors.Is(e.inputCoordinatorErr, errGraphTurnCommit) &&
 		(e.inputCoordinator == nil || !e.inputCoordinator.stale.Load())
 	if !persist {
 		e.pendingRestoreActivation = nil

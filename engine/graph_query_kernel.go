@@ -510,9 +510,8 @@ func runProjectGraphQueryToolRound(
 	case afterToolContinue:
 		result.Decision = projectGraphAfterToolContinue
 		if (len(decisions) != 0 || previous != nil) && !runtime.model.shouldPreventContinuation && runtime.params.recordGraphResults != nil {
-			if err := runtime.params.recordGraphResults(round, runtime.tool, previous); err != nil {
-				runtime.terminal = &Terminal{Reason: TerminalPersistenceError, Err: fmt.Errorf("%w: %w", errGraphResultsNotRecorded, err)}
-				return projectGraphToolRound{}, runtime.terminal.Err
+			runtime.recordReconciledResults = func() error {
+				return runtime.params.recordGraphResults(round, runtime.tool, previous)
 			}
 		}
 	case afterToolReturn:
@@ -600,6 +599,15 @@ func reconcileProjectGraphQueryRound(
 				yield:        runtime.yield,
 			},
 		)
+		if record := runtime.recordReconciledResults; record != nil {
+			runtime.recordReconciledResults = nil
+			if decision.action == canonicalLoopContinue {
+				if err := record(); err != nil {
+					runtime.terminal = &Terminal{Reason: TerminalPersistenceError, Err: fmt.Errorf("%w: %w", errGraphResultsNotRecorded, err)}
+					return projectGraphReconcileRound{}, runtime.terminal.Err
+				}
+			}
+		}
 	default:
 		return projectGraphReconcileRound{}, fmt.Errorf(
 			"invalid project graph query reconcile phase %q",

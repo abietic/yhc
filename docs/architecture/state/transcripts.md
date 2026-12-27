@@ -145,6 +145,14 @@ A successful write also requires the plugin's commit acknowledgement. If the
 acknowledgement is lost, reopen the same backend to inspect its committed history.
 See the [transactional journal](../../../engine/transcript/transactional_journal.go).
 
+- [`CommitTurn`](../../../engine/transcript/turn_commit.go) publishes a
+  [verified tool batch and its answer](../runtime/input-queue.md#审批后的终答何时算成功)
+  in two steps. Each step copies the original bytes to a private file, appends
+  the new records and replaces the projection. This costs two full copies for
+  an eligible turn. The second step publishes the assistant entry, its origin
+  binding and completed session metadata together. After an uncertain commit,
+  reopen the session before sending more input. A repair checkpoint from
+  the old handle could overwrite the only committed answer.
 - `RecordMessages` appends role-derived message envelopes. Production
   checkpoints append and sync only messages not already durable, so transcript
   growth is proportional to actual history rather than repeated full-state

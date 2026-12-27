@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestRuntimeInputLedgerCloseSerializesFirstWrite(t *testing.T) {
+	cfg := RuntimeInputCoordinatorConfig{SessionID: "race", Path: filepath.Join(t.TempDir(), "new", "inputs.json")}
+	open := func() *RuntimeInputCoordinator {
+		c, err := NewRuntimeInputCoordinator(cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	closing, other := open(), open()
+	lock, err := closing.takeClosingLease()
+	if err != nil || lock == nil {
+		t.Fatalf("closing without an existing ledger: lock=%v err=%v", lock, err)
+	}
+	defer lock.Close()
+	if _, err := other.Enqueue(runtimePromptTestItem("stale", RuntimePriorityNext, false)); !errors.Is(err, errRuntimeInputChanged) {
+		t.Fatalf("first ledger writer crossed the closing checkpoint: %v", err)
+	}
+	lock.Close()
+	if _, err := open().Enqueue(runtimePromptTestItem("fresh", RuntimePriorityNext, false)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRuntimeInputLedgerOnlyOneWriterCommitsARevision(t *testing.T) {
 	cfg := RuntimeInputCoordinatorConfig{SessionID: "race", Path: filepath.Join(t.TempDir(), "inputs.json")}
 	open := func() *RuntimeInputCoordinator {
