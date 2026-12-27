@@ -50,6 +50,41 @@ test('pairing is additional evidence for two passing workbenches of the same bui
   assert.equal(verify([web,desktop,paired]).status,'fail');
 });
 
+test('native content, not a taller emulated viewport, bounds the history and Session facts drafts', () => {
+  const items = reports();
+  const r = items[0].result;
+  const box = (left,top,right,bottom) => ({left,top,right,bottom});
+  r.schema = 2;
+  assert.equal(verify(items).status,'pass');
+  r.schema = 3;
+  r.viewport = {width:1440,height:920};
+  r.bounds = {
+    content:{...r.viewport}, viewport:{...r.viewport}, visible:true, zoom:1,
+    timeline:box(240,58,1066,737), composer:box(256,749,1050,896),
+    prompt:box(271,767,1035,814), send:box(950,849,1034,883), footer:box(12,882,228,908),
+  };
+  r.panel = {...r.panel, bounds:structuredClone(r.bounds)};
+  const failed = structuredClone(items);
+  failed[0].boundsFailure = {issue:'viewport'};
+  assert.equal(verify(failed).status,'fail');
+  assert.equal(verify(items).status,'pass');
+  for (const mutate of [
+    x=>x.schema=2, x=>delete x.schema, x=>delete x.bounds, x=>delete x.panel.bounds, x=>delete x.viewport,
+    x=>x.panel.bounds.content.height=x.panel.bounds.viewport.height=960,
+    x=>x.viewport.height=960, x=>x.bounds.content.width=1439,
+    x=>x.bounds.visible=false, x=>x.bounds.zoom=1.25, x=>delete x.bounds.footer,
+    x=>x.panel.bounds.footer.bottom=921, x=>x.bounds.prompt.top=-1,
+    x=>x.bounds.composer.bottom=913, x=>x.bounds.composer.left+=10,
+    x=>x.panel.bounds.send.bottom=923, x=>x.bounds.timeline.bottom=x.bounds.composer.top,
+    x=>x.bounds.send.bottom=null, x=>x.bounds.content.height='920',
+    x=>{ x.viewport.height=x.bounds.viewport.height=960; x.bounds.composer.bottom=936; x.bounds.send.bottom=923; },
+  ]) {
+    const bad = structuredClone(items);
+    mutate(bad[0].result);
+    assert.equal(verify(bad).status,'fail',String(mutate));
+  }
+});
+
 test('reject incomplete observations, stale projects, bridge leaks, listener changes and cleanup misses', () => {
   for (const change of [
     r=>r.observations.pop(),r=>r.observations[4]=r.observations[3],r=>r.observations[4].project='alpha',

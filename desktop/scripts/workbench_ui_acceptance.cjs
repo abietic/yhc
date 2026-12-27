@@ -1839,6 +1839,30 @@ async function main() {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       }
       const settleHeldTurn = page => settleHeldReply(page, heldTurns, 'startTurn');
+      await check(`${surface} scrolling history leaves space above a full-width draft`, async () => {
+        const page = await createPage(surface, true);
+        try {
+          const prompt = page.locator('#prompt');
+          await prompt.fill('保留输入框的宽度和选区');
+          await prompt.evaluate(n => n.setSelectionRange(2, 6));
+          for (const [width, height, gap, inset] of [[1440, 920, 12, 16], [700, 560, 8, 12]]) {
+            await page.setViewportSize({width, height});
+            const layout = await page.evaluate(() => {
+              const box = id => document.getElementById(id).getBoundingClientRect();
+              const history = box('timeline'), composer = box('composer');
+              const input = document.getElementById('prompt');
+              return {
+                gap:composer.top - history.bottom,
+                insets:[composer.left - history.left, history.right - composer.right],
+                visible:composer.bottom <= innerHeight - 8 && box('send').bottom <= composer.bottom,
+                selection:[input.selectionStart, input.selectionEnd],
+              };
+            });
+            assert.deepEqual(layout, {gap, insets:[inset, inset], visible:true, selection:[2,6]});
+          }
+        } finally { await page.close(); }
+      });
+
       await check(`${surface} duplicate ordinary Send shares its unchanged draft request`, async () => {
         const page = await createPage(surface, true);
         try {

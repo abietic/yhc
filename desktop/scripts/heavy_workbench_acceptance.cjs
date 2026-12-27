@@ -17,12 +17,12 @@ const {
 } = require('./unpacked_lifecycle_smoke.cjs');
 
 const { BACKEND_GRACEFUL_STOP_TIMEOUT_MS, BACKEND_FORCE_EXIT_TIMEOUT_MS } = require('../lifecycle.cjs');
+const { checkWorkbenchBounds } = require('./workbench_bounds.cjs');
 
 const MESSAGE_COUNT = 206;
 const DIFF_LINES = 1_600;
 const FIXTURE_KEY = 'heavy-workbench-fixture-key';
 const FIXTURE_MODEL = 'heavy-workbench-fixture-model';
-const VIEWPORT = { width: 1440, height: 960 };
 
 function crc32(value) {
   let crc = 0xffffffff;
@@ -470,7 +470,7 @@ async function runHeavy(input, verifyPanels) {
       timeout: 45_000,
     });
     const page = await desktop.firstWindow();
-    await page.setViewportSize(VIEWPORT);
+    // Keep the native content size. Renderer emulation can draw below the window.
     phase = 'wait for workbench bootstrap';
     await page.waitForSelector('html[data-yhc-bootstrap=ready]', { timeout: 30_000 });
     phase = 'select durable session';
@@ -524,6 +524,8 @@ async function runHeavy(input, verifyPanels) {
       .at(-1)?.textContent.includes('streaming fixture '.repeat(120).trim()));
     report.streamTailComplete = true;
     report.resizeAnchor = await checkResizeAnchor(page);
+    phase = 'check native workbench bounds';
+    report.bounds = await checkWorkbenchBounds(desktop, page, report.viewport);
     // Same visible window, after the stream finished, without timeline scrolling.
     report.idleCadence = await page.evaluate(async () => {
       const times = [];
@@ -547,10 +549,10 @@ async function runHeavy(input, verifyPanels) {
     if (input.mode === 'virtualized') assert.ok(report.mountedMessages < MESSAGE_COUNT / 2, 'long history must be windowed');
     if (verifyPanels) {
       phase = 'verify installed panels';
-      Object.assign(report, await verifyPanels({desktop,page,sessionID,workspace,environment,root}));
+      Object.assign(report, await verifyPanels({desktop,page,sessionID,workspace,environment,root,viewport:report.viewport}));
     }
     receipt = {
-      schema: 2,
+      schema: 3,
       mode: input.mode,
       messages: MESSAGE_COUNT,
       historyRetainedOnAttach,
@@ -561,7 +563,7 @@ async function runHeavy(input, verifyPanels) {
       ...report,
     };
   } catch (error) {
-    measurementError = new Error(`${phase}: ${error.message}`);
+    measurementError = new Error(`${phase}: ${error.message}`, { cause: error });
   } finally {
     provider.releaseStreaming();
     try { await closeDesktop(desktop); }

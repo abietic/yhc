@@ -108,6 +108,9 @@ async function main() {
       report.cleaned = true;
       assert.ok(samePackage(identity,await packageIdentity(app)), 'package changed');
       report.passed = true;
+    } catch (error) {
+      if (error.cause?.boundsFailure) report.boundsFailure = error.cause.boundsFailure;
+      throw error;
     } finally {
       fs.writeFileSync(file,JSON.stringify(report,null,2)+'\n',{mode:0o600,flag:'wx'});
     }

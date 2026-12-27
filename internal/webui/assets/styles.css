@@ -676,8 +676,17 @@ summary:focus-visible {
   min-height: 0;
   gap: 20px;
   overflow: auto;
-  padding: 30px 24px 24px;
+  --draft-gap: 12px;
+  --history-tail: 24px;
+  padding: 30px 24px var(--history-tail);
   overscroll-behavior: contain;
+}
+
+/* Keep part of the end padding outside the scrollport so images and code
+   clear the draft even halfway through a conversation. */
+#timeline:has(~ #interaction-panel[hidden] ~ #composer:not([hidden])) {
+  margin-bottom: var(--draft-gap);
+  padding-bottom: calc(var(--history-tail) - var(--draft-gap));
 }
 
 .timeline > * {
@@ -2110,7 +2119,8 @@ body:has(.conversation.agent-reading) #settings-tools,
 
   .timeline {
     gap: 16px;
-    padding: 22px 14px 16px;
+    --history-tail: 16px;
+    padding: 22px 14px var(--history-tail);
   }
 
   .message.user {
@@ -2345,11 +2355,15 @@ body:has(.conversation.agent-reading) #settings-tools,
   .capability > summary { gap: 4px; padding-inline: 8px; }
 }
 
+@media (max-height: 700px), (max-width: 759px) {
+  .timeline { --draft-gap: 8px; }
+}
+
 @media (max-height: 700px) {
   .composer { margin-bottom: 12px; padding: 10px 12px; border-radius: 20px; }
   #prompt { max-height: 5lh; }
   .conversation:has(.capability[open]) #prompt { max-height: 4lh; }
-  .timeline { padding-block: 12px; }
+  .timeline { --history-tail: 12px; padding-block: 12px; }
   .interactions { padding: 10px 12px; margin-bottom: 8px; }
   .interaction-body, .interaction-actions { margin-top: 6px; }
   .interaction-actions { gap: 4px; }

@@ -5,9 +5,9 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { checkWorkbenchBounds } = require('../../scripts/workbench_bounds.cjs');
 
-// Interrupt only the catalog reads of this disposable host. Use the actual
-// polling timer, IPC / browser transport, renderer and successful next fetch.
+// Interrupt only this host's catalog reads. Keep the polling timer, IPC and recovery fetch.
 async function checkTransport(host, checkState) {
   const faults = await host.evaluateHandle(() => {
     const original = globalThis.fetch;
@@ -80,7 +80,7 @@ async function holdCatalog(host, expectedTitle) {
 }
 
 // Observe the UI's own refreshes on Web. Never give it access to the desktop bridge.
-async function panelRefresh({desktop, page, root, workspace, environment, cli, sessionID, otherID, latestWeb}) {
+async function panelRefresh({desktop, page, root, workspace, environment, cli, sessionID, otherID, latestWeb, viewport}) {
   assert.equal(environment.HOME, path.join(root,'home'));
   const plugin = path.join(root,'session-facts');
   fs.cpSync(path.resolve(__dirname,'../../../examples/plugins/session-facts'),plugin,{recursive:true});
@@ -167,6 +167,7 @@ async function panelRefresh({desktop, page, root, workspace, environment, cli, s
   await tab.click({timeout:3000});
   await facts();
   await focusDraft();
+  const bounds = desktop ? await checkWorkbenchBounds(desktop, page, viewport) : undefined;
   const transport = await checkTransport(desktop ?? page, stale => checkState('transport',1,stale));
   const file = path.join(plugin,'plugin.json');
   const good = fs.readFileSync(file);
@@ -222,7 +223,7 @@ async function panelRefresh({desktop, page, root, workspace, environment, cli, s
   await page.locator('#activity-tab[aria-selected=true]:focus').waitFor({timeout:3000});
   assert.equal(await prompt.inputValue(),firstDraft);
   const switching = {projects:2, sessions:2, lateCatalog:true, activeFacts:true, draftsIsolated:true, fallbackFocused:true};
-  return {steps, transport, switching, sessionVerified:true, draftFocusSelection:true, nativePanelsPreserved:true};
+  return {steps, transport, switching, bounds, sessionVerified:true, draftFocusSelection:true, nativePanelsPreserved:true};
 }
 
 async function desktopPanels(ctx) {
