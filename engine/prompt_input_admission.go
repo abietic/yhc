@@ -424,6 +424,9 @@ func (defaultPromptCapabilityResolver) ResolvePromptCapability(
 	modelID string,
 ) PromptCapabilityDecision {
 	const source = "exact-model-capabilities-v1"
+	if providerID == provider.ProviderAgenticOpenCodeGo {
+		modelID = modelcaps.OpenCodeGoSelector(modelID)
+	}
 	capability, known := modelcaps.LookupExactCapabilities(modelID)
 	if !known {
 		return PromptCapabilityDecision{

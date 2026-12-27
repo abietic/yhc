@@ -50,7 +50,7 @@ func desktopFallbackRoute(input ResolveInput, getenv func(string) string, aliase
 	if err != nil || (modelProvider != "" && modelProvider != provider) {
 		return Config{}, false
 	}
-	if detected := providerFromModel(model); detected != "" && detected != provider {
+	if detected := inferModelProvider(provider, model); detected != "" && detected != provider {
 		return Config{}, false
 	}
 	return Config{Provider: provider, Model: model, BaseURL: endpoint}, true

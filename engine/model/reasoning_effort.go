@@ -38,6 +38,12 @@ type reasoningAdapterPolicy struct {
 
 var reasoningAdapterPolicies = []reasoningAdapterPolicy{
 	{
+		provider: "agenticopencodego",
+		aliases:  []string{"opencode-go"},
+		dialect:  ReasoningDialectOpenAIResponses,
+		efforts:  []string{"low", "medium", "high", "xhigh", "max"},
+	},
+	{
 		provider: "agenticclaude",
 		aliases:  []string{"anthropic", "claude"},
 		dialect:  ReasoningDialectClaudeOutputConfig,
@@ -140,6 +146,14 @@ func AdapterReasoningEfforts(provider string) []string {
 // both the built-in model catalog and its matching provider adapter establish
 // the fact. Unknown or cross-provider model IDs deliberately remain unknown.
 func DefaultReasoningEfforts(provider, modelID string) ([]string, bool) {
+	if isOpenCodeGo(provider) {
+		id := strings.TrimSpace(modelID)
+		if wire, ok := SplitOpenCodeGoSelector(id); ok {
+			id = wire
+		}
+		_, efforts := openCodeGoCapabilities(id)
+		return append([]string(nil), efforts...), len(efforts) > 0
+	}
 	capabilities, ok := knownExactPortfolioCapabilities(modelID)
 	if !ok || !capabilities.SupportsThinking {
 		return nil, false

@@ -933,6 +933,15 @@ func GetCapabilities(modelName string) *ModelCapabilities {
 	normalized := strings.ToLower(strings.TrimSpace(modelName))
 	normalized, explicitContextWindow := splitContextSuffix(normalized)
 
+	if id, ok := SplitOpenCodeGoSelector(normalized); ok {
+		if capability, _ := openCodeGoCapabilities(id); capability != nil {
+			return withExplicitContextWindow(capability, explicitContextWindow)
+		}
+		result := defaultCapabilities
+		result.Name = modelName
+		return withExplicitContextWindow(&result, explicitContextWindow)
+	}
+
 	// 1. Exact match
 	if cap, ok := modelTable[normalized]; ok {
 		return withExplicitContextWindow(cap, explicitContextWindow)
@@ -996,6 +1005,12 @@ func KnownContextWindow(modelName string) (int, bool) {
 	normalized, explicitContextWindow := splitContextSuffix(normalized)
 	if explicitContextWindow > 0 {
 		return explicitContextWindow, true
+	}
+	if id, ok := SplitOpenCodeGoSelector(normalized); ok {
+		if capability, _ := openCodeGoCapabilities(id); capability != nil {
+			return capability.ContextWindow, true
+		}
+		return 0, false
 	}
 	if cap, ok := modelTable[normalized]; ok {
 		return cap.ContextWindow, cap.ContextWindow > 0

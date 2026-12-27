@@ -91,6 +91,13 @@ func TestCheckConnectivityUsesAuthenticatedGLMFilesList(t *testing.T) {
 	}
 }
 
+func TestOpenCodeGoPreflightUsesSharedCatalog(t *testing.T) {
+	env := model.GetProviderEnvConfig(model.ProviderOpenCodeGo)
+	if url := buildCheckURL(env.Provider, env.DefaultBaseURL); url != "https://opencode.ai/inference/go/v1/models" {
+		t.Fatal(url)
+	}
+}
+
 func TestCheckConnectivityKimiUsesAuthenticatedModelsGET(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {

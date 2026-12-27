@@ -168,6 +168,13 @@ func CheckProviderConnectivity(provider model.ProviderID) *ConnectivityResult {
 // Uses lightweight endpoints that don't consume tokens.
 func buildCheckURL(provider model.ProviderID, baseURL string) string {
 	switch provider {
+	case model.ProviderOpenCodeGo:
+		base := strings.TrimRight(baseURL, "/")
+		if base == model.GetProviderEnvConfig(provider).DefaultBaseURL {
+			// The Go catalog is shared by all protocol-specific endpoints.
+			return strings.TrimSuffix(base, "/openai/v1") + "/v1/models"
+		}
+		return base + "/models"
 	case model.ProviderOpenAI, model.ProviderKimi:
 		return baseURL + "/models"
 	case model.ProviderAnthropic:
@@ -197,7 +204,7 @@ func setAuthHeaders(req *http.Request, provider model.ProviderID, apiKey string)
 	case model.ProviderAnthropic:
 		req.Header.Set("x-api-key", apiKey)
 		req.Header.Set("anthropic-version", "2023-06-01")
-	case model.ProviderOpenAI, model.ProviderDeepSeek, model.ProviderGLM, model.ProviderKimi, model.ProviderQwen, model.ProviderArk:
+	case model.ProviderOpenAI, model.ProviderDeepSeek, model.ProviderGLM, model.ProviderKimi, model.ProviderQwen, model.ProviderArk, model.ProviderOpenCodeGo:
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	case model.ProviderGoogle:
 		// Google uses query parameter for API key.

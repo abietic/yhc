@@ -112,6 +112,23 @@ type inventoryRouteIdentityResolver func(
 	engineconfig.ResolvedAccount,
 ) (RouteIdentity, error)
 
+// When a gateway and a direct account both serve the same model, a bare
+// fallback ID would resolve back to the main account on dispatch or resume.
+func legacyProfileSelector(snapshot *engineconfig.PortfolioSnapshot, profile engineconfig.ResolvedProfile) string {
+	account := snapshot.Accounts[profile.Account]
+	main := snapshot.Accounts[snapshot.Profiles[snapshot.Default].Account]
+	if account.Provider == main.Provider {
+		return profile.APIModel
+	}
+	if account.Provider == string(enginemodel.ProviderOpenCodeGo) {
+		return enginemodel.OpenCodeGoSelector(profile.APIModel)
+	}
+	if main.Provider == string(enginemodel.ProviderOpenCodeGo) {
+		return account.Provider + ":" + profile.APIModel
+	}
+	return profile.APIModel
+}
+
 func newRuntimeInventory(
 	snapshot *engineconfig.PortfolioSnapshot,
 	resolveIdentity inventoryRouteIdentityResolver,
@@ -166,7 +183,7 @@ func newRuntimeInventory(
 		}
 		selector := profileID
 		if snapshot.SelectionSource == "legacy" && strings.HasPrefix(profileID, "legacy.") {
-			selector = "legacy:" + profile.APIModel
+			selector = "legacy:" + legacyProfileSelector(snapshot, profile)
 		}
 		entries = append(entries, RuntimeInventoryEntry{
 			Selector:            selector,

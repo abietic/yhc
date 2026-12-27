@@ -261,11 +261,21 @@ func buildDefaultEntries() []RegistryEntry {
 			CostTier:          deriveCostTier(cap),
 		})
 	}
+	for _, entry := range openCodeGoModels {
+		entries = append(entries, RegistryEntry{
+			Provider: "OpenCode Go", ModelID: OpenCodeGoSelector(entry.id), DisplayName: entry.label,
+			SupportsStreaming: true, SupportsToolCalls: true, SupportsThinking: true, SupportsMedia: entry.images,
+			MaxContextTokens: entry.context, MaxOutputTokens: entry.output, CostTier: CostTierUnknown,
+		})
+	}
 	return entries
 }
 
 // deriveCostTier maps per-token cost to a human-friendly tier.
 func deriveCostTier(cap *ModelCapabilities) CostTier {
+	if _, ok := SplitOpenCodeGoSelector(cap.Name); ok {
+		return CostTierUnknown
+	}
 	// These models are billed in CNY. Do not invent a USD conversion or
 	// mistake absent USD rates for free access; exact dated prices live in
 	// the native-currency rate card used by the delivery cost report.

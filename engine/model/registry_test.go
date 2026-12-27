@@ -2,6 +2,7 @@ package model
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -311,5 +312,34 @@ func TestDefaultRegistry_ByCapability_Custom(t *testing.T) {
 		if m.MaxContextTokens <= 500000 {
 			t.Errorf("model %q has context %d, expected >500k", m.ModelID, m.MaxContextTokens)
 		}
+	}
+}
+
+func TestOpenCodeGoCatalogAndRoutingMetadata(t *testing.T) {
+	entries := DefaultRegistry().ByProvider("OpenCode Go")
+	if len(entries) == 0 {
+		t.Fatal("no gateway models")
+	}
+	for _, e := range entries {
+		if DetectProvider(e.ModelID) != ProviderOpenCodeGo || e.CostTier != CostTierUnknown || !e.SupportsToolCalls || !e.SupportsStreaming {
+			t.Error("bad catalog entry", e.ModelID)
+		}
+		meta, err := ResolvePortfolioMetadataForProvider("agenticopencodego", strings.TrimPrefix(e.ModelID, "opencode-go/"), MetadataOverrides{})
+		if err != nil || meta.ContextWindowTokens.Value != e.MaxContextTokens || meta.MaxOutputTokens.Value != e.MaxOutputTokens || meta.Images.Value != e.SupportsMedia || meta.CostTier.Source != "unknown" {
+			t.Error("metadata mismatch", e.ModelID, err)
+		}
+		for _, effort := range meta.SupportedReasoningEfforts.Value {
+			if !SupportsAdapterReasoningEffort("opencode-go", effort) {
+				t.Errorf("unsupported %s %s", e.ModelID, effort)
+			}
+		}
+	}
+	goMeta, err := ResolvePortfolioMetadataForProvider("opencode-go", "kimi-k3", MetadataOverrides{})
+	if err != nil || goMeta.ContextWindowTokens.Value != 1048576 || !goMeta.Images.Value || strings.Join(goMeta.SupportedReasoningEfforts.Value, ",") != "max" {
+		t.Fatal("inherited Kimi direct route", err)
+	}
+	unknown, err := ResolvePortfolioMetadataForProvider("opencode-go", "kimi-k3-future", MetadataOverrides{})
+	if err != nil || unknown.Images.Source != "unknown" || unknown.ContextWindowTokens.Source != "unknown" {
+		t.Fatal("unknown route borrowed prefix metadata", err)
 	}
 }

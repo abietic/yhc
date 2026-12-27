@@ -312,6 +312,8 @@ func providerEnvKeys(provider string) []string {
 		return []string{"DEEPSEEK_API_KEY"}
 	case "glm":
 		return []string{"ZAI_API_KEY", "ZHIPUAI_API_KEY"}
+	case "opencode-go":
+		return []string{"OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"}
 	default:
 		return []string{strings.ToUpper(provider) + "_API_KEY"}
 	}
@@ -330,6 +332,8 @@ func DetectProvider(model string) string {
 	lower := strings.ToLower(model)
 
 	switch {
+	case strings.HasPrefix(lower, "opencode-go/"), strings.HasPrefix(lower, "opencode-go:"), strings.HasPrefix(lower, "agenticopencodego:"):
+		return "opencode-go"
 	case strings.HasPrefix(lower, "claude-"):
 		return "anthropic"
 	case strings.HasPrefix(lower, "gpt-"),

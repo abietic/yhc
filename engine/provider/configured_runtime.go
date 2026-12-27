@@ -217,7 +217,7 @@ func (r *routeRegistry) routeNamedProfilePublished(
 		return ResolvedConfig{}, nil, err
 	}
 	if r.legacyBound() && strings.HasPrefix(string(profile.ID), "legacy.") {
-		resolved, resolveErr := r.resolveLegacySelector(config.Model)
+		resolved, resolveErr := r.resolveLegacySelector(legacyProfileSelector(r.portfolio, profile))
 		if resolveErr != nil {
 			return ResolvedConfig{}, nil, resolveErr
 		}

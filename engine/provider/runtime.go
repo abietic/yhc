@@ -438,8 +438,12 @@ func credentialReusable(
 	return hmac.Equal(existing.credentialCacheTag[:], cacheTag[:])
 }
 
+func usesOpenAIResponses(provider Provider) bool {
+	return provider == ProviderAgenticOpenAI || provider == ProviderAgenticOpenCodeGo
+}
+
 func providerAPIFamily(provider Provider) string {
-	if provider == ProviderAgenticOpenAI {
+	if usesOpenAIResponses(provider) {
 		return providerorigin.OpenAIResponsesV1
 	}
 	return strings.ToLower(strings.TrimSpace(string(provider))) + "/v1"
@@ -503,7 +507,7 @@ func (r *routeRegistry) resolveModel(modelSpec string) (ResolvedConfig, error) {
 		return ResolvedConfig{}, err
 	}
 	if targetProvider == "" {
-		targetProvider = providerFromModel(resolvedTarget)
+		targetProvider = inferModelProvider(r.main.Provider, resolvedTarget)
 	}
 	if targetProvider == "" || targetProvider == r.main.Config.Provider {
 		input := r.resolution
@@ -594,7 +598,7 @@ func (r *routingChatModel) Generate(ctx context.Context, input []*schema.Message
 		output, err = chatModel.Generate(ctx, transportInput, prepared.opts...)
 	}
 	if err == nil && output != nil &&
-		prepared.published.provider == ProviderAgenticOpenAI {
+		usesOpenAIResponses(prepared.published.provider) {
 		providerorigin.PublishDispatch(ctx, prepared.origin())
 	}
 	return output, err
@@ -632,7 +636,7 @@ func (r *routingChatModel) Stream(ctx context.Context, input []*schema.Message, 
 	} else {
 		stream, err = chatModel.Stream(ctx, transportInput, prepared.opts...)
 	}
-	if err == nil && prepared.published.provider == ProviderAgenticOpenAI {
+	if err == nil && usesOpenAIResponses(prepared.published.provider) {
 		providerorigin.PublishDispatch(ctx, prepared.origin())
 	}
 	return stream, err
@@ -732,7 +736,7 @@ func (r *routeRegistry) prepareTransport(
 	if r == nil || prepared == nil || prepared.published == nil {
 		return stripProviderPrivateState(input), nil
 	}
-	if prepared.published.provider != ProviderAgenticOpenAI {
+	if !usesOpenAIResponses(prepared.published.provider) {
 		return r.localRoundMessages(ctx, prepared, input), nil
 	}
 	if r.beforeProof != nil {
@@ -761,7 +765,7 @@ func (r *routeRegistry) prepareTransport(
 			prepared.origin(),
 			publicationCurrent,
 		)
-		if allow && prepared.published.provider == ProviderAgenticOpenAI {
+		if allow {
 			allowed[index] = struct{}{}
 			continue
 		}

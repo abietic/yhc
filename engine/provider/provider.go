@@ -28,14 +28,15 @@ import (
 type Provider string
 
 const (
-	ProviderAgenticDeepSeek Provider = "agenticdeepseek"
-	ProviderAgenticGLM      Provider = "agenticglm"
-	ProviderAgenticKimi     Provider = "agentickimi"
-	ProviderAgenticClaude   Provider = "agenticclaude"
-	ProviderAgenticGemini   Provider = "agenticgemini"
-	ProviderAgenticOpenAI   Provider = "agenticopenai"
-	ProviderAgenticArk      Provider = "agenticark"
-	ProviderAgenticQwen     Provider = "agenticqwen"
+	ProviderAgenticDeepSeek   Provider = "agenticdeepseek"
+	ProviderAgenticGLM        Provider = "agenticglm"
+	ProviderAgenticKimi       Provider = "agentickimi"
+	ProviderAgenticClaude     Provider = "agenticclaude"
+	ProviderAgenticGemini     Provider = "agenticgemini"
+	ProviderAgenticOpenAI     Provider = "agenticopenai"
+	ProviderAgenticOpenCodeGo Provider = "agenticopencodego"
+	ProviderAgenticArk        Provider = "agenticark"
+	ProviderAgenticQwen       Provider = "agenticqwen"
 )
 
 // Config holds model provider configuration.
@@ -76,12 +77,19 @@ func newAgenticModel(ctx context.Context, cfg Config) (model.AgenticModel, error
 		return newAgenticGemini(ctx, cfg)
 	case ProviderAgenticOpenAI:
 		return newAgenticOpenAI(ctx, cfg)
+	case ProviderAgenticOpenCodeGo:
+		// Never let the Responses SDK substitute OpenAI credentials or its
+		// default host for an incomplete Go account.
+		if cfg.APIKey == "" || cfg.BaseURL == "" || cfg.Model == "" {
+			return nil, fmt.Errorf("OpenCode Go requires a resolved endpoint, API key and model")
+		}
+		return newResponsesClient(ctx, cfg)
 	case ProviderAgenticArk:
 		return newAgenticArk(ctx, cfg)
 	case ProviderAgenticQwen:
 		return newAgenticQwen(ctx, cfg)
 	default:
-		return nil, fmt.Errorf("unknown provider: %q (supported: agenticdeepseek, agenticglm, agentickimi, agenticclaude, agenticgemini, agenticopenai, agenticark, agenticqwen)", cfg.Provider)
+		return nil, fmt.Errorf("unknown provider: %q (supported: agenticdeepseek, agenticglm, agentickimi, agenticclaude, agenticgemini, agenticopenai, agenticark, agenticqwen, agenticopencodego)", cfg.Provider)
 	}
 }
 
@@ -193,16 +201,24 @@ func newAgenticOpenAI(ctx context.Context, cfg Config) (model.AgenticModel, erro
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = os.Getenv("OPENAI_BASE_URL")
 	}
+	return newResponsesClient(ctx, cfg)
+}
+
+func newResponsesClient(ctx context.Context, cfg Config) (model.AgenticModel, error) {
 	// The canonical engine attempt coordinator owns retries and provider-call
 	// budgets. Disable the leaf SDK's default retries so one admitted call maps
 	// to exactly one transport request before retry or failover is decided.
 	maxRetries := 0
-	return agenticopenai.NewResponsesModel(ctx, &agenticopenai.ResponsesConfig{
+	config := &agenticopenai.ResponsesConfig{
 		BaseURL:    cfg.BaseURL,
 		APIKey:     cfg.APIKey,
 		MaxRetries: &maxRetries,
 		Model:      cfg.Model,
-	})
+	}
+	if cfg.Provider == ProviderAgenticOpenCodeGo {
+		config.HTTPClient = newOpenCodeGoHTTPClient()
+	}
+	return agenticopenai.NewResponsesModel(ctx, config)
 }
 
 func newAgenticArk(ctx context.Context, cfg Config) (model.AgenticModel, error) {

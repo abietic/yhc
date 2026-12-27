@@ -2,7 +2,7 @@ const nodeFS = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const nodePath = require('node:path');
 
-const PROVIDERS = new Set(['anthropic', 'openai', 'google', 'deepseek', 'glm', 'kimi', 'qwen', 'ark']);
+const PROVIDERS = new Set(['anthropic', 'openai', 'google', 'deepseek', 'glm', 'kimi', 'qwen', 'ark', 'opencode-go']);
 const CONTROL_CHARACTER = /[\u0000-\u001F\u007F]/;
 const MAX_MODEL_LENGTH = 256;
 const MAX_KEY_LENGTH = 4096;
@@ -24,6 +24,8 @@ const PROVIDER_SPECIFIC_KEY_ENVIRONMENTS = [
   'DASHSCOPE_API_KEY',
   'QWEN_API_KEY',
   'ARK_API_KEY',
+  'OPENCODE_GO_API_KEY',
+  'OPENCODE_API_KEY',
 ];
 
 function requireText(value, label, maxLength) {

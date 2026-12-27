@@ -111,6 +111,15 @@ func TestSubmitPromptInputTextOnlyIsLiteralAndNeedsNoCapability(t *testing.T) {
 
 func TestDefaultPromptCapabilityResolverRequiresCanonicalProviderAgreement(t *testing.T) {
 	resolver := DefaultPromptCapabilityResolver()
+	for id, want := range map[string]PromptCapabilityStatus{
+		"kimi-k3":         PromptCapabilitySupported,
+		"deepseek-v4-pro": PromptCapabilityUnsupported,
+		"kimi-k3-future":  PromptCapabilityUnknown,
+	} {
+		if got := resolver.ResolvePromptCapability(provider.ProviderAgenticOpenCodeGo, id); got.Status != want {
+			t.Errorf("OpenCode Go %s image admission = %v, want %v", id, got.Status, want)
+		}
+	}
 	alias := resolver.ResolvePromptCapability(
 		provider.ProviderAgenticClaude,
 		"claude-sonnet-4",

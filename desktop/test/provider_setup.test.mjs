@@ -109,7 +109,7 @@ test('status never decrypts or reveals the secret', async () => {
   assert.equal(JSON.stringify(status).includes(sentinel), false);
 });
 
-for (const [provider, model] of [['glm', 'glm-5.3-flash'], ['kimi', 'kimi-k3']]) {
+for (const [provider, model] of [['glm', 'glm-5.3-flash'], ['kimi', 'kimi-k3'], ['opencode-go', 'kimi-k3']]) {
   test(`${provider} profile round-trips through encrypted storage and the dedicated fallback tuple`, async () => {
     const path = await profilePath();
     const safeStorage = fakeSafeStorage();
@@ -339,8 +339,8 @@ test('macOS setup admission does not synchronously probe Keychain availability',
   ), false);
 });
 
-test('recognizes Kimi ambient key names without exposing their values', () => {
-  for (const name of ['MOONSHOT_API_KEY', 'KIMI_API_KEY']) {
+test('recognizes Kimi and OpenCode Go ambient key names without exposing their values', () => {
+  for (const name of ['MOONSHOT_API_KEY', 'KIMI_API_KEY', 'OPENCODE_GO_API_KEY', 'OPENCODE_API_KEY']) {
     assert.equal(ambientProviderConfigured({ [name]: sentinel }), true);
     assert.equal(ambientProviderConfigured({ [name]: '' }), false);
   }
