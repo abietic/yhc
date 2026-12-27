@@ -803,7 +803,6 @@ func (s *goalService) pauseForCancellation(reason string, now time.Time) error {
 		return nil
 	}
 	e := s.engine
-	coordinator, _, coordinatorErr := e.runtimeInputOwner()
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -819,6 +818,13 @@ func (s *goalService) pauseForCancellation(reason string, now time.Time) error {
 		current.Status != goalStatusActive {
 		return nil
 	}
+	// An active turn already owns the session. A stop during an approval
+	// wait or between turns must first revalidate the saved Goal.
+	release, err := e.guardCheckpointLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
 	next, err := nextGoalRevision(current, now)
 	if err != nil {
 		return err
@@ -831,11 +837,13 @@ func (s *goalService) pauseForCancellation(reason string, now time.Time) error {
 		s.stopActiveIntervalLocked(next, now)
 	}
 	var retired *goalContinuationCursor
+	var coordinator *RuntimeInputCoordinator
 	if next.Continuation != nil &&
 		(next.Continuation.Disposition == goalContinuationDispositionPending ||
 			next.Continuation.Disposition == goalContinuationDispositionAdmitting) {
-		if coordinatorErr != nil {
-			return coordinatorErr
+		coordinator, _, err = e.runtimeInputOwner()
+		if err != nil {
+			return err
 		}
 		next.Continuation = cloneGoalContinuationCursor(next.Continuation)
 		next.Continuation.Disposition = goalContinuationDispositionRejected

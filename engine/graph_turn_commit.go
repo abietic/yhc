@@ -102,6 +102,8 @@ func (e *QueryEngine) commitGraphAnswerLocked(
 	e.messages = messages
 	e.transcriptCheckpointRequired = false
 	e.sessionStatus = completed.Status
+	c.controls = sessionControls(completed)
+	c.historyOnly = false
 	e.mu.Unlock()
 	e.clearContextModelDispatchBlock(messages)
 	return nil

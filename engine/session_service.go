@@ -16,6 +16,7 @@ import (
 
 	"github.com/abietic/yhc/engine/auth"
 	"github.com/abietic/yhc/engine/compact"
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/internal/workboard"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -32,6 +33,9 @@ type SessionService struct {
 	forkMu           sync.Mutex
 	forkActivationMu sync.Mutex
 	forkResults      map[string]*SessionForkResult
+	// Resume reads the legacy seed under planMu. It must never wait for
+	// forkMu, which CreateFork holds while taking the plan snapshot.
+	seedMu           sync.Mutex
 	logicalWorkSeeds map[string]tools.TaskManagerSnapshot
 	branchFn         func(session.BranchOptions) (*session.BranchResult, error)
 	activateForkFn   func(
@@ -664,10 +668,12 @@ func (s *SessionService) CreateFork(
 	if cached := s.forkResults[operationID]; cached != nil {
 		return cached, nil
 	}
-	source, sourceMetadata, liveMessageCount, err := s.forkSource(request.Source)
+	snapshotSource, err := s.forkSource(request.Source)
 	if err != nil {
 		return nil, err
 	}
+	defer snapshotSource.release()
+	source, sourceMetadata, liveMessageCount := snapshotSource.info, snapshotSource.metadata, snapshotSource.liveMessageCount
 	loaded, err := s.engine.config.RuntimeProfile.StorageProvider().InspectFull(source)
 	if err != nil {
 		return nil, fmt.Errorf("inspect fork source: %w", err)
@@ -784,34 +790,68 @@ func (s *SessionService) CreateFork(
 	return result, nil
 }
 
-func (s *SessionService) forkSource(
-	selected *session.SessionInfo,
-) (session.SessionInfo, *session.SessionMetadataFull, int, error) {
+type sessionForkSource struct {
+	info             session.SessionInfo
+	metadata         *session.SessionMetadataFull
+	liveMessageCount int
+	release          func()
+}
+
+// Hold the source across both InspectFull and Fork. In particular, a reset
+// can preserve the message count while changing both content and controls.
+func (s *SessionService) forkSource(selected *session.SessionInfo) (sessionForkSource, error) {
 	if selected != nil {
 		info := *selected
 		if strings.TrimSpace(info.SessionID) == "" {
-			return session.SessionInfo{}, nil, -1, errors.New("fork source session ID is required")
+			return sessionForkSource{}, errors.New("fork source session ID is required")
 		}
 		if info.TranscriptDir == "" && info.TranscriptPath != "" {
 			info.TranscriptDir = filepath.Dir(info.TranscriptPath)
 		}
-		return info, nil, -1, nil
+		lease, err := s.recorderForTarget(info, false)
+		if err != nil {
+			return sessionForkSource{}, err
+		}
+		defer lease.release() //nolint:errcheck
+		lock, err := filelease.TryEmpty(lease.recorder.Path() + filelease.RuntimeInputLockSuffix)
+		if err != nil {
+			return sessionForkSource{}, fmt.Errorf("lock fork source: %w", err)
+		}
+		return sessionForkSource{info: info, liveMessageCount: -1, release: lock.Close}, nil
 	}
 
 	e := s.engine
 	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	c, _, err := e.runtimeInputOwner()
+	if err != nil {
+		return sessionForkSource{}, err
+	}
+	release, err := e.guardSessionWriterLocked(c)
+	if err != nil {
+		return sessionForkSource{}, err
+	}
+	info, metadata, count, err := e.activeForkSourceLocked()
+	if err != nil {
+		release()
+		return sessionForkSource{}, err
+	}
+	return sessionForkSource{info: info, metadata: metadata, liveMessageCount: count, release: release}, nil
+}
+
+func (e *QueryEngine) activeForkSourceLocked() (session.SessionInfo, *session.SessionMetadataFull, int, error) {
 	planState := e.planState
 	e.mu.Lock()
 	if e.transcript == nil || strings.TrimSpace(e.config.SessionID) == "" {
 		e.mu.Unlock()
-		e.planMu.Unlock()
 		return session.SessionInfo{}, nil, -1, errors.New("active session has no transcript recorder")
 	}
 	recorder := e.transcript
 	messages := append([]*schema.Message(nil), e.messages...)
 	if len(messages) == 0 {
 		e.mu.Unlock()
-		e.planMu.Unlock()
 		return session.SessionInfo{}, nil, -1, errors.New("cannot fork an empty conversation")
 	}
 	kernelSelectionErr := e.queryKernelSelection.err
@@ -864,7 +904,6 @@ func (s *SessionService) forkSource(
 		ModelBinding:   session.SafeModelBindingProjection(binding),
 	}
 	e.mu.Unlock()
-	e.planMu.Unlock()
 	if kernelSelectionErr != nil {
 		return session.SessionInfo{}, nil, -1, fmt.Errorf(
 			"fork session with invalid query kernel selection: %w",
@@ -923,8 +962,8 @@ func (s *SessionService) logicalWorkSeed(
 	if s == nil {
 		return tools.TaskManagerSnapshot{}, false
 	}
-	s.forkMu.Lock()
-	defer s.forkMu.Unlock()
+	s.seedMu.Lock()
+	defer s.seedMu.Unlock()
 	snapshot, exists := s.logicalWorkSeeds[sessionID]
 	return snapshot, exists
 }
@@ -947,18 +986,18 @@ func (s *SessionService) forkAndActivateForTurn(
 		return nil, nil, err
 	}
 	if created.logicalWork.Mode == workboard.AuthorityModeLegacy {
-		s.forkMu.Lock()
+		s.seedMu.Lock()
 		if s.logicalWorkSeeds == nil {
 			s.logicalWorkSeeds = make(
 				map[string]tools.TaskManagerSnapshot,
 			)
 		}
 		s.logicalWorkSeeds[created.Info.SessionID] = created.logicalWork.LegacyTasks
-		s.forkMu.Unlock()
+		s.seedMu.Unlock()
 		defer func() {
-			s.forkMu.Lock()
+			s.seedMu.Lock()
 			delete(s.logicalWorkSeeds, created.Info.SessionID)
-			s.forkMu.Unlock()
+			s.seedMu.Unlock()
 		}()
 	}
 	sourceDir := created.Info.TranscriptDir

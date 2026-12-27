@@ -104,6 +104,55 @@ type trackedMessageIdentity struct {
 	Digest    string
 }
 
+// HistoryHead identifies the last record that changed the conversation,
+// including an empty reset. A metadata-only reopen must not advance it.
+// It is not a proof of the full prefix or a substitute for Revision.
+func (l *LoadResult) HistoryHead() string {
+	if l != nil {
+		for i := len(l.Entries) - 1; i >= 0; i-- {
+			entry := &l.Entries[i]
+			if entry.Message != nil || isLifecycleBoundaryKind(LifecycleBoundaryKind(entry.Kind)) {
+				return entry.Identity.ID
+			}
+		}
+	}
+	return ""
+}
+
+// LastHistoryWrite returns the latest message or boundary written by this
+// recorder. A shared handle cannot attribute a write to a specific owner,
+// even after the other owner has closed it.
+func (r *Recorder) LastHistoryWrite() (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	r.handleMu.Lock()
+	shared := r.shared
+	r.handleMu.Unlock()
+	if shared {
+		return "", false
+	}
+	if r.journal != nil {
+		if j, ok := r.journal.(interface{ LastHistoryWrite() (string, bool) }); ok {
+			return j.LastHistoryWrite()
+		}
+		return "", false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastHistoryWrite, true
+}
+
+func (r *Recorder) trackRewriteHeadLocked(entries []recordEntry) {
+	r.lastHistoryWrite = ""
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Message != nil && entries[i].EntryID != nil {
+			r.lastHistoryWrite = entries[i].EntryID.ID
+			return
+		}
+	}
+}
+
 func newTranscriptEntryIdentity() (EntryIdentity, error) {
 	buffer := make([]byte, entryIdentityBytes)
 	if _, err := rand.Read(buffer); err != nil {

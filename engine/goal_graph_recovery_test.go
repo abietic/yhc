@@ -15,9 +15,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/internal/filelease"
-	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -32,11 +30,7 @@ const (
 // The writer and each reader are independent hosts. Drop the SQLite
 // projection before every restart so the database has to supply the answer.
 func TestGoalGraphRecovery(t *testing.T) {
-	if requested := os.Getenv("YHC_TEST_GOAL_GRAPH_DIR"); requested != "" {
-		dir := filepath.Clean(os.TempDir())
-		if !filepath.IsAbs(dir) || dir != filepath.Clean(requested) || dir == filepath.Dir(dir) {
-			t.Fatal("child must use the isolated temporary directory")
-		}
+	if dir := sessionWriterChildDir(t); dir != "" {
 		runGoalGraphProcess(t, dir, os.Getenv("YHC_TEST_GOAL_GRAPH_STORE"),
 			os.Getenv("YHC_TEST_GOAL_GRAPH_CUT"), os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE"))
 		return
@@ -52,7 +46,7 @@ func TestGoalGraphRecovery(t *testing.T) {
 				"confirmed", "marker-refused", "refused", "lost-ack",
 				"settled", "retired", "published", "admitted", "metered",
 				"usage-ack", "aggregate-refused",
-				"limited", "complete", "steering", "contended", "continuing", "waiting-edit",
+				"limited", "complete", "steering", "contended", "continuing", "waiting-edit", "waiting-stop",
 			} {
 				t.Run(cut, func(t *testing.T) {
 					dir := t.TempDir()
@@ -81,7 +75,7 @@ func TestGoalGraphRecovery(t *testing.T) {
 							t.Fatalf("%s: %v\n%s", stage, err, out)
 						}
 						effect, err := os.ReadFile(filepath.Join(dir, "effects"))
-						if cut == "waiting-edit" {
+						if cut == "waiting-edit" || cut == "waiting-stop" {
 							if !errors.Is(err, os.ErrNotExist) {
 								t.Fatalf("%s: stale decision ran the tool: %q, %v", stage, effect, err)
 							}
@@ -96,14 +90,7 @@ func TestGoalGraphRecovery(t *testing.T) {
 }
 
 func goalGraphChild(ctx context.Context, dir, backend, cut, stage string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGoalGraphRecovery$")
-	cmd.Env = []string{
-		"YHC_TEST_GOAL_GRAPH_DIR=" + dir, "YHC_TEST_GOAL_GRAPH_STORE=" + backend,
-		"YHC_TEST_GOAL_GRAPH_CUT=" + cut, "YHC_TEST_GOAL_GRAPH_STAGE=" + stage,
-		"HOME=" + dir, "USERPROFILE=" + dir, "TMPDIR=" + dir, "TMP=" + dir, "TEMP=" + dir,
-		"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "TERM=dumb",
-	}
-	return cmd
+	return sessionWriterChild(ctx, "TestGoalGraphRecovery", dir, backend, cut, stage)
 }
 
 // Inject failures at the Journal boundary while preserving the real storage
@@ -230,27 +217,8 @@ func runGoalGraphProcess(t *testing.T, dir, backend, cut, stage string) {
 		},
 	})
 	model := &canonicalScriptModel{}
-	config := projectGraphEngineConfig(t, dir, goalGraphSession, model, registry, &tools.ToolSelection{Names: []string{"GraphWrite"}})
-	config.CWD = dir
+	config := sessionWriterConfig(t, dir, backend, model, registry)
 	config.GoalCapability = &GoalCapabilityConfig{Enabled: true}
-	config.CommandEntrypoint = commands.EntrypointPlain
-	config.PermissionMode = permission.ModeDefault
-	config.PermissionPrompt = func(context.Context, PermissionPromptRequest) PermissionInteractionResult {
-		return PermissionInteractionResult{Decision: PermissionDeny}
-	}
-	if backend == "sqlite" {
-		pkg, err := filepath.Abs(filepath.Join("..", "examples", "plugins", "sqlite-session"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		config.RuntimeProfile, err = config.RuntimeProfile.ConfigureInstalled("", plugins.Selection{
-			Packages: map[string]plugins.SelectedPackage{"sqlite-session": {Path: pkg, Enabled: true}},
-			Core:     plugins.CoreSelection{Persistence: "package.sqlite-session.persistence"},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	if stage == "append" || stage == "restore" || stage == "admitting" || stage == "accounting" {
 		verifyCompetingGoalWriter(t, config, stage)
 		return
@@ -327,7 +295,7 @@ func runGoalGraphProcess(t *testing.T, dir, backend, cut, stage string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cut == "waiting-edit" {
+	if cut == "waiting-edit" || cut == "waiting-stop" {
 		if stage == "edit" {
 			if _, err := eng.goalService.setBudget(50); err != nil {
 				t.Fatal(err)
@@ -538,12 +506,18 @@ func writeGoalGraph(t *testing.T, eng *QueryEngine, model *canonicalScriptModel,
 			t.Fatalf("initial terminal: %+v", event.TerminalInfo)
 		}
 	}
-	if cut == "waiting-edit" {
+	if cut == "waiting-edit" || cut == "waiting-stop" {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		cmd := goalGraphChild(ctx, eng.GetCWD(), os.Getenv("YHC_TEST_GOAL_GRAPH_STORE"), cut, "edit")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("edit during permission wait: %v\n%s", err, out)
+		}
+		if cut == "waiting-stop" {
+			if err := eng.RequestStop(RuntimeStopImmediate, "stale cancel"); !errors.Is(err, errGoalSnapshotChanged) {
+				t.Errorf("cancel replaced the newer budget: %v", err)
+			}
+			return
 		}
 	}
 	if !eng.ResolvePermissionInteraction("goal-write", PermissionInteractionResult{Decision: PermissionAllowOnce}) {

@@ -67,6 +67,10 @@ var transactionalBranchMu sync.Mutex
 
 func (j *transactionalJournal) Path() string { return j.native.Path() }
 
+func (j *transactionalJournal) LastHistoryWrite() (string, bool) {
+	return j.native.LastHistoryWrite()
+}
+
 func (j *transactionalJournal) run(ctx context.Context, write bool, apply func() error) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()

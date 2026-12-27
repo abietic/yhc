@@ -39,6 +39,9 @@ type ResumeOptions struct {
 type ResumedSession struct {
 	// SessionID is the UUID of the resumed session.
 	SessionID string
+	// Revision identifies the source read, before message validation or
+	// truncation. It is an internal consistency check, not a client cursor.
+	Revision transcript.TranscriptRevision `json:"-"`
 	// Messages are the loaded and optionally validated/truncated conversation messages.
 	Messages []*schema.Message
 	// Metadata holds session-level metadata extracted from the messages.
@@ -182,6 +185,11 @@ func resumeSessionWithFactory(
 
 	// Step 4: Rebuild session metadata from messages and transcript metadata.
 	metadata := rebuildMetadata(messages, loadResult, transcriptPath, opts.ProjectDir)
+	// A turn can stop after storing its prompt but before the first model
+	// response. The previous turn's terminal does not cover that prompt.
+	if metadata.GraphInterrupt == nil && unansweredPromptAfterCheckpoint(loadResult) {
+		metadata.Status = "interrupted"
+	}
 
 	// Step 5: Apply MaxMessages limit (truncate from the front, keeping newest).
 	truncatedAt := 0
@@ -198,12 +206,30 @@ func resumeSessionWithFactory(
 
 	return &ResumedSession{
 		SessionID:     sessionID,
+		Revision:      loadResult.Revision,
 		Messages:      messages,
 		Metadata:      metadata,
 		TokenEstimate: tokenEstimate,
 		TruncatedAt:   truncatedAt,
 		Warnings:      warnings,
 	}, nil
+}
+
+func unansweredPromptAfterCheckpoint(loaded *transcript.LoadResult) bool {
+	for i := len(loaded.Entries) - 1; i >= 0; i-- {
+		entry := &loaded.Entries[i]
+		if entry.Kind == "metadata" && entry.MetaKey == "session_metadata_full" {
+			return false
+		}
+		if entry.Message != nil {
+			return entry.Message.Role == schema.User
+		}
+		switch transcript.LifecycleBoundaryKind(entry.Kind) {
+		case transcript.LifecycleSessionStart, transcript.LifecycleReset, transcript.LifecycleCheckpoint, transcript.LifecycleCompact:
+			return false
+		}
+	}
+	return false
 }
 
 // ValidateMessageHistory checks the structural integrity of a message sequence.

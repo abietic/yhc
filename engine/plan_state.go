@@ -121,9 +121,9 @@ func (e *QueryEngine) endPlanTurn(turnID string) {
 	}
 	e.planMu.Lock()
 	if e.planActiveTurnID == strings.TrimSpace(turnID) {
-		if e.releaseGoalTurnLease != nil {
-			e.releaseGoalTurnLease()
-			e.releaseGoalTurnLease = nil
+		if e.releaseSessionTurnLease != nil {
+			e.releaseSessionTurnLease()
+			e.releaseSessionTurnLease = nil
 		}
 		e.planActiveTurnID = ""
 	}
@@ -277,6 +277,15 @@ func (e *QueryEngine) applyPlanTransition(
 	next.ApprovalRequestID = ""
 	next.ApprovalInitialDigest = ""
 	next.Revision++
+	if request.Source != planTransitionTool {
+		// A user change is a standalone write. Do not change permissions or
+		// emit the transition until the candidate has been committed.
+		e.mu.Unlock()
+		if err := e.persistPlanControlLocked(next, request.Mode); err != nil {
+			return nil, false, fmt.Errorf("persist permission mode: %w", err)
+		}
+		e.mu.Lock()
+	}
 	e.planState = next
 	e.config.PermissionMode = request.Mode
 	if fromPhase != targetPhase {
@@ -299,6 +308,24 @@ func (e *QueryEngine) applyPlanTransition(
 		Source:            string(request.Source),
 	}
 	return event, true, nil
+}
+
+// Caller holds planMu. Tool transitions belong to the active turn instead.
+func (e *QueryEngine) persistPlanControlLocked(next PlanState, mode permission.Mode) error {
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	release, err := e.guardCheckpointLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
+	recorder, meta, err := e.sessionCheckpointLocked("", nil, e.goalState, nil)
+	if err != nil {
+		return err
+	}
+	meta.PermissionMode = string(mode)
+	meta.PlanState = persistedPlanState(next)
+	return e.writeSessionCheckpointLocked(recorder, meta)
 }
 
 func (e *QueryEngine) beginPlanApproval(
@@ -717,7 +744,6 @@ func (e *QueryEngine) transitionPermissionModeForCommandTurn(
 			string(transition.PermissionMode),
 		)
 	}
-	_ = e.persistSessionCheckpoint("")
 	return nil
 }
 
@@ -754,7 +780,6 @@ func (e *QueryEngine) setPermissionMode(
 			string(transition.PermissionMode),
 		)
 	}
-	_ = e.persistSessionCheckpoint("")
 	return nil
 }
 

@@ -295,6 +295,10 @@ type RuntimeInputCoordinator struct {
 	mu                sync.Mutex
 	stale             atomic.Bool
 	ledgerDigest      [sha256.Size]byte
+	historyHead       string // protected by the session writer lease
+	localHead         string
+	controls          savedSessionControls
+	historyOnly       bool
 	scope             RuntimeInputScope
 	path              string
 	clock             func() time.Time

@@ -4,12 +4,16 @@ import (
 	"errors"
 
 	modelcaps "github.com/abietic/yhc/engine/model"
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
 
-var errGoalResumeRequired = errors.New("saved Goal requires ResumeSession before accepting input")
+var (
+	errGoalResumeRequired = errors.New("saved Goal requires ResumeSession before accepting input")
+	errPlanResumeRequired = errors.New("saved Plan requires ResumeSession before accepting input")
+)
 
 func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 	var loadedTranscript *transcript.LoadResult
@@ -53,17 +57,24 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 		e.inputCoordinatorErr = e.inputCoordinator.validateRestoredGraphDecision(e.projectGraphCheckpoint)
 	}
 	if e.inputCoordinatorErr == nil && !construction.restoreStaging {
-		// Constructing an engine with a saved ID loads history only. Restoring
-		// a Goal requires the usage ledger, permission and cursor checks in
-		// ResumeSession. Do not settle its approval or save an empty Goal on
-		// Close before that boundary.
-		if meta := session.ReadSessionMetadataFull(loaded); meta != nil && meta.GoalState != nil {
-			e.inputCoordinatorErr = errGoalResumeRequired
+		// A saved ID loads history, not execution controls. Never publish
+		// constructor defaults on a passive Close or bypass a saved Plan
+		// or Goal before ResumeSession validates its approval and cursor.
+		e.inputCoordinator.historyOnly = loaded != nil && loaded.Revision != ""
+		if err := e.validateBootstrapControls(session.ReadSessionMetadataFull(loaded), construction); err != nil {
+			e.inputCoordinatorErr = err
 			e.inputCoordinator = nil
 			return
 		}
 		recoveringResults := e.inputCoordinator.graphRecovery != nil
-		e.inputCoordinatorErr = e.inputCoordinator.commitDeferredRecovery()
+		if e.inputCoordinator.recoveryPending {
+			release, err := e.inputCoordinator.holdSessionLease(e.transcript)
+			if err == nil {
+				err = e.inputCoordinator.commitRestoredInputs(e.transcript, nil, nil)
+				release()
+			}
+			e.inputCoordinatorErr = err
+		}
 		if e.inputCoordinatorErr == nil && recoveringResults {
 			// Match explicit ResumeSession. The verified batch is already
 			// paired and must not acquire a synthetic continuation prompt.
@@ -77,6 +88,30 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 		// must not checkpoint temporary metadata over a rejected source.
 		e.inputCoordinator = nil
 	}
+}
+
+func (e *QueryEngine) validateBootstrapControls(meta *session.SessionMetadataFull, construction queryEngineConstructionOptions) error {
+	if meta != nil && meta.GoalState != nil {
+		return errGoalResumeRequired
+	}
+	child := construction.admittedChild
+	if child != nil {
+		if !currentChildAdmission(meta, *child, e.config.CWD) || meta.Status != "running" ||
+			!samePersistedGoalBinding(meta.GoalBinding, persistedGoalBinding(e.config.goalBinding)) {
+			return errSessionHistoryChanged
+		}
+	}
+	if meta == nil || (meta.PermissionMode != string(permission.ModePlan) &&
+		(meta.PlanState == nil || !planPhaseRequiresContainment(PlanPhase(meta.PlanState.Phase)))) {
+		return nil
+	}
+	// AgentRunner persists the child's launch before it constructs the
+	// engine. Only this admission can start directly in the saved Plan.
+	if child == nil || e.config.PermissionMode != permission.ModePlan || meta.GraphInterrupt != nil {
+		return errPlanResumeRequired
+	}
+	e.planState, _, _ = restorePersistedPlanState(meta.PlanState, meta.PermissionMode, meta.SessionID, meta.AgentID, permission.ModePlan, false)
+	return nil
 }
 
 func (e *QueryEngine) initializeSessionCommands(construction queryEngineConstructionOptions) {

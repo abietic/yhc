@@ -57,6 +57,13 @@ func (j *transactionalJournal) CommitTurn(turn TurnCommit) error {
 
 func (r *Recorder) commitTurn(turn TurnCommit, transact func(bool, func() error) error) error {
 	path := r.Path()
+	r.mu.Lock()
+	releaseWriter, err := r.holdWriterLocked()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer releaseWriter()
 	gate, err := filelease.TryTranscript(path, true)
 	if err != nil {
 		return err
@@ -116,6 +123,7 @@ func (r *Recorder) commitTurn(turn TurnCommit, transact func(bool, func() error)
 	}
 	r.mu.Lock()
 	r.trackMessageIdentityLocked(answer)
+	r.lastHistoryWrite = answer.EntryID.ID
 	r.mu.Unlock()
 	return nil
 }

@@ -211,12 +211,13 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		crashAfterGraphResultSettlement(t, dir)
 		return
 	}
-	if cut == "concurrent-append" || cut == "concurrent-replace" || cut == "concurrent-checkpoint" || cut == "external-replace" {
+	if cut == "concurrent-append" || cut == "concurrent-replace" || cut == "concurrent-checkpoint" || cut == "external-replace" || cut == "external-append" {
 		rec := transcript.NewSyncRecorder(graphCrashSession, filepath.Join(dir, "transcripts"))
 		incoming := []*schema.Message{schema.UserMessage("concurrent append")}
 		switch cut {
-		case "external-replace":
-			// A legacy writer can replace the path without joining the lease.
+		case "external-replace", "external-append":
+			// Encode a real record with the normal codec, then simulate a
+			// legacy process that does not participate in the session lease.
 			external := transcript.NewSyncRecorder("external", rec.Dir)
 			if err := external.RecordMessages(incoming); err != nil {
 				t.Fatal(err)
@@ -224,7 +225,20 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 			if err := external.Close(); err != nil {
 				t.Fatal(err)
 			}
-			err = os.Rename(external.Path(), rec.Path())
+			if cut == "external-replace" {
+				err = os.Rename(external.Path(), rec.Path())
+				break
+			}
+			data, readErr := os.ReadFile(external.Path())
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			f, openErr := os.OpenFile(rec.Path(), os.O_WRONLY|os.O_APPEND, 0)
+			if openErr != nil {
+				t.Fatal(openErr)
+			}
+			_, err = f.Write(data)
+			err = errors.Join(err, f.Sync(), f.Close())
 		case "concurrent-replace":
 			err = rec.AtomicReplace(incoming)
 		case "concurrent-checkpoint":
@@ -232,7 +246,7 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		default:
 			err = rec.RecordMessages(incoming)
 		}
-		if cut == "concurrent-replace" || cut == "concurrent-checkpoint" {
+		if strings.HasPrefix(cut, "concurrent-") {
 			if err == nil || !strings.Contains(err.Error(), "file lease is already held") {
 				t.Fatalf("expected the recovering session to exclude %s: %v", cut, err)
 			}

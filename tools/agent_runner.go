@@ -463,6 +463,7 @@ type RunningAgent struct {
 	runGeneration      int64
 	foregroundWait     *agentForegroundWait
 	lifecycleRecorder  AgentLifecycleRecorder
+	sessionWriter      AgentSessionWriter
 	worktreeLifecycle  AgentWorktreeLifecycle
 	worktreeOwner      worktree.Owner
 	transcriptOpener   func(sessionID, dir string) (*transcript.Recorder, error)
@@ -1033,6 +1034,7 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.cancel = nil
 	snapshot.foregroundWait = nil
 	snapshot.lifecycleRecorder = nil
+	snapshot.sessionWriter = nil
 	snapshot.worktreeLifecycle = nil
 	snapshot.worktreeOwner = worktree.Owner{}
 	snapshot.mu = nil
@@ -1775,7 +1777,7 @@ func persistPredispatchAgentFailure(
 	running.TerminalSequence++
 	running.Completion = buildAgentCompletionRecordLocked(running)
 	running.terminalDurable = false
-	if err := running.persistDurableState(); err != nil {
+	if err := running.persistDurableState(nil); err != nil {
 		running.Completion = nil
 		return fmt.Errorf(
 			"agent_runner: persist pre-dispatch terminal metadata: %w",
@@ -1803,9 +1805,21 @@ type agentExecutionContextBinder interface {
 	BindAdmittedAgentContext(context.Context, AgentExecOptions) context.Context
 }
 
+// AgentSessionWriter verifies an execution's durable identity and holds the
+// session lease through the runner's output, transcript and status writes.
+type AgentSessionWriter func(rec *transcript.Recorder, predispatch bool) (release func(), err error)
+
+type agentSessionWriterBinder interface {
+	BindAgentSessionWriter(AgentExecOptions) AgentSessionWriter
+}
+
 func (r *AgentRunner) prepareAgentLaunch(ctx, executionCtx context.Context, executor AgentExecutor, running *RunningAgent) (context.Context, error) {
 	if running == nil {
 		return nil, fmt.Errorf("agent_runner: cannot prepare nil agent launch")
+	}
+	running.sessionWriter = nil
+	if binder, ok := executor.(agentSessionWriterBinder); ok {
+		running.sessionWriter = binder.BindAgentSessionWriter(running.Options)
 	}
 	phase := "launched"
 	if running.runGeneration > 1 {
@@ -1854,7 +1868,7 @@ func (r *AgentRunner) prepareAgentLaunch(ctx, executionCtx context.Context, exec
 	if binder, ok := executor.(agentExecutionContextBinder); ok {
 		executionCtx = binder.BindAdmittedAgentContext(executionCtx, cloneAgentExecOptions(running.Options))
 	}
-	if err := running.persistDurableState(); err != nil {
+	if err := running.persistDurableState(nil); err != nil {
 		if recordsLaunch {
 			failed := r.agentLaunchSnapshotLocked(running, "launch_failed", err.Error())
 			failed.Status = "failed"
@@ -1933,9 +1947,6 @@ func finishAgentExecution(agentCtx context.Context, running *RunningAgent, gener
 			})
 		}
 		running.Result = result.Result
-		if writeErr := running.persistOutput(result.Result); writeErr != nil {
-			err = errors.Join(err, writeErr)
-		}
 	} else if err == nil {
 		err = fmt.Errorf("agent_runner: sub-agent returned nil result")
 	}
@@ -1947,39 +1958,25 @@ func finishAgentExecution(agentCtx context.Context, running *RunningAgent, gener
 		}
 	} else {
 		running.Status = "completed"
+		running.Error = nil
 	}
 	if worktreeErr := finalizeAgentWorktreeLocked(
 		agentCtx,
 		running,
 		result,
 	); worktreeErr != nil {
-		if err == nil {
-			err = worktreeErr
-		} else {
-			err = errors.Join(err, worktreeErr)
-		}
-		running.Error = err
-		if running.Status != "aborted" {
-			running.Status = "failed"
-		}
+		running.recordExecutionFailure(worktreeErr)
 	}
 	running.TerminalSequence++
 	running.Completion = buildAgentCompletionRecordLocked(running)
 	running.terminalDurable = false
-	if persistErr := running.persistDurableState(); persistErr != nil {
-		if err == nil {
-			err = persistErr
-		} else {
-			err = errors.Join(err, persistErr)
-		}
-		running.Error = err
-		if running.Status != "aborted" {
-			running.Status = "failed"
-		}
+	if persistErr := running.persistDurableState(result); persistErr != nil {
+		running.recordExecutionFailure(persistErr)
 		running.Completion = nil
 	} else {
 		running.terminalDurable = true
 	}
+	err = running.Error
 	running.mu.Unlock()
 
 	// Release the cancel func (no longer needed).
@@ -1992,6 +1989,17 @@ func finishAgentExecution(agentCtx context.Context, running *RunningAgent, gener
 		return result, fmt.Errorf("agent_runner: sub-agent execution failed: %w", err)
 	}
 	return result, nil
+}
+
+func (a *RunningAgent) recordExecutionFailure(err error) {
+	if a.Error == nil {
+		a.Error = err
+	} else {
+		a.Error = errors.Join(a.Error, err)
+	}
+	if a.Status != "aborted" {
+		a.Status = "failed"
+	}
 }
 
 func finalizeAgentWorktreeLocked(
@@ -3919,7 +3927,7 @@ func (a *RunningAgent) persistOutput(output string) error {
 	return nil
 }
 
-func (a *RunningAgent) persistDurableState() error {
+func (a *RunningAgent) persistDurableState(result *AgentExecResult) error {
 	if a == nil || a.OutputFile == "" || a.ID == "" {
 		return nil
 	}
@@ -3935,6 +3943,21 @@ func (a *RunningAgent) persistDurableState() error {
 		return fmt.Errorf("persist agent transcript: open: %w", err)
 	}
 	defer recorder.Close() //nolint:errcheck
+	if a.sessionWriter != nil {
+		release, err := a.sessionWriter(recorder, a.predispatch)
+		if err != nil {
+			return fmt.Errorf("check agent session writer: %w", err)
+		}
+		defer release()
+	}
+	if result != nil {
+		if err := a.persistOutput(result.Result); err != nil {
+			// The output file is optional for recovery. The transcript and
+			// failed completion can still deliver the partial findings.
+			a.recordExecutionFailure(err)
+			a.Completion = buildAgentCompletionRecordLocked(a)
+		}
+	}
 	if a.TranscriptPath == "" {
 		a.TranscriptPath = recorder.Path()
 	}
