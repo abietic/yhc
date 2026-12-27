@@ -351,7 +351,9 @@ func configureHeadlessPermissions(engineCfg *engine.QueryEngineConfig, stderr io
 		fmt.Fprintf(stderr, "[permission denied: %s] headless mode (use -y to auto-allow)\n", toolName)
 		reason := "headless mode: no interactive permission prompt available. Tool was not executed."
 		if toolName == "Bash" {
-			reason += " Use an already authorized command verbatim in its approved directory. If unavailable or denied, report the blocker."
+			reason += " Do not retry this command unless permission changes. Do not bypass the denial with temporary scripts." +
+				" Reuse results that are still valid. If a check is needed, including after changes, use an authorized command verbatim in its approved directory." +
+				" If the task is complete or blocked, finish with a report of what ran and what remains unverified."
 		}
 		return false, reason
 	}

@@ -43,8 +43,15 @@ func TestConfigureHeadlessPermissionsNeverInstallsInteractivePrompt(t *testing.T
 		if !strings.Contains(stderr.String(), "permission denied: Bash") || !strings.Contains(stderr.String(), "-y") {
 			t.Fatalf("missing diagnostic denial: %q", stderr.String())
 		}
-		if !strings.Contains(reason, "verbatim") || !strings.Contains(reason, "report") {
-			t.Fatalf("missing command recovery guidance: %q", reason)
+		// A denied extra check can follow a useful result. Don't redirect
+		// the model unconditionally to the same authorized command.
+		for _, guidance := range []string{
+			"still valid", "after changes", "verbatim", "permission changes",
+			"temporary scripts", "finish", "report",
+		} {
+			if !strings.Contains(reason, guidance) {
+				t.Fatalf("mode %q Bash denial missing %q: %q", mode, guidance, reason)
+			}
 		}
 		if allowed, other := cfg.CanUseTool(t.Context(), "Write", nil, nil); allowed || strings.Contains(other, "verbatim") {
 			t.Fatalf("command guidance leaked to Write: (%v, %q)", allowed, other)
