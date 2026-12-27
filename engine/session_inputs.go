@@ -9,7 +9,8 @@ import (
 // During restore e.transcript still belongs to the previous session. Defer
 // disk edits until the graph interrupt and the recovered decision agree.
 func (e *QueryEngine) prepareSessionInputs(
-	scope RuntimeInputScope, recorder *transcript.Recorder, loaded *transcript.LoadResult,
+	scope RuntimeInputScope, recorder *transcript.Recorder,
+	loaded *transcript.LoadResult, checkpoint *projectGraphCheckpointStore,
 ) (*RuntimeInputCoordinator, error) {
 	path := recorder.Path()
 	return NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{
@@ -22,5 +23,6 @@ func (e *QueryEngine) prepareSessionInputs(
 		QueueOrder:               e.config.RuntimeProfile.SchedulingProvider().InputQueueOrder(),
 		Clock:                    e.config.Clock,
 		DeferRecoveryPersistence: true,
+		graphSource:              &graphResultSource{recorder: recorder, loaded: loaded, checkpoint: checkpoint},
 	}, runtimeItemIDsFromLoadedTranscript(loaded))
 }

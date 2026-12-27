@@ -23,8 +23,7 @@ const (
 	entryIdentityBytes             = 16
 )
 
-// ErrTranscriptRevisionChanged reports that a revision-scoped legacy cursor
-// no longer names the transcript revision from which it was created.
+// ErrTranscriptRevisionChanged reports a stale cursor or conditional write.
 var ErrTranscriptRevisionChanged = errors.New("transcript revision changed")
 
 // TranscriptRevision fingerprints the exact bytes of one opened transcript.

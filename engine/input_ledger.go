@@ -15,6 +15,27 @@ var errRuntimeInputChanged = errors.New("another writer owns or changed the runt
 // process dispatched it. Every writer, including ordinary enqueue and recovery,
 // must compare under the same lease or it could resurrect that approval.
 func (c *RuntimeInputCoordinator) replaceLedgerLocked(tempPath string) error {
+	if c.ledgerLease == nil {
+		if err := c.acquireLedgerLeaseLocked(); err != nil {
+			return err
+		}
+		defer c.releaseLedgerLeaseLocked()
+	} else if err := c.checkLedgerLocked(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, c.path); err != nil {
+		return fmt.Errorf("runtime input coordinator: replace ledger: %w", err)
+	}
+	return nil
+}
+
+// While recorded results are visible on disk, an in-flight model request
+// still owns the turn. Reuse the same lease for its own queue writes. Process
+// exit releases the lease without giving another reader a stale claim.
+func (c *RuntimeInputCoordinator) acquireLedgerLeaseLocked() error {
+	if c.stale.Load() || c.ledgerLease != nil {
+		return errRuntimeInputChanged
+	}
 	lock, err := filelease.TryEmpty(c.path + ".lock")
 	if errors.Is(err, filelease.ErrBusy) {
 		c.stale.Store(true)
@@ -23,7 +44,26 @@ func (c *RuntimeInputCoordinator) replaceLedgerLocked(tempPath string) error {
 	if err != nil {
 		return fmt.Errorf("lock runtime input ledger: %w", err)
 	}
-	defer lock.Close()
+	c.ledgerLease = lock
+	if err := c.checkLedgerLocked(); err != nil {
+		c.releaseLedgerLeaseLocked()
+		return err
+	}
+	return nil
+}
+
+func (c *RuntimeInputCoordinator) releaseLedgerLeaseLocked() {
+	if c.ledgerLease != nil {
+		c.ledgerLease.Close()
+		c.ledgerLease = nil
+	}
+}
+
+func (c *RuntimeInputCoordinator) checkLedgerLocked() error {
+	if !c.ledgerLease.ValidFor(c.path + ".lock") {
+		c.stale.Store(true)
+		return errRuntimeInputChanged
+	}
 
 	// Compare the exact snapshot (including its revision) without decoding
 	// large queued prompts or retaining their contents after the commit.
@@ -43,9 +83,6 @@ func (c *RuntimeInputCoordinator) replaceLedgerLocked(tempPath string) error {
 			}
 		}
 		return errRuntimeInputChanged
-	}
-	if err := os.Rename(tempPath, c.path); err != nil {
-		return fmt.Errorf("runtime input coordinator: replace ledger: %w", err)
 	}
 	return nil
 }

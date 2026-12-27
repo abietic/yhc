@@ -437,6 +437,14 @@ func runProjectGraphQueryToolRound(
 	if round.ToolMedia != "" {
 		executionCtx = tools.WithMediaSupport(executionCtx, round.ToolMedia == projectGraphToolMediaImages)
 	}
+	var previous *graphResultReceipt
+	if runtime.params.recordGraphResults != nil && len(decisions) == 0 {
+		previous, err = runtime.params.InputCoordinator.retireGraphResults()
+		if err != nil {
+			runtime.terminal = &Terminal{Reason: TerminalPersistenceError, Err: fmt.Errorf("%w: %w", errGraphResultsNotRecorded, err)}
+			return projectGraphToolRound{}, runtime.terminal.Err
+		}
+	}
 	request := probeProjectGraphHITL(
 		executionCtx,
 		runtime,
@@ -501,6 +509,12 @@ func runProjectGraphQueryToolRound(
 	switch runtime.tool.decision.Kind {
 	case afterToolContinue:
 		result.Decision = projectGraphAfterToolContinue
+		if (len(decisions) != 0 || previous != nil) && !runtime.model.shouldPreventContinuation && runtime.params.recordGraphResults != nil {
+			if err := runtime.params.recordGraphResults(round, runtime.tool, previous); err != nil {
+				runtime.terminal = &Terminal{Reason: TerminalPersistenceError, Err: fmt.Errorf("%w: %w", errGraphResultsNotRecorded, err)}
+				return projectGraphToolRound{}, runtime.terminal.Err
+			}
+		}
 	case afterToolReturn:
 		result.Decision = projectGraphAfterToolReturn
 		result.Value = canonicalToolReturnValue(
