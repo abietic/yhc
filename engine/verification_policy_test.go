@@ -41,10 +41,11 @@ func TestBehaviorVerificationPolicyReachesMainAndChildren(t *testing.T) {
 			if len(inputs) != 1 {
 				t.Fatalf("verification policy introduced extra provider calls: %d", len(inputs))
 			}
-			var policyCopies, originalRequests int
+			var policyCopies, originalRequests, scopeCopies int
 			for _, message := range inputs[0] {
 				if message.Role == schema.System {
 					policyCopies += strings.Count(message.Content, promptctx.BehaviorVerificationPolicy)
+					scopeCopies += strings.Count(message.Content, "File restrictions also apply to temporary checks")
 				}
 				if message.Role == schema.User && message.Content == task {
 					originalRequests++
@@ -56,6 +57,9 @@ func TestBehaviorVerificationPolicyReachesMainAndChildren(t *testing.T) {
 			}
 			if policyCopies != wantCopies || originalRequests != 1 {
 				t.Fatalf("policy copies=%d, original requests=%d", policyCopies, originalRequests)
+			}
+			if scopeCopies != wantCopies {
+				t.Fatalf("verification scope guidance copies=%d, want %d", scopeCopies, wantCopies)
 			}
 		})
 	}
