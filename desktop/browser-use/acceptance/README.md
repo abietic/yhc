@@ -257,7 +257,7 @@ macOS 上，隔离预览的[启动器](../chromium-owner.cjs)为使用临时 Pro
 | --- | --- |
 | 面板和浮窗跟到了同一张标签吗？ | `handoff` 依次核对两处的第一页、第二页地址，并检查操作后浮窗像素改变。目标失效时，`clearedTarget` 为真。 |
 | 打字和接管是否可靠？ | `foregroundTyping` 中至少发出 10 个按键，收发数相等，采样时前台编辑器失去焦点的次数（`outside`）为 0。暂停时工具被拒绝，关闭原标签后归还被拒绝。服务端收到的 Agent 点击请求 `clickRequests` 为 1。 |
-| 本轮资源是否已清理？ | `disconnect`、`drop`、`crash` 分别检查正常断开、驱动终止、Desktop 终止后的进程和目录。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
+| 本轮资源是否已清理？ | `--isolated` 分别验证正常断开、驱动、worker、Chromium、Desktop 及后端异常退出。`backend-drop` 只终止已核实属于测试应用的后端，在兜底清扫前检查驱动和浏览器进程退出、profile 与控制目录消失。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
 
 2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
 

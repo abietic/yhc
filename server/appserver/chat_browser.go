@@ -366,6 +366,9 @@ func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request)
 		},
 		control: control, serverName: name, gate: cfg.ToolGate, cancel: cancel, done: make(chan struct{}),
 	}
+	if req.Kind == "preview" || req.Kind == "computer" || req.Kind == "textedit" {
+		control.bindControlOwner(cfg.Env)
+	}
 	// Keep this closure attached to the immutable private directory. The stdio
 	// transport invokes it only after an established peer's tree is closed; the
 	// binding intentionally remains so status continues to report unavailable.

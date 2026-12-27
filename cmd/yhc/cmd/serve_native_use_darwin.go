@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/abietic/yhc/internal/nativeuse"
+	"github.com/abietic/yhc/server/appserver"
 )
 
 func addNativeUseCommand(serve *cobra.Command) {
@@ -14,6 +15,7 @@ func addNativeUseCommand(serve *cobra.Command) {
 		Short:  "Serve a host-approved macOS window or TextEdit document over MCP",
 		Args:   noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			defer appserver.DesktopControlExit(controlDir)()
 			return nativeuse.Serve(cmd.Context(), helper, window, document, controlDir)
 		},
 	}
