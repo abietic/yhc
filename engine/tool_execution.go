@@ -24,6 +24,9 @@ type toolExecutionOutcome struct {
 	Result              *schema.Message
 	AfterResults        []*schema.Message
 	PreventContinuation bool
+	// Set only at the executor boundary, after hook edits and permission checks.
+	// A synthetic, cancelled or rejected outcome cannot certify execution.
+	effectiveInputDigest string
 	// usageErr retains the typed admission/settlement failure through the
 	// complete tool round. It is control state, never model-visible metadata.
 	usageErr error
@@ -458,6 +461,9 @@ func executeToolCall(
 	var finishWorkspaceRevision func(string)
 	if params.Deps != nil && params.Deps.RecordWorkspaceTool != nil {
 		finishWorkspaceRevision = params.Deps.RecordWorkspaceTool(canonicalToolName, toolUseID, cloneInputMap(currentInput), settledPermissionAction)
+	}
+	if params.RuntimePermissionDecision != nil {
+		outcome.effectiveInputDigest = toolArgumentsDigest(jsonInput)
 	}
 	result, execErr := params.ToolExecutor(ctx, toolName, jsonInput)
 	if finishWorkspaceRevision != nil {

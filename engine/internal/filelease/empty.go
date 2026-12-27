@@ -7,6 +7,13 @@ import (
 	"runtime"
 )
 
+// The ledger, session deletion and transcript rewrites share a stable lock
+// path. Locking the JSONL descriptor alone cannot serialize a rename.
+const (
+	RuntimeInputSuffix     = ".runtime-inputs.json"
+	RuntimeInputLockSuffix = RuntimeInputSuffix + ".lock"
+)
+
 // ErrBusy means another process owns this file's lease.
 var ErrBusy = errors.New("file lease is already held")
 
@@ -44,6 +51,11 @@ func TryEmpty(path string) (*EmptyLock, error) {
 		return nil, errors.New("lock file was replaced")
 	}
 	return lock, nil
+}
+
+// ValidFor checks that a retained lease still guards the same path and inode.
+func (l *EmptyLock) ValidFor(path string) bool {
+	return l != nil && l.file != nil && l.file.Name() == path && l.valid()
 }
 
 func (l *EmptyLock) valid() bool {

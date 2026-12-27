@@ -33,6 +33,8 @@ flowchart TD
 
 ## 工具执行到一半时进程退出了
 
+先用 `yhc sessions resume SESSION_ID` 检查原会话。若获批批次的每项结果都已保存并能核对，YHC 会在原会话里保留这些结果，包括工具返回的错误。恢复本身不会重跑工具、Hook 或中断的模型请求。你可以接着问“根据上次结果，哪些操作成功了，哪些还需要检查？”新提问按正常请求处理。
+
 看到 `tool execution outcome is uncertain` 时，YHC 已暂停原会话的恢复。即使只看到一个请求 ID，也要核对**同一批里的所有操作**。有些工具可能已经写入文件或调用了外部服务，另一些可能还没开始。旧版本保存的授权也可能缺少判断依据。
 
 若提示 `saved permission decision does not match the active interrupt`，保存的决定无法对应当前请求。下面的核对和分叉步骤也适用。

@@ -1576,6 +1576,18 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		params.modelDispatchGuard = e.checkModelDispatch
 		params.modelCompactionGuard = e.checkModelCompaction
+		if isGraphResume {
+			defer inputCoordinator.releaseGraphResults()
+			params.recordGraphResults = func(round projectGraphRound, tool canonicalToolRoundResult, previous *graphResultReceipt) error {
+				messages := history.Messages()
+				if transcriptNeedsCheckpoint || transcriptPersistenceErr != nil ||
+					fileStateSnapshotRepairRequired.Load() || persistedMessageCount != len(messages) {
+					// No fully committed batch. A crash still requires review.
+					return nil
+				}
+				return inputCoordinator.recordGraphResults(params.ProjectGraphCheckpoint, e.transcript, messages, round, tool, previous)
+			}
+		}
 		params.commitProviderOrigin = func(origin providerorigin.Origin) error {
 			messages := history.Messages()
 			var assistant *schema.Message
@@ -1741,7 +1753,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					}
 					transcriptPersistenceErr = nil
 					eventTranscriptPersisted = true
-					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
+					if checkpointErr := e.persistSessionCheckpointMessages("running", checkpointMessages); checkpointErr != nil && isGraphResume {
+						transcriptPersistenceErr = checkpointErr
+					}
 				} else {
 					transcriptNeedsCheckpoint = true
 					transcriptPersistenceErr = err
@@ -1753,10 +1767,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			emitter.Emit(evt)
 		}, turnKernel)
 
-		if isGraphResume && errors.Is(terminal.Err, errGraphDispatchNotRecorded) {
-			// Keep both the checkpoint and its replay-safe processing claim.
-			// Reopening after storage is repaired can resume it; immediately
-			// releasing it would spin an idle transport on the same failure.
+		if isGraphResume && (errors.Is(terminal.Err, errGraphDispatchNotRecorded) || errors.Is(terminal.Err, errGraphResultsNotRecorded)) {
+			// Preserve the checkpoint and the last durable phase. A failed
+			// dispatch can be retried, a missing result still requires review.
 			e.blockRuntimeInput(inputCoordinator, terminal.Err)
 			finishPromptHooks()
 			emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
@@ -2275,8 +2288,9 @@ func (e *QueryEngine) Close() {
 	// bootstrap already found an unresolved dispatch, its temporary state
 	// must not replace the source session's last durable metadata on close.
 	e.mu.Lock()
-	persist = persist && !errors.Is(e.inputCoordinatorErr, ErrToolExecutionUncertain) &&
-		!errors.Is(e.inputCoordinatorErr, errGraphDecisionUnbound) &&
+	persist = persist && (e.inputCoordinator != nil || e.inputCoordinatorErr == nil) &&
+		!errors.Is(e.inputCoordinatorErr, ErrToolExecutionUncertain) &&
+		!errors.Is(e.inputCoordinatorErr, errGraphResultsNotRecorded) &&
 		(e.inputCoordinator == nil || !e.inputCoordinator.stale.Load())
 	if !persist {
 		e.pendingRestoreActivation = nil
@@ -4528,10 +4542,6 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		ThreadID:  restoredThreadID,
 		AgentID:   resumed.Metadata.AgentID,
 	}
-	rebind, err := e.prepareInputRebind(scope, recorder, loaded)
-	if err != nil {
-		return nil, err
-	}
 	restoredKernelSelection := resumedSessionQueryKernelSelection(
 		resumed.Metadata,
 	)
@@ -4552,6 +4562,16 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				err,
 			)
 		}
+	}
+	rebind, err := e.prepareInputRebind(scope, recorder, loaded, restoredGraphCheckpoint)
+	if err != nil {
+		return nil, err
+	}
+	if recovery := rebind.inputs.graphRecovery; recovery != nil {
+		if err := recovery.applyTo(resumed); err != nil {
+			return nil, err
+		}
+	} else if restoredGraphCheckpoint != nil {
 		if active, ok := restoredGraphCheckpoint.ActiveInterrupt(); ok {
 			if !persistedProjectGraphInterruptMatches(
 				resumed.Metadata.GraphInterrupt,

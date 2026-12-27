@@ -40,8 +40,11 @@ type preparedProjectViews struct {
 	commands *preparedPromptCommands
 }
 
-func (e *QueryEngine) prepareInputRebind(scope RuntimeInputScope, recorder *transcript.Recorder, loaded *transcript.LoadResult) (*preparedSessionRebind, error) {
-	inputs, err := e.prepareSessionInputs(scope, recorder, loaded)
+func (e *QueryEngine) prepareInputRebind(
+	scope RuntimeInputScope, recorder *transcript.Recorder,
+	loaded *transcript.LoadResult, checkpoint *projectGraphCheckpointStore,
+) (*preparedSessionRebind, error) {
+	inputs, err := e.prepareSessionInputs(scope, recorder, loaded, checkpoint)
 	if err != nil {
 		return nil, fmt.Errorf("restore runtime input coordinator: %w", err)
 	}

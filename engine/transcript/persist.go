@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/internal/mediastore"
 	"github.com/abietic/yhc/engine/internal/promptrecord"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
@@ -1266,14 +1267,30 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 	return r.replaceLocked(messages, replacements)
 }
 
+// Recovery owns the ledger lease until the graph checkpoint and decision
+// are retired. A rewrite cannot supersede its newly confirmed transcript
+// during that interval, even after the recorder closes the descriptor.
+func lockTranscriptRewrite(path string) (*filelease.EmptyLock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := filelease.TryEmpty(path + filelease.RuntimeInputLockSuffix)
+	if err != nil {
+		return nil, fmt.Errorf("lock transcript for replacement: %w", err)
+	}
+	return lock, nil
+}
+
 func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Replacement) error {
 	path := r.Path()
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	lock, err := lockTranscriptRewrite(path)
+	if err != nil {
 		return err
 	}
+	defer lock.Close()
 	if r.file != nil {
 		_ = r.file.Close()
 		r.file = nil
@@ -1590,6 +1607,10 @@ func (r *Recorder) ensureFileOpen() error {
 }
 
 func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error {
+	return r.encodeEntryAtRevisionLocked(entry, operation, "")
+}
+
+func (r *Recorder) encodeEntryAtRevisionLocked(entry recordEntry, operation string, expected TranscriptRevision) error {
 	if r == nil || r.file == nil {
 		return nil
 	}
@@ -1604,13 +1625,21 @@ func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error 
 	if err := r.attachAssistantOriginsLocked(&entry); err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
 	}
-	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
-		r.partialLineRepairPending = true
-		r.closeFileAfterDurabilityFailure()
-		return &DurabilityUncertainError{
-			Operation: operation,
-			Err:       err,
+	release, err := r.lockAppendLocked(expected)
+	if err != nil {
+		// A lost descriptor used to surface at Encode. Preserve the
+		// uncertain write and tail-repair contract even if locking finds it first.
+		if _, statErr := r.file.Stat(); errors.Is(statErr, os.ErrClosed) {
+			return r.failedEntryWriteLocked(operation, statErr)
 		}
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	defer release()
+	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
+		return r.failedEntryWriteLocked(operation, err)
+	}
+	if expected != "" {
+		return r.confirmConditionalWriteLocked()
 	}
 	if r.syncEachEntry {
 		if err := r.syncAndConfirmOpenFileLocked(); err != nil {
@@ -1619,6 +1648,12 @@ func (r *Recorder) encodeEntryLocked(entry recordEntry, operation string) error 
 	}
 	r.trackMessageIdentityLocked(entry)
 	return nil
+}
+
+func (r *Recorder) failedEntryWriteLocked(operation string, err error) error {
+	r.partialLineRepairPending = true
+	r.closeFileAfterDurabilityFailure()
+	return &DurabilityUncertainError{Operation: operation, Err: err}
 }
 
 func encodeNewTranscriptEntry(enc *json.Encoder, entry recordEntry) error {
@@ -1758,9 +1793,11 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	lock, err := lockTranscriptRewrite(path)
+	if err != nil {
 		return err
 	}
+	defer lock.Close()
 
 	// Close existing handle so rename works.
 	if r.file != nil {

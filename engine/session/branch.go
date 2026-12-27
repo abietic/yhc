@@ -521,6 +521,7 @@ func childForkMetadata(
 	child.AgentIDs = nil
 	child.PendingRequestIDs = nil
 	child.GraphInterrupt = nil
+	child.GraphResultSettlement = ""
 	// A fork is a distinct root thread. It must not inherit the source root's
 	// Goal lifecycle or accidentally activate its durable continuation state.
 	child.GoalState = nil
@@ -1162,6 +1163,9 @@ type SessionMetadataFull struct {
 	// into mutation authority.
 	GoalBinding    *PersistedGoalBinding    `json:"goal_binding,omitempty"`
 	GraphInterrupt *PersistedGraphInterrupt `json:"graph_interrupt,omitempty"`
+	// A crash during result recovery can leave the graph and ledger to
+	// retire. Only the matching result receipt may finish that cleanup.
+	GraphResultSettlement string `json:"graph_result_settlement,omitempty"`
 	// ModelBinding is the additive logical route identity. Unsupported nested
 	// versions remain opaque and inert until an explicit successful rebind.
 	ModelBinding   *PersistedModelBinding `json:"model_binding,omitempty"`
@@ -1200,12 +1204,21 @@ func WriteSessionMetadata(rec *transcript.Recorder, meta *SessionMetadataFull) e
 		return nil
 	}
 
+	entry, err := meta.TranscriptMetadata()
+	if err != nil {
+		return err
+	}
+	return rec.RecordMetadata(entry.Key, entry.Value)
+}
+
+// TranscriptMetadata encodes the same full snapshot for ordinary writes and
+// revision-checked recovery commits.
+func (meta *SessionMetadataFull) TranscriptMetadata() (*transcript.MetadataEntry, error) {
 	data, err := json.Marshal(meta)
 	if err != nil {
-		return fmt.Errorf("marshal metadata: %w", err)
+		return nil, fmt.Errorf("marshal metadata: %w", err)
 	}
-
-	return rec.RecordMetadata("session_metadata_full", string(data))
+	return &transcript.MetadataEntry{Key: "session_metadata_full", Value: string(data)}, nil
 }
 
 // ReadSessionMetadataFull extracts the latest full metadata entry from a loaded transcript.

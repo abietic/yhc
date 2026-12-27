@@ -19,9 +19,13 @@ func graphDecisionNeedsReview(item RuntimeItem) bool {
 }
 
 func graphDecisionReviewError(item RuntimeItem) error {
+	return graphBatchReviewError(item.PermissionDecision.RequestID)
+}
+
+func graphBatchReviewError(requestID string) error {
 	return fmt.Errorf(
 		"%w for the batch at request %q. Please verify the effects before continuing in a fork or a new session",
-		ErrToolExecutionUncertain, item.PermissionDecision.RequestID,
+		ErrToolExecutionUncertain, requestID,
 	)
 }
 
