@@ -40,6 +40,7 @@ type Recorder struct {
 	parentDirSyncPending     bool
 	partialLineRepairPending bool
 	writer                   *filelease.EmptyLock
+	writerEnd                int64 // last published length under this lease, including across SQLite hydrations
 	lastHistoryWrite         string
 	messageIdentities        map[*schema.Message][]trackedMessageIdentity
 	promptRecords            map[*schema.Message]promptrecord.Record
@@ -1297,6 +1298,11 @@ func (r *Recorder) lockRewriteLocked() (func(), error) {
 		release()
 		return nil, err
 	}
+	if err := r.checkRewriteSourceLocked(); err != nil {
+		gate.Close()
+		release()
+		return nil, err
+	}
 	return func() {
 		gate.Close()
 		release()
@@ -1363,6 +1369,9 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 		return err
 	}
 	r.trackRewriteHeadLocked(rewrittenEntries)
+	if err := r.rememberRewriteEndLocked(); err != nil {
+		return err
+	}
 	r.file, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	return err
 }
@@ -1671,6 +1680,13 @@ func (r *Recorder) encodeEntryAtRevisionLocked(entry recordEntry, operation stri
 	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
 		return r.failedEntryWriteLocked(operation, err)
 	}
+	if r.writer != nil {
+		info, err := r.file.Stat()
+		if err != nil {
+			return r.failedEntryWriteLocked(operation, err)
+		}
+		r.writerEnd = info.Size()
+	}
 	if expected != "" {
 		return r.confirmConditionalWriteLocked()
 	}
@@ -1890,7 +1906,7 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 		return err
 	}
 	r.trackRewriteHeadLocked(rewrittenEntries)
-	return nil
+	return r.rememberRewriteEndLocked()
 }
 
 // --- Corruption recovery helpers ---

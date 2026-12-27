@@ -185,3 +185,55 @@ func TestWriterAppendAfterUnterminatedTail(t *testing.T) {
 		})
 	}
 }
+
+func TestWriterLeaseRejectsForeignAppendBeforeRewrite(t *testing.T) {
+	rec := NewRecorder("guard", t.TempDir())
+	defer rec.Close()
+	lease, err := filelease.TryEmpty(rec.Path() + filelease.RuntimeInputLockSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	unbind, err := rec.BindSessionWriter(lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unbind()
+	if err := rec.RecordMessages([]*schema.Message{schema.UserMessage("one")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.AtomicReplace([]*schema.Message{schema.UserMessage("two")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.RecordMetadata("control", "valid after own rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Replace([]*schema.Message{schema.UserMessage("three")}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.OpenFile(rec.Path(), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = other.WriteString(`{"kind":"metadata","meta_key":"foreign","meta_value":"keep"}` + "\n")
+	if err := errors.Join(err, other.Close()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range []func() error{
+		func() error { return rec.RecordMetadata("stale", "ignored") },
+		func() error { return rec.Replace(nil) },
+		func() error { return rec.AtomicReplace(nil) },
+		rec.Remove,
+	} {
+		if err := write(); !errors.Is(err, ErrTranscriptRevisionChanged) {
+			t.Fatalf("foreign write was not protected: %v", err)
+		}
+	}
+	if after, err := os.ReadFile(rec.Path()); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("legacy append changed: %v", err)
+	}
+}

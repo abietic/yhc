@@ -87,7 +87,7 @@ func TestSessionWriterRecovery(t *testing.T) {
 					t.Skip("bundled SQLite provider requires Python 3")
 				}
 			}
-			for _, cut := range []string{"goal", "waiting", "answer", "approved", "same-count", "mode", "status", "split", "busy", "crash"} {
+			for _, cut := range []string{"goal", "waiting", "answer", "approved", "same-count", "mode", "status", "split", "busy", "crash", "legacy"} {
 				t.Run(cut, func(t *testing.T) {
 					dir := t.TempDir()
 					for _, stage := range []string{"stale", "open", "reopen"} {
@@ -143,6 +143,10 @@ func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
 	})
 	model := &canonicalScriptModel{}
 	config := sessionWriterConfig(t, dir, backend, model, registry)
+	if stage == "legacy" {
+		appendLegacyAnswer(t, dir, backend)
+		return
+	}
 	if stage == "busy" {
 		verifyCompetingSessionWriter(t, config)
 		return
@@ -154,7 +158,7 @@ func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
 		if terminal := drainQueuedFollowUpTerminal(t, events); terminal.Reason != TerminalCompleted {
 			t.Fatal(terminal)
 		}
-		if cut == "busy" || cut == "crash" {
+		if cut == "busy" || cut == "crash" || cut == "legacy" {
 			testBusySessionWriter(t, dir, backend, cut, config)
 			return
 		}
@@ -234,9 +238,12 @@ func writeSessionWinner(t *testing.T, eng *QueryEngine, model *canonicalScriptMo
 
 func verifySessionWinner(t *testing.T, eng *QueryEngine, resumed *session.ResumedSession, model *canonicalScriptModel, cut string) {
 	t.Helper()
-	n := map[string]int{"goal": 2, "waiting": 4, "answer": 4, "approved": 6, "same-count": 2, "mode": 2, "status": 2, "split": 4, "busy": 4, "crash": 3}[cut]
+	n := map[string]int{"goal": 2, "waiting": 4, "answer": 4, "approved": 6, "same-count": 2, "mode": 2, "status": 2, "split": 4, "busy": 4, "crash": 3, "legacy": 4}[cut]
 	if len(resumed.Messages) != n || model.callCount != 0 {
 		t.Fatalf("messages=%d want %d calls=%d", len(resumed.Messages), n, model.callCount)
+	}
+	if cut == "legacy" && resumed.Messages[n-1].Content != "foreign" {
+		t.Error("a foreign answer was overwritten")
 	}
 	if cut == "mode" && eng.PlanState().Phase != PlanPhaseActive {
 		t.Error("the newer Plan mode was lost")
@@ -467,6 +474,20 @@ func testBusySessionWriter(t *testing.T, dir, backend, cut string, config QueryE
 	if cut == "crash" {
 		os.Exit(goalGraphExit)
 	}
+	if cut == "legacy" {
+		checkSessionWriterChild(t, dir, backend, cut, "legacy")
+		rec := eng.GetTranscript()
+		before := sessionWriterProjection(t, rec)
+		close(model.firstRelease)
+		terminal := drainQueuedFollowUpTerminal(t, events)
+		if terminal.Reason != TerminalPersistenceError || !errors.Is(terminal.Err, transcript.ErrTranscriptRevisionChanged) {
+			t.Errorf("reported success despite an intervening legacy write: %+v", terminal)
+		}
+		if after := sessionWriterProjection(t, rec); after.Revision != before.Revision {
+			t.Error("wrote past another client's reply")
+		}
+		return
+	}
 	checkSessionWriterChild(t, dir, backend, "busy", "busy")
 	_, err := eng.EnqueueUserInput(UserTurnInput{Prompt: "follow-up", Delivery: PromptDeliveryNextTurn})
 	close(model.firstRelease)
@@ -479,6 +500,39 @@ func testBusySessionWriter(t *testing.T, dir, backend, cut string, config QueryE
 	}
 	if fork.Branch.MessagesCopied != 4 || fork.Branch.ParentSessionID != goalGraphSession || fork.Info.SessionID == "" || fork.Info.SessionID == goalGraphSession {
 		t.Fatalf("fork after turn = %+v", fork.Branch)
+	}
+}
+
+// Reproduce an older binary that does not take the shared session lease.
+// Write through the SQLite provider itself so its projection cannot hide a
+// change to the authoritative transcript.
+func appendLegacyAnswer(t *testing.T, dir, backend string) {
+	t.Helper()
+	line := `{"kind":"assistant","message":{"role":"assistant","content":"foreign"}}` + "\n"
+	if backend == "sqlite" {
+		cmd := exec.CommandContext(t.Context(), "python3", "-B", "-c", `
+import sys
+from backend import Store
+store = Store(sys.argv[1])
+store.hydrate()
+with (store.directory / sys.argv[2]).open("ab") as output:
+    output.write(sys.stdin.buffer.read())
+store.commit()
+`, filepath.Join(dir, ".yhc-storage", "sqlite-session"), goalGraphSession+".jsonl")
+		cmd.Dir = filepath.Join("..", "examples", "plugins", "sqlite-session")
+		cmd.Stdin = strings.NewReader(line)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("append: %v\n%s", err, out)
+		}
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, goalGraphSession+".jsonl"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(line)
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
 	}
 }
 

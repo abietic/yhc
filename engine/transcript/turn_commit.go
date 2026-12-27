@@ -208,7 +208,7 @@ func (r *Recorder) publishTurnLocked(expected TranscriptRevision, data []byte) (
 		return "", err
 	}
 	var last [1]byte
-	if !info.Mode().IsRegular() || info.Size() == 0 {
+	if !info.Mode().IsRegular() || info.Size() == 0 || r.writerEndChangedLocked(info.Size()) {
 		return "", ErrTranscriptRevisionChanged
 	}
 	if _, err := src.ReadAt(last[:], info.Size()-1); err != nil || last[0] != '\n' {
@@ -259,6 +259,9 @@ func (r *Recorder) publishTurnLocked(expected TranscriptRevision, data []byte) (
 		return "", err
 	}
 	published = true
+	if r.writer != nil {
+		r.writerEnd = info.Size() + int64(len(data))
+	}
 	if err := r.syncTranscriptDir(dir); err != nil {
 		return "", &DurabilityUncertainError{Operation: "sync turn directory", Err: err}
 	}

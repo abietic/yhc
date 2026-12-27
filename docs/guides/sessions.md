@@ -51,6 +51,8 @@ ACP 加载历史时也可能先提示 `unsettled tool calls`。这表示记录�
 
 ## 另一个客户端也打开了会话
 
+**升级或回退前，先让旧客户端完成当前回合并退出。** 旧版可能没有取得会话写锁就开始执行。若还在运行的进程只保存了问题，新版无法区分它和已经崩溃的进程。即使两个窗口都报告完成，也可能留下交错的回复。
+
 出现 `another writer owns or changed the runtime input ledger`、`transcript revision changed` 或 `saved Goal changed` 时，先等另一个客户端结束当前回合，再关闭旧窗口，重新打开原会话。锁文件正常情况下会保留，不要手动删除。
 
 核对最后一条消息、待审批的操作和 Goal 预算。若只看到自己刚发出的问题，恢复状态为 `interrupted`，YHC 不会自动重发。确认没有待处理操作后，再决定是否重新提问。

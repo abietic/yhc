@@ -150,6 +150,9 @@ func (r *Recorder) Reserve() error {
 		return err
 	}
 	r.parentDirSyncPending = true
+	if r.writer != nil {
+		r.writerEnd = 0
+	}
 	return nil
 }
 
@@ -168,5 +171,9 @@ func (r *Recorder) Remove() error {
 		return err
 	}
 	defer unlock()
-	return os.Remove(r.Path())
+	if err := os.Remove(r.Path()); err != nil {
+		return err
+	}
+	r.writerEnd = -1
+	return nil
 }

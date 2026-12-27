@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -31,11 +32,42 @@ func (r *Recorder) BindSessionWriter(lease *filelease.EmptyLock) (func(), error)
 		return nil, filelease.ErrBusy
 	}
 	r.writer = lease
+	r.writerEnd = -1
 	return func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.writer = nil
+		r.writerEnd = 0
 	}, nil
+}
+
+func (r *Recorder) writerEndChangedLocked(size int64) bool {
+	return r.writer != nil && r.writerEnd >= 0 && size != r.writerEnd
+}
+
+// Check under the rewrite gate, after the provider hydrated its projection.
+// A SQLite transaction may replace the inode on each read.
+func (r *Recorder) checkRewriteSourceLocked() error {
+	if r.writer == nil || r.writerEnd < 0 {
+		return nil
+	}
+	info, err := os.Stat(r.Path())
+	if errors.Is(err, os.ErrNotExist) || (err == nil && r.writerEndChangedLocked(info.Size())) {
+		return ErrTranscriptRevisionChanged
+	}
+	return err
+}
+
+func (r *Recorder) rememberRewriteEndLocked() error {
+	if r.writer == nil {
+		return nil
+	}
+	info, err := os.Stat(r.Path())
+	if err != nil {
+		return &DurabilityUncertainError{Operation: "verify rewritten transcript length", Err: err}
+	}
+	r.writerEnd = info.Size()
+	return nil
 }
 
 func (j *transactionalJournal) BindSessionWriter(lease *filelease.EmptyLock) (func(), error) {

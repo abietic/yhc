@@ -58,8 +58,8 @@ func (r *Recorder) CommitMetadataAtRevision(expected TranscriptRevision, entry *
 	}, "commit transcript metadata", expected)
 }
 
-// Ordinary writers share the lease. Only a conditional commit needs the
-// entire interval from fingerprint verification through sync to itself.
+// While a session owns the lease, exclude clients that still share only
+// the descriptor lock. Check and update the append position under that lock.
 func (r *Recorder) lockAppendLocked(expected TranscriptRevision) (func(), error) {
 	// A conditional writer opens an existing file without repairing it.
 	// Take its lease only when ready to check the revision, after encoding
@@ -72,7 +72,7 @@ func (r *Recorder) lockAppendLocked(expected TranscriptRevision) (func(), error)
 			return nil, err
 		}
 	}
-	unlock, err := filelease.TryAppend(r.file, expected != "")
+	unlock, err := filelease.TryAppend(r.file, expected != "" || r.writer != nil)
 	if err != nil {
 		releaseWriter()
 		return nil, err
@@ -107,6 +107,11 @@ func (r *Recorder) prepareOrdinaryAppendLocked() error {
 	info, err := publishedFileInfo(r.file)
 	if err != nil {
 		return err
+	}
+	// An older client can append between requests without taking the
+	// session lease. Do not cover that write with an answer or repair.
+	if r.writerEndChangedLocked(info.Size()) {
+		return ErrTranscriptRevisionChanged
 	}
 	complete, err := endsAtRecordBoundary(r.file, info.Size())
 	if err != nil || complete {
