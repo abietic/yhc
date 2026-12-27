@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
@@ -346,17 +347,31 @@ func configureHeadlessPermissions(engineCfg *engine.QueryEngineConfig, stderr io
 		}
 		return
 	}
-	engineCfg.CanUseTool = func(_ context.Context, toolName string, _ map[string]any, _ *engine.ToolUseContext) (bool, string) {
+	engineCfg.CanUseTool = func(_ context.Context, toolName string, _ map[string]any, toolCtx *engine.ToolUseContext) (bool, string) {
 		// Only the operator can change YHC startup flags. The reason is sent to the model.
 		fmt.Fprintf(stderr, "[permission denied: %s] headless mode (use -y to auto-allow)\n", toolName)
 		reason := "headless mode: no interactive permission prompt available. Tool was not executed."
 		if toolName == "Bash" {
-			reason += " Do not retry this command unless permission changes. Do not bypass the denial with temporary scripts." +
-				" Reuse results that are still valid. If a check is needed, including after changes, use an authorized command verbatim in its approved directory." +
-				" If the task is complete or blocked, finish with a report of what ran and what remains unverified."
+			if previousBashResultAvailable(toolCtx) {
+				reason += " Use the previous Bash result. If the check failed, address the cause before retesting." +
+					" Do not work around this denial with scripts or retry without new permission." +
+					" If the requested work is complete or blocked, finish now and report what ran and what remains unverified."
+			} else {
+				reason += " Use an already authorized command verbatim in its approved directory. If unavailable or denied, report the blocker."
+			}
 		}
 		return false, reason
 	}
+}
+
+// Only tailor feedback to the immediately preceding result. A returned Bash
+// result does not imply exit code zero. Never infer success from command output.
+func previousBashResultAvailable(toolCtx *engine.ToolUseContext) bool {
+	if toolCtx == nil || len(toolCtx.Messages) == 0 {
+		return false
+	}
+	last := toolCtx.Messages[len(toolCtx.Messages)-1]
+	return last != nil && last.Role == schema.Tool && last.ToolName == "Bash" && last.Extra["is_error"] != true
 }
 
 type headlessEventObserver func(engine.QueryEvent) error

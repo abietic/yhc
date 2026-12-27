@@ -43,19 +43,49 @@ func TestConfigureHeadlessPermissionsNeverInstallsInteractivePrompt(t *testing.T
 		if !strings.Contains(stderr.String(), "permission denied: Bash") || !strings.Contains(stderr.String(), "-y") {
 			t.Fatalf("missing diagnostic denial: %q", stderr.String())
 		}
-		// A denied extra check can follow a useful result. Don't redirect
-		// the model unconditionally to the same authorized command.
-		for _, guidance := range []string{
-			"still valid", "after changes", "verbatim", "permission changes",
-			"temporary scripts", "finish", "report",
-		} {
-			if !strings.Contains(reason, guidance) {
-				t.Fatalf("mode %q Bash denial missing %q: %q", mode, guidance, reason)
-			}
+		if !strings.Contains(reason, "verbatim") || !strings.Contains(reason, "report") {
+			t.Fatalf("missing command recovery guidance: %q", reason)
 		}
 		if allowed, other := cfg.CanUseTool(t.Context(), "Write", nil, nil); allowed || strings.Contains(other, "verbatim") {
 			t.Fatalf("command guidance leaked to Write: (%v, %q)", allowed, other)
 		}
+	}
+}
+
+func TestHeadlessDeniedBashAfterResult(t *testing.T) {
+	cfg := engine.QueryEngineConfig{PermissionMode: permission.ModeAcceptEdits}
+	configureHeadlessPermissions(&cfg, &bytes.Buffer{})
+	decision := func(tool string, history ...*schema.Message) string {
+		t.Helper()
+		allowed, reason := cfg.CanUseTool(t.Context(), tool, nil, &engine.ToolUseContext{Messages: history})
+		if allowed || !strings.Contains(reason, "not executed") || strings.Contains(reason, "-y") || strings.Contains(reason, "private") {
+			t.Fatalf("unsafe denial for %s: (%v, %q)", tool, allowed, reason)
+		}
+		return reason
+	}
+	initial := decision("Bash")
+	if !strings.Contains(initial, "verbatim") || strings.Contains(initial, "previous") {
+		t.Fatalf("unexpected first denial: %q", initial)
+	}
+	// A tool result alone cannot establish whether the shell check passed.
+	result := &schema.Message{Role: schema.Tool, ToolName: "Bash", Content: "private [exit code: 1]"}
+	recovery := decision("Bash", result)
+	if !strings.Contains(recovery, "previous") || !strings.Contains(recovery, "failed") ||
+		!strings.Contains(recovery, "finish") || !strings.Contains(recovery, "unverified") {
+		t.Fatalf("missing recovery guidance: %q", recovery)
+	}
+	for _, last := range []*schema.Message{
+		nil,
+		{Role: schema.Tool, ToolName: "Bash", Extra: map[string]any{"is_error": true}},
+		{Role: schema.Tool, ToolName: "Edit"},
+		{Role: schema.User, Content: "private [exit code: 0]"},
+	} {
+		if got := decision("Bash", result, last); got != initial {
+			t.Fatalf("carried stale advice past a different outcome: %q", got)
+		}
+	}
+	if decision("Write", result) != decision("Write") {
+		t.Fatal("Bash advice affected another tool")
 	}
 }
 
