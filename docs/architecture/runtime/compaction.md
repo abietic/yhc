@@ -31,6 +31,9 @@ pipeline or its retry counters.
 4. Run microcompaction: keep the existing idle-time clearing policy, then trim
    consumed history only at the preparation-time model's auto-compact threshold.
 5. Apply staged context collapses at 80% of that model's auto-compact threshold.
+   Count only the tokens saved after replacing each consumed tool group with
+   its summary. Stop when the projected history is below the threshold or
+   no more groups can reduce it. Preserve the latest unconsumed round.
 6. Run pre-compact hooks and optional auto-compaction.
 7. On auto-compaction, run post-compact hooks, build post-compact messages,
    clean up, and re-inject file/plan context.

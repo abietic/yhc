@@ -83,3 +83,39 @@ func TestRecoverFromOverflowSkipsCompactQuerySource(t *testing.T) {
 		t.Fatalf("expected no drain during compact query source, got %d", got.Committed)
 	}
 }
+
+func TestCollapseAccountsForSummaryBeforeChoosingPrefix(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+	window := 32768
+	threshold := getCollapseThresholdForContextWindow("", &window)
+	call := func(id string) *schema.Message {
+		return schema.AssistantMessage("", []schema.ToolCall{{ID: id, Function: schema.FunctionCall{Name: "Read"}}})
+	}
+	history := []*schema.Message{
+		schema.UserMessage(""),
+		call("one"), schema.ToolMessage(strings.Repeat("a", 200), "one"),
+		call("two"), schema.ToolMessage(strings.Repeat("b", 800), "two"),
+		call("three"), schema.ToolMessage(strings.Repeat("c", 800), "three"),
+		call("latest"), schema.ToolMessage("new evidence", "latest"),
+	}
+	// Replacing only the first group would fit if its summary cost nothing.
+	gross := EstimateTokenCount(history[1:3])
+	history[0].Content = strings.Repeat("p", 4*(threshold+gross-1-EstimateTokenCount(history)))
+	before := EstimateTokenCount(history)
+	got := ApplyCollapsesForContextWindow(history, "sdk", "", nil, &window)
+	after := EstimateTokenCount(got.Messages)
+	if after >= threshold || got.State.TotalTokensFreed != before-after || len(got.State.Committed) != 2 {
+		t.Fatalf("threshold=%d before=%d after=%d claimed savings=%d committed=%d", threshold, before, after, got.State.TotalTokensFreed, len(got.State.Committed))
+	}
+	if len(got.Messages) != 7 || got.Messages[0] != history[0] || got.Messages[3] != history[5] || got.Messages[6] != history[8] {
+		t.Fatal("changed a retained turn")
+	}
+	next := append(history, schema.AssistantMessage("done", nil))
+	for _, state := range []*CollapseState{nil, got.State} {
+		second := ApplyCollapsesForContextWindow(next, "sdk", "", state, &window)
+		if len(second.State.Committed) != 2 || second.Messages[3] != history[5] {
+			t.Fatal("a small follow-up needlessly invalidated the retained prefix")
+		}
+	}
+}

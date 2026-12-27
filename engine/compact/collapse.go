@@ -132,7 +132,8 @@ func ApplyCollapsesForContextWindow(
 	stageNewGroups(groups, state)
 
 	// Check if we're above the collapse commit threshold
-	tokenCount := EstimateTokenCount(messages)
+	// Reused state indexes the original history, including already committed groups.
+	tokenCount := EstimateTokenCount(messages) - state.TotalTokensFreed
 	threshold := getCollapseThresholdForContextWindow(modelName, contextWindow)
 
 	if tokenCount >= threshold && len(state.Staged) > 0 {
@@ -297,16 +298,18 @@ func stageNewGroups(groups []toolUseGroup, state *CollapseState) {
 		if isGroupAlreadyTracked(g, state) {
 			continue
 		}
-		tokensSaved := estimateGroupTokens(g.messages)
 		entry := &CollapseEntry{
-			StartIndex:  g.startIndex,
-			EndIndex:    g.endIndex,
-			Messages:    g.messages,
-			Status:      CollapseStaged,
-			Summary:     "", // generated on commit
-			TokensSaved: tokensSaved,
+			StartIndex: g.startIndex,
+			EndIndex:   g.endIndex,
+			Messages:   g.messages,
+			Status:     CollapseStaged,
 		}
-		state.Staged = append(state.Staged, entry)
+		entry.Summary = buildCollapseEntrySummary(entry)
+		summary := collapseSummaryMessage(entry.Summary)
+		entry.TokensSaved = EstimateTokenCount(g.messages) - estimateMessageTokens(summary)
+		if entry.TokensSaved > 0 {
+			state.Staged = append(state.Staged, entry)
+		}
 	}
 }
 
@@ -330,11 +333,6 @@ func rangesOverlap(aStart, aEnd, bStart, bEnd int) bool {
 	return aStart < bEnd && bStart < aEnd
 }
 
-// estimateGroupTokens estimates the token count of a tool-use group.
-func estimateGroupTokens(messages []*schema.Message) int {
-	return EstimateTokenCount(messages)
-}
-
 // --- Commit logic ---
 
 // getCollapseThresholdForContextWindow returns the token count above which
@@ -353,26 +351,21 @@ func determineCommitCount(state *CollapseState, tokenCount, threshold int) int {
 		return 0
 	}
 
+	// A request exactly at the threshold still triggers collapse.
 	excess := tokenCount - threshold
-	if excess <= 0 {
-		return 1 // commit at least one when triggered
-	}
-
-	// Commit enough staged entries to cover the excess
 	accumulated := 0
 	count := 0
 	for _, entry := range state.Staged {
 		accumulated += entry.TokensSaved
 		count++
-		if accumulated >= excess {
+		if accumulated > excess {
 			break
 		}
 	}
 	return count
 }
 
-// commitOldestStaged commits up to n oldest staged entries by generating
-// summaries and moving them to the committed list.
+// commitOldestStaged commits up to n oldest staged entries by moving them to the committed list.
 func commitOldestStaged(state *CollapseState, n int) {
 	if n <= 0 || len(state.Staged) == 0 {
 		return
@@ -386,7 +379,6 @@ func commitOldestStaged(state *CollapseState, n int) {
 
 	for _, entry := range toCommit {
 		entry.Status = CollapseCommitted
-		entry.Summary = buildCollapseEntrySummary(entry)
 		state.TotalTokensFreed += entry.TokensSaved
 		state.Committed = append(state.Committed, entry)
 	}
@@ -436,6 +428,14 @@ func buildCollapseEntrySummary(entry *CollapseEntry) string {
 	return strings.Join(parts, " | ")
 }
 
+func collapseSummaryMessage(summary string) *schema.Message {
+	return &schema.Message{
+		Role:    schema.System,
+		Content: summary,
+		Extra:   map[string]any{"subtype": "collapse_committed", "trigger": "collapse_apply"},
+	}
+}
+
 // --- Projection logic ---
 
 // projectCollapsedView produces the message array with committed collapses
@@ -480,15 +480,7 @@ func projectCollapsedView(messages []*schema.Message, state *CollapseState) []*s
 		// Check if current position matches a committed range
 		if rangeIdx < len(ranges) && i == ranges[rangeIdx].start {
 			// Replace with summary message
-			summaryMsg := &schema.Message{
-				Role:    schema.System,
-				Content: ranges[rangeIdx].summary,
-				Extra: map[string]any{
-					"subtype": "collapse_committed",
-					"trigger": "collapse_apply",
-				},
-			}
-			projected = append(projected, summaryMsg)
+			projected = append(projected, collapseSummaryMessage(ranges[rangeIdx].summary))
 			i = ranges[rangeIdx].end
 			rangeIdx++
 		} else {
