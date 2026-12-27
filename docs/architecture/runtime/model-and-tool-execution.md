@@ -1,7 +1,7 @@
 # 从模型输出到工具调用
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-27
 
 > **Ownership:** `runCanonicalModelRound` 处理模型响应，`runCanonicalToolRound` 负责工具执行。
 
@@ -54,6 +54,12 @@ Detailed behavior:
 7. On success, optionally offload a large result, record file state, normalize
    empty output, and run post-tool hooks. On failure, run post-tool-failure hooks
    and return an error tool result.
+
+## 重复执行和重复搜索
+
+[重复调用检查](../../../engine/repeated_tool_guard.go)按模型提交顺序判断。连续第三次相同调用需要单次放行，无法交互时会被拦截。前台 Bash 的 `description` 只用于说明，改写它不会重置计数。命令、超时和后台运行参数仍参与比较。中间执行 Edit 后，可以重新运行同一条测试。单次放行仍需通过常规权限检查。
+
+[搜索反馈](../../../engine/repeated_search.go)在结果返回后判断。Grep 和 Glob 连续交替三组，每个工具的返回文本分别保持不变，且至少一个工具三次使用相同参数时，模型会收到一次提示。原始结果保留，仍可继续搜索。结果变化、穿插其他工具或收到新用户输入后重新判断。
 
 ## 模型请求路径
 

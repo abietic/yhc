@@ -22,7 +22,7 @@ func repeatedToolFeedback(name string, input map[string]any) string {
 			return "old_string and new_string are identical. Skip if already correct, otherwise supply a distinct replacement."
 		}
 	case "Bash":
-		return "Use the previous result. If permission is missing, report the blocker instead of varying the command."
+		return "Use the previous result. For a failing check, inspect the failure and address its cause before retrying. If permission is missing, report the blocker instead of varying the command."
 	}
 	return "Change the tool or its input before retrying."
 }
@@ -41,6 +41,7 @@ type repeatedToolCallGuard struct {
 	fingerprint       string
 	streak            int
 	overrideRequested bool
+	searches          searchHistory
 }
 
 type repeatedToolCallTicket struct {
@@ -127,6 +128,7 @@ func (g *repeatedToolCallGuard) resetState() {
 	g.fingerprint = ""
 	g.streak = 0
 	g.overrideRequested = false
+	g.searches = searchHistory{}
 }
 
 func (g *repeatedToolCallGuard) evaluate(fingerprint string) (repeatedToolDecision, int) {
@@ -156,6 +158,12 @@ func (g *repeatedToolCallGuard) evaluate(fingerprint string) (repeatedToolDecisi
 }
 
 func repeatedToolCallFingerprint(toolName string, input map[string]any) string {
+	// Foreground Bash does not use the display label for execution. Keep the
+	// original input intact for hooks, permissions, UI and background jobs.
+	if _, described := input["description"]; toolName == "Bash" && described && input["run_in_background"] != true {
+		input = cloneInputMap(input)
+		delete(input, "description")
+	}
 	canonical, err := json.Marshal(input)
 	if err != nil {
 		return ""
