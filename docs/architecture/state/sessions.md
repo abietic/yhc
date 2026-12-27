@@ -112,7 +112,8 @@ flowchart TD
 | `~/.yhc/session-imports/v1/<repository>/<session>.json` 与 `<project>/.yhc/transcripts/.imports/v1/<session>.json` | 导入阶段、文件清单、根目录和项目提交标记 | 旧进程已停止或可以改写旧文件 |
 | `<id>.view.json` | 草稿、光标、滚动、跟随、当前线程和详情标签 | 当前权限、队列或未完成的交互 |
 | `<id>.jsonl.runtime-inputs.json` | 队列、[权限决定的执行阶段](../runtime/input-queue.md#权限决定在崩溃后能否继续)、续跑投递与版本 | 外部操作是否已经成功 |
-| `<id>.jsonl.runtime-inputs.json.lock` | 空文件，供本机各进程在提交账本时短暂加锁 | 文件存在不代表有进程仍持锁 |
+| `<id>.jsonl.runtime-inputs.json.lock` | 空文件，协调账本更新、结果恢复与会话删除 | 文件存在不代表有进程仍持锁 |
+| `<id>.jsonl.write.lock` | 空文件，协调追加、替换、[终答提交](../runtime/input-queue.md#审批后的终答何时算成功)和删除 | 文件存在不代表终答已提交 |
 | `<id>.workboard-v2.json` | 标记生效后的 Task、Todo、版本及工作项关联 | 执行实例正在运行 |
 | `<id>.workboard-authority-v1.json` | 该会话要求的最低读取版本，首次关联执行可提升到 `workboard/v3` | 当前可变的工作板版本 |
 | `<id>.workboard-legacy-backup-v1.json` | 切换时不可变的备份 | 可无损回滚到旧写入器 |

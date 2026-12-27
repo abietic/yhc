@@ -505,8 +505,19 @@ func (c *RuntimeInputCoordinator) commitDeferredRecovery() error {
 			return err
 		}
 		defer c.releaseLedgerLeaseLocked()
-		if err := c.graphRecovery.commit(); err != nil {
+		if err := c.graphRecovery.commitSettlement(); err != nil {
 			return fmt.Errorf("settle recorded graph results: %w", err)
+		}
+		gate, err := filelease.TryTranscript(c.graphRecovery.recorder.Path(), true)
+		if err != nil {
+			return fmt.Errorf("%w: %w", graphDecisionReviewError(c.graphRecovery.item), err)
+		}
+		defer gate.Close()
+		if err := c.checkLedgerLocked(); err != nil {
+			return err
+		}
+		if err := c.graphRecovery.retireCheckpoint(); err != nil {
+			return fmt.Errorf("retire recorded graph results: %w", err)
 		}
 	}
 	if err := c.persistLocked(
@@ -1243,6 +1254,10 @@ func (c *RuntimeInputCoordinator) Settle(ids ...string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.settleLocked(set)
+}
+
+func (c *RuntimeInputCoordinator) settleLocked(set map[string]struct{}) error {
 	candidate := make([]RuntimeItem, 0, len(c.items))
 	changed := false
 	for _, item := range c.items {

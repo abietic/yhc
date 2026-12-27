@@ -94,15 +94,9 @@ func TestGraphDecisionCrashRecovery(t *testing.T) {
 func checkGraphCrashStage(t *testing.T, dir, cut, stage string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGraphDecisionCrashRecovery$")
-	cmd.Dir = dir
-	cmd.Env = []string{
-		"YHC_TEST_GRAPH_CRASH=" + stage, "YHC_TEST_GRAPH_CASE=" + cut,
-		"HOME=" + dir, "TMPDIR=" + dir, "USERPROFILE=" + dir, "TEMP=" + dir,
-		"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "TERM=dumb",
-	}
+	defer cancel()
+	cmd := graphCrashCommand(ctx, dir, cut, stage)
 	out, err := cmd.CombinedOutput()
-	cancel()
 	if stage == "resume" || stage == "completed" {
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", stage, err, out)
@@ -110,6 +104,18 @@ func checkGraphCrashStage(t *testing.T, dir, cut, stage string) {
 	} else if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != graphCrashExit {
 		t.Fatalf("did not reach %s: %v\n%s", stage, err, out)
 	}
+}
+
+func graphCrashCommand(ctx context.Context, dir, cut, stage string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGraphDecisionCrashRecovery$")
+	cmd.Dir = dir
+	cmd.Env = []string{
+		"YHC_TEST_GRAPH_CRASH=" + stage, "YHC_TEST_GRAPH_CASE=" + cut,
+		"YHC_TEST_GRAPH_SQLITE=" + os.Getenv("YHC_TEST_GRAPH_SQLITE"),
+		"HOME=" + dir, "TMPDIR=" + dir, "USERPROFILE=" + dir, "TEMP=" + dir,
+		"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "TERM=dumb",
+	}
+	return cmd
 }
 
 type graphCrashModel struct {
@@ -121,6 +127,11 @@ type graphCrashModel struct {
 
 func (m *graphCrashModel) Stream(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	m.requests = append(m.requests, in)
+	if m.cut == "final-queued" && len(m.requests) == 2 {
+		if err := m.beforeExit(); err != nil {
+			return nil, err
+		}
+	}
 	request := 2
 	if m.cut == "later-results" {
 		request = 3
@@ -176,7 +187,7 @@ func verifyGraphResults(in []*schema.Message, cut string) error {
 		results = append(results, msg.ToolCallID)
 	}
 	want := "write-A"
-	if cut == "batch-results" || cut == "later-results" {
+	if cut == "batch-results" || cut == "later-results" || cut == "final-batch" || cut == "final-later" {
 		want += ",write-B"
 	}
 	if strings.Join(results, ",") != want {
@@ -277,7 +288,7 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		})
 		names = append(names, name)
 		calls = append(calls, schema.ToolCall{ID: "write-" + suffix, Type: "function", Function: schema.FunctionCall{Name: name, Arguments: "{}"}})
-		if c := os.Getenv("YHC_TEST_GRAPH_CASE"); c != "partial-batch" && c != "batch-results" {
+		if c := os.Getenv("YHC_TEST_GRAPH_CASE"); c != "partial-batch" && c != "batch-results" && c != "final-batch" {
 			break
 		}
 	}
@@ -290,7 +301,7 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		id = "8e696281-e233-4877-bcc1-ef1f95fc42e6"
 	} else {
 		chat.responses = []*schema.Message{{Role: schema.Assistant, ToolCalls: calls, ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"}}}
-		if strings.HasPrefix(cut, "later-") {
+		if strings.HasPrefix(cut, "later-") || cut == "final-later" {
 			another := calls[0]
 			another.ID = "write-B"
 			chat.responses = append(chat.responses, &schema.Message{
@@ -303,6 +314,10 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		ChatModel: chat, ToolRegistry: registry, ToolSelection: &tools.ToolSelection{Names: names},
 		PermissionPrompt: app.MakePermissionPromptFn(), CommandEntrypoint: commands.EntrypointTUI,
 		EnableLongSessionServices: true,
+	}
+	finalCase := os.Getenv("YHC_TEST_GRAPH_CASE")
+	if strings.HasPrefix(finalCase, "final-") || os.Getenv("YHC_TEST_GRAPH_SQLITE") != "" {
+		configureGraphFinalization(t, &cfg, finalCase, resuming)
 	}
 	if cut == "later-pre-hook" {
 		cfg.HookExecutor = hooks.NewExecutor()
@@ -341,7 +356,7 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		t.Fatal(err)
 	}
 	defer q.Close()
-	if cut == "queued-results" {
+	if cut == "queued-results" || cut == "final-queued" {
 		chat.beforeExit = func() error {
 			_, err := q.EnqueueUserInput(engine.UserTurnInput{Prompt: "queued before crash", Delivery: engine.PromptDeliveryNextTurn})
 			return err
@@ -353,6 +368,10 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 			previous = "accepted"
 		}
 		info := session.SessionInfo{SessionID: graphCrashSession, CWD: dir, TranscriptDir: cfg.TranscriptDir}
+		if strings.HasPrefix(finalCase, "final-") {
+			verifyReopenedGraphTurn(t, q, chat, info, finalCase)
+			return
+		}
 		if graphResultsCut(previous) {
 			recoverGraphResults(t, q, app, chat, info, previous)
 			return
@@ -371,7 +390,7 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		if cut == "denied" {
 			decision.Decision = engine.PermissionDeny
 		}
-		if strings.HasPrefix(cut, "later-") {
+		if strings.HasPrefix(cut, "later-") || cut == "final-later" {
 			decision.Decision = engine.PermissionAllowSession
 		}
 		if cut == "hook-results" {
@@ -391,6 +410,10 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 			os.Exit(graphCrashExit)
 		}
 		events, _ = q.SubmitRuntimeItem(t.Context(), item)
+	}
+	if strings.HasPrefix(finalCase, "final-") {
+		verifyGraphFinalTerminal(t, q, events, finalCase)
+		return
 	}
 	checkGraphTerminal(t, events, engine.TerminalCompleted)
 }
@@ -443,6 +466,20 @@ func resumeGraphCrash(t *testing.T, q *engine.QueryEngine, app *App, cut string,
 	original, readErr := os.ReadFile(ledger)
 	_, err := service.ResumeInfo(t.Context(), info)
 	switch cut {
+	case "stale-close":
+		if err != nil {
+			t.Fatal(err)
+		}
+		// An idle reader has not attempted a claim and therefore has not
+		// observed a change to the ledger. Close must still check ownership.
+		checkGraphCrashStage(t, os.Getenv("HOME"), "accepted", "resume")
+		path := q.GetTranscript().Path()
+		before := graphResultData(t, path)
+		q.Close()
+		if !bytes.Equal(graphResultData(t, path), before) {
+			t.Fatal("stale Close overwrote the completed transcript")
+		}
+		return
 	case "stale-reader":
 		if err != nil {
 			t.Fatal(err)

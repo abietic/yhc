@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/abietic/yhc/engine/internal/filelease"
 )
@@ -57,6 +58,29 @@ func (c *RuntimeInputCoordinator) releaseLedgerLeaseLocked() {
 		c.ledgerLease.Close()
 		c.ledgerLease = nil
 	}
+}
+
+// An idle reader may never attempt a claim and thus never learn that a
+// different process completed the turn. Fence its optional Close write too.
+// Transfer the lease to the caller instead of holding c.mu while sampling
+// the session, which would invert the session -> coordinator lock order.
+func (c *RuntimeInputCoordinator) takeClosingLease() (*filelease.EmptyLock, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.path == "" {
+		return nil, nil
+	}
+	// A missing ledger is itself a revision. An older reader cannot skip
+	// the lease while another process creates the first decision.
+	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
+		return nil, err
+	}
+	if err := c.acquireLedgerLeaseLocked(); err != nil {
+		return nil, err
+	}
+	lock := c.ledgerLease
+	c.ledgerLease = nil
+	return lock, nil
 }
 
 func (c *RuntimeInputCoordinator) checkLedgerLocked() error {

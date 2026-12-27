@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -66,11 +67,13 @@ func (r graphResultReceipt) digest(item RuntimeItem) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (r *graphResultReceipt) matchesHistory(history []*schema.Message, recorder *transcript.Recorder) bool {
+type graphEntryLookup func(*schema.Message) (transcript.MessageEntryIdentity, bool)
+
+func (r *graphResultReceipt) matchesHistory(history []*schema.Message, lookup graphEntryLookup) bool {
 	end := len(history)
 	for i := len(r.Batches) - 1; i >= 0; i-- {
 		batch := &r.Batches[i]
-		if batch.Digest == "" || batch.digest(history[:end], recorder) != batch.Digest {
+		if batch.Digest == "" || batch.digest(history[:end], lookup) != batch.Digest {
 			return false
 		}
 		end = batch.Assistant
@@ -81,7 +84,7 @@ func (r *graphResultReceipt) matchesHistory(history []*schema.Message, recorder 
 // Bind the original calls, effective inputs and model-visible payloads to
 // durable entries in model order. Presentation events, delivery receipts
 // and placeholders inserted by history repair cannot certify a result.
-func (b *graphResultBatch) digest(history []*schema.Message, recorder *transcript.Recorder) string {
+func (b *graphResultBatch) digest(history []*schema.Message, lookup graphEntryLookup) string {
 	if b.Round < 1 || b.Assistant < 0 || b.Assistant >= len(history) || len(b.Results) == 0 {
 		return ""
 	}
@@ -107,8 +110,8 @@ func (b *graphResultBatch) digest(history []*schema.Message, recorder *transcrip
 			len(ref.EffectiveInput) != sha256.Size*2 || failed != ref.Failed {
 			return ""
 		}
-		if recorder != nil {
-			identity, ok := recorder.LatestMessageEntryIdentity(msg)
+		if lookup != nil {
+			identity, ok := lookup(msg)
 			if !ok || identity.Record.IsLegacy() || ref.Entry != identity.Key() {
 				return ""
 			}
@@ -121,15 +124,37 @@ func (b *graphResultBatch) digest(history []*schema.Message, recorder *transcrip
 	}
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
-	if encoder.Encode(assistant) != nil {
+	if encodeGraphResultMessage(encoder, assistant) != nil {
 		return ""
 	}
 	for _, msg := range history[b.Assistant+1:] {
-		if encoder.Encode(msg) != nil {
+		if encodeGraphResultMessage(encoder, msg) != nil {
 			return ""
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Extra can contain a typed child completion receipt in the live turn.
+// JSONL decodes it as a map, whose keys have a different encoding order.
+// Normalize only Extra to its wire shape, preserving every field and number
+// and the existing v1 encoding of the surrounding schema.Message.
+func encodeGraphResultMessage(encoder *json.Encoder, message *schema.Message) error {
+	if len(message.Extra) == 0 {
+		return encoder.Encode(message)
+	}
+	raw, err := json.Marshal(message.Extra)
+	if err != nil {
+		return err
+	}
+	projected := *message
+	projected.Extra = nil
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&projected.Extra); err != nil {
+		return err
+	}
+	return encoder.Encode(&projected)
 }
 
 // Only the original, fully reconciled tool node can certify a batch. A
@@ -175,7 +200,7 @@ func (c *RuntimeInputCoordinator) recordGraphResults(
 			Entry: identity.Key(), EffectiveInput: outcome.effectiveInputDigest, Failed: failed,
 		})
 	}
-	b.Digest = b.digest(history, recorder)
+	b.Digest = b.digest(history, recorder.LatestMessageEntryIdentity)
 	if b.Digest == "" {
 		return nil
 	}

@@ -134,6 +134,30 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 }
 
 func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool) {
+	// Commands and out-of-loop completions have no earlier terminal
+	// barrier. Reduce exactly one outcome, after its required write.
+	if evt.Type == EventTerminal && evt.TerminalInfo != nil && evt.TerminalInfo.Reason == TerminalCompleted {
+		if err := e.engine.persistSessionCheckpoint(string(TerminalCompleted)); err != nil {
+			evt.TerminalInfo = &Terminal{
+				Reason: TerminalPersistenceError, TurnCount: evt.TerminalInfo.TurnCount, MaxTurns: evt.TerminalInfo.MaxTurns,
+				Err: fmt.Errorf("persist terminal session checkpoint: %w", err),
+			}
+		}
+	}
+	return e.reduceAndPublishLocked(evt)
+}
+
+// emitCheckpointedTerminal is for a completed storage decision, including
+// an uncertain acknowledgement. A second write could overwrite the evidence.
+func (e *turnEventEmitter) emitCheckpointedTerminal(terminal Terminal) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.closed {
+		e.reduceAndPublishLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
+	}
+}
+
+func (e *turnEventEmitter) reduceAndPublishLocked(evt QueryEvent) (QueryEvent, bool, bool) {
 	var reducerAccepted bool
 	evt, reducerAccepted = e.engine.decorateRuntimeEventWithIdentity(
 		e.turnID,
@@ -145,7 +169,8 @@ func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool
 		return evt, false, false
 	}
 	e.engine.recordExecutionTurnEvent(evt)
-	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
+	if evt.Type == EventTerminal && evt.TerminalInfo != nil &&
+		evt.TerminalInfo.Reason != TerminalCompleted && evt.TerminalInfo.Reason != TerminalPersistenceError {
 		_ = e.engine.persistSessionCheckpoint(string(evt.TerminalInfo.Reason))
 	}
 	// Tool progress is a replacement snapshot, including the final preview.

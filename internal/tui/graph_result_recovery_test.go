@@ -283,6 +283,31 @@ func TestGraphResultRecoveryInterleavedWriter(t *testing.T) {
 	check()
 }
 
+func TestGraphResultRecoveryRejectsAppendAfterSettlement(t *testing.T) {
+	f := crashedGraphResults(t, "next-model")
+	var armed atomic.Bool
+	var check func()
+	q := openGraphResultTransaction(t, f, func(_ context.Context, _ string, write bool, apply func() error) error {
+		if err := apply(); err != nil {
+			return err
+		}
+		if write && armed.CompareAndSwap(true, false) {
+			// The provider has accepted the settlement, but the recovery
+			// owner has not yet acquired its retirement lease.
+			checkGraphCrashStage(t, f.dir, "next-model", "concurrent-append")
+			check = f.unchanged(t)
+		}
+		return nil
+	})
+	armed.Store(true)
+	err := q.CommitRestoreStaging()
+	if check == nil || !errors.Is(err, engine.ErrToolExecutionUncertain) {
+		t.Fatalf("retired despite another process advancing the settlement: %v", err)
+	}
+	q.Close()
+	check()
+}
+
 func TestGraphResultRecoveryProtectsConfirmedSettlement(t *testing.T) {
 	for _, stage := range []string{"concurrent-replace", "concurrent-checkpoint"} {
 		t.Run(stage, func(t *testing.T) {
