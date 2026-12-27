@@ -153,5 +153,10 @@ func (r *Recorder) Remove() error {
 	if r != nil && r.journal != nil {
 		return r.journal.Remove()
 	}
+	unlock, err := lockTranscriptRewrite(r.Path())
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return os.Remove(r.Path())
 }

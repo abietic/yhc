@@ -145,9 +145,10 @@ synthesizes an assistant chunk. The former `_session/export` and
 - `<session>.jsonl.tmp`
 - `<session>.jsonl.runtime-inputs.json`
 - `<session>.jsonl.runtime-inputs.json.lock`（仅限空文件）
+- `<session>.jsonl.write.lock`（仅限空文件）
 - `<session>.jsonl.project-graph-checkpoint.json`
 
-已存在的这些文件必须是根目录内的普通文件。遇到符号链接、目录、非法 ID 或越界路径，预检会在删除前失败。如果其他进程正持锁提交账本，删除也会在移除对话前失败。媒体、工作项和工作区历史另有归属检查，详见[会话存储](../state/sessions.md)。
+已存在的这些文件必须是根目录内的普通文件。遇到符号链接、目录、非法 ID 或越界路径，预检会在删除前失败。如果其他进程正持锁提交账本或转录，删除也会在移除对话前失败。媒体、工作项和工作区历史另有归属检查，详见[会话存储](../state/sessions.md)。
 
 That containment begins only after the caller selects a root. ACP keeps one
 synchronized process-local locator over successful new, resume, load, fork,

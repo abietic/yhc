@@ -61,15 +61,27 @@ func (r *Recorder) CommitMetadataAtRevision(expected TranscriptRevision, entry *
 // Ordinary writers share the lease. Only a conditional commit needs the
 // entire interval from fingerprint verification through sync to itself.
 func (r *Recorder) lockAppendLocked(expected TranscriptRevision) (func(), error) {
-	release, err := filelease.TryAppend(r.file, expected != "")
+	unlock, err := filelease.TryAppend(r.file, expected != "")
 	if err != nil {
 		return nil, err
+	}
+	gate, err := filelease.TryTranscript(r.Path(), false)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	release := func() {
+		unlock()
+		gate.Close()
 	}
 	if expected != "" {
 		if err := verifyAppendRevision(r.file, expected); err != nil {
 			release()
 			return nil, err
 		}
+	} else if err := verifyPublishedFile(r.file); err != nil {
+		release()
+		return nil, err
 	}
 	return release, nil
 }
@@ -94,6 +106,10 @@ func verifyAppendRevision(writer *os.File, expected TranscriptRevision) error {
 	if !current.Mode().IsRegular() || !os.SameFile(target, current) {
 		return ErrTranscriptRevisionChanged
 	}
+	return verifyTranscriptRevision(reader, current, expected)
+}
+
+func verifyTranscriptRevision(reader *os.File, current os.FileInfo, expected TranscriptRevision) error {
 	// Scanner accepts a final JSON object with no line ending. Appending
 	// another record would silently turn both objects into one corrupt line.
 	if size := current.Size(); size > 0 {
@@ -121,16 +137,23 @@ func (r *Recorder) confirmConditionalWriteLocked() error {
 	if err := r.syncAndConfirmOpenFileLocked(); err != nil {
 		return err
 	}
-	opened, err := r.file.Stat()
+	if err := verifyPublishedFile(r.file); err != nil {
+		_ = r.closeFileLocked()
+		return err
+	}
+	return nil
+}
+
+func verifyPublishedFile(file *os.File) error {
+	opened, err := file.Stat()
 	if err != nil {
 		return err
 	}
-	published, err := os.Stat(r.Path())
+	published, err := os.Stat(file.Name())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if published == nil || !os.SameFile(opened, published) {
-		_ = r.closeFileLocked()
 		return ErrTranscriptRevisionChanged
 	}
 	return nil

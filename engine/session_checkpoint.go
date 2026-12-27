@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"github.com/abietic/yhc/engine/auth"
 	"github.com/abietic/yhc/engine/compact"
 	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -102,10 +104,42 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
 	goalState *goalState,
 	modelOverride *sessionCheckpointModelOverride,
 ) error {
+	recorder, meta, err := e.sessionCheckpointLocked(status, checkpointMessages, goalState, modelOverride)
+	if err != nil {
+		return err
+	}
+	if recorder != nil {
+		if err := session.WriteSessionMetadata(recorder, meta); err != nil {
+			return err
+		}
+		if err := recorder.Flush(); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	e.sessionStatus = meta.Status
+	e.mu.Unlock()
+	return nil
+}
+
+// Build a candidate without advertising its status before storage confirms it.
+// As with ordinary checkpoint writes the caller holds planMu and goalMu.
+func (e *QueryEngine) sessionCheckpointLocked(
+	status string,
+	checkpointMessages []*schema.Message,
+	goalState *goalState,
+	modelOverride *sessionCheckpointModelOverride,
+) (*transcript.Recorder, *session.SessionMetadataFull, error) {
 	planState := e.planState
 	e.mu.Lock()
-	if strings.TrimSpace(status) != "" {
-		e.sessionStatus = strings.TrimSpace(status)
+	if errors.Is(e.inputCoordinatorErr, errGraphTurnCommit) {
+		err := e.inputCoordinatorErr
+		e.mu.Unlock()
+		return nil, nil, err
+	}
+	status = strings.TrimSpace(status)
+	if status == "" {
+		status = e.sessionStatus
 	}
 	recorder := e.transcript
 	messages := append([]*schema.Message(nil), checkpointMessages...)
@@ -138,7 +172,7 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
 		AgentName:          e.config.AgentName,
 		AgentRole:          e.config.AgentRole,
 		ModelRole:          e.config.ModelRole,
-		Status:             e.sessionStatus,
+		Status:             status,
 		PermissionMode:     string(e.config.PermissionMode),
 		QueryKernelVersion: e.queryKernelSelection.version,
 		QueryKernelStage: string(
@@ -167,13 +201,13 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
 	e.mu.Unlock()
 
 	if kernelSelectionErr != nil {
-		return fmt.Errorf(
+		return nil, nil, fmt.Errorf(
 			"persist session with invalid query kernel selection: %w",
 			kernelSelectionErr,
 		)
 	}
 	if recorder == nil {
-		return nil
+		return nil, &meta, nil
 	}
 	if runtimeState != nil {
 		snapshot := runtimeState.Snapshot(meta.ThreadID)
@@ -190,10 +224,7 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
 			)
 		}
 	}
-	if err := session.WriteSessionMetadata(recorder, &meta); err != nil {
-		return err
-	}
-	return recorder.Flush()
+	return recorder, &meta, nil
 }
 
 func persistedProjectGraphInterrupt(
