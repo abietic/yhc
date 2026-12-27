@@ -155,6 +155,10 @@ func newGoalContinuationCursor(
 	return cursor, nil
 }
 
+func (c *goalContinuationCursor) awaitsDelivery() bool {
+	return c != nil && (c.Disposition == goalContinuationDispositionPending || c.Disposition == goalContinuationDispositionAdmitting)
+}
+
 func goalContinuationRuntimeItem(cursor *goalContinuationCursor) RuntimeItem {
 	if cursor == nil {
 		return RuntimeItem{}
@@ -878,7 +882,7 @@ func (e *QueryEngine) reconcileRestoredGoalContinuation(
 		)
 	}
 	if _, delivered := covered[cursor.ItemID]; delivered {
-		if cursor.Disposition != goalContinuationDispositionDelivered {
+		if cursor.awaitsDelivery() {
 			if err := e.pauseRestoredGoalContinuation(
 				coordinator,
 				cursor.ItemID,
@@ -891,21 +895,18 @@ func (e *QueryEngine) reconcileRestoredGoalContinuation(
 			return nil, err
 		}
 		return []string{
-			"paused Goal after recovering an already delivered continuation receipt",
+			"recovered an already delivered continuation without re-enqueuing it",
 		}, nil
 	}
-	if e.goalCapabilityConfigured() &&
+	if cursor.awaitsDelivery() &&
+		e.goalCapabilityConfigured() &&
 		(!e.goalCapabilityEnabled() ||
 			(e.goalWorkflowEnabled() &&
 				planPhaseRequiresContainment(e.PlanState().Phase))) {
-		disposition := goalContinuationDispositionRejected
-		if cursor.Disposition == goalContinuationDispositionDelivered {
-			disposition = goalContinuationDispositionDelivered
-		}
 		if err := e.pauseRestoredGoalContinuation(
 			coordinator,
 			cursor.ItemID,
-			disposition,
+			goalContinuationDispositionRejected,
 			"goal-capability-disabled",
 		); err != nil {
 			return nil, err

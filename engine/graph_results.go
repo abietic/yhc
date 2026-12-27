@@ -215,15 +215,20 @@ func (c *RuntimeInputCoordinator) recordGraphResults(
 	if r.Digest == "" || c.path == "" {
 		return nil
 	}
-	if err := c.acquireLedgerLeaseLocked(); err != nil {
+	if c.releaseGraphLease != nil {
+		return errRuntimeInputChanged
+	}
+	release, err := c.borrowLedgerLeaseLocked()
+	if err != nil {
 		return err
 	}
 	c.graphResults = r
 	if err := c.persistLocked(c.items, c.nextSequence, c.revision+1); err != nil {
 		c.graphResults = nil
-		c.releaseLedgerLeaseLocked()
+		release()
 		return fmt.Errorf("persist result references: %w", err)
 	}
+	c.releaseGraphLease = release
 	c.revision++
 	return nil
 }
@@ -242,7 +247,7 @@ func (c *RuntimeInputCoordinator) retireGraphResults() (*graphResultReceipt, err
 		return nil, err
 	}
 	c.revision++
-	c.releaseLedgerLeaseLocked()
+	c.releaseGraphLeaseLocked()
 	return previous, nil
 }
 
@@ -250,5 +255,12 @@ func (c *RuntimeInputCoordinator) releaseGraphResults() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.graphResults = nil
-	c.releaseLedgerLeaseLocked()
+	c.releaseGraphLeaseLocked()
+}
+
+func (c *RuntimeInputCoordinator) releaseGraphLeaseLocked() {
+	if c.releaseGraphLease != nil {
+		c.releaseGraphLease()
+		c.releaseGraphLease = nil
+	}
 }

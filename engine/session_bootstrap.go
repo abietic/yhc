@@ -1,10 +1,15 @@
 package engine
 
 import (
+	"errors"
+
 	modelcaps "github.com/abietic/yhc/engine/model"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
+
+var errGoalResumeRequired = errors.New("saved Goal requires ResumeSession before accepting input")
 
 func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 	var loadedTranscript *transcript.LoadResult
@@ -48,6 +53,15 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 		e.inputCoordinatorErr = e.inputCoordinator.validateRestoredGraphDecision(e.projectGraphCheckpoint)
 	}
 	if e.inputCoordinatorErr == nil && !construction.restoreStaging {
+		// Constructing an engine with a saved ID loads history only. Restoring
+		// a Goal requires the usage ledger, permission and cursor checks in
+		// ResumeSession. Do not settle its approval or save an empty Goal on
+		// Close before that boundary.
+		if meta := session.ReadSessionMetadataFull(loaded); meta != nil && meta.GoalState != nil {
+			e.inputCoordinatorErr = errGoalResumeRequired
+			e.inputCoordinator = nil
+			return
+		}
 		recoveringResults := e.inputCoordinator.graphRecovery != nil
 		e.inputCoordinatorErr = e.inputCoordinator.commitDeferredRecovery()
 		if e.inputCoordinatorErr == nil && recoveringResults {

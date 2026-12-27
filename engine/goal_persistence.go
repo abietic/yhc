@@ -175,10 +175,7 @@ func restorePersistedGoalStateWithUsage(
 			)
 		}
 	}
-	if state.Status == goalStatusActive &&
-		(state.Continuation == nil ||
-			(state.Continuation.Disposition != goalContinuationDispositionPending &&
-				state.Continuation.Disposition != goalContinuationDispositionAdmitting)) {
+	if state.Status == goalStatusActive && !state.Continuation.awaitsDelivery() {
 		if state.Revision == math.MaxUint64 {
 			reason := "persisted active Goal revision is exhausted; Goal is unavailable"
 			return unavailableGoalState(
@@ -313,8 +310,21 @@ func validatePersistedGoalStateFromVersion(
 			return fmt.Errorf("invalid Goal continuation: %w", err)
 		}
 		if cursor.GoalID != record.GoalID ||
-			cursor.ObjectiveRevision != record.ObjectiveRevision ||
 			cursor.ContinuationOrdinal != record.ContinuationOrdinal ||
+			cursor.GoalRevision > record.Revision {
+			return fmt.Errorf("stale Goal continuation")
+		}
+		// A delivered or rejected cursor is an immutable receipt for the
+		// previous turn. Further usage, edits and terminals move the Goal
+		// forward. Only a runnable cursor must still match that exact snapshot.
+		if !cursor.awaitsDelivery() {
+			if cursor.ObjectiveRevision > record.ObjectiveRevision ||
+				cursor.UsageLedgerRevision > record.UsageLedgerRevision ||
+				cursor.TokensUsed > record.TokensUsed ||
+				(cursor.UsageLedgerRevision == record.UsageLedgerRevision && cursor.TokensUsed != record.TokensUsed) {
+				return fmt.Errorf("goal continuation receipt exceeds current state")
+			}
+		} else if cursor.ObjectiveRevision != record.ObjectiveRevision ||
 			cursor.PredecessorTerminalSequence != record.LastTerminalSequence ||
 			!sameGoalTokenBudget(cursor.TokenBudget, record.TokenBudget) ||
 			cursor.TokensUsed != record.TokensUsed ||
@@ -333,8 +343,6 @@ func validatePersistedGoalStateFromVersion(
 				cursor.GoalRevision >= record.Revision {
 				return fmt.Errorf("admitting Goal continuation does not bind current turn")
 			}
-		} else if cursor.GoalRevision > record.Revision {
-			return fmt.Errorf("goal continuation revision exceeds current state")
 		}
 	}
 	if record.PendingUsageAdmission != nil {

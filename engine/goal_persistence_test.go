@@ -10,11 +10,129 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/schema"
 )
+
+func TestGoalRestoreRechecksStagedSnapshotAfterBusyWriter(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {
+			const id = "goal-staged"
+			goal := validP241PersistedGoal(time.Now().UTC())
+			goal.Status = string(goalStatusActive)
+			rec, _, dir := writeP241GoalSession(t, id, goal)
+			defer rec.Close()
+			eng := newP234aRestoreStagingEngine(t, dir, "host")
+			defer eng.Close()
+			if _, err := eng.ResumeSession(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			lease, err := filelease.TryEmpty(RuntimeInputPersistencePath(rec.Path()) + ".lock")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = eng.CommitRestoreStaging()
+			lease.Close()
+			if !errors.Is(err, errRuntimeInputChanged) {
+				t.Fatalf("busy commit: %v", err)
+			}
+			if !changed {
+				if err := eng.CommitRestoreStaging(); err != nil {
+					t.Fatal(err)
+				}
+				assertP241PersistedGoal(t, eng, func(g *session.PersistedGoalState) {
+					if g == nil || g.Status != string(goalStatusPaused) || g.Revision != goal.Revision+1 {
+						t.Fatalf("retried pause: %+v", g)
+					}
+				})
+				return
+			}
+			// A different process edited just the Goal. No input revision
+			// changed, so the ledger alone cannot detect this stale snapshot.
+			loaded, err := rec.LoadRefProjection()
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta := session.ReadSessionMetadataFull(loaded)
+			meta.GoalState.Revision++
+			meta.GoalState.ObjectiveRevision++
+			meta.GoalState.Objective = "updated while staged"
+			if err := session.WriteSessionMetadata(rec, meta); err != nil {
+				t.Fatal(err)
+			}
+			if err := rec.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.CommitRestoreStaging(); !errors.Is(err, errGoalSnapshotChanged) {
+				t.Fatalf("stale commit: %v", err)
+			}
+			eng.Close()
+			loaded, err = rec.LoadRefProjection()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := session.ReadSessionMetadataFull(loaded).GoalState; got.Objective != meta.GoalState.Objective || got.Status != meta.GoalState.Status {
+				t.Fatalf("restore overwrote concurrent edit: %+v", got)
+			}
+		})
+	}
+}
+
+func TestGoalContinuationReceiptCannotAuthorizeCurrentWork(t *testing.T) {
+	state, _, _, _ := newP49OptionalContinuationFixture(t)
+	record := persistedGoalState(state)
+	cursor := record.Continuation
+	cursor.Disposition = goalContinuationDispositionRejected
+	cursor.DispositionReason = "superseded-by-objective-edit"
+	cursor.DispositionAt = record.UpdatedAt
+	record.ObjectiveRevision++
+	record.Revision++
+	record.LastTerminalSequence++
+	if err := validatePersistedGoalState(record); err != nil {
+		t.Fatalf("historical rejection: %v", err)
+	}
+	for name, mutate := range map[string]func(*session.PersistedGoalState){
+		"identity":                     func(g *session.PersistedGoalState) { g.Continuation.ItemID += "x" },
+		"ordinal":                      func(g *session.PersistedGoalState) { g.ContinuationOrdinal++ },
+		"goal":                         func(g *session.PersistedGoalState) { g.GoalID += "x" },
+		"usage ahead":                  func(g *session.PersistedGoalState) { g.UsageLedgerRevision-- },
+		"same ledger, different total": func(g *session.PersistedGoalState) { g.TokensUsed++ },
+		"pending": func(g *session.PersistedGoalState) {
+			g.Continuation.Disposition = goalContinuationDispositionPending
+			g.Continuation.DispositionAt = time.Time{}
+			g.Continuation.DispositionReason = ""
+			g.Revision = g.Continuation.GoalRevision
+		},
+		"admitting": func(g *session.PersistedGoalState) {
+			g.Continuation.Disposition = goalContinuationDispositionAdmitting
+			g.LastGoalTurnID = g.Continuation.ContinuationTurnID
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := clonePersistedGoalState(record)
+			mutate(changed)
+			if err := validatePersistedGoalState(changed); err == nil {
+				t.Fatal("accepted stale continuation")
+			}
+		})
+	}
+}
+
+func TestGoalUsageGapRetiresPendingCursorOnce(t *testing.T) {
+	state, _, _, _ := newP49OptionalContinuationFixture(t)
+	record := persistedGoalState(state)
+	for i := range 2 {
+		restored, _, changed := restorePersistedGoalStateWithUsage(record, "", state.UpdatedAt.Add(time.Minute), &transcript.LoadResult{}, true)
+		if changed != (i == 0) || restored.unavailable || restored.Status != goalStatusUsageLimited ||
+			restored.Revision != state.Revision+1 || restored.Continuation.Disposition != goalContinuationDispositionRejected {
+			t.Fatalf("restore %d: changed=%t %+v", i, changed, restored)
+		}
+		record = persistedGoalState(restored)
+	}
+}
 
 func TestP241ColdActiveGoalNormalizesToDurablePause(t *testing.T) {
 	now := time.Date(2026, 7, 28, 13, 0, 0, 0, time.UTC)

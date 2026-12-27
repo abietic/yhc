@@ -37,6 +37,8 @@ flowchart TD
 
 审批后已看到回复，却收到 `persistence_error` 或 `could not confirm the final answer` 时，先退出旧客户端，重新打开原会话检查最后一条消息。保存可能已经成功，也可能只保存了工具结果。若已有完整回复，直接接着读。若只剩工具结果，可以要求 YHC 根据已有结果总结。不要仅因缺少终答就重新执行写入操作。
 
+如果这轮在执行 Goal，再核对[目标状态和用量](../architecture/runtime/goals.md#先看保存状态)。没有可核对的续跑项时，活动目标会暂停。看到 `usage_limited` 时，说明用量还无法确认，调高预算也不能恢复自动续跑。
+
 看到 `tool execution outcome is uncertain` 时，YHC 已暂停原会话的恢复。即使只看到一个请求 ID，也要核对**同一批里的所有操作**。有些工具可能已经写入文件或调用了外部服务，另一些可能还没开始。旧版本保存的授权也可能缺少判断依据。
 
 若提示 `saved permission decision does not match the active interrupt`，保存的决定无法对应当前请求。下面的核对和分叉步骤也适用。
