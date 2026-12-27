@@ -380,6 +380,10 @@ function renderSheets() {
     openSheetKind = projection.openSheetKind;
     if (!openSheetKind) sheetTrigger = null;
   }
+  // Animate explicit drawer opens and closes only within this compact layout.
+  // Entering compact mode must not slide the old wide column over the draft.
+  if (projection.mode !== 'compact') $('navigation').classList.remove('sheet-motion');
+  else if (projection.navigationExpanded) $('navigation').classList.add('sheet-motion');
   const collapsed = projection.mode !== 'compact' && navCollapsed;
   document.querySelector('.workbench').classList.toggle('navigation-collapsed', collapsed);
   projectSheetRegion(

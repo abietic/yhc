@@ -2494,7 +2494,7 @@ body:has(.conversation.agent-reading) #settings-tools,
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sidebar,
+  .sidebar.sheet-motion,
   .inspector,
   .sheet-backdrop,
   button,

@@ -588,6 +588,31 @@ async function main() {
       await desktop.locator('#inspector-toggle').click();
       assert.equal(await desktop.locator('#inspector').isVisible(), false);
     });
+    await check('Crossing the compact breakpoint never slides the sidebar over the conversation', async () => {
+      const sample = await desktop.evaluateHandle(() => {
+        const nav = document.querySelector('#navigation');
+        const frames = [];
+        function measure() {
+          const style = getComputedStyle(nav);
+          const box = nav.getBoundingClientRect();
+          frames.push({visible:style.visibility === 'visible', right:box.right});
+        }
+        addEventListener('resize', () => {
+          measure();
+          requestAnimationFrame(measure);
+        }, {once:true});
+        return frames;
+      });
+      try {
+        await desktop.setViewportSize({width:700,height:560});
+        await desktop.waitForFunction(frames => frames.length === 2,sample);
+        const frames = await sample.jsonValue();
+        assert.ok(frames.every(f => !f.visible || f.right <= 0), JSON.stringify(frames));
+      } finally {
+        await sample.dispose();
+        await desktop.setViewportSize({width:1440,height:1000});
+      }
+    });
     await check('Narrow sheets own focus and Escape returns to the trigger', async () => {
       await desktop.setViewportSize({ width: 390, height: 844 });
       await desktop.locator('#navigation-toggle').click();
