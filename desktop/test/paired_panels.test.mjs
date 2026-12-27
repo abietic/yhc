@@ -158,3 +158,38 @@ test('wait groups need their own complete same-package matrix, independent of or
   checks[1].timing.panelMatches=false;
   assert.equal(wait([...base,extra]).panelAtResume,'mismatch');
 });
+
+test('a failed wait reports the first failed check independently of restoration and cleanup', async () => {
+  const {verifyWaitEvidence} = await import('../browser-use/acceptance/paired-evidence.cjs');
+  const base = reports();
+  const extra = structuredClone(base[2]);
+  extra.fixture = 'wait';
+  extra.passed = false;
+  delete extra.cleaned;
+  delete extra.result;
+  const groups = ['release','timeout'].flatMap(mode =>
+    ['Web','Desktop'].flatMap(surface => ['draft','tab'].map(focus => ({
+      mode,surface,focus,cleanup:{visibility:true,manifest:true,request:true,observer:true,tracker:true,
+        focusObserver:surface === 'Desktop' ? true : null},
+    }))));
+  const last = groups.at(-1);
+  last.failure = {step:'native-beforeHide',ms:4814};
+  extra.diagnostics = {failure:{step:'exercise'},groups,cleanup:{browser:true,desktop:true,fixture:true,backend:true}};
+  const score = () => verifyWaitEvidence([...base,extra]);
+  assert.deepEqual(score(),{status:'fail',field:'native-beforeHide',group:8,notRun:4,
+    cleanup:{group:'pass',outer:'pass'}});
+  last.cleanup.visibility = false;
+  extra.diagnostics.cleanup.backend = null;
+  assert.deepEqual(score().cleanup,{group:'fail',outer:'untested'});
+  assert.equal(score().field,'native-beforeHide');
+  delete last.cleanup.visibility;
+  extra.diagnostics.cleanup.browser = false;
+  assert.deepEqual(score().cleanup,{group:'untested',outer:'fail'});
+  last.failure.step = 'sensitive input';
+  assert.equal(score().field,'exercise');
+  assert.doesNotMatch(JSON.stringify(score()),/sensitive/);
+  delete extra.diagnostics;
+  assert.deepEqual(score(),{status:'fail',field:'exercise'});
+  extra.cleaned = false;
+  assert.equal(score().field,'cleanup');
+});

@@ -160,7 +160,7 @@ node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.jso
 
 单独测量恢复期间的操作，运行 `node desktop/browser-use/acceptance/workbench-panels.cjs --paired-wait`。`wait.json` 按正常释放、等待原生 15 秒中止、等待期间编辑草稿分为三组。每组都在同一后端对 Web 和 Desktop 各测草稿和插件标签两种初始焦点。最后一组从标签切到输入框或保持输入框焦点，按一次 z 替换选区，检查输入发生在旧请求结束前，恢复后保留编辑及光标，另一端的草稿不变。原四组 `--paired-transition` 和七步配对成绩单列。
 
-`transition.json` 和 `wait.json` 的 `diagnostics.groups` 仅保留测试分组、阶段、相对时间、焦点类别和临时窗口原生事件。失败时先查该组的 `failure`，再看 `cleanup` 与外层 `diagnostics.cleanup`。`true` 表示该项检查或恢复调用成功，`false` 表示失败，缺项或 `null` 未确认。异常时仍写入首败，不用补测覆盖。
+`transition.json` 和 `wait.json` 的 `diagnostics.groups` 仅保留测试分组、阶段、相对时间、焦点类别和临时窗口原生事件。失败时先查该组的 `failure`，再看 `cleanup` 与外层 `diagnostics.cleanup`。`true` 表示该项检查或恢复调用成功，`false` 表示失败，缺项或 `null` 未确认。异常时仍写入首败，不用补测覆盖。 离线核验失败时，`field` 指出首败步骤。已记录失败组时，`group` 从 1 开始，`notRun` 统计未执行组数，`cleanup.group` 和 `cleanup.outer` 分别报告组内恢复与外层清理。执行失败后缺少成功回执仍判失败，不能据此推断清理失败。
 
 复核等待矩阵时，单独提供同包的三份基础回执与一份等待回执。原四组切换仍用 `--transition`，两者不能互相补齐。
 

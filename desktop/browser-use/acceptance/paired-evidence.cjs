@@ -15,7 +15,8 @@ function pairedIssue(report,base) {
   if (report.mode !== 'workbench' || !samePackage(report.package,base) || report.cliCommit !== base.commit ||
       report.defaultReproduced !== true || !same(report.linked,[])) return 'package';
   const r = report.result;
-  if (report.passed !== true || report.cleaned !== true || r?.fixtureRemoved !== true ||
+  if (report.passed !== true) return report.cleaned === false ? 'cleanup' : 'exercise';
+  if (report.cleaned !== true || r?.fixtureRemoved !== true ||
       r.backendExited !== true) return 'cleanup';
   if (r.pairFragmentCleared !== true || !same(r.sharedListener,['paired',...steps,'web-closed'])) return 'listener';
   if (r.realResponsesReleasedAfterSwitch !== 2) return 'release';
@@ -73,6 +74,37 @@ function verifyWaitEvidence(reports) {
   return verifyMatrix(reports,'wait');
 }
 
+// A thrown exercise has no result or success marker. Only diagnose rejected
+// receipts here. Diagnostic data can never make the original checks pass.
+function cleanupStatus(record,keys) {
+  if (keys.some(key => record?.[key] === false)) return 'fail';
+  return keys.every(key => record?.[key] === true) ? 'pass' : 'untested';
+}
+
+function failedExercise(report,fixture) {
+  const {diagnostics:d} = report;
+  const outer = ['browser','desktop','fixture','backend'];
+  const inner = ['visibility','manifest','request','observer','tracker','focusObserver'];
+  const groups = d?.groups;
+  const count = fixture === 'wait' ? 12 : 4;
+  const index = Array.isArray(groups) ? groups.findIndex(row => row?.failure) : -1;
+  const step = d?.failure?.step;
+  const failure = {status:'fail',field:report.cleaned === false || outer.includes(step) ? 'cleanup' :
+    step === 'launch' ? 'launch' : 'exercise'};
+  if (!d) return failure;
+  failure.cleanup = {outer:cleanupStatus(d.cleanup,outer)};
+  if (index < 0 || groups.length > count || index !== groups.length-1) return failure;
+  const row = groups[index];
+  // Do not echo arbitrary diagnostic text from a user-provided report.
+  const known = ['observe','prepare','hold','switch','dom-beforeHide','native-beforeHide','hide',
+    'disable','measure','settled','visibility-events','native-returned','dom-returned','draft','reenable',...inner];
+  if (known.includes(row.failure.step)) failure.field = row.failure.step;
+  failure.group = index+1;
+  failure.notRun = count-groups.length;
+  failure.cleanup.group = cleanupStatus(row.cleanup,row.surface === 'Web' ? inner.slice(0,-1) : inner);
+  return failure;
+}
+
 function verifyMatrix(reports,fixture) {
   const extra = reports.filter(r => r?.fixture === fixture);
   const pair = verifyPairedEvidence(reports.filter(r => r?.fixture !== fixture));
@@ -84,7 +116,8 @@ function verifyMatrix(reports,fixture) {
   if (report.mode !== 'workbench' || !samePackage(report.package,base) || report.cliCommit !== base.commit ||
       report.defaultReproduced !== true || !same(report.linked,[])) return {status:'fail',field:'package'};
   const r = report.result;
-  if (report.passed !== true || report.cleaned !== true || r?.fixtureRemoved !== true ||
+  if (report.passed !== true) return failedExercise(report,fixture);
+  if (report.cleaned !== true || r?.fixtureRemoved !== true ||
       r.backendExited !== true || r.webClosed !== true || r.desktopResponsive !== true) {
     return {status:'fail',field:'cleanup'};
   }
