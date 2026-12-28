@@ -232,3 +232,54 @@ import _ "github.com/abietic/yhc/examples/plugins/project-turns"
 		t.Fatalf("unexpected plugin example edges: %+v", report)
 	}
 }
+
+func TestRuntimeImportBoundariesWithRepositoryPolicy(t *testing.T) {
+	policy, err := loadPolicy(openPolicyRoot(t, "../.."), "quality/iteration.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []struct{ dir, owner string }{{"engine", "engine-runtime"}, {"tools", "tool-runtime"}} {
+		for _, to := range []struct {
+			dir, owner string
+			blocked    bool
+		}{
+			{"cmd/yhc", "cli-entrypoint", true},
+			{"cmd/yhc/cmd", "cli-entrypoint", true},
+			{"internal/tui", "tui-adapter", true},
+			{"server/acp", "acp-adapter", true},
+			{"server/mcp", "mcp-adapter", true},
+			{"server/appserver", "app-server-adapter", true},
+			{"internal/webui", "webui-adapter", true},
+			{"internal/nativeuse", "desktop-native-use", true},
+			{"internal/browserpreview", "desktop-browser-preview", true},
+			{"desktop", "desktop-workbench", true},
+			{"internal/identity", "product-identity", false},
+		} {
+			t.Run(from.dir+"/"+to.dir, func(t *testing.T) {
+				path := policy.Repository + "/" + to.dir
+				data := []byte("package " + from.dir + "\nimport _ \"" + path + "\"\n")
+				source := memoryTreeSource{"base": {}, "head": {
+					from.dir + "/dep.go":      {Data: data},
+					from.dir + "/dep_test.go": {Data: data},
+				}}
+				report, err := buildBoundaryReport(t.Context(), boundaryTestPlan(), policy, source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				edge := ImportEdge{FromModule: from.owner, ToModule: to.owner, ImportPath: path}
+				testEdge := edge
+				testEdge.TestOnly = true
+				if !reflect.DeepEqual(report.NewProductionEdges, []ImportEdge{edge}) || !reflect.DeepEqual(report.NewTestEdges, []ImportEdge{testEdge}) {
+					t.Errorf("production %v, tests %v", report.NewProductionEdges, report.NewTestEdges)
+				}
+				want := []ImportEdge{}
+				if to.blocked {
+					want = append(want, edge)
+				}
+				if !reflect.DeepEqual(report.ForbiddenNewEdges, want) {
+					t.Errorf("forbidden %v, want %v", report.ForbiddenNewEdges, want)
+				}
+			})
+		}
+	}
+}
