@@ -145,6 +145,19 @@ A successful write also requires the plugin's commit acknowledgement. If the
 acknowledgement is lost, reopen the same backend to inspect its committed history.
 See the [transactional journal](../../../engine/transcript/transactional_journal.go).
 
+- A new persistent session [saves its kernel and controls](../../../engine/engine.go)
+  before appending its first prompt. The initial checkpoint counts only
+  messages already stored. If the process exits during the first model call,
+  [resume](../../../engine/session/resume.go) keeps the unanswered prompt and
+  marks the turn interrupted. It never infers a kernel for older unmarked sessions.
+- The [record limit](../../../engine/transcript/persist.go) is **8 MiB per
+  encoded JSONL line**, including escapes, metadata and the newline. It applies
+  to appends, lifecycle boundaries, rewrites, branches and conditional commits.
+  An oversized record is rejected before its bytes are written. Earlier
+  records in the same turn may already be durable. If a full repair also
+  exceeds the limit, reopen the session before continuing.
+  [Cross-process recovery tests](../../../engine/transcript_readback_test.go)
+  cover JSONL and SQLite.
 - [`CommitTurn`](../../../engine/transcript/turn_commit.go) publishes a
   [verified tool batch and its answer](../runtime/input-queue.md#审批后的终答何时算成功)
   in two steps. Each step copies the original bytes to a private file, appends
@@ -183,7 +196,7 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   checkpoint before advancing the durable cursor. Replay is authoritative if
   the process restarts inside this storage-failure window; no local JSONL
   protocol can prove whether a failed filesystem sync survived power loss.
-- After an encode or write error, the same recorder closes the descriptor
+- After a JSON encoding or file write error, the same recorder closes the descriptor
   and marks its last write uncertain. Before retrying it truncates the suffix
   after the last newline and writes a repair checkpoint. A **new** recorder
   cannot attribute an unterminated line to a failed write. An [ordinary
@@ -208,7 +221,10 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   The record remains readable, receives a revision-scoped fallback identity,
   and contributes a corruption diagnostic.
 - `Flush` calls `Sync`; `Close` syncs then closes the descriptor.
-- `LoadFull` skips malformed legacy lines, returns valid records, and reports
+- If the scanner stops before EOF, including on an oversized legacy record,
+  `LoadFull` fails. Later entries may include an approval, a tool result or
+  a newer checkpoint. The engine refuses to continue from that prefix.
+- `LoadFull` skips malformed legacy lines that fit the read budget, returns valid records, and reports
   bounded corruption details instead of failing the whole transcript. A
   malformed lifecycle line does not partially change the active projection.
   A malformed or unknown rich prompt record, or a ref whose private bytes do
