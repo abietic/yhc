@@ -77,6 +77,7 @@ const transcriptLoads = new Set();
 const attachAttempts = new Map();
 const queueAttempts = new Map();
 const turnDraftAttempts = new Map();
+const closingSessions = new Map();
 let state = initialState();
 let transport;
 let surface = '';
@@ -265,7 +266,11 @@ function dispatch(action, scrollMode = 'preserve') {
   const previous = activeSession(state);
   const previousLiveID = previous?.live ? previous.id : '';
   const previousID = state.activeID;
+  const previousState = state;
   state = reducer(state, action);
+  if (action.type === 'SESSION_SNAPSHOT' && state !== previousState) {
+    settleSnapshotDraft(action.snapshot);
+  }
   const current = activeSession(state);
   if (action.type === 'EVENT' && scrollMode === 'preserve' && !agentConversationView.isOpen()) {
     const paint = streamEventPaint(previous, current, action.event);
@@ -2012,6 +2017,13 @@ async function selectSession(id) {
   const session = state.sessions[id];
   if (!session) return;
   if (!backendAvailable(state)) return;
+  // Closing can outlast the confirmation dialog while desktop targets detach.
+  // Only an explicit selection requests a history read after that close.
+  const closing = closingSessions.get(id);
+  if (closing) {
+    closing.readHistory = true;
+    return;
+  }
   if (!session.live) {
     await loadTranscript(id, true);
     return;
@@ -2034,9 +2046,15 @@ async function closeSession(session) {
           : 'This empty session has no durable transcript yet.')),
     'Close',
   );
-  if (!confirmed) return;
+  if (!confirmed || closingSessions.has(session.id)) return;
+  const closing = { readHistory: false };
   if (session.live) {
-    await api('closeSession', { sessionID: session.id });
+    closingSessions.set(session.id, closing);
+    try {
+      await api('closeSession', { sessionID: session.id });
+    } finally {
+      closingSessions.delete(session.id);
+    }
   }
   attachAttempts.delete(session.id);
   queueAttempts.delete(session.id);
@@ -2050,6 +2068,9 @@ async function closeSession(session) {
       type: 'SESSION_UPSERT',
       session: retained,
     });
+    if (closing.readHistory && state.activeID === session.id && backendAvailable(state)) {
+      await loadTranscript(session.id, true);
+    }
     return;
   }
   dispatch({ type: 'SESSION_REMOVE', id: session.id }, 'bottom');
@@ -2078,6 +2099,21 @@ function settleTurnDraft(event) {
   const attempt = turnDraftAttempts.get(id);
   if (!attempt || attempt.clientTurnID !== event.turn_id) return;
   const rejected = event.data?.prompt_rejected === true && event.data.reason === 'persistence_error';
+  settleDraftAttempt(id, attempt, rejected);
+}
+
+function settleSnapshotDraft(snapshot) {
+  const id = snapshot.session.id;
+  const attempt = turnDraftAttempts.get(id);
+  // Only the submitting renderer holds the original text. An absent receipt
+  // (older server, eviction, or execution failure) cannot prove non-dispatch.
+  if (attempt && Array.isArray(snapshot.rejected_prompt_turn_ids) &&
+      snapshot.rejected_prompt_turn_ids.includes(attempt.clientTurnID)) {
+    settleDraftAttempt(id, attempt, true);
+  }
+}
+
+function settleDraftAttempt(id, attempt, rejected) {
   attempt.finished = true;
   if (rejected || attempt.accepted) turnDraftAttempts.delete(id);
   if (rejected && attempt.accepted && state.sessions[id]?.draft === '') {

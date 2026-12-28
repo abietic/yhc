@@ -1794,3 +1794,18 @@ test('writer rejection removes only that turn’s provisional user echo, preserv
   assert.deepEqual(state.sessions.s1.messages.map(m => m.content), ['saved']);
   assert.equal(state.sessions.s1.status, 'error');
 });
+
+test('a replay snapshot preserves the server conflict notice and removes only rejected provisional input', () => {
+  const messages = [
+    { role: 'user', content: 'saved', source: 'durable', completed: true, turnID: 'old', id: 'saved' },
+  ];
+  const state = reducer(initialState(), { type: 'SESSION_UPSERT', session: { id: 's', live: true, messages } });
+  const next = reducer(state, { type: 'SESSION_SNAPSHOT', id: 's', snapshot: {
+    session: { id: 's', status: 'error', last_error: 'Reopen the session' },
+    rejected_prompt_turn_ids: ['old'],
+    messages: [{ role: 'user', content: 'pending', source: 'runtime', completed: true, turn_id: 'old' }],
+    event_cursor: 501,
+  } });
+  assert.equal(next.sessions.s.notice, 'Reopen the session');
+  assert.deepEqual(next.sessions.s.messages.map(m => m.content), ['saved']);
+});

@@ -1,6 +1,7 @@
 package appserver
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -88,5 +89,20 @@ func TestEventLogDisconnectsSlowSubscriberForReplay(t *testing.T) {
 	defer unsubscribe()
 	if len(replay) != 130 {
 		t.Fatalf("replay count = %d, want 130", len(replay))
+	}
+}
+
+func TestSnapshotRejectsAreBoundedAndIndependent(t *testing.T) {
+	log := newEventLog(1)
+	for i := range maxRejectedPromptTurns + 1 {
+		log.publishWithAdmission(WireEvent{Type: "turn.finished", TurnID: strconv.Itoa(i)}, true)
+	}
+	cursor, ids := log.snapshotCursor()
+	if cursor != maxRejectedPromptTurns+1 || len(ids) != maxRejectedPromptTurns || ids[0] != "1" {
+		t.Fatalf("unexpected cursor %d and receipts %v", cursor, ids)
+	}
+	log.publish(WireEvent{Type: "turn.accepted", TurnID: "1"})
+	if ids[0] != "1" {
+		t.Fatal("snapshot aliases the live event log")
 	}
 }

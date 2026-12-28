@@ -328,6 +328,7 @@ type ReviewDiffSource struct {
 // SessionSnapshot is the stable Desktop recovery projection. It deliberately
 // avoids exposing engine reducer structs as a public transport contract.
 type SessionSnapshot struct {
+	RejectedPromptTurnIDs []string              `json:"rejected_prompt_turn_ids,omitempty"`
 	Session               SessionSummary        `json:"session"`
 	EventCursor           uint64                `json:"event_cursor"`
 	Messages              []SnapshotMessage     `json:"messages"`

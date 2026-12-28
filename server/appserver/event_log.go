@@ -2,18 +2,24 @@ package appserver
 
 import (
 	"errors"
+	"slices"
 	"sync"
 )
 
 var errReplayGap = errors.New("requested event cursor is no longer buffered")
 
+// Keep only the latest admission failures, independently of the much busier
+// SSE ring. Never retain prompt text or infer a rejection from a late error.
+const maxRejectedPromptTurns = 256
+
 type eventLog struct {
-	mu          sync.Mutex
-	capacity    int
-	nextID      uint64
-	events      []WireEvent
-	subscribers map[chan WireEvent]struct{}
-	closed      bool
+	rejectedPromptTurns []string
+	mu                  sync.Mutex
+	capacity            int
+	nextID              uint64
+	events              []WireEvent
+	subscribers         map[chan WireEvent]struct{}
+	closed              bool
 }
 
 func newEventLog(capacity int) *eventLog {
@@ -29,10 +35,27 @@ func newEventLog(capacity int) *eventLog {
 }
 
 func (l *eventLog) publish(event WireEvent) (WireEvent, bool) {
+	return l.publishWithAdmission(event, false)
+}
+
+func (l *eventLog) publishWithAdmission(event WireEvent, promptRejected bool) (WireEvent, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
 		return WireEvent{}, false
+	}
+	// Publish the receipt and the cursor under the same lock. A client may
+	// reuse a turn ID, so a new admission invalidates its previous outcome.
+	if event.Type == "turn.accepted" || promptRejected {
+		if i := slices.Index(l.rejectedPromptTurns, event.TurnID); i >= 0 {
+			l.rejectedPromptTurns = slices.Delete(l.rejectedPromptTurns, i, i+1)
+		}
+		if promptRejected {
+			if len(l.rejectedPromptTurns) == maxRejectedPromptTurns {
+				l.rejectedPromptTurns = slices.Delete(l.rejectedPromptTurns, 0, 1)
+			}
+			l.rejectedPromptTurns = append(l.rejectedPromptTurns, event.TurnID)
+		}
 	}
 	event.ID = l.nextID
 	l.nextID++
@@ -98,6 +121,12 @@ func (l *eventLog) latestCursor() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.nextID - 1
+}
+
+func (l *eventLog) snapshotCursor() (uint64, []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.nextID - 1, slices.Clone(l.rejectedPromptTurns)
 }
 
 func (l *eventLog) close() {
