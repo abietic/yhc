@@ -121,7 +121,9 @@ modules:
       - include: desktop/**
         exclude: [desktop/test/**]
     test_paths: [desktop/test/**]
-    packages: [./cmd/yhc/cmd]
+    # Package ownership follows the source tree. The CLI integration
+    # check below does not transfer its Go package to the workbench.
+    packages: [./desktop/...]
     owner_docs: [docs/architecture/desktop/README.md]
     risks: [desktop]
     focused_packages: [./cmd/yhc/cmd]
@@ -238,7 +240,16 @@ change_classes:
 boundaries:
   forbidden_production_edges:
     - from: [engine-runtime, tool-runtime]
-      to: [cli-entrypoint, tui-adapter, acp-adapter, mcp-adapter]
+      to:
+        - cli-entrypoint
+        - tui-adapter
+        - acp-adapter
+        - mcp-adapter
+        - app-server-adapter
+        - webui-adapter
+        - desktop-native-use
+        - desktop-browser-preview
+        - desktop-workbench
     - from: [engine-runtime, tool-runtime, cli-entrypoint, tui-adapter, acp-adapter, mcp-adapter, app-server-adapter, desktop-native-use, desktop-browser-preview, webui-adapter, desktop-workbench, build-metadata, product-identity, state-foundation, publication-tooling, repository-tooling]
       to: [plugin-examples]
   flat_package_roots: [tools]
