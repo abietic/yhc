@@ -588,6 +588,31 @@ async function main() {
       await desktop.locator('#inspector-toggle').click();
       assert.equal(await desktop.locator('#inspector').isVisible(), false);
     });
+    await check('Crossing the compact breakpoint never slides the sidebar over the conversation', async () => {
+      const sample = await desktop.evaluateHandle(() => {
+        const nav = document.querySelector('#navigation');
+        const frames = [];
+        function measure() {
+          const style = getComputedStyle(nav);
+          const box = nav.getBoundingClientRect();
+          frames.push({visible:style.visibility === 'visible', right:box.right});
+        }
+        addEventListener('resize', () => {
+          measure();
+          requestAnimationFrame(measure);
+        }, {once:true});
+        return frames;
+      });
+      try {
+        await desktop.setViewportSize({width:700,height:560});
+        await desktop.waitForFunction(frames => frames.length === 2,sample);
+        const frames = await sample.jsonValue();
+        assert.ok(frames.every(f => !f.visible || f.right <= 0), JSON.stringify(frames));
+      } finally {
+        await sample.dispose();
+        await desktop.setViewportSize({width:1440,height:1000});
+      }
+    });
     await check('Narrow sheets own focus and Escape returns to the trigger', async () => {
       await desktop.setViewportSize({ width: 390, height: 844 });
       await desktop.locator('#navigation-toggle').click();
@@ -894,12 +919,18 @@ async function main() {
       await check(`${surface} Home preserves live conversation drafts and never closes or starts work`, async () => {
         await conversationHome.locator('.session-row').first().click();
         await conversationHome.locator('#prompt').fill('Keep my input while I review the workbench.');
+        await conversationHome.locator('#tools-toggle').click();
+        await conversationHome.locator('#capability-bar').waitFor();
         const before = observedOperations.length;
         await conversationHome.locator('#workbench-home').click();
         await conversationHome.locator('#empty-title').waitFor();
         assert.equal(await conversationHome.locator('#composer').isVisible(), false);
+        assert.equal(await conversationHome.locator('#capability-bar').isVisible(), false);
+        assert.equal(await conversationHome.locator('#tools-toggle').isVisible(), false);
+        assert.equal(await conversationHome.locator('#settings-tools').evaluate(n => n.hidden), true);
         await conversationHome.locator('[data-home-session-id="acceptance-session"]').click();
         await conversationHome.locator('#prompt').waitFor();
+        assert.equal(await conversationHome.locator('#tools-toggle').getAttribute('aria-expanded'), 'false');
         assert.equal(await conversationHome.locator('#prompt').inputValue(), 'Keep my input while I review the workbench.');
         assert.equal(observedOperations.slice(before).some(op => ['closeSession', 'createSession', 'attachTurn', 'startTurn', 'controlGoal'].includes(op)), false);
       });
@@ -963,8 +994,12 @@ async function main() {
         await goalAction('resume').click();
         await goalPage.waitForFunction(() => !document.querySelector('[data-goal-operation="continue"]').hidden);
         await tools.click();
+        assert.equal(await goalPage.locator('.capability:visible').count(), 0);
+        await goalPage.locator('#settings-open').click();
+        await goalPage.locator('#settings-tools').click();
+        await goalPage.locator('#browser-capability > summary:focus').waitFor();
         assert.equal(await goalPage.locator('#goal-capability > summary').isVisible(), true);
-        assert.equal(await goalPage.locator('#computer-capability').isVisible(), false);
+        assert.equal(await goalPage.locator('#goal-capability [data-active=true]').isVisible(), true);
         await goalPage.locator('#goal-capability > summary').click();
         await objective.fill('保留冲突草稿');
         conflictNextGoal = true;
@@ -1804,6 +1839,30 @@ async function main() {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       }
       const settleHeldTurn = page => settleHeldReply(page, heldTurns, 'startTurn');
+      await check(`${surface} scrolling history leaves space above a full-width draft`, async () => {
+        const page = await createPage(surface, true);
+        try {
+          const prompt = page.locator('#prompt');
+          await prompt.fill('保留输入框的宽度和选区');
+          await prompt.evaluate(n => n.setSelectionRange(2, 6));
+          for (const [width, height, gap, inset] of [[1440, 920, 12, 16], [700, 560, 8, 12]]) {
+            await page.setViewportSize({width, height});
+            const layout = await page.evaluate(() => {
+              const box = id => document.getElementById(id).getBoundingClientRect();
+              const history = box('timeline'), composer = box('composer');
+              const input = document.getElementById('prompt');
+              return {
+                gap:composer.top - history.bottom,
+                insets:[composer.left - history.left, history.right - composer.right],
+                visible:composer.bottom <= innerHeight - 8 && box('send').bottom <= composer.bottom,
+                selection:[input.selectionStart, input.selectionEnd],
+              };
+            });
+            assert.deepEqual(layout, {gap, insets:[inset, inset], visible:true, selection:[2,6]});
+          }
+        } finally { await page.close(); }
+      });
+
       await check(`${surface} duplicate ordinary Send shares its unchanged draft request`, async () => {
         const page = await createPage(surface, true);
         try {

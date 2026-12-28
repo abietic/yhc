@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { packageKey, samePackage } = require('./package-identity.cjs');
+const { boundsIssue } = require('../../scripts/workbench_bounds.cjs');
 const { quietTraceOK } = require('./preview-observer.cjs');
 const { recoveryVerified } = require('./cross-window-recovery.cjs');
 
@@ -31,6 +32,12 @@ function workbenchOK(report) {
       !panel.steps.every((s,i) => s?.step === steps[i] && s.count === [0,1,1,1,0][i] && s.stale === (i===2) &&
         (!notices || s.noticeVisible === s.stale))) return false;
   if (fixture === 'web') return allTrue(result,'oneTimePairing','noDesktopBridge','actionPanelsHidden');
+  // A legacy report cannot certify native geometry. Reject mixed or partial samples.
+  if (Object.hasOwn(report,'boundsFailure')) return false;
+  if (result.schema === 3) {
+    if (boundsIssue(result.bounds,result.viewport) || boundsIssue(panel.bounds,result.viewport)) return false;
+  } else if (Object.hasOwn(result,'bounds') || Object.hasOwn(panel,'bounds') ||
+      (Object.hasOwn(result,'schema') && ![1,2].includes(result.schema))) return false;
   return result.mode === 'virtualized' && result.messages === 206 && result.finalMessages === 208 &&
     result.image?.width === 640 && result.image.height === 360 && result.diffLines === 1607 &&
     allTrue(result,'historyRetainedOnAttach','streamTailComplete') && result.streamDeltasDuringSample > 0 &&

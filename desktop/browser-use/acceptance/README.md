@@ -106,7 +106,7 @@ done
 node desktop/browser-use/acceptance/dual-composer.cjs
 ```
 
-[双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后两个活动目标仍能看见。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
+[双挂载检查](dual-composer.cjs)通过原有选窗器连接收据窗，先用本机脚本服务完成网页观察、单次写入和读回。然后在 1220 × 810 和 700 × 560 下检查十行中文草稿与 2–6 选区。收起 Tools 后输入区不显示连接状态，输入框与会话栏两侧各留至多 16 px。展开后检查四个工具入口和两个活动目标能否命中。检查输入框和发送按钮，键盘进入 Tools，切到通用窗口，暂停并归还控制，Escape 回到入口。网页断开后通用窗口应仍就绪，随后按原流程断开并核对进程和目录清理。
 
 如果失败阶段是 `composer-size-700` 或 `composer-size-1220`，先看 `attempts[].resizeFailure`。`step` 区分调整尺寸、聚焦、核对草稿、组合输入、布局、试点击与几何采集。`width`、`height` 是目标尺寸，`elapsedMs` 从开始调整尺寸算起。布局断言失败时，`sample` 保留同次测量的实际尺寸、焦点类别、选区索引、边界和命中结果。其他步骤的 `after` 是失败后能取得的现场，不能替代断言瞬间。脚本行号见 `failureLocation`。没有采到时不补值，不记录草稿正文、错误消息或完整堆栈。
 
@@ -138,6 +138,8 @@ node desktop/browser-use/acceptance/workbench-panels.cjs
 
 [联测入口](workbench-panels.cjs)核对默认后端可复现且未链接示例，完整 CLI 只负责在临时 HOME 造数和管理插件。[桌面端](../../scripts/heavy_workbench_acceptance.cjs)复用 206 → 208 条消息、图片、展开 Diff、流式更新和跨消息选区测试。帧间隔另列。配对 Web 使用独立临时进程、一次性配对和测试浏览器，检查无桌面桥、无桌面操作区。
 
+桌面长会话沿用 Electron 原生内容尺寸。`schema: 3` 的 `result.bounds` 和 `result.panel.bounds` 分别记录展开 Diff 后和选中 Session facts、输入草稿后的[窗口与控件边界](../../scripts/workbench_bounds.cjs)。按默认缩放核对窗口、网页及滚动采样的宽高一致。输入框距窗口底部、历史区距输入框至少各 8 px，左右留白各不超过 16 px。输入区、Send 和宽窗侧栏版本行均须完整可见。失败时查看 `boundsFailure`，离线复核沿用同一几何检查。旧回执仍按原标准核验，未覆盖原生边界。
+
 [两端共同检查](panel-refresh.cjs)安装、损坏、修复与停用，要求上一次有效面板在损坏期间仍可见，五步中只在损坏阶段提示刷新失败，修复后提示清除。安装后另在临时宿主中让两次面板 GET 请求失败，检查保留面板和提示，下次刷新恢复后清除提示。该项单列在 `panel.transport`，旧回执缺项时不追认。会话、草稿、焦点及输入选区保持。桌面停用所选面板后回到 Activity。新回执的五个阶段分别记录 `noticeVisible`，旧回执只证明原有刷新行为。命令打印 `desktop.json` 和 `web.json` 的位置，成功需两端都通过并完成清理。每份结果记录[与跨窗口报告一致的包身份](package-identity.cjs)。此处只验面板元数据刷新，专用包的会话撤销另测。
 
 要检查同一后端上的两个客户端，保留上述两份回执，再使用同一默认包运行以下专项。将文件名替换为本轮打印的路径。
@@ -160,6 +162,16 @@ node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.jso
 
 单独测量恢复期间的操作，运行 `node desktop/browser-use/acceptance/workbench-panels.cjs --paired-wait`。`wait.json` 按正常释放、等待原生 15 秒中止、等待期间编辑草稿分为三组。每组都在同一后端对 Web 和 Desktop 各测草稿和插件标签两种初始焦点。最后一组从标签切到输入框或保持输入框焦点，按一次 z 替换选区，检查输入发生在旧请求结束前，恢复后保留编辑及光标，另一端的草稿不变。原四组 `--paired-transition` 和七步配对成绩单列。
 
+`transition.json` 和 `wait.json` 的 `diagnostics.groups` 仅保留测试分组、阶段、相对时间、焦点类别和临时窗口原生事件。失败时先查该组的 `failure`，再看 `cleanup` 与外层 `diagnostics.cleanup`。`true` 表示该项检查或恢复调用成功，`false` 表示失败，缺项或 `null` 未确认。异常时仍写入首败，不用补测覆盖。 离线核验失败时，`field` 指出首败步骤。已记录失败组时，`group` 从 1 开始，`notRun` 统计未执行组数，`cleanup.group` 和 `cleanup.outer` 分别报告组内恢复与外层清理。执行失败后缺少成功回执仍判失败，不能据此推断清理失败。
+
+复核等待矩阵时，单独提供同包的三份基础回执与一份等待回执。原四组切换仍用 `--transition`，两者不能互相补齐。
+
+```bash
+node desktop/browser-use/acceptance/paired-evidence.cjs --wait desktop.json web.json paired.json wait.json
+```
+
+核验每组的项目、会话检查、焦点、编辑、中止、恢复、监听顺序和清理。没有等待回执时专项未测。`panelAtResume` 单独反映恢复时可见字段与当前项目及会话是否匹配。只保存比较结果，缺少该观察时不补算。它不改变原成绩。
+
 `checks[].timing` 的 `observedMs`、`resumeMs`、`endMs` 和 `responseMs` 从发起旧请求计时，分别表示收到真实旧响应、恢复前台后标记、结束暂缓或收到中止信号、收到新响应。`activeAtResume` 记录恢复时原标签是否仍选中，`tabHitAtResume` 记录中心点能否命中该标签。`readyMs`、`editMs` 和 `uiMs` 由页面从恢复后的观测起点计时，表示首次检查到输入框可编辑且中心点能命中、确认编辑和 DOM 回退至 Activity 的时刻。两个时钟不能交叉相减。目录延迟由测试主动制造，DOM 变化不代表物理呈现。
 
 `panel.switching` 记录同一宿主内两个临时项目的往返检查。两端各用自己的临时 HOME，同一端的两个项目共享这份插件配置。测试把 A 的目录响应挂起，在 B 选中后放行真实响应，检查当前项目和会话、损坏提示、修复、草稿隔离与停用时的焦点。先让输入框持有焦点，随后重新启用、聚焦插件标签再停用，后者应将焦点移至 Activity。旧回执缺该组时仅保留原有成绩。
@@ -168,7 +180,7 @@ node desktop/browser-use/acceptance/paired-evidence.cjs --transition desktop.jso
 
 采用相同的 macOS 目录包和测试 Chrome 环境。在仓库根目录运行 `node desktop/browser-use/acceptance/workbench-appearance.cjs`。命令打印本轮 `appearance.json` 的路径，合成测试页面的截图保存在同一目录。它不参与模型计分。
 
-[外观验收](workbench-appearance.cjs)用独立临时目录首启，关闭主窗及预览窗的配色模拟。检查 Daybreak、Tools 键盘进入与退出、700×560 窄窗十行草稿、收起工具时仍可见的活动目标和断开后的草稿。通过设置切换浅 → 深 → 浅，确认已打开浮窗的页头和页脚跟随。再保存深色，重启同一测试配置检查偏好。输入区高度只记录实测值。
+[外观验收](workbench-appearance.cjs)用独立临时目录首启，关闭主窗及预览窗的配色模拟。检查 Daybreak、Tools 键盘进入与退出、700×560 窄窗十行草稿、收起工具时隐藏连接状态、从 Settings 重新打开工具后可见的活动目标和断开后的草稿。通过设置切换浅 → 深 → 浅，确认已打开浮窗的页头和页脚跟随。再保存深色，重启同一测试配置检查偏好。输入区高度只记录实测值。
 
 ## 离线核对同包回执
 
@@ -245,7 +257,7 @@ macOS 上，隔离预览的[启动器](../chromium-owner.cjs)为使用临时 Pro
 | --- | --- |
 | 面板和浮窗跟到了同一张标签吗？ | `handoff` 依次核对两处的第一页、第二页地址，并检查操作后浮窗像素改变。目标失效时，`clearedTarget` 为真。 |
 | 打字和接管是否可靠？ | `foregroundTyping` 中至少发出 10 个按键，收发数相等，采样时前台编辑器失去焦点的次数（`outside`）为 0。暂停时工具被拒绝，关闭原标签后归还被拒绝。服务端收到的 Agent 点击请求 `clickRequests` 为 1。 |
-| 本轮资源是否已清理？ | `disconnect`、`drop`、`crash` 分别检查正常断开、驱动终止、Desktop 终止后的进程和目录。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
+| 本轮资源是否已清理？ | `--isolated` 分别验证正常断开、驱动、worker、Chromium、Desktop 及后端异常退出。`backend-drop` 只终止已核实属于测试应用的后端，在兜底清扫前检查驱动和浏览器进程退出、profile 与控制目录消失。顶层 `fixtureRemoved` 和 `dailyChromePreserved` 均为真，`remainingProfileProcesses` 为 0。 |
 
 2026-12-02，主线提交 `5b67d7b6` 的 macOS ARM64 打包版通过上述四个场景，前台编辑器收到全部 25 个按键，服务端收到一次 Agent 点击请求。此次使用微软扩展 0.6.0、临时 Profile 和本机脚本化模型。测试包采用 ad hoc 签名，对外分发时仍需验证 Developer ID 签名和公证。PR 的远端检查与这次本机 GUI 验收分别执行。[合并记录](https://github.com/abietic/yhc/pull/335) · [打包验收入口](run-packaged.cjs)
 
@@ -266,6 +278,8 @@ node desktop/browser-use/acceptance/run-packaged.cjs --signed-in-watch
 单击验收用 `clickRequested`、`clickOutput`、`buttonEvents`、`click` 分开记录工具请求、工具回包、第二页按钮事件和服务收到有效请求的时刻。`toolError` 和 `toolTimeout` 仅在回包匹配相应标记时记录，缺失不能证明工具成功。脚本等第二页显示完成标记后才请求最终快照，`actionComplete` 是观察到标记的时刻。工具回包可能早于页面请求。仍须一次有效请求、无重复、快照读回和紫色取样全部通过。整个回合沿用 45 秒限时，无补点。`closedTab` 记录同网址替代页测试的暂停版本及归还尝试后的后端状态与版本。
 
 运行 `node desktop/browser-use/acceptance/handoff-diagnostics.cjs ordinary.json watch.json` 可离线比较两份双标签回执。各阶段的毫秒数相对点击，来自首次观测到的目标色，不能据此推定同一物理帧。`untested` 表示没有记录，`incomplete` 表示环节缺失，`inconsistent` 表示记录矛盾。诊断不修改原判分。
+
+`action` 单独检查模拟服务记录的点击请求、工具返回、确认页面动作完成和最终读回。页面按钮事件单独检查，不假定异步提交一定早于工具返回。`observed` 表示有序标记与一次按钮事件均有记录，`inconsistent` 表示矛盾，`untested` 表示缺少观测。缺记录不能证明页面没收到点击。该诊断不替代目标动作次数、权限、帧或清理检查。
 
 同一命令的 `consistency` 单列双标签记录的一致性。原标签关闭后应拒绝归还，状态仍为 `paused`，授权版本不变。两扇预览窗需归属本会话，核对请求和回包计数、时序与关闭边界。Watch 的两份窗口记录应相同。`consistent` 表示观测相符，`inconsistent` 指出冲突字段，`untested` 表示缺证据。`pending` 只统计采样时尚未结算的请求，不能算作成功回包。预览颜色、动作与清理仍按各自原判据复算。
 

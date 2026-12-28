@@ -64,7 +64,7 @@ function installCatalogWait(first, second) {
 
 // DOM metrics use the renderer's own clock. The fetch hook may live in
 // another process, so never subtract timestamps from different observers.
-function observeRecovery() {
+function observeRecovery(expected) {
   const notice = document.querySelector('#panel-refresh-status');
   const tab = () => document.querySelector('.inspector-tab[data-panel-id]');
   const prompt = document.querySelector('#prompt');
@@ -84,6 +84,11 @@ function observeRecovery() {
   }
   data.activeAtResume = tab()?.getAttribute('aria-selected') === 'true';
   data.tabHitAtResume = hit(tab());
+  if (data.activeAtResume && expected) {
+    const facts = [...document.querySelectorAll('.contributed-panel-facts dd')].filter(n=>n.getClientRects().length);
+    data.panelMatches = facts[0]?.textContent === expected.project && facts[1]?.textContent === expected.session &&
+      document.querySelector('.session-row.active')?.dataset.sessionId === expected.session;
+  }
   const update = () => {
     if (!tab() && document.querySelector('#activity-tab[aria-selected=true]')) data.uiMs ??= elapsed();
   };
@@ -137,8 +142,8 @@ async function measureCatalog(host,page,title,mode) {
         await delay(100);
       }
     },
-    async resume(expected,focus) {
-      ui = await page.evaluateHandle(observeRecovery);
+    async resume(expected,focus,panel) {
+      ui = await page.evaluateHandle(observeRecovery,panel);
       await gate.evaluate(g=>g.resume());
       await ui.evaluate(u=>u.ready());
       if (mode === 'edit') {

@@ -87,7 +87,7 @@ async function main() {
     throw new Error('expected --live-selection, --signed-in, --signed-in-watch, --isolated, or no arguments');
   }
   const live = group === '--live-selection';
-  const isolatedModes = ['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash'];
+  const isolatedModes = ['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash', 'backend-drop'];
   const modes = live ? ['live-selection'] : group === '--signed-in' ? ['handoff'] :
     group === '--isolated' ? isolatedModes : ['handoff', ...isolatedModes];
   const liveProvider = live ? require('./live-tab-selection.cjs').liveProviderEnvironment(process.env) : null;

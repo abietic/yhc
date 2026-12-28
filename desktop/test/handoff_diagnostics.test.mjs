@@ -103,3 +103,24 @@ test('missing historical observations are untested and conflicting Watch copies 
   h.frameTrace.windows[0].requested=0;
   assert.equal(diagnoseConsistency(r).status,'inconsistent');
 });
+
+test('action ordering is separate from colours and asynchronous page events',async () => {
+  const {diagnoseAction}=await import('../browser-use/acceptance/handoff-diagnostics.cjs');
+  const trace={clickRequested:10,clickOutput:20,actionComplete:30,readback:40,
+    click:25,buttonEvents:[{ms:17,trusted:true}]};
+  assert.deepEqual(diagnoseAction(trace),{status:'observed'});
+  assert.equal(diagnoseAction({...trace,click:18,clickOutput:30}).status,'observed');
+  assert.equal(diagnoseAction().status,'untested');
+  for(const field of ['clickRequested','clickOutput','actionComplete','readback','buttonEvents']) {
+    const copy=structuredClone(trace);
+    delete copy[field];
+    assert.deepEqual(diagnoseAction(copy),{status:'untested',field});
+  }
+  for (const patch of [{clickRequested:21},{clickOutput:31},{actionComplete:41},{clickOutput:-1},
+    {readback:null},{buttonEvents:[...trace.buttonEvents,...trace.buttonEvents]},
+    {buttonEvents:[{}]},{buttonEvents:'wrong'},{buttonEvents:[{ms:-1,trusted:true}]}]) {
+    assert.equal(diagnoseAction({...trace,...patch}).status,'inconsistent');
+  }
+  assert.equal(diagnoseAction({...trace,buttonEvents:[]}).status,'untested');
+  assert.equal(diagnoseAction({...trace,clickRequested:50,clickOutput:undefined}).status,'inconsistent');
+});

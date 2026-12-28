@@ -43,11 +43,11 @@ flowchart TD
 
 配对的 Web 页面没有本机目录选择器。要换目录，回到桌面应用。排查窗口切换顺序时可查[加载过程中改选会话的示例](../history/desktop/workbench.md#新建会话何时切换)。
 
-## 在输入框旁打开工具
+## 查看会话工具与连接
 
-点 **Tools**，根据当前会话和宿主选择 **Browser**、**Computer**、**Goal** 或 **Browser control**。例如，要共享登录中的标签页，选择 [Browser → Use Chrome](chrome.md)。要操作一个原生窗口，选择 [Computer → Use computer](../../desktop/native-use/README.md)。
+在标题栏点 **Tools**，或打开 **Settings → Conversation tools**。根据当前会话和宿主选择 **Browser**、**Computer**、**Goal** 或 **Browser control**。例如，要共享登录中的标签页，选择 [Browser → Use Chrome](chrome.md)。要操作一个原生窗口，选择 [Computer → Use computer](../../desktop/native-use/README.md)。
 
-在工具区按 Esc 会收起控件并保留草稿。已连接的目标和正在执行的目标任务仍显示状态。需要结束共享时点 **Disconnect**。
+在工具区按 Esc 会收起面板，保留草稿和连接。要查看连接或 Goal 的进度，重新打开 **Tools**。要结束共享，展开对应工具，点 **Disconnect**。
 
 ## 按任务查找
 

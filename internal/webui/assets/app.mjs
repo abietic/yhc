@@ -380,6 +380,10 @@ function renderSheets() {
     openSheetKind = projection.openSheetKind;
     if (!openSheetKind) sheetTrigger = null;
   }
+  // Animate explicit drawer opens and closes only within this compact layout.
+  // Entering compact mode must not slide the old wide column over the draft.
+  if (projection.mode !== 'compact') $('navigation').classList.remove('sheet-motion');
+  else if (projection.navigationExpanded) $('navigation').classList.add('sheet-motion');
   const collapsed = projection.mode !== 'compact' && navCollapsed;
   document.querySelector('.workbench').classList.toggle('navigation-collapsed', collapsed);
   projectSheetRegion(
@@ -465,6 +469,8 @@ function handleViewportResize() {
 function render() {
   const current = activeSession(state);
   $('workbench-home').setAttribute('aria-current', current ? 'false' : 'page');
+  $('settings-tools').hidden = toolsToggle.hidden = !current;
+  if (!current && !capabilities.hidden) showTools(false);
   const backendReady = backendAvailable(state);
   const speechReady = backendReady && !agentConversationView.isOpen();
   const speechCanRead = speechReady && nativeSpeechCapabilities?.read_aloud === true;
@@ -2924,8 +2930,7 @@ $('inspector-toggle').onclick = (event) => {
 $('navigation-close').onclick = () => closeSheet();
 $('inspector-close').onclick = () => closeSheet();
 $('sheet-backdrop').onclick = () => closeSheet();
-// Keep the mounted controls and their drafts. Active targets remain visible
-// even when the user hides the menu of available tools.
+// Keep connections and drafts mounted while the user hides conversation tools.
 const toolsToggle = $('tools-toggle');
 const capabilities = $('capability-bar');
 
@@ -2957,15 +2962,20 @@ function makeRoomForInteraction() {
   target.open = false;
 }
 function showTools(expanded) {
+  capabilities.hidden = !expanded;
   toolsToggle.setAttribute('aria-expanded', String(expanded));
   if (expanded) {
     capabilities.querySelector('summary').focus();
   } else {
     for (const panel of capabilities.querySelectorAll('details.capability')) panel.open = false;
-    toolsToggle.focus();
+    if (!toolsToggle.hidden) toolsToggle.focus();
   }
 }
 toolsToggle.onclick = () => showTools(toolsToggle.getAttribute('aria-expanded') !== 'true');
+$('settings-tools').onclick = async () => {
+  await settingsView.close();
+  if (!settingsView.isOpen() && !$('conversation').classList.contains('agent-reading')) showTools(true);
+};
 capabilities.onkeydown = event => {
   if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
     event.preventDefault();

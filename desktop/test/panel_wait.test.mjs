@@ -75,3 +75,60 @@ test('hidden-window failures restore visibility, manifest, fetch and observers i
       'release','disconnect','dispose']);
   }
 });
+
+test('the first focus failure survives failing cleanup and every restoration is attempted', async () => {
+  const first = new Error('sensitive error');
+  const record = {cleanup:{}};
+  const calls = [];
+  await assert.rejects(observeTransition({
+    record,
+    hide() { record.step = 'native-before-hide'; throw first; },
+    show() { calls.push('show'); throw new Error('restore failure'); },
+    restore() { calls.push('manifest'); },
+    gate:{release(){ calls.push('release'); throw new Error('release failure'); }},
+    tracker:{evaluate() { calls.push('disconnect'); },dispose(){ calls.push('dispose'); }},
+  }), error=>error===first);
+  assert.deepEqual(calls,['show','manifest','release','disconnect','dispose']);
+  assert.equal(record.failure.step,'native-before-hide');
+  assert.deepEqual(record.cleanup,{visibility:false,manifest:true,request:false,observer:true,tracker:true});
+  assert.doesNotMatch(JSON.stringify(record),/sensitive|restore failure|release failure/);
+});
+
+test('passive native events distinguish never focused from lost focus without exporting drafts',async () => {
+  const {EventEmitter} = await import('node:events');
+  const {observeGroup} = await import('../browser-use/acceptance/paired-diagnostics.cjs');
+  for (const acquired of [false,true]) {
+    let focused = acquired;
+    const window = Object.assign(new EventEmitter(),{isVisible:()=>true,isFocused:()=>focused});
+    const win = {evaluateHandle(fn) {
+      const api = fn(window);
+      return {evaluate:fn=>fn(api),dispose() {}};
+    }};
+    const page = {evaluate:fn=>runInNewContext('('+fn.toString()+')()',{
+      document:{hasFocus:()=>true,hidden:false,activeElement:{id:'prompt',value:'sensitive'}},
+    })};
+    const diagnostics={groups:[]};
+    await assert.rejects(observeGroup(diagnostics,{surface:'Desktop'},page,win,async (_,check) => {
+      if (acquired) { focused=false; window.emit('blur'); }
+      await check('beforeHide');
+    }),{code:'ERR_ASSERTION'});
+    const [row]=diagnostics.groups;
+    assert.equal(row.failure.step,'native-beforeHide');
+    assert.equal(row.beforeHide.page.focused,true);
+    assert.equal(row.beforeHide.native.focused,false);
+    assert.deepEqual(row.nativeEvents.map(e=>e.name),acquired ? ['initial','blur'] : ['initial']);
+    assert.equal(row.cleanup.focusObserver,true);
+    assert.deepEqual(window.eventNames(),[]);
+    assert.doesNotMatch(JSON.stringify(diagnostics),/sensitive/);
+  }
+});
+
+test('a failed run keeps all observed cleanup outcomes, including an unobserved resource',async () => {
+  const {withCleanup}=await import('../browser-use/acceptance/paired-diagnostics.cjs');
+  const report={step:'exercise',start:performance.now(),cleanup:{}};
+  await assert.rejects(withCleanup(report,()=>{throw new Error('first');},{
+    browser:()=>{throw new Error('second');},desktop:()=>null,fixture:()=>{},backend:()=>{},
+  }),{message:'first'});
+  assert.equal(report.failure.step,'exercise');
+  assert.deepEqual(report.cleanup,{browser:false,desktop:null,fixture:true,backend:true});
+});

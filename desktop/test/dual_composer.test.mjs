@@ -16,7 +16,7 @@ function fixture(fail) {
   const failure = new Error('private text must not be persisted');
   const events = [];
   const sample = {width:700,height:560,focus:'prompt',selection:[2,6],gap:12,clipped:[],singleRow:true,open:[],scroll:0};
-  const result = {width:700,height:560,active:[true,true],visible:2,overflow:0,focused:true,
+  const result = {width:700,height:560,collapsedVisible:0,insets:[12,12],overflow:0,focused:true,
     promptVisible:true,sendVisible:true,toolsVisible:true};
   function run(step, value) {
     events.push(step);
@@ -32,7 +32,7 @@ function fixture(fail) {
     }};},
   };
   const attempt = ()=>inspectSize({receipt,main,prompt,resize:async()=>run('resize'),checkDraft:async()=>run('draft')},700,560);
-  return {receipt,events,attempt,sample,failure};
+  return {receipt,events,attempt,sample,failure,result};
 }
 
 test('resize failures retain the first failed operation without retrying, appending a row or leaking text', async () => {
@@ -60,4 +60,13 @@ test('capture the failing measurement before the layout settles and preserve the
   assert.equal(g.receipt.resizeFailure,undefined);
   assert.equal(g.receipt.composer[0].draftGap,12);
   assert.deepEqual(g.events,['resize','focus','draft','composition','layout','send','geometry']);
+});
+
+test('a collapsed connection badge or a composer narrower than the pane fails geometry', async () => {
+  for (const change of [{collapsedVisible:1},{insets:[12,17]},{insets:[-1,12]}]) {
+    const f = fixture();
+    Object.assign(f.result,change);
+    await assert.rejects(f.attempt(),{code:'ERR_ASSERTION'});
+    assert.equal(f.receipt.resizeFailure.step,'geometry');
+  }
 });

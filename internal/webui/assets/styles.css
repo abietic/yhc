@@ -579,6 +579,7 @@ summary:focus-visible {
 /* ---------- Conversation column ---------- */
 
 .conversation {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -668,19 +669,28 @@ summary:focus-visible {
 .timeline {
   flex: 1 1 0;
   display: grid;
-  grid-template-columns: minmax(0, 780px);
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   justify-content: center;
   min-width: 0;
   min-height: 0;
   gap: 20px;
   overflow: auto;
-  padding: 30px 24px 24px;
+  --draft-gap: 12px;
+  --history-tail: 24px;
+  padding: 30px 24px var(--history-tail);
   overscroll-behavior: contain;
 }
 
+/* Keep part of the end padding outside the scrollport so images and code
+   clear the draft even halfway through a conversation. */
+#timeline:has(~ #interaction-panel[hidden] ~ #composer:not([hidden])) {
+  margin-bottom: var(--draft-gap);
+  padding-bottom: calc(var(--history-tail) - var(--draft-gap));
+}
+
 .timeline > * {
-  width: min(100%, 780px);
+  width: 100%;
   margin-inline: auto;
 }
 
@@ -1013,7 +1023,7 @@ summary:focus-visible {
 
 .composer,
 .interactions {
-  width: min(calc(100% - 40px), 780px);
+  width: calc(100% - 32px);
   margin-inline: auto;
 }
 
@@ -1030,7 +1040,7 @@ summary:focus-visible {
   box-shadow: var(--composer-shadow);
 }
 
-.composer > :not(.capability-bar, #prompt) { flex-shrink: 0; }
+.composer > :not(#prompt) { flex-shrink: 0; }
 
 .composer:focus-within {
   border-color: var(--accent);
@@ -1177,7 +1187,6 @@ summary:focus-visible {
   background: var(--accent-soft);
   color: var(--accent);
 }
-#tools-toggle[aria-expanded="true"] svg { transform: rotate(45deg); }
 #tools-toggle:hover,
 .control-chip:hover {
   border-color: var(--border);
@@ -1427,6 +1436,9 @@ summary:focus-visible {
 .task-fact dt { color: var(--text-faint); }
 .task-fact dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text-muted); }
 .task-overview, .execution-detail { display: grid; min-width: 0; gap: 6px; }
+body:has(.conversation.agent-reading) #settings-tools,
+.conversation.agent-reading #tools-toggle,
+.conversation.agent-reading > #capability-bar,
 .conversation.agent-reading > #timeline,
 .conversation.agent-reading > #load-earlier,
 .conversation.agent-reading > #interaction-panel,
@@ -2107,7 +2119,8 @@ summary:focus-visible {
 
   .timeline {
     gap: 16px;
-    padding: 22px 14px 16px;
+    --history-tail: 16px;
+    padding: 22px 14px var(--history-tail);
   }
 
   .message.user {
@@ -2241,17 +2254,12 @@ summary:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
   max-height: min(40dvh, 300px);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-}
-.composer:has(#tools-toggle[aria-expanded="false"]) .capability:not([open], :has([data-active="true"])) {
-  display: none;
-}
-.capability-bar:has([open], [data-active="true"]),
-.composer:has(#tools-toggle[aria-expanded="true"]) .capability-bar {
-  margin-bottom: 8px;
 }
 .capability { min-width: 0; }
 .capability[open],
@@ -2347,18 +2355,22 @@ summary:focus-visible {
   .capability > summary { gap: 4px; padding-inline: 8px; }
 }
 
+@media (max-height: 700px), (max-width: 759px) {
+  .timeline { --draft-gap: 8px; }
+}
+
 @media (max-height: 700px) {
   .composer { margin-bottom: 12px; padding: 10px 12px; border-radius: 20px; }
   #prompt { max-height: 5lh; }
-  .composer:has(.capability[open]) #prompt { max-height: 4lh; }
-  .timeline { padding-block: 12px; }
+  .conversation:has(.capability[open]) #prompt { max-height: 4lh; }
+  .timeline { --history-tail: 12px; padding-block: 12px; }
   .interactions { padding: 10px 12px; margin-bottom: 8px; }
   .interaction-body, .interaction-actions { margin-top: 6px; }
   .interaction-actions { gap: 4px; }
   .interaction-actions button { padding: 5px 6px; font-size: 12px; }
   .interactions:not([hidden]) ~ .composer #prompt { min-height: 1lh; max-height: 1lh; }
-  /* A reopened Goal scrolls within the composer. Keep room for the decision. */
-  .interactions:not([hidden]) ~ .composer .capability-bar:has(#goal-capability[open]) {
+  /* A reopened Goal scrolls within the tools panel. Keep room for the decision. */
+  .conversation:has(.interactions:not([hidden])) .capability-bar:has(#goal-capability[open]) {
     max-height: clamp(64px, 100dvh - 470px, 40dvh);
   }
   .capability > .chat-browser { padding: 8px 10px; gap: 6px; }
@@ -2380,6 +2392,7 @@ summary:focus-visible {
 .settings-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-block: 16px; }
 .commands-dialog::backdrop, .settings-dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(4px); }
 .settings-header { display: flex; justify-content: space-between; align-items: center; padding: 26px 30px 18px; }
+#settings-tools { margin-inline: auto 8px; font-size: 12px; }
 .settings-header h2 { font-size: 25px; letter-spacing: -.04em; font-weight: 600; margin: 4px 0 0; }
 .settings-header .dialog-kicker { margin: 0; font-size: 9px; letter-spacing: .14em; color: var(--text-muted); }
 .settings-toolbar { display: flex; align-items: center; gap: 20px; padding: 0 30px 16px; }
@@ -2495,12 +2508,11 @@ summary:focus-visible {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sidebar,
+  .sidebar.sheet-motion,
   .inspector,
   .sheet-backdrop,
   button,
   .session-row,
-  #tools-toggle svg,
   .control-chip,
   .composer {
     transition:

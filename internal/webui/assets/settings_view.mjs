@@ -494,6 +494,7 @@ export function createSettingsView({ api, context, confirmDiscard, confirmModelS
         : 'Provider keys stay in the host environment or secure Desktop storage. CLI flags and environment values take precedence over these defaults.';
       dialog.showModal(); $('settings-search').focus(); await load();
     },
+    close,
     isOpen: () => dialog.open,
     updateContext: () => { mcpView.updateContext(); permissionView.updateContext(); },
   };

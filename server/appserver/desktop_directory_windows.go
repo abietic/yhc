@@ -13,3 +13,7 @@ func renameControlExclusive(from, to string) error {
 	}
 	return windows.MoveFile(src, dst)
 }
+
+// These stdio control directories are only used by the Unix drivers.
+func (d *controlDirectory) bindControlOwner(map[string]string) {}
+func DesktopControlExit(string) func()                         { return func() {} }
