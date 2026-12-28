@@ -87,21 +87,23 @@ async function inspectSize({main,prompt,receipt,resize,checkDraft},width,height)
           box.left+box.width/2, box.top+box.height/2));
       };
       const composer = el('composer');
-      const bar = composer.querySelector('.capability-bar');
+      const bar = el('capability-bar');
+      const draft = composer.getBoundingClientRect();
+      const pane = el('timeline').getBoundingClientRect();
       return {
         width:innerWidth,height:innerHeight,composer:composer.offsetHeight,prompt:el('prompt').offsetHeight,
         promptVisible:hit(el('prompt')),sendVisible:hit(el('send')),toolsVisible:hit(el('tools-toggle')),
         focused:document.activeElement === el('prompt'),
-        active:['browser','computer'].map(kind => hit(el('chat-'+kind+'-state'))),
-        visible:[...bar.querySelectorAll('.capability')].filter(n => n.getClientRects().length).length,
+        insets:[draft.left-pane.left,pane.right-draft.right],
+        collapsedVisible:[...bar.querySelectorAll('.capability-state')].filter(n => n.getClientRects().length).length,
         overflow:Math.max(document.body.scrollWidth-innerWidth,composer.scrollWidth-composer.clientWidth,bar.scrollWidth-bar.clientWidth),
       };
     });
     row.draftGap = draftGap;
     receipt.composer.push(row);
     assert.ok(row.promptVisible && row.toolsVisible && row.sendVisible && row.focused);
-    assert.deepEqual(row.active,[true,true]);
-    assert.equal(row.visible,2);
+    assert.equal(row.collapsedVisible,0);
+    assert.ok(row.insets.every(px => px >= 0 && px <= 16));
     assert.equal(row.overflow,0);
     return row;
   } catch (error) {
@@ -179,6 +181,23 @@ async function exercise(ctx) {
     phase('composer-controls-' + width);
     await tools.press('Enter');
     assert.equal(await main.locator('#browser-capability > summary:focus').count(),1);
+    // Observe both connected targets where they are displayed, before opening either detail.
+    Object.assign(row,await main.locator('#capability-bar').evaluate(bar => {
+      const hit = node => {
+        const b = node.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && node.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+      };
+      return {
+        active:['browser','computer'].map(kind => hit(bar.querySelector('#chat-'+kind+'-state'))),
+        visible:[...bar.querySelectorAll('.capability-state[data-active=true]')].filter(hit).length,
+        summaries:[...bar.querySelectorAll('.capability > summary')].filter(hit).length,
+        toolsOverflow:bar.scrollWidth-bar.clientWidth,
+      };
+    }));
+    assert.deepEqual(row.active,[true,true]);
+    assert.equal(row.visible,2);
+    assert.equal(row.summaries,4);
+    assert.equal(row.toolsOverflow,0);
     await summary('browser').press('Enter');
     row.browserGap = await checkLayout(main,'browser');
     await disconnect('browser').click({trial:true, timeout:5000});
@@ -201,6 +220,7 @@ async function exercise(ctx) {
   }
   phase('composer-sidebar');
   await resize(890,620);
+  await tools.click();
   await summary('browser').click();
   receipt.sidebarGap = await checkLayout(main,'browser');
   await summary('computer').click();
@@ -208,6 +228,7 @@ async function exercise(ctx) {
   await summary('computer').press('Escape');
   await checkDraft();
   phase('composer-disconnect');
+  await tools.click();
   await summary('browser').click();
   await disconnect('browser').click();
   await main.waitForFunction(() => document.querySelector('#chat-browser-state').dataset.active === 'false');

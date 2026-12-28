@@ -298,6 +298,7 @@ function observation(appRecord, backendPid, chromiumPath) {
     worker: { ...worker, identity: processIdentity(worker.pid) },
     browser: { ...browser, identity: processIdentity(browser.pid) },
     controlDir,
+    controlIdentity: fs.lstatSync(controlDir, {bigint:true}),
     profile,
     owned: recordProcesses(ownedRows),
   };
@@ -329,7 +330,12 @@ async function waitForOwnedExit(observed, signal) {
 async function removeOwnedDirectories(observed) {
   if (![...observed.owned.values()].every(record => !isSameProcess(record))) return;
   if (!isPrivateControlDirectory(observed.controlDir) || !profileInsideControl(observed.profile, observed.controlDir)) return;
-  if (fs.existsSync(observed.controlDir)) await fsp.rm(observed.controlDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  const current = fs.lstatSync(observed.controlDir, {bigint:true, throwIfNoEntry:false});
+  if (!current) return;
+  const before = observed.controlIdentity;
+  assert.ok(current.isDirectory() && current.dev === before.dev && current.ino === before.ino,
+    'refusing to clean a replaced control directory');
+  await fsp.rm(observed.controlDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
 function backendRecordFor(appRecord, backendPid) {
@@ -350,7 +356,7 @@ async function disconnect(main, sessionID, binding) {
 // Runs one mode and returns only aggregate evidence. The caller owns creation
 // and removal of root, so a failed assertion can preserve its local receipts.
 async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
-  assert.ok(['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash'].includes(mode), 'unknown cleanup mode');
+  assert.ok(['disconnect', 'drop', 'worker-drop', 'browser-drop', 'crash', 'backend-drop'].includes(mode), 'unknown cleanup mode');
   assert.ok(path.isAbsolute(executable) && fs.existsSync(executable), 'executable must be an existing absolute path');
   assert.ok(path.isAbsolute(chromiumPath) && fs.existsSync(chromiumPath), 'chromiumPath must be an existing absolute path');
   const acceptanceRoot = privateDirectory(root, 'acceptance root');
@@ -395,6 +401,12 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
     if (mode === 'disconnect') {
       workbench = await exercisePreview(app, main, sessionID, state, signal);
       await disconnect(main, sessionID, binding);
+    } else if (mode === 'backend-drop') {
+      // Kill only this verified fixture's backend. Check the independent
+      // preview tree and directory before the test's fallback cleanup.
+      assert.ok(isSameProcess(backendRecord), 'backend identity changed before drop');
+      process.kill(backendRecord.pid, 'SIGKILL');
+      await until(() => !isSameProcess(backendRecord), 'backend exit after drop', signal);
     } else if (['drop', 'worker-drop', 'browser-drop'].includes(mode)) {
       const victim = { drop: observed.driver, 'worker-drop': observed.worker, 'browser-drop': observed.browser }[mode];
       assert.ok(isSameProcess(victim), 'owned preview process disappeared before drop');
@@ -418,7 +430,7 @@ async function runCleanup({ executable, chromiumPath, root, mode, signal }) {
       return ownedExited && cleaned;
     }, `${mode} cleanup`, signal);
 
-    if (mode !== 'crash') {
+    if (mode !== 'crash' && mode !== 'backend-drop') {
       assert.ok(isSameProcess(observed.backend), `${mode} terminated the Desktop backend`);
       await closeElectron(app);
       await until(() => !isSameProcess(observed.backend), 'backend shutdown after Desktop close', signal);

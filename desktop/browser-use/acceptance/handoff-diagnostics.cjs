@@ -73,6 +73,28 @@ function diagnoseTrace(trace) {
     handbackEpoch, previewEpoch, afterClickMs, missing:[...missing], inconsistent:[...inconsistent]};
 }
 
+// Only the scripted provider emits these four markers in order. A page
+// POST can finish on either side of tool output. Never order its clock here.
+function diagnoseAction(trace) {
+  if (trace == null) return {status:'untested'};
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  let missing, previous = 0;
+  for (const field of ['clickRequested','clickOutput','actionComplete','readback']) {
+    const value = trace[field];
+    if (value === undefined) {
+      missing ??= field;
+      continue;
+    }
+    if (!valid(value) || value < previous) return {status:'inconsistent',field};
+    previous = value;
+  }
+  const events = trace.buttonEvents;
+  if (events === undefined || (Array.isArray(events) && !events.length)) missing ??= 'buttonEvents';
+  else if (!Array.isArray(events) || events.length !== 1 || !valid(events[0]?.ms) ||
+           typeof events[0]?.trusted !== 'boolean') return {status:'inconsistent',field:'buttonEvents'};
+  return missing ? {status:'untested',field:missing} : {status:'observed'};
+}
+
 // The sampled window counters and the held page are independent of the
 // colour timeline. Never promote a diagnostic into a business score.
 function diagnoseConsistency(report) {
@@ -135,8 +157,8 @@ if (require.main === module) {
   const results = inputs.map(file => {
     const r = JSON.parse(fs.readFileSync(file, 'utf8'));
     return {watchOnly:r.watchOnly === true, trace:diagnoseTrace(r.cases?.handoff?.frameTrace),
-      consistency:diagnoseConsistency(r)};
+      action:diagnoseAction(r.cases?.handoff?.frameTrace), consistency:diagnoseConsistency(r)};
   });
   console.log(JSON.stringify(results, null, 2));
 }
-module.exports = {chromeDelta, diagnoseTrace, diagnoseConsistency};
+module.exports = {chromeDelta, diagnoseTrace, diagnoseAction, diagnoseConsistency};

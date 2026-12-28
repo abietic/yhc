@@ -7,7 +7,7 @@ const asset = (name) => new URL(
   import.meta.url,
 );
 
-test('composer capability bar keeps mounted conversation controls reachable', async () => {
+test('conversation settings keep tools mounted outside the composer and hidden by default', async () => {
   const [html, css, browser, computer, goal, takeover] = await Promise.all([
     readFile(asset('index.html'), 'utf8'),
     readFile(asset('styles.css'), 'utf8'),
@@ -21,7 +21,11 @@ test('composer capability bar keeps mounted conversation controls reachable', as
   assert.match(css, /:root\s*\{\s*color-scheme:\s*light;/);
   const bar = html.indexOf('id="capability-bar"');
   const composer = html.indexOf('<form id="composer"');
-  assert.ok(bar > composer, 'capabilities belong to the composer, not the reading canvas');
+  const timeline = html.indexOf('id="timeline"');
+  assert.ok(html.indexOf('id="tools-toggle"') < bar && bar < timeline && timeline < composer);
+  assert.match(html, /id="capability-bar"[^>]* hidden>/);
+  assert.match(html, /id="settings-tools"[^>]+aria-controls="capability-bar"/);
+  assert.doesNotMatch(html.slice(composer,html.indexOf('</form>',composer)), /capability|tools-toggle|chat-browser|chat-computer/);
   assert.match(html, /id="execution-scope"[^>]*hidden><\/p>/);
   assert.doesNotMatch(html, /Changes here apply to this session/);
 

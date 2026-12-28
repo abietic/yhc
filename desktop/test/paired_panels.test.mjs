@@ -50,6 +50,41 @@ test('pairing is additional evidence for two passing workbenches of the same bui
   assert.equal(verify([web,desktop,paired]).status,'fail');
 });
 
+test('native content, not a taller emulated viewport, bounds the history and Session facts drafts', () => {
+  const items = reports();
+  const r = items[0].result;
+  const box = (left,top,right,bottom) => ({left,top,right,bottom});
+  r.schema = 2;
+  assert.equal(verify(items).status,'pass');
+  r.schema = 3;
+  r.viewport = {width:1440,height:920};
+  r.bounds = {
+    content:{...r.viewport}, viewport:{...r.viewport}, visible:true, zoom:1,
+    timeline:box(240,58,1066,737), composer:box(256,749,1050,896),
+    prompt:box(271,767,1035,814), send:box(950,849,1034,883), footer:box(12,882,228,908),
+  };
+  r.panel = {...r.panel, bounds:structuredClone(r.bounds)};
+  const failed = structuredClone(items);
+  failed[0].boundsFailure = {issue:'viewport'};
+  assert.equal(verify(failed).status,'fail');
+  assert.equal(verify(items).status,'pass');
+  for (const mutate of [
+    x=>x.schema=2, x=>delete x.schema, x=>delete x.bounds, x=>delete x.panel.bounds, x=>delete x.viewport,
+    x=>x.panel.bounds.content.height=x.panel.bounds.viewport.height=960,
+    x=>x.viewport.height=960, x=>x.bounds.content.width=1439,
+    x=>x.bounds.visible=false, x=>x.bounds.zoom=1.25, x=>delete x.bounds.footer,
+    x=>x.panel.bounds.footer.bottom=921, x=>x.bounds.prompt.top=-1,
+    x=>x.bounds.composer.bottom=913, x=>x.bounds.composer.left+=10,
+    x=>x.panel.bounds.send.bottom=923, x=>x.bounds.timeline.bottom=x.bounds.composer.top,
+    x=>x.bounds.send.bottom=null, x=>x.bounds.content.height='920',
+    x=>{ x.viewport.height=x.bounds.viewport.height=960; x.bounds.composer.bottom=936; x.bounds.send.bottom=923; },
+  ]) {
+    const bad = structuredClone(items);
+    mutate(bad[0].result);
+    assert.equal(verify(bad).status,'fail',String(mutate));
+  }
+});
+
 test('reject incomplete observations, stale projects, bridge leaks, listener changes and cleanup misses', () => {
   for (const change of [
     r=>r.observations.pop(),r=>r.observations[4]=r.observations[3],r=>r.observations[4].project='alpha',
@@ -117,4 +152,79 @@ test('hidden transitions require real response, both focus paths, peer and clean
     damage(changed);
     assert.equal(verifyTransitions([...original,changed]).status,'fail');
   }
+});
+
+test('wait groups need their own complete same-package matrix, independent of ordinary transitions',async () => {
+  const {verifyWaitEvidence:wait}=await import('../browser-use/acceptance/paired-evidence.cjs');
+  const base=reports();
+  const extra=structuredClone(base[2]);
+  extra.fixture='wait';
+  const checks=['release','timeout','edit'].flatMap(mode =>
+    ['Web','Desktop'].flatMap(surface => ['draft','tab'].map(focus => ({
+      surface,focus,project:(surface==='Web')===(focus==='draft')?'alpha':'beta',
+      focusID:mode==='edit'||focus==='draft'?'prompt':'activity-tab',
+      focused:true,held:true,peerDisabled:true,events:['hidden','visible'],rendered:false,draftPreserved:true,sessionMatches:true,
+      timing:{mode,reason:mode==='release'?'release':'AbortError',observedMs:10,resumeMs:5000,
+        endMs:mode==='release'?5000:15000,responseMs:15002,readyMs:2,uiMs:10010,activeAtResume:true,
+        tabHitAtResume:true,staleNotice:false,recovered:true,
+        ...(mode==='edit'?{editMs:23,editedWhilePending:true}:{})},
+    }))));
+  extra.result={checks,sharedListener:['paired',...checks.map(c=>[c.timing.mode,c.surface,c.focus].join('-')),'web-closed'],
+    webClosed:true,desktopResponsive:true,pairFragmentCleared:true,backendExited:true,fixtureRemoved:true};
+  assert.equal(wait(base).status,'untested');
+  assert.equal(wait([...base,extra]).status,'pass');
+  assert.equal(wait([...base,extra]).panelAtResume,'untested');
+  assert.equal(wait([...base,extra,extra]).field,'duplicate');
+  for(const change of [
+    r=>r.result.checks.splice(8,4),r=>r.result.checks[5]=r.result.checks[4],
+    r=>r.result.sharedListener[1]='wrong',r=>r.result.backendExited=false,r=>r.cleaned=false,
+    r=>r.defaultReproduced=false,r=>r.package.commit='f'.repeat(40),r=>r.result.checks[4].timing.reason='release',
+    r=>r.result.checks[8].timing.editedWhilePending=false,r=>r.result.checks[11].focusID='activity-tab',
+    r=>r.result.checks[6].sessionMatches=false,r=>r.result.checks[0]=null,
+    r=>r.result.checks[1].timing.mode='timeout',r=>r.result.checks[2].timing=null,
+    r=>r.passed=false,
+  ]) {
+    const r=structuredClone(extra);
+    change(r);
+    assert.equal(wait([...base,r]).status,'fail',String(change));
+  }
+  for (const c of checks) c.timing.panelMatches=true;
+  assert.equal(wait([...base,extra]).panelAtResume,'observed');
+  checks[1].timing.panelMatches=false;
+  assert.equal(wait([...base,extra]).panelAtResume,'mismatch');
+});
+
+test('a failed wait reports the first failed check independently of restoration and cleanup', async () => {
+  const {verifyWaitEvidence} = await import('../browser-use/acceptance/paired-evidence.cjs');
+  const base = reports();
+  const extra = structuredClone(base[2]);
+  extra.fixture = 'wait';
+  extra.passed = false;
+  delete extra.cleaned;
+  delete extra.result;
+  const groups = ['release','timeout'].flatMap(mode =>
+    ['Web','Desktop'].flatMap(surface => ['draft','tab'].map(focus => ({
+      mode,surface,focus,cleanup:{visibility:true,manifest:true,request:true,observer:true,tracker:true,
+        focusObserver:surface === 'Desktop' ? true : null},
+    }))));
+  const last = groups.at(-1);
+  last.failure = {step:'native-beforeHide',ms:4814};
+  extra.diagnostics = {failure:{step:'exercise'},groups,cleanup:{browser:true,desktop:true,fixture:true,backend:true}};
+  const score = () => verifyWaitEvidence([...base,extra]);
+  assert.deepEqual(score(),{status:'fail',field:'native-beforeHide',group:8,notRun:4,
+    cleanup:{group:'pass',outer:'pass'}});
+  last.cleanup.visibility = false;
+  extra.diagnostics.cleanup.backend = null;
+  assert.deepEqual(score().cleanup,{group:'fail',outer:'untested'});
+  assert.equal(score().field,'native-beforeHide');
+  delete last.cleanup.visibility;
+  extra.diagnostics.cleanup.browser = false;
+  assert.deepEqual(score().cleanup,{group:'untested',outer:'fail'});
+  last.failure.step = 'sensitive input';
+  assert.equal(score().field,'exercise');
+  assert.doesNotMatch(JSON.stringify(score()),/sensitive/);
+  delete extra.diagnostics;
+  assert.deepEqual(score(),{status:'fail',field:'exercise'});
+  extra.cleaned = false;
+  assert.equal(score().field,'cleanup');
 });

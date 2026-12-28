@@ -5,6 +5,7 @@ const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {_electron, chromium} = require('playwright');
+const {withCleanup} = require('./paired-diagnostics.cjs');
 const {closeElectron} = require('./packaged-cleanup.cjs');
 const {holdCatalog} = require('./panel-refresh.cjs');
 
@@ -55,7 +56,7 @@ async function facts(page, project, id) {
   assert.deepEqual(values.slice(0,2),[project,id]);
 }
 
-async function exercise({root, desktop, pages, ids, cli, environment, verifyListener, browser, transition}) {
+async function exercise({root, desktop, pages, ids, cli, environment, verifyListener, browser, transition, diagnostics}) {
   const plugin = path.join(root,'session-facts');
   fs.cpSync(path.resolve(__dirname,'../../../examples/plugins/session-facts'),plugin,{recursive:true});
   const file = path.join(plugin,'plugin.json'), good = fs.readFileSync(file);
@@ -148,7 +149,7 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
     const modes = transition === 'wait' ? ['release','timeout','edit'] : [null];
     for (const mode of modes) {
       checks.push(...await transitions({
-        pages,desktop,ids,command,file,good,verifyListener,tab,facts,projects,select,draft,mode,
+        pages,desktop,ids,command,file,good,verifyListener,tab,facts,projects,select,draft,mode,diagnostics,
       }));
     }
     await browser.close();
@@ -200,15 +201,16 @@ async function exercise({root, desktop, pages, ids, cli, environment, verifyList
     webClosed:true,desktopResponsive:true,fallbackFocused:true};
 }
 
-async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnvironment,transition = false}) {
+async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnvironment,transition = false,diagnostics = {}}) {
   const root = fs.mkdtempSync('/private/tmp/yhc-panel-pair-');
-  let desktop, browser, backendPID, result;
-  try {
+  let desktop, browser, backendPID, page;
+  Object.assign(diagnostics,{start:performance.now(),step:'launch',groups:[],cleanup:{}});
+  const result = await withCleanup(diagnostics, async () => {
     const environment = offlineWorkbenchEnvironment(root);
     assert.equal(environment.HOME,path.join(root,'home'));
     desktop = await _electron.launch({executablePath:executable,env:environment,cwd:root,timeout:35_000,
       args:['--user-data-dir='+path.join(root,'profile'),'--use-mock-keychain']});
-    const page = await desktop.firstWindow();
+    page = await desktop.firstWindow();
     page.setDefaultTimeout(16_000);
     await (await desktop.browserWindow(page)).evaluate(w => w.setSize(1520,980,false));
     await page.setViewportSize({width:1520,height:980});
@@ -241,19 +243,36 @@ async function pairedPanels({executable,chromiumPath,cli,offlineWorkbenchEnviron
       verified.push(step);
     }
     verifyListener('paired');
-    result = await exercise({root,desktop,pages:[page,web],ids,cli,environment,verifyListener,browser,transition});
+    diagnostics.step = 'exercise';
+    const result = await exercise({root,desktop,pages:[page,web],ids,cli,environment,verifyListener,browser,transition,diagnostics});
     result.sharedListener = verified;
     result.pairFragmentCleared = true;
-  } finally {
-    try {
-      if (browser?.isConnected()) await browser.close();
-    } finally {
-      try { if (desktop) await closeElectron(desktop); }
-      finally { fs.rmSync(root,{recursive:true,force:true,maxRetries:3}); }
-    }
-  }
-  assert.throws(() => process.kill(backendPID,0),{code:'ESRCH'});
-  assert.ok(!fs.existsSync(root));
+    return result;
+  },{
+    browser:async () => {
+      if (!browser) return null;
+      if (browser.isConnected()) await browser.close();
+      assert.ok(!browser.isConnected());
+    },
+    desktop:async () => {
+      if (!desktop) return null;
+      await closeElectron(desktop);
+      if (!page) return null;
+      assert.ok(page.isClosed());
+    },
+    fixture:() => {
+      fs.rmSync(root,{recursive:true,force:true,maxRetries:3});
+      assert.ok(!fs.existsSync(root));
+    },
+    backend:() => {
+      if (!backendPID) return null;
+      assert.throws(() => process.kill(backendPID,0),{code:'ESRCH'});
+    },
+  }).finally(() => {
+    diagnostics.elapsedMs = Math.round(performance.now()-diagnostics.start);
+    delete diagnostics.start;
+    delete diagnostics.step;
+  });
   return {...result,backendExited:true,fixtureRemoved:true};
 }
 

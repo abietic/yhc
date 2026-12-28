@@ -125,9 +125,8 @@ async function exercise(app, root, output, report) {
     await viewer.locator('#frame.ready').waitFor({ timeout: 15000 });
     await page.waitForSelector('#chat-browser-state[data-active=true]');
     await toggle.click();
-    await browser.waitFor();
-    assert.equal(await page.locator('.capability:visible').count(), 1);
-    report.activeVisible = true;
+    report.collapsedVisible = await page.locator('.capability-state:visible').count();
+    assert.equal(report.collapsedVisible, 0);
     await snapshot(page, 'attached');
     report.viewer = [];
     for (const mode of ['light', 'dark', 'light']) {
@@ -141,10 +140,18 @@ async function exercise(app, root, output, report) {
       report.viewer.push({ mode, ...host, colors });
       await snapshot(viewer, 'preview-' + report.viewer.length + '-' + mode);
     }
+    await page.locator('#settings-open').click();
+    await page.locator('#settings-tools').click();
+    await browser.waitFor();
+    assert.equal(await page.locator('.capability-state[data-active=true]:visible').count(), 1);
+    assert.ok(await page.locator('#chat-browser-state[data-active=true]').isVisible());
+    report.activeVisible = true;
+    await snapshot(page, 'connected-tools');
     await browser.click();
     await page.locator('#chat-browser-disconnect').click();
     await page.waitForSelector('#chat-browser-state[data-active=false]', { state: 'attached' });
     await browser.click();
+    await toggle.click();
     await page.locator('#browser-capability').waitFor({ state: 'hidden' });
     assert.equal(await draft.inputValue(), text);
     report.disconnect = true;

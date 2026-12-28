@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/abietic/yhc/internal/browserpreview"
+	"github.com/abietic/yhc/server/appserver"
 )
 
 func addBrowserPreviewCommand(serve *cobra.Command) {
@@ -15,6 +16,7 @@ func addBrowserPreviewCommand(serve *cobra.Command) {
 		Short:  "Serve one host-approved isolated local browser preview over MCP",
 		Args:   noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			defer appserver.DesktopControlExit(controlDirectory)()
 			return browserpreview.Serve(cmd.Context(), node, driver, origin, controlDirectory, openHome, floatingPreview)
 		},
 	}
