@@ -19,6 +19,14 @@ var (
 	errSessionHistoryChanged = fmt.Errorf("%w. Reopen the session before continuing", transcript.ErrTranscriptRevisionChanged)
 )
 
+// IsSessionWriterConflict identifies a busy or stale session writer. Only the
+// synchronous SubmitMessage result establishes rejection before dispatch.
+// A conflict while settling an already running turn can follow side effects.
+func IsSessionWriterConflict(err error) bool {
+	return errors.Is(err, errRuntimeInputChanged) || errors.Is(err, errSessionHistoryChanged) ||
+		errors.Is(err, errGoalSnapshotChanged)
+}
+
 // Runtime counters and timestamps can change on a passive reopen. Compare
 // the saved outcome and the controls that determine how a turn can continue.
 type savedSessionControls struct {

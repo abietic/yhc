@@ -655,8 +655,19 @@ func TestSessionWriterSharedRecorder(t *testing.T) {
 		t.Fatal(terminal)
 	}
 	owner.Close()
-	events, _ = other.SubmitMessage(t.Context(), "stale")
+	events, rejected := other.SubmitMessage(t.Context(), "stale")
+	if rejected.Reason != TerminalPersistenceError || !IsSessionWriterConflict(rejected.Err) {
+		t.Fatalf("expected synchronous writer rejection, got %+v", rejected)
+	}
 	if terminal := drainQueuedFollowUpTerminal(t, events); !errors.Is(terminal.Err, transcript.ErrTranscriptRevisionChanged) || model.callCount != 2 {
 		t.Fatalf("shared recorder granted the wrong host authority: %+v calls=%d", terminal, model.callCount)
+	}
+}
+
+func TestSessionWriterConflictRequiresTypedCause(t *testing.T) {
+	for _, err := range []error{errRuntimeInputChanged, errGoalSnapshotChanged, errSessionHistoryChanged} {
+		if !IsSessionWriterConflict(err) || IsSessionWriterConflict(errors.New(err.Error())) {
+			t.Fatalf("writer conflict classification for %v", err)
+		}
 	}
 }

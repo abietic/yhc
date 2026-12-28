@@ -1082,6 +1082,11 @@ function applyEvent(state, event) {
       break;
     case 'terminal':
     case 'turn.finished':
+      if (event.type === 'turn.finished' && event.turn_id &&
+          data.prompt_rejected === true && data.reason === 'persistence_error') {
+        next.messages = next.messages.filter(message =>
+          message.turnID !== event.turn_id || message.role !== 'user' || message.source !== 'runtime');
+      }
       applyTerminal(next, data, event.turn_id);
       break;
     case 'command_lifecycle': {

@@ -1,7 +1,7 @@
 # 桌面工作台的会话与信任边界
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-28
 
 > **Ownership:** 说明 Electron、Web、AppServer 与 QueryEngine 如何分担工作区选择、会话激活、排队和故障恢复。
 
@@ -130,6 +130,8 @@ sequenceDiagram
 Goal 创建或恢复先提交状态，才可请求初始回合。[续跑条件、token 预算和用量覆盖](../runtime/goals.md)由引擎维护。桌面面板没有启用无交互入口的费用预留参数。[权限判断](../capabilities/permissions.md)同时约束可选项、服务端接收和引擎结算。
 
 ## 事件迟到、重连与退出
+
+工作台收到普通发送的接收回执时，引擎可能尚未取得会话写锁。只有提交时就被写入冲突拒绝，[AppServer](../../../server/appserver/session.go) 才在对应客户端回合的 `turn.finished` 上标出 `prompt_rejected`。[工作台](../../../internal/webui/assets/app.mjs)移除这条临时消息，保留发送窗口中未经编辑的草稿。用户已经修改或清空草稿时不覆盖。执行后持久化失败不能证明没有发生外部操作，不自动恢复或重发。
 
 终态只结算对应的 Turn ID。已结束回合的文本、工具、输入、取消和交互不能替换更新的活动回合。只读的 [Activity](../../../internal/webui/assets/activity.mjs) 可补充历史，只展示合法的类别与状态组合。
 
