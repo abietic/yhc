@@ -138,7 +138,7 @@ func (r *Recorder) RuntimeItemDeliveryCoverage(
 	defer file.Close() //nolint:errcheck
 
 	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxTranscriptLine)
 	line := 0
 	for scanner.Scan() {
 		line++

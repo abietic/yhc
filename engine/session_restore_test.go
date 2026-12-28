@@ -394,6 +394,13 @@ func TestProjectGraphTerminalGenerationsRestoreOnceWithoutDispatch(t *testing.T)
 		t.Fatal(err)
 	}
 	waitForAgentStatus(t, producer, "agent-aborted", "aborted", 2*time.Second)
+	// AbortAgent changes the visible status before finishAgentExecution
+	// publishes the terminal record. Join it before opening a second writer.
+	shutdownCtx, cancelShutdown := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancelShutdown()
+	if err := producer.Shutdown(shutdownCtx); err != nil {
+		t.Fatal(err)
+	}
 	writeProjectGraphChildMetadata(
 		t, outputDir, "agent-aborted", "session-aborted", "thread-aborted",
 		"selected", "selected-thread", queryKernelStageBackgroundChild,

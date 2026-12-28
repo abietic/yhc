@@ -93,6 +93,41 @@ func TestLoadMessagePageBoundsModernPaginationAndFreezesAppend(t *testing.T) {
 	}
 }
 
+func TestLoadMessagePageSkipsLeadingMetadataAtLimit(t *testing.T) {
+	r := NewSyncRecorder("first-turn", t.TempDir())
+	defer r.Close()
+	for _, prompt := range []string{"first", "second"} {
+		if err := r.RecordMetadata("session_metadata_full", `{"status":"running"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RecordMessages([]*schema.Message{schema.UserMessage(prompt)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scope := range []MessagePageScope{MessagePageScopeAudit, MessagePageScopeActive} {
+		t.Run(string(scope), func(t *testing.T) {
+			request := MessagePageRequest{Path: r.Path(), Limit: 1, Scope: scope}
+			first, err := LoadMessagePage(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPageContents(t, first, "second")
+			if !first.HasMore {
+				t.Fatal("lost older message across metadata")
+			}
+			request.SnapshotSize, request.ExpectedFile, request.Boundary = first.SnapshotSize, first.FileInfo, first.Next
+			last, err := LoadMessagePage(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPageContents(t, last, "first")
+			if last.HasMore {
+				t.Fatal("leading metadata created an empty page")
+			}
+		})
+	}
+}
+
 func TestLoadMessagePageUsesNewestLifecycleAsActiveBoundary(t *testing.T) {
 	recorder := NewRecorder("lifecycle-page", t.TempDir())
 	if err := recorder.RecordMessages([]*schema.Message{

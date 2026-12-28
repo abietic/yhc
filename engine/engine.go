@@ -750,6 +750,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				Reason: TerminalModelError,
 				Err:    kernelErr,
 			}
+			if errors.Is(kernelErr, transcript.ErrIncompleteScan) || errors.Is(kernelErr, transcript.ErrRecordTooLarge) {
+				terminal.Reason = TerminalPersistenceError
+			}
 			go func() {
 				defer close(events)
 				// Kernel admission must precede command dispatch, input
@@ -1367,6 +1370,12 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		resultStorage := e.resultStorageBinding.storage
 		var fileStateSnapshotRepairRequired atomic.Bool
 		initialTurnTranscriptStored := e.initialTurnTranscriptStored
+		// A fresh prompt can outlive its process before the first model
+		// event. Publish its kernel and controls first, without counting a
+		// message that has not been written yet.
+		firstPrompt := !isGraphResume && !initialTurnTranscriptStored && userMsg != nil &&
+			persistedMessageCount == 0 && inputCoordinator != nil && inputCoordinator.path != "" &&
+			inputCoordinator.controls.status == ""
 		if !isGraphResume && initialTurnTranscriptStored {
 			e.initialTurnTranscriptStored = false
 		}
@@ -1376,7 +1385,14 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			admittedPrompt.requiresDurablePrompt() &&
 			!isGraphResume &&
 			!initialTurnTranscriptStored
-		if durableRichPrompt {
+		if firstPrompt {
+			transcriptPersistenceErr = e.persistSessionCheckpointMessages("running", []*schema.Message{})
+		}
+		if transcriptPersistenceErr != nil {
+			// Keep the existing full-checkpoint repair for temporary write
+			// failures. An isolated prompt without a kernel cannot be resumed.
+			transcriptNeedsCheckpoint = true
+		} else if durableRichPrompt {
 			transcriptPersistenceErr = func() error {
 				if err := e.beginMediaLifecycleWrite(); err != nil {
 					return err
@@ -1446,7 +1462,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		} else {
 			transcriptNeedsCheckpoint = true
 		}
-		if durableRichPrompt && transcriptPersistenceErr != nil {
+		if transcriptPersistenceErr != nil && (durableRichPrompt || errors.Is(transcriptPersistenceErr, transcript.ErrRecordTooLarge)) {
 			finishPromptHooks()
 			terminal := &Terminal{
 				Reason: TerminalPersistenceError,
@@ -1912,8 +1928,17 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				}
 			}
 
+			// A full repair cannot fit an oversized record either. Do not
+			// let another turn or Close checkpoint the uncommitted preview.
+			oversized := errors.Is(finalTranscriptErr, transcript.ErrRecordTooLarge)
+			if oversized {
+				terminal.Err = fmt.Errorf("%w: %w", errGraphTurnCommit, terminal.Err)
+				e.blockRuntimeInput(inputCoordinator, terminal.Err)
+			}
 			e.mu.Lock()
-			e.messages = finalMessages
+			if !oversized {
+				e.messages = finalMessages
+			}
 			e.transcriptCheckpointRequired = transcriptPersistenceErr != nil
 			e.mu.Unlock()
 
