@@ -29,6 +29,9 @@ func TestLatePersistenceErrorDoesNotRejectPrompt(t *testing.T) {
 	}
 	s.wg.Add(1)
 	s.runTurn(t.Context(), "client", "test", "prompt")
+	if _, rejected := s.events.snapshotCursor(); len(rejected) != 0 {
+		t.Fatal("late failure produced a rejection receipt")
+	}
 	events, _, unsubscribe, _, err := s.events.subscribe(0)
 	if err != nil {
 		t.Fatal(err)
@@ -48,4 +51,41 @@ func TestLatePersistenceErrorDoesNotRejectPrompt(t *testing.T) {
 		return
 	}
 	t.Fatal("missing completion")
+}
+
+func TestRejectionSnapshotOutlivesEventBuffer(t *testing.T) {
+	s := &session{
+		id: "session", threadID: "thread", engine: newFakeSessionEngine(EngineOptions{}, true),
+		events: newEventLog(2), activity: newActivityLog(), permissions: newPermissionBroker(),
+	}
+	s.publishSynthetic("session.created", "", nil)
+	s.publishSynthetic("turn.finished", "first", map[string]any{"reason": "persistence_error", "prompt_rejected": true})
+	for range 5 {
+		s.publishSynthetic("activity", "", nil)
+	}
+	if _, _, _, _, err := s.events.subscribe(1); !errors.Is(err, errReplayGap) {
+		t.Fatalf("wanted a real replay gap: %v", err)
+	}
+	rejections := func() []string {
+		t.Helper()
+		raw, err := json.Marshal(s.snapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snap struct {
+			IDs []string `json:"rejected_prompt_turn_ids"`
+		}
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap.IDs
+	}
+	if ids := rejections(); len(ids) != 1 || ids[0] != "first" {
+		t.Fatalf("missing admission rejection after eviction: %v", ids)
+	}
+	s.publishSynthetic("turn.accepted", "first", nil)
+	s.publishSynthetic("turn.finished", "first", map[string]any{"reason": "persistence_error"})
+	if ids := rejections(); len(ids) != 0 {
+		t.Fatalf("reused turn inherited a rejection: %v", ids)
+	}
 }

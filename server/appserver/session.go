@@ -276,7 +276,7 @@ func (s *session) summaryLocked() SessionSummary {
 func (s *session) snapshot() SessionSnapshot {
 	// Subscribe from BEFORE sampling runtime state. In particular, a slow
 	// transcript read must neither block publication nor consume its events.
-	eventCursor := s.events.latestCursor()
+	eventCursor, rejected := s.events.snapshotCursor()
 	s.mu.Lock()
 	summary := s.summaryLocked()
 	activeTurnID, activePrompt, promptID := summary.ActiveTurnID, s.activePrompt, s.activePromptID
@@ -369,7 +369,7 @@ func (s *session) snapshot() SessionSnapshot {
 		}
 	}
 	queued, _ := s.readQueuedPrompts()
-	return SessionSnapshot{Session: summary, EventCursor: eventCursor, Messages: messages, Interactions: s.permissions.interactions(), Activity: s.activity.snapshot(), QueuedPrompts: queued.Items, QueuedPromptsRevision: queued.Revision}
+	return SessionSnapshot{Session: summary, EventCursor: eventCursor, RejectedPromptTurnIDs: rejected, Messages: messages, Interactions: s.permissions.interactions(), Activity: s.activity.snapshot(), QueuedPrompts: queued.Items, QueuedPromptsRevision: queued.Revision}
 }
 
 func snapshotConversationMessage(message *schema.Message, sequence uint64) SnapshotMessage {
@@ -956,7 +956,9 @@ func clonePermissionPresentationForAppserver(value *engine.PermissionPresentatio
 func (s *session) publishSynthetic(eventType, turnID string, data any) {
 	timestamp := time.Now().UTC()
 	encoded := marshalEventData(data)
-	if _, published := s.events.publish(WireEvent{
+	fields, _ := data.(map[string]any)
+	rejected := eventType == "turn.finished" && fields["prompt_rejected"] == true
+	if _, published := s.events.publishWithAdmission(WireEvent{
 		ProtocolVersion: ProtocolVersion,
 		Type:            eventType,
 		SessionID:       s.id,
@@ -964,7 +966,7 @@ func (s *session) publishSynthetic(eventType, turnID string, data any) {
 		TurnID:          turnID,
 		Timestamp:       timestamp,
 		Data:            encoded,
-	}); !published {
+	}, rejected); !published {
 		return
 	}
 	if entry, ok := projectSyntheticActivity(eventType, turnID, data, timestamp); ok {

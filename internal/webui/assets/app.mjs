@@ -265,7 +265,11 @@ function dispatch(action, scrollMode = 'preserve') {
   const previous = activeSession(state);
   const previousLiveID = previous?.live ? previous.id : '';
   const previousID = state.activeID;
+  const previousState = state;
   state = reducer(state, action);
+  if (action.type === 'SESSION_SNAPSHOT' && state !== previousState) {
+    settleSnapshotDraft(action.snapshot);
+  }
   const current = activeSession(state);
   if (action.type === 'EVENT' && scrollMode === 'preserve' && !agentConversationView.isOpen()) {
     const paint = streamEventPaint(previous, current, action.event);
@@ -2078,6 +2082,21 @@ function settleTurnDraft(event) {
   const attempt = turnDraftAttempts.get(id);
   if (!attempt || attempt.clientTurnID !== event.turn_id) return;
   const rejected = event.data?.prompt_rejected === true && event.data.reason === 'persistence_error';
+  settleDraftAttempt(id, attempt, rejected);
+}
+
+function settleSnapshotDraft(snapshot) {
+  const id = snapshot.session.id;
+  const attempt = turnDraftAttempts.get(id);
+  // Only the submitting renderer holds the original text. An absent receipt
+  // (older server, eviction, or execution failure) cannot prove non-dispatch.
+  if (attempt && Array.isArray(snapshot.rejected_prompt_turn_ids) &&
+      snapshot.rejected_prompt_turn_ids.includes(attempt.clientTurnID)) {
+    settleDraftAttempt(id, attempt, true);
+  }
+}
+
+function settleDraftAttempt(id, attempt, rejected) {
   attempt.finished = true;
   if (rejected || attempt.accepted) turnDraftAttempts.delete(id);
   if (rejected && attempt.accepted && state.sessions[id]?.draft === '') {

@@ -803,7 +803,7 @@ function applySnapshot(state, id, snapshot, gap) {
     ? queuedPromptQueue(snapshot.queued_prompts)
     : current.queuedPrompts;
   const interactionForms = pruneInteractionForms(current.interactionForms, interactions);
-  const snapshotMessages = Array.isArray(snapshot.messages)
+  let snapshotMessages = Array.isArray(snapshot.messages)
     ? snapshot.messages.map(snapshotMessage)
     : [];
   const activeTurnID = String(snapshot.session.active_turn_id || '');
@@ -819,6 +819,12 @@ function applySnapshot(state, id, snapshot, gap) {
   ])].slice(-MAX_SETTLED_TURNS);
   // The snapshot replaces the live tail, including unkeyed SSE fragments.
   // A transcript page, in contrast, only refreshes durable history.
+  const rejected = snapshot.rejected_prompt_turn_ids;
+  if (Array.isArray(rejected) && rejected.length) {
+    const ids = new Set(rejected);
+    snapshotMessages = snapshotMessages.filter(message =>
+      message.role !== 'user' || message.source !== 'runtime' || !ids.has(message.turnID));
+  }
   const snapshotRows = capturedRows(snapshotMessages);
   const retained = current.messages.filter(message => durableMessage(message) && message.completed &&
     !snapshotRows.has('entry:' + message.id));
@@ -846,7 +852,8 @@ function applySnapshot(state, id, snapshot, gap) {
         activation: interactions.length > 0 ? 'interaction_required' : 'live',
         replaying: false,
         resolvingRequestID: '',
-        notice: 'Session state synchronized.',
+        notice: snapshot.session.status === 'error' && snapshot.session.last_error
+          ? snapshot.session.last_error : 'Session state synchronized.',
       }),
     },
   };

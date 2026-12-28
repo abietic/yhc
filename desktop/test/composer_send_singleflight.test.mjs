@@ -25,7 +25,7 @@ const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmit
   ${productionBetween('function updateDraft(value)', 'async function send(event)')}
   ${productionBetween('async function send(event)', 'async function cancel()')}
   ${productionBetween('function sessionScopedError(error, sessionID)', 'function handleBackendExit()')}
-  return { send, updateDraft, finish: event => settleTurnDraft(event), select: id => { state = { ...state, activeID: id }; }, state: () => state };
+  return { send, updateDraft, snapshot: value => settleSnapshotDraft(value), finish: event => settleTurnDraft(event), select: id => { state = { ...state, activeID: id }; }, state: () => state };
 `);
 
 function deferred() {
@@ -187,5 +187,41 @@ test('late errors, other turns and edits never restore an old prompt', async () 
       finish(current, writerRejection);
     }
     assert.equal(current.app.state().sessions.first.draft, variant === 'edit' ? 'new' : '', variant);
+  }
+});
+
+test('snapshot after a replay gap restores only a confirmed untouched local submission', async () => {
+  for (const variant of ['lost', 'early', 'other', 'missing', 'edit', 'erase', 'newer']) {
+    const current = fixture();
+    const text = '  重连后恢复\n原文  ';
+    current.edit(text);
+    const sent = current.send();
+    const id = current.calls[0].clientTurnID;
+    const snapshot = {
+      session: { id: 'first', status: 'error', last_error: 'Reopen the session' },
+      rejected_prompt_turn_ids: [id, 'later'],
+    };
+    if (variant === 'early') current.app.snapshot(snapshot);
+    current.requests[0].resolve({ accepted: true });
+    await sent;
+    if (variant !== 'early') assert.equal(current.app.state().sessions.first.draft, '');
+    if (variant === 'edit' || variant === 'erase') current.edit('replacement');
+    if (variant === 'erase') current.edit('');
+    if (variant === 'missing') delete snapshot.rejected_prompt_turn_ids;
+    if (variant === 'other') snapshot.rejected_prompt_turn_ids = ['another'];
+    if (variant === 'newer') {
+      current.edit('next');
+      const next = current.send();
+      current.requests[1].resolve({ accepted: true });
+      await next;
+    }
+    current.select('second');
+    current.edit('另一项目');
+    current.app.snapshot(snapshot);
+    current.app.snapshot(snapshot);
+    const expected = ['lost', 'early'].includes(variant) ? text : variant === 'edit' ? 'replacement' : '';
+    assert.equal(current.app.state().sessions.first.draft, expected, variant);
+    assert.equal(current.app.state().sessions.second.draft, '另一项目');
+    assert.equal(current.calls.length, variant === 'newer' ? 2 : 1);
   }
 });
