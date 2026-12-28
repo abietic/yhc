@@ -150,17 +150,23 @@ func (e *turnEventEmitter) emitGoalTerminalLocked(evt QueryEvent, answer *graphT
 }
 
 func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool) {
-	// Commands and out-of-loop completions have no earlier terminal
-	// barrier. Reduce exactly one outcome, after its required write.
 	if evt.Type == EventTerminal && evt.TerminalInfo != nil && evt.TerminalInfo.Reason == TerminalCompleted {
-		if err := e.engine.persistSessionCheckpoint(string(TerminalCompleted)); err != nil {
-			evt.TerminalInfo = &Terminal{
-				Reason: TerminalPersistenceError, TurnCount: evt.TerminalInfo.TurnCount, MaxTurns: evt.TerminalInfo.MaxTurns,
-				Err: fmt.Errorf("persist terminal session checkpoint: %w", err),
-			}
-		}
+		terminal := e.checkpointCompletion(*evt.TerminalInfo)
+		evt.TerminalInfo = &terminal
 	}
 	return e.reduceAndPublishLocked(evt)
+}
+
+// Commands must finish the write while their turn still owns the session,
+// then release admission before the caller can see the terminal.
+func (e *turnEventEmitter) checkpointCompletion(terminal Terminal) Terminal {
+	if err := e.engine.persistSessionCheckpoint(string(TerminalCompleted)); err != nil {
+		return Terminal{
+			Reason: TerminalPersistenceError, TurnCount: terminal.TurnCount, MaxTurns: terminal.MaxTurns,
+			Err: fmt.Errorf("persist terminal session checkpoint: %w", err),
+		}
+	}
+	return terminal
 }
 
 // emitCheckpointedTerminal is for a completed storage decision, including

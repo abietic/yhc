@@ -36,7 +36,7 @@ func (r *Recorder) CommitMetadataAtRevision(expected TranscriptRevision, entry *
 		return ErrTranscriptRevisionChanged
 	}
 	if r.file == nil {
-		file, err := os.OpenFile(r.Path(), os.O_APPEND|os.O_WRONLY, 0)
+		file, err := os.OpenFile(r.Path(), os.O_APPEND|os.O_RDWR, 0)
 		if errors.Is(err, os.ErrNotExist) {
 			return ErrTranscriptRevisionChanged
 		}
@@ -58,32 +58,80 @@ func (r *Recorder) CommitMetadataAtRevision(expected TranscriptRevision, entry *
 	}, "commit transcript metadata", expected)
 }
 
-// Ordinary writers share the lease. Only a conditional commit needs the
-// entire interval from fingerprint verification through sync to itself.
+// While a session owns the lease, exclude clients that still share only
+// the descriptor lock. Check and update the append position under that lock.
 func (r *Recorder) lockAppendLocked(expected TranscriptRevision) (func(), error) {
-	unlock, err := filelease.TryAppend(r.file, expected != "")
+	// A conditional writer opens an existing file without repairing it.
+	// Take its lease only when ready to check the revision, after encoding
+	// preparation. Ordinary writes acquired theirs before opening the file.
+	releaseWriter := func() {}
+	if expected != "" {
+		var err error
+		releaseWriter, err = r.holdWriterLocked()
+		if err != nil {
+			return nil, err
+		}
+	}
+	unlock, err := filelease.TryAppend(r.file, expected != "" || r.writer != nil)
 	if err != nil {
+		releaseWriter()
 		return nil, err
 	}
 	gate, err := filelease.TryTranscript(r.Path(), false)
 	if err != nil {
 		unlock()
+		releaseWriter()
 		return nil, err
 	}
 	release := func() {
 		unlock()
 		gate.Close()
+		releaseWriter()
 	}
 	if expected != "" {
 		if err := verifyAppendRevision(r.file, expected); err != nil {
 			release()
 			return nil, err
 		}
-	} else if err := verifyPublishedFile(r.file); err != nil {
+	} else if err := r.prepareOrdinaryAppendLocked(); err != nil {
 		release()
 		return nil, err
 	}
 	return release, nil
+}
+
+// A new process cannot know which bytes of an unfinished line were written
+// by its predecessor. Keep them for inspection and start a separate record.
+// Only an ordinary append can add this delimiter, never a conditional commit.
+func (r *Recorder) prepareOrdinaryAppendLocked() error {
+	info, err := publishedFileInfo(r.file)
+	if err != nil {
+		return err
+	}
+	// An older client can append between requests without taking the
+	// session lease. Do not cover that write with an answer or repair.
+	if r.writerEndChangedLocked(info.Size()) {
+		return ErrTranscriptRevisionChanged
+	}
+	complete, err := endsAtRecordBoundary(r.file, info.Size())
+	if err != nil || complete {
+		return err
+	}
+	if _, err := r.file.WriteString("\n"); err != nil {
+		return r.failedEntryWriteLocked("separate transcript records", err)
+	}
+	return nil
+}
+
+func endsAtRecordBoundary(reader *os.File, size int64) (bool, error) {
+	if size == 0 {
+		return true, nil
+	}
+	var last [1]byte
+	if _, err := reader.ReadAt(last[:], size-1); err != nil {
+		return false, err
+	}
+	return last[0] == '\n', nil
 }
 
 func verifyAppendRevision(writer *os.File, expected TranscriptRevision) error {
@@ -112,14 +160,12 @@ func verifyAppendRevision(writer *os.File, expected TranscriptRevision) error {
 func verifyTranscriptRevision(reader *os.File, current os.FileInfo, expected TranscriptRevision) error {
 	// Scanner accepts a final JSON object with no line ending. Appending
 	// another record would silently turn both objects into one corrupt line.
-	if size := current.Size(); size > 0 {
-		var last [1]byte
-		if _, err := reader.ReadAt(last[:], size-1); err != nil {
-			return err
-		}
-		if last[0] != '\n' {
-			return ErrTranscriptRevisionChanged
-		}
+	complete, err := endsAtRecordBoundary(reader, current.Size())
+	if err != nil {
+		return err
+	}
+	if !complete {
+		return ErrTranscriptRevisionChanged
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, reader); err != nil {
@@ -145,16 +191,21 @@ func (r *Recorder) confirmConditionalWriteLocked() error {
 }
 
 func verifyPublishedFile(file *os.File) error {
+	_, err := publishedFileInfo(file)
+	return err
+}
+
+func publishedFileInfo(file *os.File) (os.FileInfo, error) {
 	opened, err := file.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	published, err := os.Stat(file.Name())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	if published == nil || !os.SameFile(opened, published) {
-		return ErrTranscriptRevisionChanged
+		return nil, ErrTranscriptRevisionChanged
 	}
-	return nil
+	return opened, nil
 }

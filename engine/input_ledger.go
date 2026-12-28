@@ -27,7 +27,7 @@ func (c *RuntimeInputCoordinator) replaceLedgerLocked(tempPath string) error {
 	return nil
 }
 
-// A Goal query or restore may already own the lease. Nested writes must
+// A query or restore may already own the lease. Nested writes must
 // still verify the digest, but must never unlock the outer transaction.
 // Both borrow and release run under c.mu.
 func (c *RuntimeInputCoordinator) borrowLedgerLeaseLocked() (func(), error) {

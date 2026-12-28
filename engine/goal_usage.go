@@ -200,7 +200,12 @@ func (s *goalService) admitProviderUsage(
 			current.Status,
 		)
 	}
-	if current != nil && current.PendingUsageAdmission != nil {
+	release, err := e.guardCheckpointLocked()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if current.PendingUsageAdmission != nil {
 		reconciled, changed, reconcileErr := reconcileGoalUsageState(
 			current,
 			e.loadGoalUsageLedgerLocked(),
@@ -349,6 +354,11 @@ func (s *goalService) completeProviderUsage(
 	if !sameGoalUsageAdmission(current.PendingUsageAdmission, &admission) {
 		return fmt.Errorf("stale Goal provider usage completion")
 	}
+	release, err := e.guardCheckpointLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
 	next, err := applyGoalUsageRecord(current, record, e.goalUsageNow())
 	if err != nil {
 		return err
@@ -381,6 +391,11 @@ func (s *goalService) releaseProviderUsageBeforeDispatch(
 		!sameGoalUsageAdmission(current.PendingUsageAdmission, &admission) {
 		return fmt.Errorf("stale Goal pre-dispatch release")
 	}
+	release, err := e.guardCheckpointLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
 	next, err := nextGoalRevision(current, e.goalUsageNow())
 	if err != nil {
 		return err
@@ -406,7 +421,6 @@ func (s *goalService) markProviderUsageAmbiguous(
 	if s == nil || s.engine == nil {
 		return errGoalUsageCapabilityUnavailable
 	}
-	s.usageUncertain.Store(true)
 	e := s.engine
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
@@ -417,6 +431,12 @@ func (s *goalService) markProviderUsageAmbiguous(
 		!sameGoalUsageAdmission(current.PendingUsageAdmission, &admission) {
 		return fmt.Errorf("stale Goal ambiguous provider usage")
 	}
+	s.usageUncertain.Store(true)
+	release, err := e.guardCheckpointLocked()
+	if err != nil {
+		return err
+	}
+	defer release()
 	next, err := nextGoalRevision(current, e.goalUsageNow())
 	if err != nil {
 		return err
@@ -447,13 +467,52 @@ func (s *goalService) recordGoalUsage(
 	if s == nil || s.engine == nil {
 		return errGoalUsageCapabilityUnavailable
 	}
+	e := s.engine
+	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	rec := e.GetTranscript()
+	if rec == nil || e.goalState == nil || !goalUsageRecordMatchesAdmission(record, e.goalState.PendingUsageAdmission) {
+		return errGoalUsageCapabilityUnavailable
+	}
+	// A child may finish after the root released its turn. Its exact
+	// receipt belongs to the persisted admission, even if a new owner
+	// changed the session. Only the current owner may publish an aggregate.
+	if e.releaseSessionTurnLease == nil {
+		release, err := holdRecorderWriter(rec)
+		if err != nil {
+			return err
+		}
+		defer release()
+		loaded, err := rec.LoadRefProjection()
+		if err != nil {
+			return err
+		}
+		meta := session.ReadSessionMetadataFull(loaded)
+		if meta == nil || meta.SessionID != record.RootSessionID || meta.ThreadID != record.RootThreadID || meta.AgentID != record.RootAgentID {
+			return errSessionHistoryChanged
+		}
+		saved := goalStateFromPersisted(meta.GoalState)
+		if saved == nil || saved.GoalID != record.GoalID || saved.ObjectiveRevision != record.ObjectiveRevision ||
+			!sameGoalUsageAdmission(saved.PendingUsageAdmission, e.goalState.PendingUsageAdmission) {
+			return errGoalSnapshotChanged
+		}
+		records, err := inspectGoalUsageLedger(saved, loaded)
+		if err != nil {
+			return err
+		}
+		if existing, ok := records[record.LedgerRevision]; ok {
+			if existing != record {
+				return errGoalUsageCoverageIncomplete
+			}
+			return nil
+		}
+	}
 	if s.recordGoalUsageFn != nil {
 		return s.recordGoalUsageFn(record)
 	}
-	if s.engine.transcript == nil {
-		return errGoalUsageCapabilityUnavailable
-	}
-	return s.engine.transcript.RecordGoalUsage(record)
+	return rec.RecordGoalUsage(record)
 }
 
 func validateGoalUsageReporter(

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"github.com/abietic/yhc/engine/internal/mediastore"
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 )
 
@@ -13,7 +14,7 @@ func (e *QueryEngine) prepareSessionInputs(
 	loaded *transcript.LoadResult, checkpoint *projectGraphCheckpointStore,
 ) (*RuntimeInputCoordinator, error) {
 	path := recorder.Path()
-	return NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{
+	inputs, err := NewRuntimeInputCoordinator(RuntimeInputCoordinatorConfig{
 		SessionID:                scope.SessionID,
 		ThreadID:                 scope.ThreadID,
 		AgentID:                  scope.AgentID,
@@ -25,4 +26,11 @@ func (e *QueryEngine) prepareSessionInputs(
 		DeferRecoveryPersistence: true,
 		graphSource:              &graphResultSource{recorder: recorder, loaded: loaded, checkpoint: checkpoint},
 	}, runtimeItemIDsFromLoadedTranscript(loaded))
+	if err != nil {
+		return nil, err
+	}
+	inputs.historyHead = loaded.HistoryHead()
+	inputs.localHead, _ = recorder.LastHistoryWrite()
+	inputs.controls = sessionControls(session.ReadSessionMetadataFull(loaded))
+	return inputs, nil
 }

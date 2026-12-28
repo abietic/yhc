@@ -33,11 +33,15 @@ type Recorder struct {
 
 	handleMu sync.Mutex
 	handles  int
+	shared   bool
 
 	mu                       sync.Mutex
 	file                     *os.File
 	parentDirSyncPending     bool
 	partialLineRepairPending bool
+	writer                   *filelease.EmptyLock
+	writerEnd                int64 // last published length under this lease, including across SQLite hydrations
+	lastHistoryWrite         string
 	messageIdentities        map[*schema.Message][]trackedMessageIdentity
 	promptRecords            map[*schema.Message]promptrecord.Record
 	assistantOrigins         map[*schema.Message]providerorigin.BindingResolution
@@ -952,9 +956,11 @@ func (r *Recorder) RecordLifecycleBoundaryWithUsage(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 	if r.file == nil {
 		return nil
 	}
@@ -1054,9 +1060,11 @@ func (r *Recorder) Record(messages []*schema.Message, isAssistant bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 
 	kind := "user"
 	if isAssistant {
@@ -1092,9 +1100,11 @@ func (r *Recorder) RecordMessages(messages []*schema.Message) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 	if r.file == nil {
 		return nil
 	}
@@ -1124,9 +1134,11 @@ func (r *Recorder) RecordAuxiliaryUsage(usage UsageSummary) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 	if r.file == nil {
 		return nil
 	}
@@ -1203,9 +1215,11 @@ func (r *Recorder) recordUserPrompt(
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 	if r.file == nil {
 		return nil
 	}
@@ -1243,9 +1257,11 @@ func (r *Recorder) RecordContentReplacements(replacements []Replacement) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 
 	return r.encodeEntryLocked(recordEntry{
 		Timestamp:    time.Now().UTC(),
@@ -1272,22 +1288,24 @@ func (r *Recorder) ReplaceWithReplacements(messages []*schema.Message, replaceme
 // Recovery owns the ledger lease until the graph checkpoint and decision
 // are retired. A rewrite cannot supersede its newly confirmed transcript
 // during that interval, even after the recorder closes the descriptor.
-func lockTranscriptRewrite(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	lock, err := filelease.TryEmpty(path + filelease.RuntimeInputLockSuffix)
+func (r *Recorder) lockRewriteLocked() (func(), error) {
+	release, err := r.holdWriterLocked()
 	if err != nil {
 		return nil, fmt.Errorf("lock transcript for replacement: %w", err)
 	}
-	gate, err := filelease.TryTranscript(path, true)
+	gate, err := filelease.TryTranscript(r.Path(), true)
 	if err != nil {
-		lock.Close()
+		release()
+		return nil, err
+	}
+	if err := r.checkRewriteSourceLocked(); err != nil {
+		gate.Close()
+		release()
 		return nil, err
 	}
 	return func() {
 		gate.Close()
-		lock.Close()
+		release()
 	}, nil
 }
 
@@ -1296,7 +1314,7 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 	if path == "" {
 		return nil
 	}
-	unlock, err := lockTranscriptRewrite(path)
+	unlock, err := r.lockRewriteLocked()
 	if err != nil {
 		return err
 	}
@@ -1350,7 +1368,11 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 	if err := r.ConfirmPublication(); err != nil {
 		return err
 	}
-	r.file, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	r.trackRewriteHeadLocked(rewrittenEntries)
+	if err := r.rememberRewriteEndLocked(); err != nil {
+		return err
+	}
+	r.file, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	return err
 }
 
@@ -1404,6 +1426,7 @@ func (r *Recorder) RetainHandle() *Recorder {
 	r.handleMu.Lock()
 	defer r.handleMu.Unlock()
 	r.handles++
+	r.shared = r.shared || r.handles > 1
 	return r
 }
 
@@ -1545,9 +1568,11 @@ func (r *Recorder) RecordMetadata(key, value string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 
 	return r.encodeEntryLocked(recordEntry{
 		Timestamp: time.Now().UTC(),
@@ -1571,9 +1596,11 @@ func (r *Recorder) RecordFileHistorySnapshot(files map[string]FileState) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 
 	return r.encodeEntryLocked(recordEntry{
 		Timestamp:  time.Now().UTC(),
@@ -1612,7 +1639,7 @@ func (r *Recorder) ensureFileOpen() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -1653,6 +1680,13 @@ func (r *Recorder) encodeEntryAtRevisionLocked(entry recordEntry, operation stri
 	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
 		return r.failedEntryWriteLocked(operation, err)
 	}
+	if r.writer != nil {
+		info, err := r.file.Stat()
+		if err != nil {
+			return r.failedEntryWriteLocked(operation, err)
+		}
+		r.writerEnd = info.Size()
+	}
 	if expected != "" {
 		return r.confirmConditionalWriteLocked()
 	}
@@ -1662,6 +1696,9 @@ func (r *Recorder) encodeEntryAtRevisionLocked(entry recordEntry, operation stri
 		}
 	}
 	r.trackMessageIdentityLocked(entry)
+	if entry.Message != nil || isLifecycleBoundaryKind(LifecycleBoundaryKind(entry.Kind)) {
+		r.lastHistoryWrite = entry.EntryID.ID
+	}
 	return nil
 }
 
@@ -1811,7 +1848,7 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 	if path == "" {
 		return nil
 	}
-	unlock, err := lockTranscriptRewrite(path)
+	unlock, err := r.lockRewriteLocked()
 	if err != nil {
 		return err
 	}
@@ -1865,7 +1902,11 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 		return err
 	}
 	r.trackLoadedMessageIdentitiesLocked(rewrittenEntries)
-	return r.ConfirmPublication()
+	if err := r.ConfirmPublication(); err != nil {
+		return err
+	}
+	r.trackRewriteHeadLocked(rewrittenEntries)
+	return r.rememberRewriteEndLocked()
 }
 
 // --- Corruption recovery helpers ---

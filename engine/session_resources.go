@@ -125,7 +125,13 @@ func (e *QueryEngine) checkpointClosingSession() {
 		if lock != nil {
 			defer lock.Close()
 		}
-		e.persistClosingCheckpoint()
+		unbind, err := e.GetTranscript().BindSessionWriter(lock)
+		if err != nil {
+			e.closeActiveRecorder(false)
+			return
+		}
+		defer unbind()
+		e.persistClosingCheckpoint(c)
 	}
 	e.closeActiveRecorder(true)
 }

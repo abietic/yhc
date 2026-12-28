@@ -2,7 +2,7 @@
 
 **Status:** current
 **Authority:** durable conversation history
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-28
 
 > **Ownership:** JSONL 如何追加、重写、加载与恢复，以及哪些内容会进入下一轮上下文。
 
@@ -183,10 +183,14 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   checkpoint before advancing the durable cursor. Replay is authoritative if
   the process restarts inside this storage-failure window; no local JSONL
   protocol can prove whether a failed filesystem sync survived power loss.
-- An append encode/write error closes the descriptor and marks the trailing
-  line uncertain. Before the next append, the recorder truncates only the
-  suffix after the last complete JSONL newline; a full repair checkpoint then
-  selects the complete active state.
+- After an encode or write error, the same recorder closes the descriptor
+  and marks its last write uncertain. Before retrying it truncates the suffix
+  after the last newline and writes a repair checkpoint. A **new** recorder
+  cannot attribute an unterminated line to a failed write. An [ordinary
+  append](../../../engine/transcript/conditional_metadata.go) preserves those
+  bytes and inserts the missing newline. A valid final record stays readable.
+  A broken line is still reported. Conditional commits reject either kind
+  of unterminated source before changing it.
 - `Replace`, `ReplaceWithReplacements`, and `AtomicReplace` remain compatibility
   rewrite APIs for explicit callers and fixtures. The production
   `QueryEngine` checkpoint path no longer uses them; callers choosing those APIs

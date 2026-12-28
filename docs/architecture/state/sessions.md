@@ -1,7 +1,7 @@
 # 会话发现、导出与恢复
 
 **Status:** current
-**Last verified:** 2026-12-26
+**Last verified:** 2026-12-28
 
 > **Ownership:** 说明只读历史、可继续的会话、分支和清理操作各自需要的证据。
 
@@ -49,6 +49,8 @@ flowchart TD
 
 ### 恢复与只读回放
 
+用已有 ID 构造引擎可以读取历史。恢复已有 Goal 或受 Plan 约束的会话时，必须先调用 `ResumeSession`，再提交输入。只读历史的引擎关闭时不会用构造参数覆盖已保存的控制状态。[AgentRunner 启动子任务](../../../engine/subagent.go)有单独的准入记录。启动时核对父子身份、执行代次和 Goal 绑定，沿用本次准入保存的 Plan。
+
 1. CLI 启动、管理命令与 ACP 加载非活动会话时，先做来源准入。[`ResumeSession`](../../../engine/session/resume.go) 按[最近一次有效边界](transcripts.md)尽量重建当前上下文和元数据。`ValidateMessages` 开启时，消息配对等问题进入 `Warnings`，不会仅因警告而失败。`MaxMessages` 截去旧消息也会有警告。已提交的空起点或重置边界可以恢复。
 2. 激活前校验[内核版本](../../../engine/query_kernel_selection.go)和工作板。新会话记录 `project_graph/v1`、`full` 阶段。已有阶段按记录固定。缺少版本或版本不兼容时仍可读取，不能直接改写或执行。没有标记时校验旧版工作项。带标记时核对权限为 `0600` 的标记、对应记录和不可变备份，拒绝损坏、隔离中或属于其他会话的数据。
 3. [引擎](../../../engine/session_restore.go)在提交激活前再次检查取消。切换会话身份、消息、记录器和工作板适配器，重建缓存、用量与 `ResultStorage`，恢复执行上下文、项目依赖和可用的 Agent 状态。运行视图按持久事实重新构造，不重放历史 `QueryEvent`。对照用的工作板观察器不会随新建、恢复或分叉重新启用。
@@ -56,6 +58,8 @@ flowchart TD
 损坏的记录要区分两种情况。[`LoadFullContext`](../../../engine/transcript/persist.go) 可跳过格式错误的旧式 JSONL 行，在 `LoadResult.Corruptions` 记录损坏位置。它不会为缺失或校验失败的私有媒体拼凑内容，此类富输入会让整次读取失败。`Warnings` 不能用来证明文件完整。
 
 只想回放时，[`LoadSessionReplaySnapshot`](../../../engine/session/replay_snapshot.go) 按同一规则选择消息，保留物理条目身份、版本、助手逻辑标识和工具配对结果。调用方读取深拷贝。损坏、重复、悬空、结果不明或未结算的工具记录，以及取消，都不能返回半份快照。此过程不激活引擎或打开追加写入器。
+
+存储返回的恢复结果与[引擎重新加载](../../../engine/engine.go)的记录必须来自同一版本。准备和激活之间仍可能有其他进程写入。激活前在[会话写锁](../runtime/input-queue.md#同一会话有多个写入方时)内复核历史和控制状态，过时的句柄关闭时跳过可选检查点。上次完整检查点之后若只留下尚未回答的用户消息，且没有待处理的图中断，恢复状态为 `interrupted`。
 
 ### 暂存恢复何时可以中止
 
@@ -67,7 +71,7 @@ flowchart TD
 
 | 操作 | 持久化顺序 | 对原会话的影响 |
 |---|---|---|
-| [`/new`](../../../engine/session_lifecycle.go) | 先写完整元数据和 `session-start`，同步文件与父目录，再激活 | 提交前明确失败时保留原状态。同步返回不确定时，需重读文件判定是否写入 |
+| [`/new`](../../../engine/session_lifecycle.go) | 锁定新 ID，写完整元数据和 `session-start`，同步文件与父目录，再激活 | 激活失败时仍停在原会话，保留已经提交的新会话及其后续写入。同步结果不明时需重读存储主本 |
 | `/clear` 与 `/compact` | 前者同步 `reset-boundary` 后清空消息、替换与文件状态缓存。后者同步含消息、替换和文件状态的 `compact-boundary` 后换入摘要 | 都保留原 ID 与旧记录 |
 | 改名 | 追加 `customTitle` 元数据并同步 | 不为缺失的非活动会话新建文件，同步结果不明时报告错误 |
 | [导出](../../../engine/session/export.go) | 按当前有效记录生成内容。Markdown 经临时文件、同步和重命名发布 | 不导出清空前的审计历史，也不改写对话。导出内容不能用来恢复运行时 |
@@ -75,7 +79,7 @@ flowchart TD
 
 带引用的导出只读取描述。Markdown 使用稳定的占位符。JSON 按顺序给出脱敏的文本、图片、资源链接或嵌入项描述，不解析二进制，也不暴露私有标识、路径、摘要、客户端 URI、嵌入原文或字节。
 
-分叉有三个独立条件。
+[分叉](../../../engine/session_service.go)从读取来源到发布子记录都持有来源会话的写锁。使用活动会话时，消息数相同仍须核对最后一条历史记录的身份和控制状态，防止把清空前的上下文和清空后的新对话混在一起。还要满足三个条件。
 
 - 有工作板标记时，子会话先复制完整工作板，分配新 BoardID 和独立备份并提交标记。旧式无标记来源不发布工作板文件。
 - 校验选中的每条媒体引用，在同一父目录的私有暂存区复制内容并分配新 ID。先同步安装子存储，再发布子记录。源会话删除后，子会话仍能使用自己的文件和清单。
@@ -112,7 +116,7 @@ flowchart TD
 | `~/.yhc/session-imports/v1/<repository>/<session>.json` 与 `<project>/.yhc/transcripts/.imports/v1/<session>.json` | 导入阶段、文件清单、根目录和项目提交标记 | 旧进程已停止或可以改写旧文件 |
 | `<id>.view.json` | 草稿、光标、滚动、跟随、当前线程和详情标签 | 当前权限、队列或未完成的交互 |
 | `<id>.jsonl.runtime-inputs.json` | 队列、[权限决定的执行阶段](../runtime/input-queue.md#权限决定在崩溃后能否继续)、续跑投递与版本 | 外部操作是否已经成功 |
-| `<id>.jsonl.runtime-inputs.json.lock` | 空文件，协调账本更新、结果恢复与会话删除 | 文件存在不代表有进程仍持锁 |
+| `<id>.jsonl.runtime-inputs.json.lock` | 空文件，协调回合、账本、记录写入、恢复、分叉与删除 | 文件存在不代表有进程仍持锁 |
 | `<id>.jsonl.write.lock` | 空文件，协调追加、替换、[终答提交](../runtime/input-queue.md#审批后的终答何时算成功)和删除 | 文件存在不代表终答已提交 |
 | `<id>.workboard-v2.json` | 标记生效后的 Task、Todo、版本及工作项关联 | 执行实例正在运行 |
 | `<id>.workboard-authority-v1.json` | 该会话要求的最低读取版本，首次关联执行可提升到 `workboard/v3` | 当前可变的工作板版本 |

@@ -134,9 +134,13 @@ func (r *Recorder) Reserve() error {
 	if path == "" {
 		return errors.New("session transcript path is empty")
 	}
-	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	release, err := r.lockRewriteLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -144,6 +148,10 @@ func (r *Recorder) Reserve() error {
 	if err := file.Close(); err != nil {
 		_ = os.Remove(path)
 		return err
+	}
+	r.parentDirSyncPending = true
+	if r.writer != nil {
+		r.writerEnd = 0
 	}
 	return nil
 }
@@ -153,10 +161,19 @@ func (r *Recorder) Remove() error {
 	if r != nil && r.journal != nil {
 		return r.journal.Remove()
 	}
-	unlock, err := lockTranscriptRewrite(r.Path())
+	if r.Path() == "" {
+		return errors.New("session transcript path is empty")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	unlock, err := r.lockRewriteLocked()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return os.Remove(r.Path())
+	if err := os.Remove(r.Path()); err != nil {
+		return err
+	}
+	r.writerEnd = -1
+	return nil
 }

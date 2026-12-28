@@ -145,6 +145,14 @@ func (e *QueryEngine) applyCommandAction(
 	turnID string,
 	emit func(QueryEvent) bool,
 ) (*QueryEvent, string, error) {
+	if result.Action == commands.ActionClear || result.Action == commands.ActionCompact {
+		if err := e.holdSessionTurn(turnID); err != nil {
+			if result.Action == commands.ActionClear {
+				return nil, "", fmt.Errorf("persist reset boundary: %w", err)
+			}
+			return nil, "", err
+		}
+	}
 	switch result.Action {
 	case commands.ActionNone:
 		// Read-only engine-owned commands need no action application.

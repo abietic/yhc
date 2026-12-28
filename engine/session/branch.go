@@ -1235,6 +1235,20 @@ func ReadSessionMetadataFull(result *transcript.LoadResult) *SessionMetadataFull
 			lastValue = meta.Value
 		}
 	}
+	return decodeSessionMetadataFull(lastValue)
+}
+
+// ReadWriterView excludes messages and media from the result. It is only
+// for admission under the session lease, never a recovery proof.
+func ReadWriterView(rec *transcript.Recorder) (string, *SessionMetadataFull, error) {
+	head, value, err := rec.WriterView("session_metadata_full")
+	if err != nil {
+		return "", nil, err
+	}
+	return head, decodeSessionMetadataFull(value), nil
+}
+
+func decodeSessionMetadataFull(lastValue string) *SessionMetadataFull {
 	if lastValue == "" {
 		return nil
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/internal/providerorigin"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/components/model"
@@ -78,19 +79,27 @@ func (m *transcriptModel) Stream(ctx context.Context, input []*schema.Message, o
 type repairingTranscriptModel struct {
 	transcriptModel
 	once sync.Once
-	dir  string
+	path string
 	err  error
 }
 
 func (m *repairingTranscriptModel) repair() error {
 	m.once.Do(func() {
-		if err := os.Remove(m.dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.err = err
-			return
-		}
-		m.err = os.MkdirAll(m.dir, 0o755)
+		m.err = os.Remove(m.path)
 	})
 	return m.err
+}
+
+// Fault the write after admission. An inaccessible session directory before
+// admission would prevent acquiring the writer lease in the first place.
+func blockTranscriptOnPrompt(t *testing.T, eng *QueryEngine) {
+	t.Helper()
+	eng.config.HookExecutor.RegisterUserPromptSubmit(func(context.Context, string) *hooks.UserPromptSubmitHookResult {
+		if err := os.Mkdir(eng.GetTranscript().Path(), 0o700); err != nil {
+			t.Error(err)
+		}
+		return nil
+	})
 }
 
 func (m *repairingTranscriptModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
@@ -258,9 +267,6 @@ func TestQueryEngineNormalCheckpointsAppendMessagesWithoutFullStateDuplication(t
 func TestQueryEngineRepairsTransientInitialTranscriptFailureWithFullCheckpoint(t *testing.T) {
 	root := t.TempDir()
 	transcriptDir := filepath.Join(root, "transcripts")
-	if err := os.WriteFile(transcriptDir, []byte("temporary blocker"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	taskManager, logicalWorkAdapter := p311bBoundLogicalWorkFixture(
 		t,
 		"transient-transcript-failure",
@@ -272,10 +278,11 @@ func TestQueryEngineRepairsTransientInitialTranscriptFailureWithFullCheckpoint(t
 		TaskManager:        taskManager,
 		logicalWorkAdapter: logicalWorkAdapter,
 		ChatModel: &repairingTranscriptModel{
-			dir: transcriptDir,
+			path: filepath.Join(transcriptDir, "transient-transcript-failure.jsonl"),
 		},
 	})
 	t.Cleanup(eng.Close)
+	blockTranscriptOnPrompt(t, eng)
 
 	var terminal *Terminal
 	events, _ := eng.SubmitMessage(t.Context(), "must remain paired")
@@ -337,9 +344,6 @@ func TestQueryEngineFlushesUserMessageBeforeModelErrorTerminal(t *testing.T) {
 func TestQueryEngineSurfacesUnrepairedFinalTranscriptFailure(t *testing.T) {
 	root := t.TempDir()
 	transcriptDir := filepath.Join(root, "transcripts")
-	if err := os.WriteFile(transcriptDir, []byte("persistent blocker"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	taskManager, logicalWorkAdapter := p311bBoundLogicalWorkFixture(
 		t,
 		"persistent-transcript-failure",
@@ -353,6 +357,7 @@ func TestQueryEngineSurfacesUnrepairedFinalTranscriptFailure(t *testing.T) {
 		logicalWorkAdapter: logicalWorkAdapter,
 	})
 	t.Cleanup(eng.Close)
+	blockTranscriptOnPrompt(t, eng)
 
 	var terminal *Terminal
 	events, _ := eng.SubmitMessage(t.Context(), "cannot persist")

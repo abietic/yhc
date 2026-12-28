@@ -36,7 +36,7 @@ func (e *QueryEngine) persistSessionCheckpointMessages(status string, checkpoint
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
-	release, err := e.guardCheckpointGoalLocked()
+	release, err := e.guardCheckpointLocked()
 	if err != nil {
 		return err
 	}
@@ -87,7 +87,7 @@ func (e *QueryEngine) persistModelControlCheckpointLocked(
 	}
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
-	release, err := e.guardCheckpointGoalLocked()
+	release, err := e.guardCheckpointLocked()
 	if err != nil {
 		return err
 	}
@@ -104,17 +104,17 @@ func (e *QueryEngine) persistModelControlCheckpointLocked(
 	)
 }
 
-// Unrelated settings and session writes also include a copy of the Goal.
-// Outside a Goal query, fence that copy just like a direct budget edit.
-func (e *QueryEngine) guardCheckpointGoalLocked() (func(), error) {
-	if e.goalState == nil || e.releaseGoalTurnLease != nil {
+// An idle checkpoint, including one from a settings change, must have the
+// same authority as the turn whose state it would replace.
+func (e *QueryEngine) guardCheckpointLocked() (func(), error) {
+	if e.releaseSessionTurnLease != nil {
 		return func() {}, nil
 	}
 	c, _, err := e.runtimeInputOwner()
 	if err != nil {
 		return nil, err
 	}
-	return e.guardGoalMutationLocked(c)
+	return e.guardSessionWriterLocked(c)
 }
 
 func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
@@ -127,6 +127,10 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
 	if err != nil {
 		return err
 	}
+	return e.writeSessionCheckpointLocked(recorder, meta)
+}
+
+func (e *QueryEngine) writeSessionCheckpointLocked(recorder *transcript.Recorder, meta *session.SessionMetadataFull) error {
 	if recorder != nil {
 		if err := session.WriteSessionMetadata(recorder, meta); err != nil {
 			return err
@@ -137,6 +141,12 @@ func (e *QueryEngine) persistSessionCheckpointMessagesLockedWithModel(
 	}
 	e.mu.Lock()
 	e.sessionStatus = meta.Status
+	if e.inputCoordinator != nil {
+		e.inputCoordinator.controls = sessionControls(meta)
+		e.inputCoordinator.historyOnly = false
+	} else if activation := e.pendingRestoreActivation; activation != nil {
+		activation.rebind.inputs.controls = sessionControls(meta)
+	}
 	e.mu.Unlock()
 	return nil
 }

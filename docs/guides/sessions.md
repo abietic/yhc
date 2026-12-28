@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-26
+**Last verified:** 2026-12-28
 
 > **Ownership:** 在正确的项目识别会话，选择是否发起模型请求，区分上下文、磁盘文件和历史记录。
 
@@ -49,7 +49,15 @@ flowchart TD
 
 ACP 加载历史时也可能先提示 `unsettled tool calls`。这表示记录里缺少配对结果。可用 `yhc sessions resume SESSION_ID` 核对能否恢复，未批准的请求仍需决定。
 
-如果多个客户端同时打开了这个会话，看到 `another writer owns or changed the runtime input ledger` 时，先确认其他客户端已停止操作，再重新打开会话读取最新进度。锁文件正常情况下会保留，无需手动删除。
+## 另一个客户端也打开了会话
+
+**升级或回退前，先让旧客户端完成当前回合并退出。** 旧版可能没有取得会话写锁就开始执行。若还在运行的进程只保存了问题，新版无法区分它和已经崩溃的进程。即使两个窗口都报告完成，也可能留下交错的回复。
+
+出现 `another writer owns or changed the runtime input ledger`、`transcript revision changed` 或 `saved Goal changed` 时，先等另一个客户端结束当前回合，再关闭旧窗口，重新打开原会话。锁文件正常情况下会保留，不要手动删除。
+
+核对最后一条消息、待审批的操作和 Goal 预算。若只看到自己刚发出的问题，恢复状态为 `interrupted`，YHC 不会自动重发。确认没有待处理操作后，再决定是否重新提问。
+
+若 `/new` 提示 `activate committed new session`，新会话已经保存，当前窗口仍在原会话。用提示中的新 ID 执行 `yhc sessions resume SESSION_ID` 核对进度。
 
 ## 先导出留档，再分叉试另一种实现
 

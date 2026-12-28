@@ -421,6 +421,11 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	}
 	defer lease.release() //nolint:errcheck
 	recorder := lease.recorder
+	releaseWriter, writerErr := holdRecorderWriter(recorder)
+	if writerErr != nil {
+		return fmt.Errorf("subagent: lock %s execution admission: %w", executionKind, writerErr)
+	}
+	defer releaseWriter()
 	role := e.roleDefinition(opts.SubagentType)
 	roleRoutingEnabled := e.modelRoleAdmissionEnabled()
 	if _, err := recorder.Stat(); err == nil {
@@ -710,6 +715,49 @@ func (e *SubAgentExecutor) RecordAgentExecutionAdmission(
 	created = false
 	e.storeAdmittedChild(opts, role, admittedCall)
 	return nil
+}
+
+// BindAgentSessionWriter runs before launch callbacks. The first write follows
+// admission, when the exact child Goal is known. Retain that identity for
+// terminal publication because ExecuteAgent releases the live binding.
+func (e *SubAgentExecutor) BindAgentSessionWriter(opts tools.AgentExecOptions) tools.AgentSessionWriter {
+	cwd := strings.TrimSpace(opts.CWD)
+	if cwd == "" {
+		cwd = e.AgentWorktreeBindingSnapshot().SourceDir
+	}
+	binding := sync.OnceValue(func() *session.PersistedGoalBinding {
+		return persistedGoalBinding(e.frozenGoalBinding(opts.AgentID, opts.Generation))
+	})
+	return func(rec *transcript.Recorder, predispatch bool) (func(), error) {
+		release, err := holdRecorderWriter(rec)
+		if err != nil {
+			return nil, err
+		}
+		// A linked launch can fail before the first admission record exists.
+		if predispatch {
+			if _, err := rec.Stat(); errors.Is(err, os.ErrNotExist) {
+				return release, nil
+			} else if err != nil {
+				release()
+				return nil, err
+			}
+		}
+		_, meta, err := session.ReadWriterView(rec)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		if !currentChildAdmission(meta, opts, cwd) || !samePersistedGoalBinding(meta.GoalBinding, binding()) {
+			release()
+			return nil, errSessionHistoryChanged
+		}
+		return release, nil
+	}
+}
+
+func currentChildAdmission(meta *session.SessionMetadataFull, opts tools.AgentExecOptions, cwd string) bool {
+	stage, _, admitted := childExecutionAdmission(opts)
+	return admitted && childExecutionAdmissionMatches(meta, opts, cwd, stage) && meta.AgentGeneration == opts.Generation
 }
 
 func childExecutionAdmission(
@@ -1084,7 +1132,11 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	// construction additionally fails closed on an unpinned transcript.
 	// Background construction follows the durable selection written by
 	// AgentRunner admission, including historical Legacy/foreground pins.
-	eng, err := openQueryEngineWithOptions(engineCfg, queryEngineConstructionOptions{foregroundChild: opts.IsForegroundExecution(), borrowSkillTool: true})
+	construction := queryEngineConstructionOptions{foregroundChild: opts.IsForegroundExecution(), borrowSkillTool: true}
+	if runnerAdmitted && admitted {
+		construction.admittedChild = &opts
+	}
+	eng, err := openQueryEngineWithOptions(engineCfg, construction)
 	if err != nil {
 		return nil, fmt.Errorf("start sub-agent: %w", err)
 	}

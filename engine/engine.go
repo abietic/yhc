@@ -73,7 +73,7 @@ type QueryEngine struct {
 	goalTurnRuntime              *goalTurnRuntime
 	goalService                  *goalService
 	planActiveTurnID             string
-	releaseGoalTurnLease         func() // guarded by planMu, scoped to this query (including its terminal)
+	releaseSessionTurnLease      func() // guarded by planMu, scoped to this query (including its terminal)
 	messages                     []*schema.Message
 	usageSummary                 transcript.UsageSummary
 	usagePersistenceMu           sync.Mutex
@@ -294,6 +294,7 @@ func NewQueryEngine(config QueryEngineConfig) *QueryEngine {
 type queryEngineConstructionOptions struct {
 	borrowSkillTool bool // child shares the parent dispatch registry
 	foregroundChild bool
+	admittedChild   *tools.AgentExecOptions // verified AgentRunner launch, not a history-only open
 	administration  bool
 	restoreStaging  bool
 }
@@ -821,32 +822,12 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			// runtime admission and observable session activity before
 			// publishing it, while retaining the submit-time event identity.
 			run.finishTurn()
+			terminal := emitter.checkpointCompletion(Terminal{Reason: TerminalCompleted})
 			e.endPlanTurn(turnID)
 			cleanedUp = true
-			emitter.Emit(QueryEvent{
-				Type:         EventTerminal,
-				TerminalInfo: &Terminal{Reason: TerminalCompleted},
-			})
+			emitter.emitCheckpointedTerminal(terminal)
 		}()
 		return events, Terminal{Reason: TerminalCompleted}
-	}
-
-	if admittedPrompt == nil && !isGraphResume && !isGoalContinuation {
-		// Process input through the pipeline (slash commands, overrides, budget).
-		processed := e.processUserInput(prompt)
-
-		// Apply model override if present.
-		if processed.ModelOverride != "" {
-			e.mu.Lock()
-			if e.config.Model != processed.ModelOverride {
-				e.promptRouteGeneration++
-			}
-			e.config.Model = processed.ModelOverride
-			e.mu.Unlock()
-		}
-
-		// Use the processed prompt (with overrides stripped).
-		prompt = processed.Prompt
 	}
 
 	planTurn, planTurnErr := e.beginPlanTurn(turnID)
@@ -867,6 +848,50 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}()
 		return events, terminal
 	}
+	if isGraphResume {
+		// A ProjectGraph permission decision resumes the same logical Goal
+		// turn through a fresh query transport turn. Rebind the retained
+		// process-local Goal identity without advancing Goal revision or
+		// treating the decision as user steering.
+		emitter.BindGoal(e.currentGoalExecutionIdentity())
+	}
+	// Direct prompts and typed inputs may never touch the input queue.
+	// Verify their writer before a prompt hook, model or tool can run.
+	if err := e.holdSubmittedTurn(ctx, turnID, initialRuntimeItemID); err != nil {
+		e.releaseRuntimeItem(initialRuntimeItemID)
+		if errors.Is(err, errGoalSnapshotChanged) && emitter.ownsGoalTurn() {
+			e.goalService.abandonTurn(emitter.identity.GoalTurnID)
+		}
+		if isGraphResume && !errors.Is(err, ErrToolExecutionUncertain) {
+			err = fmt.Errorf("%w: %w", errGraphDispatchNotRecorded, err)
+		}
+		terminal := Terminal{Reason: TerminalPersistenceError, Err: err}
+		go func() {
+			defer close(events)
+			defer emitter.Close()
+			defer e.endPlanTurn(turnID)
+			emitter.emitCheckpointedTerminal(terminal)
+		}()
+		return events, terminal
+	}
+	if admittedPrompt == nil && !isGraphResume && !isGoalContinuation {
+		// Process input through the pipeline (slash commands, overrides, budget).
+		processed := e.processUserInput(prompt)
+
+		// Apply model override if present.
+		if processed.ModelOverride != "" {
+			e.mu.Lock()
+			if e.config.Model != processed.ModelOverride {
+				e.promptRouteGeneration++
+			}
+			e.config.Model = processed.ModelOverride
+			e.mu.Unlock()
+		}
+
+		// Use the processed prompt (with overrides stripped).
+		prompt = processed.Prompt
+	}
+
 	var restoreNotice string
 	var restoreContextErr error
 	ctx, restoreNotice, restoreContextErr = e.workspaceRestoreQueryContext(ctx)
@@ -921,27 +946,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			})
 		}()
 		return events, terminal
-	}
-	if isGraphResume {
-		// A ProjectGraph permission decision resumes the same logical Goal
-		// turn through a fresh query transport turn. Rebind the retained
-		// process-local Goal identity without advancing Goal revision or
-		// treating the decision as user steering.
-		emitter.BindGoal(e.currentGoalExecutionIdentity())
-		if err := e.holdGoalForGraphResume(turnID); err != nil {
-			e.releaseRuntimeItem(initialRuntimeItemID)
-			if errors.Is(err, errGoalSnapshotChanged) && emitter.ownsGoalTurn() {
-				e.goalService.abandonTurn(emitter.identity.GoalTurnID)
-			}
-			terminal := Terminal{Reason: TerminalPersistenceError, Err: err}
-			go func() {
-				defer close(events)
-				defer emitter.Close()
-				defer e.endPlanTurn(turnID)
-				emitter.emitCheckpointedTerminal(terminal)
-			}()
-			return events, terminal
-		}
 	}
 	if !isGraphResume &&
 		turnKernel.kind() == queryKernelProjectGraph &&
@@ -4611,6 +4615,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	if loadErr != nil {
 		return nil, fmt.Errorf("load resumed execution context: %w", loadErr)
 	}
+	// Storage.Resume and the target recorder can use distinct transactions.
+	// Do not bind an older conversation to newer delivery or approval state.
+	if resumed.Revision != "" && resumed.Revision != loaded.Revision {
+		return nil, errSessionHistoryChanged
+	}
 	if err := recorder.RebindPromptRecords(
 		loaded.Messages,
 		resumed.Messages,
@@ -4824,11 +4833,11 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 	activeWork := e.logicalWorkAdapter
 	var releaseLogicalWorkActivation func()
 	if !stagedRestore {
-		releaseGoal, leaseErr := rebind.inputs.holdGoalLease(resumed.Metadata.GoalState != nil)
+		releaseWriter, leaseErr := rebind.inputs.holdSessionLease(recorder)
 		if leaseErr != nil {
-			return nil, fmt.Errorf("acquire restored Goal: %w", leaseErr)
+			return nil, fmt.Errorf("acquire restored session: %w", leaseErr)
 		}
-		defer releaseGoal()
+		defer releaseWriter()
 		commitInputs := func() error {
 			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("resume canceled before activation: %w", err)

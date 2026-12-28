@@ -234,11 +234,11 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	if lifecycle.state == restoreStagingStateCommitting {
 		applied = persistedGoalState(e.goalService.snapshot())
 	}
-	releaseGoal, err := activation.rebind.inputs.holdGoalLease(activation.metadata.GoalState != nil)
+	releaseWriter, err := activation.rebind.inputs.holdSessionLease(e.GetTranscript())
 	if err != nil {
-		return fmt.Errorf("%w: acquire restored Goal: %w", ErrRestoreStagingTransition, err)
+		return fmt.Errorf("%w: acquire restored session: %w", ErrRestoreStagingTransition, err)
 	}
-	defer releaseGoal()
+	defer releaseWriter()
 	if activation.rebind.mcp.prepared == nil && activation.rebind.mcp.config == nil && !e.administrationOnly {
 		if err := e.prepareProjectMCP(activation.rebind.cwd, false, &activation.rebind.mcp); err != nil {
 			return fmt.Errorf("%w: %w", ErrRestoreStagingTransition, err)

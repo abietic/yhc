@@ -266,7 +266,7 @@ func TestGraphResultRecoveryInterleavedWriter(t *testing.T) {
 		// The outer preflight just finished. Another process commits a
 		// real message before the storage provider admits this write.
 		if write && armed.CompareAndSwap(true, false) {
-			checkGraphCrashStage(t, f.dir, "next-model", "concurrent-append")
+			checkGraphCrashStage(t, f.dir, "next-model", "external-append")
 			check = f.unchanged(t)
 		}
 		return apply()
@@ -294,7 +294,7 @@ func TestGraphResultRecoveryRejectsAppendAfterSettlement(t *testing.T) {
 		if write && armed.CompareAndSwap(true, false) {
 			// The provider has accepted the settlement, but the recovery
 			// owner has not yet acquired its retirement lease.
-			checkGraphCrashStage(t, f.dir, "next-model", "concurrent-append")
+			checkGraphCrashStage(t, f.dir, "next-model", "external-append")
 			check = f.unchanged(t)
 		}
 		return nil
@@ -309,7 +309,7 @@ func TestGraphResultRecoveryRejectsAppendAfterSettlement(t *testing.T) {
 }
 
 func TestGraphResultRecoveryProtectsConfirmedSettlement(t *testing.T) {
-	for _, stage := range []string{"concurrent-replace", "concurrent-checkpoint"} {
+	for _, stage := range []string{"concurrent-append", "concurrent-replace", "concurrent-checkpoint"} {
 		t.Run(stage, func(t *testing.T) {
 			f := crashedGraphResults(t, "next-model")
 			var armed atomic.Bool

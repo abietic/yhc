@@ -57,6 +57,13 @@ func (j *transactionalJournal) CommitTurn(turn TurnCommit) error {
 
 func (r *Recorder) commitTurn(turn TurnCommit, transact func(bool, func() error) error) error {
 	path := r.Path()
+	r.mu.Lock()
+	releaseWriter, err := r.holdWriterLocked()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer releaseWriter()
 	gate, err := filelease.TryTranscript(path, true)
 	if err != nil {
 		return err
@@ -116,6 +123,7 @@ func (r *Recorder) commitTurn(turn TurnCommit, transact func(bool, func() error)
 	}
 	r.mu.Lock()
 	r.trackMessageIdentityLocked(answer)
+	r.lastHistoryWrite = answer.EntryID.ID
 	r.mu.Unlock()
 	return nil
 }
@@ -200,7 +208,7 @@ func (r *Recorder) publishTurnLocked(expected TranscriptRevision, data []byte) (
 		return "", err
 	}
 	var last [1]byte
-	if !info.Mode().IsRegular() || info.Size() == 0 {
+	if !info.Mode().IsRegular() || info.Size() == 0 || r.writerEndChangedLocked(info.Size()) {
 		return "", ErrTranscriptRevisionChanged
 	}
 	if _, err := src.ReadAt(last[:], info.Size()-1); err != nil || last[0] != '\n' {
@@ -251,6 +259,9 @@ func (r *Recorder) publishTurnLocked(expected TranscriptRevision, data []byte) (
 		return "", err
 	}
 	published = true
+	if r.writer != nil {
+		r.writerEnd = info.Size() + int64(len(data))
+	}
 	if err := r.syncTranscriptDir(dir); err != nil {
 		return "", &DurabilityUncertainError{Operation: "sync turn directory", Err: err}
 	}

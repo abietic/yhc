@@ -311,7 +311,7 @@ func (s *goalService) clearForTurn(ownerTurnID string) error {
 	if err != nil {
 		return err
 	}
-	release, err := e.guardGoalMutationLocked(coordinator)
+	release, err := e.guardSessionWriterLocked(coordinator)
 	if err != nil {
 		return err
 	}
@@ -431,7 +431,7 @@ func (s *goalService) transition(
 	if err != nil {
 		return nil, err
 	}
-	release, err := e.guardGoalMutationLocked(coordinator)
+	release, err := e.guardSessionWriterLocked(coordinator)
 	if err != nil {
 		return nil, err
 	}

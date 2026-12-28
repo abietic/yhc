@@ -667,12 +667,16 @@ func TestP302bSettlementFailureRecoversFromTranscriptCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(ledgerPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(ledgerPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Admission must still see the exact claim. Fail its settlement once
+	// the turn owns the writer lease, before the prompt is recorded.
+	engine.config.HookExecutor.RegisterUserPromptSubmit(func(context.Context, string) *hooks.UserPromptSubmitHookResult {
+		if err := os.Remove(ledgerPath); err != nil {
+			t.Error(err)
+		} else if err := os.Mkdir(ledgerPath, 0o700); err != nil {
+			t.Error(err)
+		}
+		return nil
+	})
 	events, _ := engine.SubmitRuntimeItem(context.Background(), claimed)
 	terminal, _ := collectPromptInputEvents(t, events)
 	if terminal.Reason != TerminalCompleted {

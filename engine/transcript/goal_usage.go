@@ -140,9 +140,11 @@ func (r *Recorder) RecordGoalUsage(record GoalUsageRecord) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureFileOpen(); err != nil {
+	release, err := r.openForAppendLocked()
+	if err != nil {
 		return err
 	}
+	defer release()
 	copied := record
 	if err := r.encodeEntryLocked(recordEntry{
 		Timestamp: time.Now().UTC(),

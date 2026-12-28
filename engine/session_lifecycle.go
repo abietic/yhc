@@ -75,7 +75,6 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 			return nil, fmt.Errorf("release colliding session recorder: %w", err)
 		}
 	}
-	recorder := lease.recorder
 	now := clock().UTC()
 	planState := initialPlanState(QueryEngineConfig{
 		SessionID:      sessionID,
@@ -102,10 +101,32 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		GitBranch:                  detectSessionGitBranch(cwd),
 		CWD:                        cwd,
 	}
+	if err := commitSessionStart(&lease, metadata); err != nil {
+		return nil, err
+	}
+	// The start is already committed. Another client may have completed a
+	// turn between publication and activation. Never roll back its history.
+	resumed, err := e.resumeSessionForCommandTurn(context.WithoutCancel(ctx), sessionID, turnID)
+	if err != nil {
+		return nil, fmt.Errorf("activate committed new session %s: %w", sessionID, err)
+	}
+	return resumed, nil
+}
+
+func commitSessionStart(lease *sessionRecorderLease, metadata *session.SessionMetadataFull) error {
+	recorder := lease.recorder
+	release, err := holdRecorderWriter(recorder)
+	if err != nil {
+		return fmt.Errorf("lock new session: %w", errors.Join(err, lease.release()))
+	}
+	defer release()
+	if err := recorder.Reserve(); err != nil {
+		return fmt.Errorf("reserve new session: %w", errors.Join(err, lease.release()))
+	}
 	if err := session.WriteSessionMetadata(recorder, metadata); err != nil {
 		_ = lease.release()
 		_ = recorder.Remove()
-		return nil, fmt.Errorf("write new session metadata: %w", err)
+		return fmt.Errorf("write new session metadata: %w", err)
 	}
 	// The fsynced start boundary is the commit marker for the metadata written
 	// immediately before it. Cancellation after this point must not create a
@@ -119,19 +140,10 @@ func (e *QueryEngine) startNewSessionForCommandTurn(
 		true,
 	); err != nil {
 		_ = lease.release()
-		_ = recorder.Remove()
-		return nil, fmt.Errorf("commit new session start: %w", err)
+		if !transcript.IsDurabilityUncertain(err) {
+			_ = recorder.Remove()
+		}
+		return fmt.Errorf("commit new session start: %w", err)
 	}
-	_ = lease.finish() // The durable start boundary above is the commit marker.
-
-	resumed, err := e.resumeSessionForCommandTurn(
-		context.WithoutCancel(ctx),
-		sessionID,
-		turnID,
-	)
-	if err != nil {
-		_ = recorder.Remove()
-		return nil, fmt.Errorf("activate committed new session %s: %w", sessionID, err)
-	}
-	return resumed, nil
+	return lease.finish()
 }

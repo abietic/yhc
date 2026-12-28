@@ -352,7 +352,7 @@ func (s *goalService) beginTurn(
 			e.goalTurnRuntime.identity.GoalTurnID,
 		)
 	}
-	if err := e.holdGoalTurnLocked(coordinator); err != nil {
+	if err := e.holdSessionTurnLocked(coordinator); err != nil {
 		return QueryEvent{}, nil, err
 	}
 	var next *goalState
