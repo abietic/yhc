@@ -165,7 +165,7 @@ func TestSnapshotReplayAcrossConcurrentHistoryRead(t *testing.T) {
 	s.publishEngine(reduceSnapshotChunk(t, s, 4, "C"), s.activeTurnID)
 
 	// Read the real SSE endpoint with the cursor the renderer would use.
-	server, err := New(Config{Token: "test-token", Factory: func(context.Context, EngineOptions) (SessionEngine, error) {
+	server, err := New(Config{Factory: func(context.Context, EngineOptions) (SessionEngine, error) {
 		return s.engine, nil
 	}})
 	if err != nil {

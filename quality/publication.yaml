@@ -206,12 +206,12 @@ privacy:
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 285
+      line: 382
       rule_id: private-url
       match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 313
+      line: 410
       rule_id: private-url
       match_sha256: 7ed5a52165e5df0f9007b07faf013ea74523fecf1b7ef47c2fad31a92cd012f3
       purpose: synthetic-security-fixture
@@ -1294,17 +1294,17 @@ privacy:
       match_sha256: 1d1fd27244d90de190bf388c33bc7821b510e20372306c9eb81313952907f008
       purpose: synthetic-security-fixture
     - path: desktop/test/unpacked_lifecycle_smoke.test.mjs
-      line: 1049
+      line: 1053
       rule_id: credential-assignment
       match_sha256: 92819818173d453054080948e9076af601304d743dfc51ad8f45e7ac3b55e961
       purpose: synthetic-security-fixture
     - path: desktop/test/unpacked_lifecycle_smoke.test.mjs
-      line: 1050
+      line: 1054
       rule_id: credential-assignment
       match_sha256: ec9121032890bc1ecefba65ebc4d3221258029a89a10db63f8f5b628eb0c6076
       purpose: synthetic-security-fixture
     - path: desktop/test/unpacked_lifecycle_smoke.test.mjs
-      line: 1123
+      line: 1127
       rule_id: high-entropy-token
       match_sha256: 4fa34f0ebeccb0b16dccb24d2fbe510ffc0b2babed711fd73a191d2c53d517ac
       purpose: build-metadata
@@ -4214,12 +4214,12 @@ privacy:
       match_sha256: 4c5dc9b7708905f77f5e5d16316b5dfb425e68cb326dcd55a860e90a7707031e
       purpose: synthetic-security-fixture
     - path: server/appserver/transcript_page.go
-      line: 244
+      line: 249
       rule_id: credential-assignment
       match_sha256: 46e97239794a157129ceeca4348c0dfdf728706d0ee514994076637f6a89bb54
       purpose: runtime-loopback
     - path: server/appserver/transcript_page.go
-      line: 265
+      line: 270
       rule_id: credential-assignment
       match_sha256: 46e97239794a157129ceeca4348c0dfdf728706d0ee514994076637f6a89bb54
       purpose: runtime-loopback
@@ -4822,22 +4822,22 @@ privacy:
       match_sha256: ca596ae86d2e18746b0c83440bfa88150cb12b64e2a32554882cdfb442c2fd69
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 110
+      line: 112
       rule_id: credential-assignment
       match_sha256: c09eb36fcc6af7593256999af93603a1ea47c204fdbbc1631bf97bc7257af66f
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 110
+      line: 112
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 168
+      line: 174
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 341
+      line: 438
       rule_id: credential-assignment
       match_sha256: eacb9ab8f6db03232e40f809d83464809bdfd41203c70051cc4b42e380732afa
       purpose: synthetic-security-fixture
@@ -4920,7 +4920,7 @@ privacy:
       purpose: synthetic-security-fixture
 
     - path: desktop/test/ipc_api_error.test.mjs
-      line: 512
+      line: 609
       rule_id: private-url
       match_sha256: 1a54438fdda67e0ae13c8eb1c96ec8319a323c7bd06de5eece16f90b607c0f80
       purpose: synthetic-security-fixture
