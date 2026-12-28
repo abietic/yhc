@@ -77,6 +77,7 @@ const transcriptLoads = new Set();
 const attachAttempts = new Map();
 const queueAttempts = new Map();
 const turnDraftAttempts = new Map();
+const closingSessions = new Map();
 let state = initialState();
 let transport;
 let surface = '';
@@ -2016,6 +2017,13 @@ async function selectSession(id) {
   const session = state.sessions[id];
   if (!session) return;
   if (!backendAvailable(state)) return;
+  // Closing can outlast the confirmation dialog while desktop targets detach.
+  // Only an explicit selection requests a history read after that close.
+  const closing = closingSessions.get(id);
+  if (closing) {
+    closing.readHistory = true;
+    return;
+  }
   if (!session.live) {
     await loadTranscript(id, true);
     return;
@@ -2038,9 +2046,15 @@ async function closeSession(session) {
           : 'This empty session has no durable transcript yet.')),
     'Close',
   );
-  if (!confirmed) return;
+  if (!confirmed || closingSessions.has(session.id)) return;
+  const closing = { readHistory: false };
   if (session.live) {
-    await api('closeSession', { sessionID: session.id });
+    closingSessions.set(session.id, closing);
+    try {
+      await api('closeSession', { sessionID: session.id });
+    } finally {
+      closingSessions.delete(session.id);
+    }
   }
   attachAttempts.delete(session.id);
   queueAttempts.delete(session.id);
@@ -2054,6 +2068,9 @@ async function closeSession(session) {
       type: 'SESSION_UPSERT',
       session: retained,
     });
+    if (closing.readHistory && state.activeID === session.id && backendAvailable(state)) {
+      await loadTranscript(session.id, true);
+    }
     return;
   }
   dispatch({ type: 'SESSION_REMOVE', id: session.id }, 'bottom');
