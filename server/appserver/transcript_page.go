@@ -208,8 +208,13 @@ func snapshotTranscriptMessage(
 			Input:        call.Function.Arguments,
 		})
 	}
+	messageID := projectionMessageID(message)
+	if message.Role == schema.User && entry.RuntimeItemID != "" {
+		messageID = projectionUUID(entry.RuntimeItemID)
+	}
 	return SnapshotMessage{
 		ID:               entry.Identity.Key(),
+		MessageID:        messageID,
 		Role:             string(message.Role),
 		Content:          message.Content,
 		ReasoningContent: message.ReasoningContent,

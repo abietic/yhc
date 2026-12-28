@@ -1,7 +1,7 @@
 # 桌面工作台的会话与信任边界
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-28
 
 > **Ownership:** 说明 Electron、Web、AppServer 与 QueryEngine 如何分担工作区选择、会话激活、排队和故障恢复。
 
@@ -13,6 +13,7 @@
 | 新建后又选中其他会话 | [创建与加载顺序](#新建会话何时切换) | 检查迟到的详情是否改变了选中项 |
 | 查看历史或首次发送 | [激活顺序](#打开历史与激活) | 区分读取记录、绑定会话与开始新回合 |
 | 忙碌时追加指令 | [待处理输入](#运行中追加输入) | 按接收回执和版本判断是否已入队 |
+| 恢复时漏字或重复显示 | [快照与事件流](#事件游标落后时) | 对照订阅游标、快照中的引擎序号和消息标识 |
 | 后端突然离线 | [退出与恢复](#后端意外退出) | 保留可读历史和草稿，先确认之前的动作结果，再决定是否重试 |
 
 日常操作见[工作台指南](../../guides/desktop.md)。需要比较 Web 和原生宿主时，参照[共享设置](settings.md)。操作本机窗口或 Chrome 时，核对[挂载与接管](computer-use.md)。
@@ -52,7 +53,7 @@ sequenceDiagram
 
 1. `createSessionForWorkspace` 提交工作区句柄。[`handleCreateSession`](../../../server/appserver/server.go) 校验句柄并创建会话。尚未返回会话标识时，创建失败显示在工作台上，当前对话保持原样。
 2. 获得摘要后，`activateCreatedSession` 先调用 `activate`。渲染进程把目标记为 `restoring`，派发 `SESSION_SELECT`，再调用 `hydrate`。这一步选择的是已有服务端标识的新会话。
-3. `hydratePreparedSession` 按目标 ID 读取记录、快照和执行设置，启动事件流。读取历史或快照失败时，`SESSION_NOTICE` 也指向该 ID。加载完成无需再派发选择事件，用户可以在此期间切到别处。
+3. `hydratePreparedSession` 先为这个会话登记订阅。即使历史页失败，仍会读取快照。随后启动事件流并加载执行设置。错误提示留在原会话，用户可以在此期间切到别处。关闭或重新绑定会话后，旧订阅的响应失效。
 
 [创建顺序测试](../../../desktop/test/session_creation.test.mjs)控制异步返回时间。[错误归属测试](../../../desktop/test/workbench_notice_recovery.test.mjs)区分创建前的全局提示与创建后的会话提示。[凭据更新后的目录选择测试](../../../desktop/test/provider_workspace_recovery.test.mjs)核对后端重启时重新获取句柄的路径。
 
@@ -137,9 +138,17 @@ Goal 创建或恢复先提交状态，才可请求初始回合。[续跑条件�
 
 ### 事件游标落后时
 
-[`recoverReplayGap`](../../../internal/webui/assets/app.mjs) 调用 [`synchronizeReplayGap`](../../../internal/webui/assets/replay.mjs)。先用快照恢复游标、待办交互、活动记录和回合状态，再恢复事件流，不必等待历史刷新。
+桌面端与 Web 共用[工作台状态](../../../internal/webui/assets/state.mjs)。排查漏字、重复显示时，按下面的顺序核对。
 
-如果新事件已推进游标，丢弃迟到的历史响应。历史刷新过期或失败时保留当前会话和草稿并显示重试提示。快照失败才会让本次恢复失败。连续出现缺口时只有第一次跳过重连退避。
+1. [AppServer](../../../server/appserver/session.go) 在读取运行时和历史记录**之前**取得 `event_cursor`。从该游标之后订阅，读历史期间写入的事件仍会回放。已消费的事件 ID 再次到达时直接跳过。
+2. 引擎可能已把尚未推送的片段合入快照。同一线程、同一引擎回合中，落在活动回复 `sequence` 到 `through_sequence` 闭区间内的片段只推进订阅游标。后续片段即使文字相同也要追加。工具结果和终态仍按各自的事件处理。
+3. `message_id` 把临时行与已写入历史的消息关联起来。历史分页仍用记录 `id`。首次快照失败、从零开始回放时，已加载的历史行也参与去重。相同内容的两次发送保留两行。
+
+主线程的[活动回复](../../../engine/runtime_state.go)为正文和推理合计保留最多 2 MiB，超限标出截断。结束后释放这份缓冲，历史预览仍用原来的短摘要。
+
+事件已被淘汰时，[事件日志](../../../server/appserver/event_log.go)返回 HTTP 409，包括从零开始却缺少开头的情况。[`recoverReplayGap`](../../../internal/webui/assets/app.mjs) 调用 [`synchronizeReplayGap`](../../../internal/webui/assets/replay.mjs)，先从快照恢复活动回复、游标和交互，再重连，无需等历史刷新。重新绑定会话，或服务端确认当前游标超出了新日志的末尾时，才能回到较小的游标。
+
+如果新事件已推进游标，丢弃迟到的历史响应。历史刷新过期或失败时保留当前会话和草稿并显示重试提示。快照失败才会让本次缺口恢复失败。连续出现缺口时只有第一次跳过重连退避。参见[并发读写与 SSE 重连测试](../../../server/appserver/snapshot_replay_test.go)和[回放测试](../../../desktop/test/replay.test.mjs)。
 
 ### 后端意外退出
 

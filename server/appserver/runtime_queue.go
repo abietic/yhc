@@ -354,6 +354,7 @@ func (s *session) startNextRuntimeItemLocked() {
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID
 	s.activePrompt = display
+	s.activePromptID = projectionUUID(item.ID)
 	s.activeCancel = cancel
 	s.immediateCancelTurnID = ""
 	s.status = "running"

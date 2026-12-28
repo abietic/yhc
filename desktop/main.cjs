@@ -512,6 +512,10 @@ function observeSender(sender) {
 
 async function startEventStream(sender, payload) {
   const sessionID = requireSessionID(payload.sessionID);
+  const subscription = payload.subscription;
+  if (typeof subscription !== 'string' || subscription.length !== 36) {
+    throw new TypeError('valid event subscription required');
+  }
   const after = Number(payload.after || 0);
   if (!Number.isSafeInteger(after) || after < 0) {
     throw new TypeError('valid event cursor required');
@@ -520,7 +524,7 @@ async function startEventStream(sender, payload) {
   observeSender(sender);
   const key = eventStreamKey(sender, sessionID);
   eventStreams.get(key)?.controller.abort();
-  const entry = { controller: new AbortController() };
+  const entry = { controller: new AbortController(), subscription };
   eventStreams.set(key, entry);
   let response;
   try {
@@ -556,12 +560,14 @@ async function pumpEventStream(sender, sessionID, key, entry, body) {
   try {
     while (!entry.controller.signal.aborted) {
       const { value, done } = await reader.read();
+      // A buffered read can resolve after this window replaced the stream.
+      if (eventStreams.get(key) !== entry) return;
       if (done) break;
       buffered += decoder.decode(value, { stream: true });
-      buffered = emitSSEFrames(sender, sessionID, buffered);
+      buffered = emitSSEFrames(sender, sessionID, entry.subscription, buffered);
     }
     buffered += decoder.decode();
-    emitSSEFrames(sender, sessionID, buffered);
+    emitSSEFrames(sender, sessionID, entry.subscription, buffered);
   } catch (error) {
     if (error.name !== 'AbortError' && !entry.controller.signal.aborted) {
       failure = error.message;
@@ -573,6 +579,7 @@ async function pumpEventStream(sender, sessionID, key, entry, body) {
         sender.send('app:event-stream', {
           kind: failure ? 'error' : 'closed',
           sessionID,
+          subscription: entry.subscription,
           error: failure,
         });
       }
@@ -580,7 +587,7 @@ async function pumpEventStream(sender, sessionID, key, entry, body) {
   }
 }
 
-function emitSSEFrames(sender, sessionID, input) {
+function emitSSEFrames(sender, sessionID, subscription, input) {
   let buffered = input;
   for (;;) {
     const boundary = buffered.search(/\r?\n\r?\n/);
@@ -598,22 +605,24 @@ function emitSSEFrames(sender, sessionID, input) {
       sender.send('app:event-stream', {
         kind: 'event',
         sessionID,
+        subscription,
         event: JSON.parse(data),
       });
     } catch (error) {
       sender.send('app:event-stream', {
         kind: 'error',
         sessionID,
+        subscription,
         error: `invalid event payload: ${error.message}`,
       });
     }
   }
 }
 
-function stopEventStream(sender, sessionID) {
+function stopEventStream(sender, sessionID, subscription) {
   const key = eventStreamKey(sender, requireSessionID(sessionID));
   const entry = eventStreams.get(key);
-  if (!entry) return;
+  if (!entry || entry.subscription !== subscription) return;
   eventStreams.delete(key);
   entry.controller.abort();
 }
@@ -942,9 +951,9 @@ ipcMain.handle('app:events-start', (event, payload) => {
   assertTrustedFrame(event);
   return startEventStream(event.sender, payload);
 });
-ipcMain.handle('app:events-stop', (event, sessionID) => {
+ipcMain.handle('app:events-stop', (event, sessionID, subscription) => {
   assertTrustedFrame(event);
-  stopEventStream(event.sender, sessionID);
+  stopEventStream(event.sender, sessionID, subscription);
 });
 ipcMain.handle('app:color-scheme', (event, scheme) => {
   assertTrustedFrame(event);

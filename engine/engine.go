@@ -423,6 +423,7 @@ func openQueryEngineWithOptions(config QueryEngineConfig, construction queryEngi
 	runtimeState := config.RuntimeState
 	if runtimeState == nil {
 		runtimeState = NewRuntimeStateStore()
+		runtimeState.retainLiveText = config.CommandEntrypoint == commands.EntrypointAppServer
 	}
 	approvals := newSessionApprovalBinding(config.ApprovalTracker)
 	permissionRegistry := config.PermissionRegistry

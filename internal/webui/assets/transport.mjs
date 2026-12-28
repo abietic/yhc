@@ -448,9 +448,9 @@ function browserTransport() {
         },
       );
       if (response.status === 409) {
-        await response.body?.cancel();
+        const gap = await response.json().catch(() => ({}));
         if (streams.get(sessionID) === controller) streams.delete(sessionID);
-        return { status: 'gap' };
+        return { status: 'gap', gap };
       }
       if (!response.ok || !response.body) {
         if (streams.get(sessionID) === controller) streams.delete(sessionID);
@@ -459,21 +459,19 @@ function browserTransport() {
       void (async () => {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        const deliver = payload => {
+          if (streams.get(sessionID) === controller) eventListener({ ...payload, sessionID });
+        };
         let buffered = '';
         let failure = null;
         try {
           for (;;) {
             const { value, done } = await reader.read();
+            if (streams.get(sessionID) !== controller) return;
             if (done) break;
-            buffered = parseSSEFrames(
-              buffered + decoder.decode(value, { stream: true }),
-              (payload) => eventListener({ ...payload, sessionID }),
-            );
+            buffered = parseSSEFrames(buffered + decoder.decode(value, { stream: true }), deliver);
           }
-          parseSSEFrames(
-            buffered + decoder.decode(),
-            (payload) => eventListener({ ...payload, sessionID }),
-          );
+          parseSSEFrames(buffered + decoder.decode(), deliver);
         } catch (error) {
           if (error.name !== 'AbortError') failure = error.message;
         } finally {

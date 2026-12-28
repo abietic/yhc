@@ -25,6 +25,45 @@ const bind = new Function('$', 'state', 'activeSession', 'dispatch', 'api', 'act
 const failure = new Error('Fixture workspace could not start.');
 const created = { id: 'created', workspace_label: 'Fixture' };
 
+function sessionReads(api, loadTranscript = async () => {}) {
+  const streams = new Map();
+  const actions = [];
+  const state = { sessions: { s: { id: 's', live: true, status: 'restoring' } } };
+  const read = new Function('api', 'state', 'streams', 'dispatch', 'loadTranscript', `
+    const backendAvailable = () => true;
+    const openStream = () => dispatch({ type: 'open' });
+    const loadExecutionSettings = async () => dispatch({ type: 'settings' });
+    const transport = { stopEvents: async () => {} };
+    ${productionBetween('async function reloadInteractionSnapshot(', 'async function loadInteractionPlan(')}
+    ${productionBetween('async function hydratePreparedSession(', 'async function synchronizeSession(')}
+    ${productionBetween('function registerStream(', 'async function openStream(')}
+    ${productionBetween('function stopStream(', 'async function recoverReplayGap(')}
+    return { reloadInteractionSnapshot, hydratePreparedSession, stopStream, registerStream };
+  `)(api, state, streams, action => actions.push(action), loadTranscript);
+  return { ...read, actions };
+}
+
+test('manual interaction refresh works before subscription and ignores a superseded request', async () => {
+  const snapshot = { session: { id: 's' }, event_cursor: 5 };
+  const view = sessionReads(async () => snapshot);
+  await view.reloadInteractionSnapshot('s');
+  assert.equal(view.actions[0]?.snapshot, snapshot);
+  view.registerStream('s');
+  const pending = view.reloadInteractionSnapshot('s');
+  view.stopStream('s');
+  view.registerStream('s');
+  await pending;
+  assert.equal(view.actions.filter(action => action.type === 'SESSION_SNAPSHOT').length, 1);
+});
+
+test('a failed history page still loads the snapshot before subscribing to live events', async () => {
+  const view = sessionReads(async () => ({ session: { id: 's' }, event_cursor: 12 }),
+    async () => { throw new Error('unavailable'); });
+  await view.hydratePreparedSession({ id: 's' });
+  assert.deepEqual(view.actions.map(action => action.type), ['SESSION_SNAPSHOT', 'SESSION_NOTICE', 'open', 'settings']);
+  assert.equal(view.actions[0].snapshot.event_cursor, 12);
+});
+
 function fixture({ existing = false, hydrate = async () => {} } = {}) {
   const nodes = {
     'workbench-notice': { hidden: true },

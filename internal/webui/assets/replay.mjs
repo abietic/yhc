@@ -2,15 +2,17 @@ export async function synchronizeReplayGap({
   loadTranscript,
   loadSnapshot,
   applySnapshot,
+  isCurrent = () => true,
   reportTranscriptFailure = () => {},
 }) {
   const snapshot = await loadSnapshot();
+  if (!isCurrent()) return;
   applySnapshot(snapshot);
   const historyRefresh = Promise.resolve()
-    .then(() => loadTranscript(snapshot))
+    .then(() => isCurrent() && loadTranscript(snapshot))
     .then((loaded) => ({ historyComplete: loaded !== false }))
     .catch((error) => {
-      reportTranscriptFailure(error);
+      if (isCurrent()) reportTranscriptFailure(error);
       return { historyComplete: false };
     });
   return { historyRefresh };

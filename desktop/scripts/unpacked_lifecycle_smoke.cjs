@@ -567,8 +567,8 @@ function activeTurnCrashContainmentMatches(result) {
     result.snapshotPartialTurnID.length > 0 &&
     result.snapshotPartialCount === 1 &&
     result.snapshotPartialCompleted === false &&
-    result.partialVisible === true &&
-    result.activePromptVisible === true &&
+    result.partialOccurrences === 1 &&
+    result.activePromptOccurrences === 1 &&
     result.interactionHidden === true &&
     result.sessionIdentityVisible === true &&
     result.terminalEventCount === 0;
@@ -585,8 +585,8 @@ function activeTurnProjectionMatches(result, expectedSessionID) {
     result.snapshotPartialTurnID.length > 0 &&
     result.snapshotPartialCount === 1 &&
     result.snapshotPartialCompleted === false &&
-    result.partialVisible === true &&
-    result.activePromptVisible === true &&
+    result.partialOccurrences === 1 &&
+    result.activePromptOccurrences === 1 &&
     typeof result.sessionTitle === 'string' &&
     result.sessionTitle.length > 0 &&
     typeof result.workspaceLabel === 'string' &&
@@ -1712,8 +1712,8 @@ async function prepareActiveTurnCrash(
         snapshotPartialCount: partials.length,
         snapshotPartialCompleted: partial?.completed,
         snapshotMessageFacts,
-        partialVisible: timelineText.includes(${JSON.stringify(ACTIVE_TURN_PARTIAL)}),
-        activePromptVisible: timelineText.includes(${JSON.stringify(ACTIVE_TURN_PROMPT)}),
+        partialOccurrences: timelineText.split(${JSON.stringify(ACTIVE_TURN_PARTIAL)}).length - 1,
+        activePromptOccurrences: timelineText.split(${JSON.stringify(ACTIVE_TURN_PROMPT)}).length - 1,
         sessionTitle: document.querySelector('#session-title')?.textContent || '',
         workspaceLabel: document.querySelector('#session-path')?.textContent || '',
         status: document.querySelector('#status')?.textContent || '',
@@ -2005,8 +2005,8 @@ async function runSmoke(
             snapshotPartialCompleted: ${JSON.stringify(
               activeTurnProbe?.snapshotPartialCompleted,
             )},
-            partialVisible: timelineText.includes(${JSON.stringify(ACTIVE_TURN_PARTIAL)}),
-            activePromptVisible: timelineText.includes(${JSON.stringify(ACTIVE_TURN_PROMPT)}),
+            partialOccurrences: timelineText.split(${JSON.stringify(ACTIVE_TURN_PARTIAL)}).length - 1,
+            activePromptOccurrences: timelineText.split(${JSON.stringify(ACTIVE_TURN_PROMPT)}).length - 1,
             interactionHidden: document.querySelector('#interaction-panel')?.hidden === true,
             sessionIdentityVisible:
               (document.querySelector('#session-title')?.textContent || '') ===
