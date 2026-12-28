@@ -28,7 +28,7 @@ func TestLatePersistenceErrorDoesNotRejectPrompt(t *testing.T) {
 		events: newEventLog(8), activity: newActivityLog(),
 	}
 	s.wg.Add(1)
-	s.runTurn(t.Context(), "client", "test")
+	s.runTurn(t.Context(), "client", "test", "prompt")
 	events, _, unsubscribe, _, err := s.events.subscribe(0)
 	if err != nil {
 		t.Fatal(err)

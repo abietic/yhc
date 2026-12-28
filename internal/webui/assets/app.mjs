@@ -2279,8 +2279,13 @@ async function cancel() {
 }
 
 async function reloadInteractionSnapshot(sessionID) {
+  const stream = streams.get(sessionID);
   const snapshot = await api('snapshot', { sessionID });
+  // Manual reload may precede the first subscription. Never transfer a
+  // response across a close or a different binding for this session ID.
+  if (!state.sessions[sessionID]?.live || streams.get(sessionID) !== stream) return;
   dispatch({ type: 'SESSION_SNAPSHOT', id: sessionID, snapshot });
+  if (!stream) startStream(sessionID);
 }
 
 async function loadInteractionPlan(sessionID, requestID) {
@@ -2382,6 +2387,7 @@ async function loadTranscript(
         cursor: replace ? '' : current.transcriptNextCursor,
         limit: TRANSCRIPT_LIMIT,
       });
+      if (!state.sessions[result.sessionID] || state.sessions[result.sessionID].live) return;
       dispatch(
         {
           type: 'SESSION_TRANSCRIPT_PAGE',
@@ -2422,6 +2428,7 @@ async function loadTranscript(
     return;
   }
   if (transcriptLoads.has(sessionID)) return;
+  const stream = streams.get(sessionID);
   transcriptLoads.add(sessionID);
   render();
   try {
@@ -2430,6 +2437,7 @@ async function loadTranscript(
       cursor: replace ? '' : current?.transcriptNextCursor,
       limit: TRANSCRIPT_LIMIT,
     });
+    if (!isCurrentStream(sessionID, stream)) return false;
     if (
       replace &&
       eventCursorFence !== null &&
@@ -2480,11 +2488,23 @@ function prepareSessionHydration(summary, draft = '', durable = true) {
 }
 
 async function hydratePreparedSession(summary) {
+  // Reserve the stream before the first read. Closing or reattaching this
+  // session invalidates all pending reads, even when its ID is reused.
+  const stream = registerStream(summary.id);
+  let failure;
   try {
     await loadTranscript(summary.id, true);
-    const snapshot = await api('snapshot', { sessionID: summary.id });
-    dispatch({ type: 'SESSION_SNAPSHOT', id: summary.id, snapshot });
   } catch (error) {
+    failure = error;
+  }
+  if (!isCurrentStream(summary.id, stream)) return;
+  try {
+    await reloadInteractionSnapshot(summary.id);
+  } catch (error) {
+    failure = error;
+  }
+  if (!isCurrentStream(summary.id, stream)) return;
+  if (failure) {
     const current = state.sessions[summary.id];
     dispatch({
       type: 'SESSION_NOTICE',
@@ -2492,11 +2512,11 @@ async function hydratePreparedSession(summary) {
       status: current?.status === 'restoring'
         ? (summary.status || 'idle')
         : '',
-      notice: `Session restored without complete history: ${error.message}`,
+      notice: `Session restored without complete history: ${failure.message}`,
     });
   }
+  void openStream(summary.id, stream);
   await loadExecutionSettings(summary.id);
-  startStream(summary.id);
 }
 
 async function synchronizeSession(summary, draft = '', durable = true) {
@@ -2584,8 +2604,8 @@ function requestConfirmation(title, copy, actionLabel = 'Continue') {
   });
 }
 
-function startStream(sessionID) {
-  if (!backendAvailable(state) || streams.has(sessionID)) return;
+function registerStream(sessionID) {
+  stopStream(sessionID);
   const stream = {
     opening: false,
     retries: 0,
@@ -2593,26 +2613,28 @@ function startStream(sessionID) {
     timer: null,
   };
   streams.set(sessionID, stream);
-  void openStream(sessionID, stream);
+  return stream;
+}
+
+function isCurrentStream(sessionID, stream) {
+  return Boolean(stream && !stream.stopped && streams.get(sessionID) === stream &&
+    backendAvailable(state) && state.sessions[sessionID]?.live);
+}
+
+function startStream(sessionID) {
+  if (!backendAvailable(state) || streams.has(sessionID)) return;
+  void openStream(sessionID, registerStream(sessionID));
 }
 
 async function openStream(sessionID, stream) {
-  if (
-    !backendAvailable(state) ||
-    streams.get(sessionID) !== stream ||
-    stream.stopped ||
-    stream.opening
-  ) {
-    return;
-  }
+  if (!isCurrentStream(sessionID, stream) || stream.opening) return;
   stream.opening = true;
   try {
-    const result = await transport.startEvents(
-      sessionID,
-      state.sessions[sessionID]?.cursor || 0,
-    );
+    const after = state.sessions[sessionID].cursor;
+    const result = await transport.startEvents(sessionID, after);
+    if (!isCurrentStream(sessionID, stream)) return;
     if (result.status === 'gap') {
-      const recovered = await recoverReplayGap(sessionID);
+      const recovered = await recoverReplayGap(sessionID, stream, { after, latest: result.gap?.latest });
       if (!recovered) throw new Error('event replay recovery failed');
       scheduleReconnect(
         sessionID,
@@ -2623,6 +2645,7 @@ async function openStream(sessionID, stream) {
     }
     stream.retries = 0;
   } catch (error) {
+    if (!isCurrentStream(sessionID, stream)) return;
     dispatch({
       type: 'SESSION_NOTICE',
       id: sessionID,
@@ -2635,10 +2658,7 @@ async function openStream(sessionID, stream) {
 }
 
 function scheduleReconnect(sessionID, stream, immediate = false) {
-  if (!backendAvailable(state) || streams.get(sessionID) !== stream ||
-    stream.stopped || stream.timer) {
-    return;
-  }
+  if (!isCurrentStream(sessionID, stream) || stream.timer) return;
   const delay = immediate ? 0 : Math.min(500 * (2 ** stream.retries), 10_000);
   stream.retries = Math.min(stream.retries + 1, 6);
   stream.timer = setTimeout(() => {
@@ -2656,10 +2676,11 @@ function stopStream(sessionID) {
   void transport.stopEvents(sessionID).catch(() => {});
 }
 
-async function recoverReplayGap(sessionID) {
+async function recoverReplayGap(sessionID, stream, gap) {
   dispatch({ type: 'SESSION_REPLAY_GAP', id: sessionID });
   try {
     await synchronizeReplayGap({
+      isCurrent: () => isCurrentStream(sessionID, stream),
       loadTranscript: (snapshot) => loadTranscript(
         sessionID,
         true,
@@ -2670,6 +2691,7 @@ async function recoverReplayGap(sessionID) {
         type: 'SESSION_SNAPSHOT',
         id: sessionID,
         snapshot,
+        gap,
       }),
       reportTranscriptFailure: (error) => dispatch({
         type: 'SESSION_NOTICE',
@@ -2680,6 +2702,7 @@ async function recoverReplayGap(sessionID) {
     });
     return true;
   } catch (error) {
+    if (!isCurrentStream(sessionID, stream)) return false;
     dispatch({
       type: 'SESSION_NOTICE',
       id: sessionID,
@@ -2692,11 +2715,12 @@ async function recoverReplayGap(sessionID) {
 
 function handleEventStream(payload) {
   const stream = streams.get(payload.sessionID);
-  if (!stream) return;
+  if (!isCurrentStream(payload.sessionID, stream)) return;
   if (payload.kind === 'event') {
     stream.retries = 0;
     dispatch({ type: 'EVENT', event: payload.event });
     settleTurnDraft(payload.event);
+    if (payload.event.type === 'session.closed') stopStream(payload.sessionID);
     if (['terminal', 'turn.finished'].includes(payload.event.type)) {
       void loadExecutionSettings(payload.sessionID);
     }

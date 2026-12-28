@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/schema"
 
@@ -27,6 +28,7 @@ const (
 	maxRuntimeEventSummaryRunes     = 512
 	maxRuntimeMessageRunes          = 4096
 	maxRuntimeReasoningRunes        = 2048
+	maxRuntimeLiveTextBytes         = 2 << 20
 	maxRuntimeToolPreviewRunes      = 2048
 	maxRuntimeInteractionRunes      = 1024
 	maxRuntimeInteractionInputBytes = 16 * 1024
@@ -374,6 +376,33 @@ func (s RuntimeThreadTimingSnapshot) Elapsed(now time.Time) time.Duration {
 
 type runtimeThreadState struct {
 	RuntimeThreadSnapshot
+	liveText *runtimeLiveText
+}
+
+// The reconnecting workbench needs the full current answer in addition to
+// the history ring's short preview. Keep one bounded buffer on the root
+// thread. Builders are append-only, so returned strings remain immutable.
+type runtimeLiveText struct {
+	content, reasoning strings.Builder
+	truncated          bool
+}
+
+func (b *runtimeLiveText) appendText(dst *strings.Builder, text string) {
+	if b.truncated || text == "" {
+		return
+	}
+	const marker = "\n…[truncated]"
+	remaining := maxRuntimeLiveTextBytes - len(marker) - b.content.Len() - b.reasoning.Len()
+	if len(text) > remaining {
+		for remaining > 0 && !utf8.RuneStart(text[remaining]) {
+			remaining--
+		}
+		dst.WriteString(text[:remaining])
+		dst.WriteString(marker)
+		b.truncated = true
+		return
+	}
+	dst.WriteString(text)
 }
 
 // RuntimeStateStore folds ordered QueryEvents into bounded thread and Agent
@@ -382,6 +411,7 @@ type RuntimeStateStore struct {
 	admissionMu                 sync.Mutex
 	mu                          sync.RWMutex
 	limits                      RuntimeStoreLimits
+	retainLiveText              bool
 	revision                    uint64
 	droppedThreads              uint64
 	executionOrdinal            uint64
@@ -611,6 +641,9 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 		return nil
 	}
 	s.reduceMessageLocked(thread, evt)
+	if thread.LiveMessage == nil {
+		thread.liveText = nil
+	}
 	s.reduceToolLocked(thread, evt)
 	s.reduceInteractionLocked(thread, evt)
 	s.reducePlanLocked(thread, evt)
@@ -667,6 +700,10 @@ func (s *RuntimeStateStore) Snapshot(activeThreadID string) RuntimeSnapshot {
 	}
 	for id, thread := range s.threads {
 		cloned := cloneRuntimeThreadSnapshot(thread.RuntimeThreadSnapshot)
+		if id == activeThreadID && thread.liveText != nil && cloned.LiveMessage != nil {
+			cloned.LiveMessage.Content = thread.liveText.content.String()
+			cloned.LiveMessage.ReasoningContent = thread.liveText.reasoning.String()
+		}
 		out.Threads[id] = cloned
 		out.UnresolvedCount += len(cloned.PendingInteractions)
 	}
@@ -1967,6 +2004,10 @@ func (s *RuntimeStateStore) reduceMessageLocked(thread *runtimeThreadState, evt 
 			s.boundMessagesLocked(thread)
 		} else if msg.Role == schema.Assistant {
 			s.reduceLiveAssistantLocked(thread, evt, msg)
+			if b := thread.liveText; b != nil {
+				b.appendText(&b.content, msg.Content)
+				b.appendText(&b.reasoning, msg.ReasoningContent)
+			}
 		}
 	}
 	if evt.Type == EventTerminal && thread.LiveMessage != nil {
@@ -2062,6 +2103,9 @@ func (s *RuntimeStateStore) reduceLiveAssistantLocked(thread *runtimeThreadState
 			thread.LiveMessage.ModelAttemptID != attemptID) {
 		live := newRuntimeMessageSnapshot(evt, msg, false)
 		thread.LiveMessage = &live
+		if s.retainLiveText && thread.AgentID == "" {
+			thread.liveText = &runtimeLiveText{}
+		}
 		return
 	}
 	thread.LiveMessage.Content = truncateRuntimeText(thread.LiveMessage.Content+msg.Content, maxRuntimeMessageRunes)

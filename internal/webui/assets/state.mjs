@@ -78,7 +78,7 @@ export function reducer(state, action) {
         notice: 'Event history expired; rebuilding from the runtime snapshot.',
       }));
     case 'SESSION_SNAPSHOT':
-      return applySnapshot(state, action.id, action.snapshot);
+      return applySnapshot(state, action.id, action.snapshot, action.gap);
     case 'SESSION_TRANSCRIPT_PAGE':
       return applyTranscriptPage(
         state,
@@ -273,6 +273,8 @@ function sessionDefaults(session) {
     interactionForms: {},
     activity: [],
     cursor: 0,
+    snapshotStream: null,
+    snapshotRows: null,
     attention: false,
     replaying: false,
     transcriptNextCursor: '',
@@ -430,6 +432,18 @@ function beginAttach(state, action) {
   }));
 }
 
+function resetEventLog(session) {
+  return {
+    ...session,
+    cursor: 0,
+    snapshotStream: null,
+    snapshotRows: null,
+    settledTurnIDs: [],
+    queuedPrompts: [],
+    queuedPromptRevision: 0,
+  };
+}
+
 function settleAttach(state, action, outcome) {
   const current = state.sessions[action.id];
   if (!current || sessionActivation(current) !== 'attaching') return state;
@@ -455,7 +469,7 @@ function settleAttach(state, action, outcome) {
   }
   return updateSession(state, action.id, (session) => {
     const attached = {
-      ...session,
+      ...resetEventLog(session),
       ...response.session,
       live: true,
       activation: outcome === 'turn_accepted' ? 'live' : 'interaction_required',
@@ -654,6 +668,7 @@ function removeSession(state, id) {
 function snapshotMessage(message) {
   return {
     id: message.id || '',
+    messageID: message.message_id || '',
     role: message.role || 'assistant',
     content: String(message.content || ''),
     reasoningContent: String(message.reasoning_content || ''),
@@ -667,9 +682,10 @@ function snapshotMessage(message) {
   };
 }
 
-function retainLiveProjection(message) {
+function retainLiveProjection(message, activeTurnID) {
   if (message.source === 'conversation-fallback') return false;
   if (message.source === 'durable') return true;
+  if (message.role === 'user' && activeTurnID && message.turnID === activeTurnID) return true;
   return !message.completed;
 }
 
@@ -750,9 +766,35 @@ function activityQueue(items) {
   );
 }
 
-function applySnapshot(state, id, snapshot) {
+function capturedStream(snapshot) {
+  if (!Array.isArray(snapshot.messages)) return null;
+  const live = snapshot.messages.find(message => (
+    message.role === 'assistant' && !message.completed && message.turn_id
+  ));
+  const threadID = live?.thread_id || snapshot.session.thread_id;
+  if (!threadID || !live || !Number.isSafeInteger(live.sequence) || live.sequence <= 0 ||
+      !Number.isSafeInteger(live.through_sequence) || live.through_sequence < live.sequence) {
+    return null;
+  }
+  return {
+    threadID, turnID: live.turn_id, first: live.sequence, through: live.through_sequence,
+  };
+}
+
+function applySnapshot(state, id, snapshot, gap) {
   if (!snapshot?.session || snapshot.session.id !== id) return state;
-  const current = sessionDefaults(state.sessions[id] || { id });
+  let current = sessionDefaults(state.sessions[id] || { id });
+  // Only a 409 for the still-current cursor can prove that the server
+  // reopened the same session with a new, shorter event log.
+  if (gap?.after === current.cursor && Number.isSafeInteger(gap.latest) &&
+      gap.latest >= 0 && gap.latest < current.cursor) current = resetEventLog(current);
+  const cursor = Number(snapshot.event_cursor || 0);
+  if (!Number.isSafeInteger(cursor) || cursor < current.cursor) return state;
+  const snapshotStream = capturedStream(snapshot);
+  if (cursor === current.cursor && snapshotStream &&
+      snapshotStream.threadID === current.snapshotStream?.threadID &&
+      snapshotStream.turnID === current.snapshotStream.turnID &&
+      snapshotStream.through < current.snapshotStream.through) return state;
   const interactions = interactionQueue(snapshot.interactions);
   const activity = activityQueue(snapshot.activity);
   const queuedPromptRevision = queueProjectionRevision(snapshot.queued_prompts_revision);
@@ -765,15 +807,21 @@ function applySnapshot(state, id, snapshot) {
     ? snapshot.messages.map(snapshotMessage)
     : [];
   const activeTurnID = String(snapshot.session.active_turn_id || '');
-  const settledTurnIDs = [...new Set([
+  // An engine turn can produce several completed messages and tools while
+  // the host turn is still active. Only a terminal settles that turn.
+  const settledTurnIDs = activeTurnID ? current.settledTurnIDs : [...new Set([
     ...current.settledTurnIDs,
     ...snapshotMessages
       .filter((message) => (
-        message.completed && message.turnID && message.turnID !== activeTurnID
+        message.completed && message.turnID && message.turnID !== snapshotStream?.turnID
       ))
       .map((message) => message.turnID),
   ])].slice(-MAX_SETTLED_TURNS);
-  const retained = current.messages.filter(retainLiveProjection);
+  // The snapshot replaces the live tail, including unkeyed SSE fragments.
+  // A transcript page, in contrast, only refreshes durable history.
+  const snapshotRows = capturedRows(snapshotMessages);
+  const retained = current.messages.filter(message => durableMessage(message) && message.completed &&
+    !snapshotRows.has('entry:' + message.id));
   return {
     ...state,
     sessions: {
@@ -782,7 +830,9 @@ function applySnapshot(state, id, snapshot) {
         ...current,
         ...snapshot.session,
         tasks: tasksDefaults({ ...current.tasks, stale: Boolean(current.tasks.snapshot) || current.tasks.status === 'loading' }),
-        cursor: Number(snapshot.event_cursor || 0),
+        cursor,
+        snapshotStream,
+        snapshotRows,
         messages: mergeMessages(retained, snapshotMessages),
         interactions,
         interactionForms,
@@ -806,6 +856,7 @@ function transcriptMessage(entry) {
   const message = entry?.message || entry || {};
   return {
     id: entry?.id || entry?.transcript_entry_id || message.id || '',
+    messageID: entry?.message_id || message.message_id || '',
     role: message.role || entry?.role || 'assistant',
     content: String(message.content || entry?.content || ''),
     reasoningContent: String(
@@ -823,9 +874,30 @@ function transcriptMessage(entry) {
   };
 }
 
+// Only index rows supplied by a snapshot or its bounded history refresh.
+// Appending a chunk must not scan the entire loaded transcript.
+function capturedRows(messages) {
+  const rows = new Set();
+  for (const message of messages) {
+    if (!message.completed) continue;
+    if (durableMessage(message)) rows.add('entry:' + message.id);
+    if (message.messageID) rows.add(message.role + ':' + message.messageID);
+  }
+  return rows;
+}
+
+function capturedRow(session, kind, id) {
+  return Boolean(id && session.snapshotRows?.has(kind + ':' + id));
+}
+
 function mergeMessages(...groups) {
   const seen = new Set();
-  return groups.flat().filter((message) => {
+  const messages = groups.flat();
+  const saved = new Set(messages.filter(message => durableMessage(message) && message.messageID)
+    .map(message => message.role + ':' + message.messageID));
+  return messages.filter((message) => {
+    if (!durableMessage(message) && message.messageID &&
+        saved.has(message.role + ':' + message.messageID)) return false;
     const identity = String(message?.id || '');
     if (!identity) return true;
     if (seen.has(identity)) return false;
@@ -838,10 +910,9 @@ function durableMessage(message) {
   return message?.source === 'durable' && Boolean(message.id);
 }
 
-// A fresh runtime pager starts from the newest page. If this session already
-// has the complete durable sequence, retain only the older verified prefix and
-// refresh its overlapping suffix from that page. An ID match alone is not
-// enough: the whole old suffix must occur consecutively in the same order.
+// A snapshot can be wider than the newest history page. Keep the older
+// prefix only when the entire overlap occurs consecutively in the same order.
+// This alone cannot establish that all earlier pages have been loaded.
 function reconcileReplacementPage(existing, incoming) {
   const durable = existing.filter(durableMessage);
   const pageDurable = incoming.filter(durableMessage);
@@ -883,12 +954,21 @@ function applyTranscriptPage(
     : (page?.messages || []);
   const incoming = entries.map(transcriptMessage);
   const existing = replace
-    ? current.messages.filter(retainLiveProjection)
+    ? current.messages.filter(message => retainLiveProjection(message, current.active_turn_id))
     : current.messages;
-  const reconciled = replace && current.transcriptHistoryComplete
-    ? reconcileReplacementPage(existing, incoming) : null;
+  const reconciled = replace ? reconcileReplacementPage(existing, incoming) : null;
   const messages = reconciled || mergeMessages(incoming, existing);
-  const hasMore = !reconciled && Boolean(page?.has_more);
+  // If the first snapshot fails we subscribe from zero. The page may already
+  // contain rows whose original events are still in that replay.
+  const initialPage = replace && current.live && current.cursor === 0;
+  let snapshotRows = current.snapshotRows;
+  if (fencedReplacement) {
+    snapshotRows = new Set([...(snapshotRows || []), ...capturedRows(incoming)]);
+  } else if (initialPage) {
+    snapshotRows = capturedRows(incoming);
+  }
+  const complete = Boolean(reconciled) && current.transcriptHistoryComplete;
+  const hasMore = !complete && Boolean(page?.has_more);
   const nextCursor = typeof page?.next_cursor === 'string' ? page.next_cursor : '';
   return {
     ...state,
@@ -897,9 +977,10 @@ function applyTranscriptPage(
       [id]: sessionDefaults({
         ...current,
         messages,
-        transcriptNextCursor: reconciled ? '' : nextCursor,
+        snapshotRows,
+        transcriptNextCursor: complete ? '' : nextCursor,
         transcriptHasMore: hasMore,
-        transcriptHistoryComplete: Boolean(reconciled) || (!hasMore && !nextCursor),
+        transcriptHistoryComplete: complete || (!hasMore && !nextCursor),
         replaying: false,
       }),
     },
@@ -910,6 +991,7 @@ function wireMessage(data, role, turnID, sequence) {
   const message = data.message || {};
   return {
     id: data.transcript_entry_id || '',
+    messageID: message.message_id || data.message_id || data.queued_item_id || '',
     role,
     content: String(message.content || data.content || ''),
     reasoningContent: String(message.reasoning_content || ''),
@@ -943,12 +1025,14 @@ function mergeToolCalls(current, incoming) {
 function appendAssistant(messages, data, turnID, sequence) {
   const next = wireMessage(data, 'assistant', turnID, sequence);
   const last = messages.at(-1);
-  if (last?.role === 'assistant' && last.turnID === turnID) {
+  if (last?.role === 'assistant' && !last.completed && last.turnID === turnID &&
+      (!last.messageID || !next.messageID || last.messageID === next.messageID)) {
     return [
       ...messages.slice(0, -1),
       {
         ...last,
         id: next.id || last.id,
+        messageID: next.messageID || last.messageID,
         content: last.content + next.content,
         reasoningContent: last.reasoningContent + next.reasoningContent,
         toolCalls: mergeToolCalls(last.toolCalls, next.toolCalls),
@@ -1045,6 +1129,7 @@ function applyEvent(state, event) {
       next.tasks = tasksDefaults();
       break;
     case 'user_message':
+      if (capturedRow(current, 'user', data.message_id || data.queued_item_id)) break;
       next.messages = [
         ...current.messages,
         wireMessage(data, 'user', event.turn_id, event.engine_sequence),
@@ -1054,6 +1139,15 @@ function applyEvent(state, event) {
       break;
     case 'stream_event':
     case 'assistant':
+      if (capturedRow(current, 'entry', data.transcript_entry_id) ||
+          capturedRow(current, 'assistant', data.message?.message_id)) break;
+      // Always advance the SSE cursor. Only the message bytes already present
+      // in this thread and engine turn are redundant, never control events.
+      if (current.snapshotStream && event.thread_id === current.snapshotStream.threadID &&
+          event.turn_id === current.snapshotStream.turnID &&
+          Number.isSafeInteger(event.engine_sequence) &&
+          event.engine_sequence >= current.snapshotStream.first &&
+          event.engine_sequence <= current.snapshotStream.through) break;
       next.messages = appendAssistant(
         current.messages,
         data,
@@ -1063,6 +1157,7 @@ function applyEvent(state, event) {
       if (next.active_turn_id) next.status = 'running';
       break;
     case 'tool_result':
+      if (capturedRow(current, 'entry', data.transcript_entry_id)) break;
       next.messages = [
         ...current.messages,
         wireMessage(data, 'tool', event.turn_id, event.engine_sequence),
@@ -1097,11 +1192,11 @@ function applyEvent(state, event) {
         : null;
       if (queued) {
         next.queuedPrompts = current.queuedPrompts.filter((item) => item.id !== commandID);
-        if (!queued.unavailable && queued.display) {
+        if (!queued.unavailable && queued.display && !capturedRow(current, 'user', commandID)) {
           next.messages = [
             ...current.messages,
             wireMessage(
-              { content: queued.display, source: 'runtime_queue' },
+              { content: queued.display, source: 'runtime_queue', message_id: commandID },
               'user',
               event.turn_id,
               event.engine_sequence,

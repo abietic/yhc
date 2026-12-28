@@ -7,12 +7,70 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 )
+
+func TestRuntimeStateAppServerKeepsLiveTextUntilSettlement(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	e := NewQueryEngine(QueryEngineConfig{
+		CWD: t.TempDir(), TranscriptDir: t.TempDir(), SessionID: "session", ThreadID: "thread",
+		CommandEntrypoint: commands.EntrypointAppServer,
+	})
+	defer e.Close()
+	ordinary := NewRuntimeStateStore()
+	emit := func(sequence uint64, content, reasoning string) {
+		t.Helper()
+		event := QueryEvent{
+			RuntimeEventEnvelope: RuntimeEventEnvelope{SessionID: "session", ThreadID: "thread", TurnID: "turn", Sequence: sequence, Timestamp: time.Now()},
+			Type:                 EventAssistant, Message: &schema.Message{Role: schema.Assistant, Content: content, ReasoningContent: reasoning},
+		}
+		if sequence == 3 {
+			event.Type, event.Message, event.TerminalInfo = EventTerminal, nil, &Terminal{Reason: TerminalCompleted}
+		}
+		for _, store := range []*RuntimeStateStore{e.runtimeState, ordinary} {
+			if err := store.Apply(event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first, thought := strings.Repeat("并", 4200), strings.Repeat("想", 2100)
+	emit(1, first, thought)
+	start := e.RuntimeSnapshot().Threads["thread"].LiveMessage
+	emit(2, "发", "法")
+	next := e.RuntimeSnapshot().Threads["thread"].LiveMessage
+	if start.Content != first || start.ReasoningContent != thought || next.Content != first+"发" || next.ReasoningContent != thought+"法" {
+		t.Fatalf("live snapshot truncated or mutated: %d/%d -> %d/%d bytes", len(start.Content), len(start.ReasoningContent), len(next.Content), len(next.ReasoningContent))
+	}
+	preview := ordinary.Snapshot("thread").Threads["thread"].LiveMessage
+	emit(3, "", "")
+	thread := e.RuntimeSnapshot().Threads["thread"]
+	if thread.LiveMessage != nil || len(thread.Messages) != 1 || thread.Messages[0].Content != preview.Content ||
+		thread.Messages[0].ReasoningContent != preview.ReasoningContent || len([]rune(preview.Content)) != maxRuntimeMessageRunes ||
+		len([]rune(preview.ReasoningContent)) != maxRuntimeReasoningRunes {
+		t.Fatal("settlement must release live text and keep the ordinary bounded preview")
+	}
+	if e.runtimeState.threads["thread"].liveText != nil {
+		t.Fatal("live text survived settlement")
+	}
+}
+
+func TestRuntimeStateAppServerBoundsCombinedLiveTextAtRuneBoundary(t *testing.T) {
+	var live runtimeLiveText
+	live.appendText(&live.reasoning, "思考")
+	live.appendText(&live.content, strings.Repeat("并", maxRuntimeLiveTextBytes/3))
+	live.appendText(&live.reasoning, "later")
+	if !live.truncated || live.content.Len()+live.reasoning.Len() > maxRuntimeLiveTextBytes ||
+		!utf8.ValidString(live.content.String()) || !strings.HasSuffix(live.content.String(), "…[truncated]") ||
+		live.reasoning.String() != "思考" {
+		t.Fatal("workbench live text must stay bounded and visibly truncated without splitting a rune")
+	}
+}
 
 func TestRuntimeStateStoreDeterministicReplayAndDefensiveSnapshot(t *testing.T) {
 	events := []QueryEvent{

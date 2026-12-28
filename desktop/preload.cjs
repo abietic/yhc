@@ -1,10 +1,38 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// A session ID may be reused before its previous IPC traffic has drained.
+// Keep subscription identity internal to the host/preload boundary.
+const subscriptions = new Map();
+
+async function startEvents(sessionID, after) {
+  const subscription = crypto.randomUUID();
+  subscriptions.set(sessionID, subscription);
+  try {
+    return await ipcRenderer.invoke('app:events-start', { sessionID, after, subscription });
+  } catch (error) {
+    if (subscriptions.get(sessionID) === subscription) subscriptions.delete(sessionID);
+    throw error;
+  }
+}
+
+function stopEvents(sessionID) {
+  const subscription = subscriptions.get(sessionID);
+  subscriptions.delete(sessionID);
+  return ipcRenderer.invoke('app:events-stop', sessionID, subscription);
+}
+
 function subscribe(channel, listener) {
   if (typeof listener !== 'function') {
     throw new TypeError(`${channel} listener must be a function`);
   }
-  const handler = (_event, payload) => listener(Object.freeze({ ...payload }));
+  const handler = (_event, payload) => {
+    if (channel === 'app:event-stream') {
+      const { subscription, ...frame } = payload;
+      if (!subscription || subscriptions.get(frame.sessionID) !== subscription) return;
+      payload = frame;
+    }
+    listener(Object.freeze({ ...payload }));
+  };
   ipcRenderer.on(channel, handler);
   return () => ipcRenderer.removeListener(channel, handler);
 }
@@ -27,10 +55,8 @@ contextBridge.exposeInMainWorld('yhcDesktop', Object.freeze({
   cancelSpeech: (action, requestID) => ipcRenderer.invoke('app:speech-cancel', action, requestID),
   api: (operation, payload = {}) => ipcRenderer.invoke('app:api', operation, payload),
   apiResult: (operation, payload = {}) => ipcRenderer.invoke('app:api-result', operation, payload),
-  startEvents: (sessionID, after) => (
-    ipcRenderer.invoke('app:events-start', { sessionID, after })
-  ),
-  stopEvents: (sessionID) => ipcRenderer.invoke('app:events-stop', sessionID),
+  startEvents,
+  stopEvents,
   writeClipboard: text => ipcRenderer.invoke('app:write-clipboard', text),
   openWeb: () => ipcRenderer.invoke('app:open-web'),
   onEventStream: (listener) => subscribe('app:event-stream', listener),

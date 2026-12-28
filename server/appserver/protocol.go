@@ -364,9 +364,16 @@ type TranscriptPageResponse struct {
 // SnapshotMessage is the bounded message representation used after an event
 // replay gap.
 type SnapshotMessage struct {
-	ID               string             `json:"id,omitempty"`
-	TurnID           string             `json:"turn_id,omitempty"`
-	Sequence         uint64             `json:"sequence,omitempty"`
+	ID string `json:"id,omitempty"`
+	// MessageID links a temporary row to its durable entry. ID remains the
+	// transcript entry identity used by history pagination.
+	MessageID string `json:"message_id,omitempty"`
+	ThreadID  string `json:"thread_id,omitempty"`
+	TurnID    string `json:"turn_id,omitempty"`
+	Sequence  uint64 `json:"sequence,omitempty"`
+	// For a live assistant, Sequence identifies the first chunk. ThroughSequence
+	// bounds the engine events already reduced into this thread's snapshot.
+	ThroughSequence  uint64             `json:"through_sequence,omitempty"`
 	Role             string             `json:"role"`
 	Content          string             `json:"content"`
 	ReasoningContent string             `json:"reasoning_content,omitempty"`

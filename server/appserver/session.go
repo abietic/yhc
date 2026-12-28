@@ -125,6 +125,7 @@ type session struct {
 
 	activeTurnID            string
 	activePrompt            string
+	activePromptID          string
 	activeCancel            context.CancelFunc
 	promptSuggestionRequest *promptSuggestionRequest
 	immediateCancelTurnID   string
@@ -256,6 +257,10 @@ func (s *session) startAsyncHookPump() {
 func (s *session) summary() SessionSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.summaryLocked()
+}
+
+func (s *session) summaryLocked() SessionSummary {
 	return SessionSummary{
 		ID:             s.id,
 		ThreadID:       s.threadID,
@@ -269,6 +274,13 @@ func (s *session) summary() SessionSummary {
 }
 
 func (s *session) snapshot() SessionSnapshot {
+	// Subscribe from BEFORE sampling runtime state. In particular, a slow
+	// transcript read must neither block publication nor consume its events.
+	eventCursor := s.events.latestCursor()
+	s.mu.Lock()
+	summary := s.summaryLocked()
+	activeTurnID, activePrompt, promptID := summary.ActiveTurnID, s.activePrompt, s.activePromptID
+	s.mu.Unlock()
 	runtime := s.engine.RuntimeSnapshot()
 	threadID := runtime.ActiveThreadID
 	if threadID == "" {
@@ -276,7 +288,8 @@ func (s *session) snapshot() SessionSnapshot {
 	}
 	thread, ok := runtime.Threads[threadID]
 	if !ok {
-		thread = runtime.Threads[s.threadID]
+		threadID = s.threadID
+		thread = runtime.Threads[threadID]
 	}
 	messages, transcriptErr := s.transcript.latest(256)
 	durableLoaded := transcriptErr == nil
@@ -299,20 +312,24 @@ func (s *session) snapshot() SessionSnapshot {
 		}
 	}
 
-	s.mu.Lock()
-	activeTurnID := s.activeTurnID
-	activePrompt := s.activePrompt
-	s.mu.Unlock()
 	known := make(map[string]struct{}, len(messages))
+	promptPresent, livePersisted := false, false
 	for _, message := range messages {
 		if message.ID != "" {
 			known[message.ID] = struct{}{}
 		}
+		if message.MessageID != "" {
+			if message.Role == string(schema.User) && message.MessageID == promptID {
+				promptPresent = true
+			}
+			if message.Role == string(schema.Assistant) && thread.LiveMessage != nil && message.MessageID == thread.LiveMessage.ID {
+				livePersisted = true
+			}
+		}
 	}
-	runtimeUserOwnsActiveTurn := false
 	for _, message := range thread.Messages {
 		if message.TurnID == activeTurnID && message.Role == string(schema.User) {
-			runtimeUserOwnsActiveTurn = true
+			promptPresent = true
 		}
 		if durableLoaded && message.Completed && strings.TrimSpace(message.TranscriptEntryID) == "" {
 			continue
@@ -327,9 +344,10 @@ func (s *session) snapshot() SessionSnapshot {
 			known[snapshot.ID] = struct{}{}
 		}
 	}
-	if activeTurnID != "" && activePrompt != "" && !runtimeUserOwnsActiveTurn {
+	if activeTurnID != "" && activePrompt != "" && !promptPresent {
 		messages = append(messages, SnapshotMessage{
 			ID:        "runtime-prompt:" + activeTurnID,
+			MessageID: promptID,
 			TurnID:    activeTurnID,
 			Role:      string(schema.User),
 			Content:   truncateSnapshotText(activePrompt, 32<<10),
@@ -337,8 +355,12 @@ func (s *session) snapshot() SessionSnapshot {
 			Source:    "runtime",
 		})
 	}
-	if live := thread.LiveMessage; live != nil {
+	if live := thread.LiveMessage; live != nil && !livePersisted {
 		snapshot := snapshotMessage(*live)
+		// The engine reduces chunks before they reach publishEngine. A suffix
+		// of the replay can therefore overlap this exact assistant stream.
+		snapshot.ThreadID = threadID
+		snapshot.ThroughSequence = max(live.Sequence, thread.LastSequence)
 		if snapshot.ID == "" {
 			messages = append(messages, snapshot)
 		} else if _, exists := known[snapshot.ID]; !exists {
@@ -346,9 +368,8 @@ func (s *session) snapshot() SessionSnapshot {
 			known[snapshot.ID] = struct{}{}
 		}
 	}
-	eventCursor := s.events.latestCursor()
 	queued, _ := s.readQueuedPrompts()
-	return SessionSnapshot{Session: s.summary(), EventCursor: eventCursor, Messages: messages, Interactions: s.permissions.interactions(), Activity: s.activity.snapshot(), QueuedPrompts: queued.Items, QueuedPromptsRevision: queued.Revision}
+	return SessionSnapshot{Session: summary, EventCursor: eventCursor, Messages: messages, Interactions: s.permissions.interactions(), Activity: s.activity.snapshot(), QueuedPrompts: queued.Items, QueuedPromptsRevision: queued.Revision}
 }
 
 func snapshotConversationMessage(message *schema.Message, sequence uint64) SnapshotMessage {
@@ -361,6 +382,7 @@ func snapshotConversationMessage(message *schema.Message, sequence uint64) Snaps
 		})
 	}
 	return SnapshotMessage{
+		MessageID:        projectionMessageID(message),
 		Sequence:         sequence,
 		Role:             string(message.Role),
 		Content:          truncateSnapshotText(message.Content, 32<<10),
@@ -388,13 +410,21 @@ func snapshotMessage(message engine.RuntimeMessageSnapshot) SnapshotMessage {
 		id = message.ID
 		source = "runtime"
 	}
+	// The engine bounds the live answer separately. Truncating it again
+	// would drop bytes covered by ThroughSequence on reconnect.
+	content, reasoning := message.Content, message.ReasoningContent
+	if message.Completed {
+		content = truncateSnapshotText(content, 32<<10)
+		reasoning = truncateSnapshotText(reasoning, 8<<10)
+	}
 	return SnapshotMessage{
 		ID:               id,
+		MessageID:        projectionUUID(message.ID),
 		TurnID:           message.TurnID,
 		Sequence:         message.Sequence,
 		Role:             message.Role,
-		Content:          truncateSnapshotText(message.Content, 32<<10),
-		ReasoningContent: truncateSnapshotText(message.ReasoningContent, 8<<10),
+		Content:          content,
+		ReasoningContent: reasoning,
 		ToolCallID:       message.ToolCallID,
 		ToolName:         message.ToolName,
 		ToolCalls:        toolCalls,
@@ -455,6 +485,8 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID
 	s.activePrompt = prompt
+	promptID := uuid.NewString()
+	s.activePromptID = promptID
 	s.activeCancel = cancel
 	s.immediateCancelTurnID = ""
 	s.status = "running"
@@ -463,9 +495,9 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.publishSynthetic("user_message", turnID, map[string]any{"content": prompt})
+	s.publishSynthetic("user_message", turnID, map[string]any{"content": prompt, "message_id": promptID})
 	s.publishSynthetic("turn.accepted", turnID, map[string]any{"turn_id": turnID})
-	go s.runTurn(turnCtx, turnID, prompt)
+	go s.runTurn(turnCtx, turnID, prompt, promptID)
 	return StartTurnResponse{SessionID: s.id, TurnID: turnID, Accepted: true}, nil
 }
 
@@ -496,6 +528,7 @@ func (s *session) restorePendingProjectGraph() (*InteractionSnapshot, error) {
 	}
 	s.activeTurnID = turnID
 	s.activePrompt = ""
+	s.activePromptID = ""
 	s.activeCancel = cancel
 	s.immediateCancelTurnID = ""
 	s.status = "waiting"
@@ -534,12 +567,20 @@ func (s *session) restorePendingProjectGraph() (*InteractionSnapshot, error) {
 	return &interaction, nil
 }
 
-func (s *session) runTurn(ctx context.Context, turnID, prompt string) {
+func (s *session) runTurn(ctx context.Context, turnID, prompt, promptID string) {
 	defer s.wg.Done()
 	reason, err := s.drivePendingProjectGraph(ctx, turnID)
 	var rejected bool
 	if err == nil {
-		events, terminal := s.engine.SubmitMessage(ctx, prompt)
+		// Only the native engine owns this metadata contract. Do not bypass a
+		// SessionEngine adapter's SubmitMessage via an embedded engine method.
+		var events <-chan engine.QueryEvent
+		var terminal engine.Terminal
+		if native, ok := s.engine.(*engine.QueryEngine); ok {
+			events, terminal = native.SubmitMessageWithMetadata(ctx, prompt, map[string]any{"message_id": promptID})
+		} else {
+			events, terminal = s.engine.SubmitMessage(ctx, prompt)
+		}
 		// The HTTP acknowledgement only reserved a turn. Never offer to
 		// restore input based on a later checkpoint or tool failure.
 		rejected = terminal.Reason == engine.TerminalPersistenceError && engine.IsSessionWriterConflict(terminal.Err)
@@ -701,6 +742,7 @@ func (s *session) finishSubmittedTurn(turnID string, reason engine.TerminalReaso
 	if s.activeTurnID == turnID {
 		s.activeTurnID = ""
 		s.activePrompt = ""
+		s.activePromptID = ""
 		s.activeCancel = nil
 	}
 	if s.immediateCancelTurnID == turnID {
@@ -857,6 +899,7 @@ func (s *session) closeResources() {
 	s.closed = true
 	s.status = "closed"
 	s.activePrompt = ""
+	s.activePromptID = ""
 	s.activeCancel = nil
 	s.updatedAt = time.Now().UTC()
 	s.mu.Unlock()
@@ -1009,6 +1052,7 @@ func (s *session) publishActivity(entry ActivityEntry) {
 }
 
 type wireMessage struct {
+	MessageID        string            `json:"message_id,omitempty"`
 	Role             schema.RoleType   `json:"role"`
 	Content          string            `json:"content"`
 	Name             string            `json:"name,omitempty"`
@@ -1018,11 +1062,29 @@ type wireMessage struct {
 	ReasoningContent string            `json:"reasoning_content,omitempty"`
 }
 
+// Only project canonical message identities. Never expose arbitrary message
+// extras or infer identity from equal content.
+func projectionUUID(id string) string {
+	if len(id) == 36 && uuid.Validate(id) == nil {
+		return id
+	}
+	return ""
+}
+
+func projectionMessageID(message *schema.Message) string {
+	if message.Role != schema.User && message.Role != schema.Assistant {
+		return ""
+	}
+	id, _ := message.Extra["message_id"].(string)
+	return projectionUUID(id)
+}
+
 func messageData(message *schema.Message) *wireMessage {
 	if message == nil {
 		return nil
 	}
 	return &wireMessage{
+		MessageID:        projectionMessageID(message),
 		Role:             message.Role,
 		Content:          message.Content,
 		Name:             message.Name,

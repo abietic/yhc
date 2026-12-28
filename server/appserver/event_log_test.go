@@ -20,14 +20,13 @@ func TestEventLogReplayAndGap(t *testing.T) {
 		}
 	}
 
-	_, _, _, gap, err := log.subscribe(1)
-	if err != errReplayGap {
-		t.Fatalf("subscribe old cursor error = %v, want %v", err, errReplayGap)
+	for _, cursor := range []uint64{0, 1} {
+		_, _, _, gap, err := log.subscribe(cursor)
+		if err != errReplayGap || gap.Earliest != 3 || gap.Latest != 5 {
+			t.Fatalf("subscribe(%d) gap = %+v, error = %v", cursor, gap, err)
+		}
 	}
-	if gap.Earliest != 3 || gap.Latest != 5 {
-		t.Fatalf("gap = %+v, want earliest=3 latest=5", gap)
-	}
-	_, _, _, gap, err = log.subscribe(6)
+	_, _, _, gap, err := log.subscribe(6)
 	if err != errReplayGap || gap.Earliest != 3 || gap.Latest != 5 {
 		t.Fatalf("future cursor gap = %+v, error = %v", gap, err)
 	}

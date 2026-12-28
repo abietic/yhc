@@ -62,7 +62,9 @@ func (l *eventLog) subscribe(after uint64) ([]WireEvent, <-chan WireEvent, func(
 	if len(l.events) > 0 {
 		earliest = l.events[0].ID
 	}
-	if after > latest || (after > 0 && after+1 < earliest) {
+	// Zero asks for the stream from the beginning. A retained suffix cannot
+	// substitute for its missing prefix, even on the very first connection.
+	if after > latest || after < earliest-1 {
 		return nil, nil, nil, ReplayGap{Earliest: earliest, Latest: latest}, errReplayGap
 	}
 	replay := make([]WireEvent, 0, len(l.events))

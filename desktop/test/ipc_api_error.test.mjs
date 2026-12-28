@@ -55,6 +55,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
   state: action === 'pause' ? 'paused' : 'active', session: 'fixture-driver', epoch: 1,
 }), switches = []) {
   let renderer = 'workbench';
+  const ipcMessages = new EventEmitter();
   if (typeof control === 'string') { renderer = control; control = async (_directory, action) => ({ state: action === 'pause' ? 'paused' : 'active', session: 'fixture-driver', epoch: 1 }); }
   const handlers = new Map();
   const sender = { mainFrame: { url: pathToFileURL(fileURLToPath(rendererPath)).href } };
@@ -99,6 +100,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
     process: { platform: 'darwin', env: {} },
     fetch,
     URL: globalThis.URL,
+    TextDecoder,
     AbortController: globalThis.AbortController,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
@@ -116,6 +118,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
   let bridge;
   vm.runInNewContext(readFileSync(preloadPath, 'utf8'), {
     process: {argv:[]},
+    crypto: globalThis.crypto,
     require: (name) => {
       assert.equal(name, 'electron', 'sandboxed preload must use only Electron');
       return {
@@ -124,11 +127,14 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
             assert.equal(name, 'yhcDesktop');
             assert.equal(Object.isFrozen(value), true);
             bridge = Object.fromEntries(Object.entries(value).map(([key, invoke]) => [
-              key, typeof invoke === 'function' ? (...args) => copyBoundary(() => invoke(...args)) : invoke,
+              key, typeof invoke === 'function' && key !== 'onEventStream'
+                ? (...args) => copyBoundary(() => invoke(...args)) : invoke,
             ]));
           },
         },
         ipcRenderer: {
+          on: ipcMessages.on.bind(ipcMessages),
+          removeListener: ipcMessages.removeListener.bind(ipcMessages),
           invoke: (channel, ...args) => copyBoundary(() => {
             assert.equal(typeof handlers.get(channel), 'function', channel);
             return handlers.get(channel)({ sender, senderFrame: sender.mainFrame }, ...args);
@@ -137,7 +143,7 @@ function hostFixture(fetch, timers = globalThis, control = async (_directory, ac
       };
     },
   }, { filename: 'preload.cjs' });
-  return { bridge, handlers, sender, nativeTheme: electron.nativeTheme,
+  return { bridge, handlers, sender, ipcMessages, nativeTheme: electron.nativeTheme,
     createWindow: renderer => {
       context.rendererToOpen = renderer;
       return vm.runInContext('bootstrap = rendererToOpen ? { desktopRenderer: rendererToOpen } : null; createWindow().options', context);
@@ -178,6 +184,97 @@ async function withBrowserTransport(fetch, timers, invoke) {
       else delete globalThis[key];
     }
   }
+}
+
+test('late Desktop IPC stops and queued frames belong only to the old subscription', async () => {
+  const pending = [];
+  const { bridge, handlers, sender, ipcMessages } = hostFixture(async () => ({
+    status: 200, ok: true,
+    body: new ReadableStream({ start: controller => { pending.push(controller); } }),
+  }));
+  const frames = [];
+  Object.assign(sender, {
+    id: 19, once() {}, isDestroyed: () => false,
+    send: (channel, payload) => frames.push(() => ipcMessages.emit(channel, {}, structuredClone(payload))),
+  });
+  const received = [];
+  const unsubscribe = bridge.onEventStream(payload => received.push(payload.event?.id || payload.kind));
+  const stop = handlers.get('app:events-stop');
+  let releaseStop;
+  handlers.set('app:events-stop', (...args) => new Promise(resolve => {
+    releaseStop = () => resolve(stop(...args));
+  }));
+  const emit = async (index, id) => {
+    const data = JSON.stringify({ session_id: 's', id, type: 'assistant' });
+    pending[index].enqueue(new TextEncoder().encode('data: ' + data + '\n\n'));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await bridge.startEvents('s', 80);
+  await emit(0, 81);
+  assert.equal(frames.length, 1);
+  const stopped = bridge.stopEvents('s');
+  await bridge.startEvents('s', 2);
+  releaseStop();
+  await stopped;
+  await emit(1, 3);
+  pending.forEach(controller => controller.close());
+  await new Promise(resolve => setImmediate(resolve));
+  frames.forEach(send => send());
+  unsubscribe();
+  assert.deepEqual(received, [3, 'closed']);
+});
+
+for (const surface of ['Desktop', 'Web']) {
+  test(surface + ' reports the event log bounds for a cursor ahead of a reopened session', async () => {
+    const gap = { earliest: 1, latest: 4 };
+    const fetchGap = async () => ({ status: 409, json: async () => gap });
+    const check = async transport => {
+      assert.deepEqual(await transport.startEvents('session-1', 81), { status: 'gap', gap });
+    };
+    if (surface === 'Desktop') {
+      const { bridge, sender } = hostFixture(fetchGap);
+      Object.assign(sender, { id: 17, once() {} });
+      await withTransport(bridge, check);
+    } else {
+      await withBrowserTransport(fetchGap, globalThis, check);
+    }
+  });
+
+  test(surface + ' drops buffered frames from a superseded stream on reconnect', async () => {
+    // Resolve the old read after abort. An abort cannot retract a read which
+    // already fulfilled, even if the next stream uses the very same session ID.
+    const pending = [];
+    const received = [];
+    const fetchStream = async () => ({
+      status: 200, ok: true,
+      body: new ReadableStream({start: controller => { pending.push(controller); }}),
+    });
+    const run = async transport => {
+      const sessionID = 'session-1';
+      await transport.startEvents(sessionID, 3);
+      await transport.startEvents(sessionID, 3);
+      for (const [index, id] of [99, 4].entries()) {
+        const data = JSON.stringify({session_id: sessionID, id, type: 'assistant'});
+        pending[index].enqueue(new TextEncoder().encode('data: ' + data + '\n\n'));
+        pending[index].close();
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(received.map(payload => payload.event?.id || payload.kind), [4, 'closed']);
+    };
+    if (surface === 'Desktop') {
+      const {bridge, sender} = hostFixture(fetchStream);
+      Object.assign(sender, {
+        id: 17, once() {}, isDestroyed: () => false,
+        send: (_channel, payload) => received.push(payload),
+      });
+      await withTransport(bridge, run);
+    } else {
+      await withBrowserTransport(fetchStream, globalThis, async transport => {
+        transport.onEventStream(payload => received.push(payload));
+        await run(transport);
+      });
+    }
+  });
 }
 
 function failureResponse(code = 'settings_conflict', status = 409) {

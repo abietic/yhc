@@ -241,7 +241,7 @@ Current source establishes four constraints:
   serializes Task/Todo mutations, commits by BoardID and expected revision, and
   exposes a defensive lifecycle snapshot, but publishes no WorkBoard reducer
   event;
-- [`RuntimeStateStore`](../../../../engine/runtime_state.go#L397) applies
+- [`RuntimeStateStore`](../../../../engine/runtime_state.go) applies
   ordered QueryEvents through one admission lock and can replay a caller-owned
   slice, while its bounded event rings are process-local rather than Session
   artifacts;
