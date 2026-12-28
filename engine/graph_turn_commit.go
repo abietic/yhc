@@ -175,10 +175,7 @@ func (c *RuntimeInputCoordinator) commitGraphAnswer(
 	completed.GraphInterrupt = nil
 	completed.PendingRequestIDs = proof.withoutRequest(completed.PendingRequestIDs)
 	marker := *meta
-	marker.GraphInterrupt = nil
-	marker.PendingRequestIDs = proof.withoutRequest(marker.PendingRequestIDs)
-	marker.Status = "interrupted"
-	marker.GraphResultSettlement = receipt.Digest
+	proof.markSettlement(&marker)
 	settlement, err := marker.TranscriptMetadata()
 	if err != nil {
 		return err

@@ -423,6 +423,13 @@ func collectHeadlessEventsWithObserver(
 	}
 	result.Output = output.String()
 	classifyHeadlessResult(ctx, &result)
+	// A failed output stream can itself cancel the command. Drain and
+	// retain the engine terminal for diagnostics, but never report success
+	// for a transport that already failed.
+	if observerErr != nil && ctx != nil && errors.Is(ctx.Err(), context.Canceled) && result.ExitCode == ExitSuccess {
+		result.Status, result.ErrorCode = "cancelled", "cancelled"
+		result.Err, result.ExitCode = context.Canceled, ExitCancelled
+	}
 	return result, observerErr
 }
 
@@ -441,25 +448,22 @@ func headlessToolResultMetadata(event engine.QueryEvent) (string, int) {
 }
 
 func classifyHeadlessResult(ctx context.Context, result *headlessResult) {
-	if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
-		result.Status = "cancelled"
-		result.ErrorCode = "cancelled"
-		result.Err = context.Canceled
-		result.ExitCode = ExitCancelled
-		return
-	}
-	if errors.Is(result.Err, context.Canceled) || engineerrors.IsAbort(result.Err) {
-		result.Status = "cancelled"
-		result.ErrorCode = "cancelled"
-		result.ExitCode = ExitCancelled
-		return
-	}
-	switch engine.TerminalReason(result.TerminalReason) {
+	// The event records the outcome chosen by the engine. Cancellation
+	// while draining the channel is evidence only if no terminal arrived.
+	switch reason := engine.TerminalReason(result.TerminalReason); reason {
+	case "":
+		if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+			result.Err = context.Canceled
+		}
+		if !errors.Is(result.Err, context.Canceled) && !engineerrors.IsAbort(result.Err) {
+			break
+		}
+		fallthrough
 	case engine.TerminalAbortedStreaming, engine.TerminalAbortedTools:
 		result.Status = "cancelled"
 		result.ErrorCode = "cancelled"
 		if result.Err == nil {
-			result.Err = errors.New("execution cancelled")
+			result.Err = context.Canceled
 		}
 		result.ExitCode = ExitCancelled
 		return
@@ -472,6 +476,12 @@ func classifyHeadlessResult(ctx context.Context, result *headlessResult) {
 		result.ErrorCode = "waiting_input"
 		if result.Err == nil {
 			result.Err = errors.New("execution requires interactive input")
+		}
+	case engine.TerminalCompleted:
+		// A command may have reported its own failure before the terminal.
+	default:
+		if result.Err == nil {
+			result.Err = fmt.Errorf("execution stopped: %s", reason)
 		}
 	}
 	if errors.Is(result.Err, errMaxTurnsReached) || result.ErrorCode == "max_turns" {

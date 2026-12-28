@@ -2451,20 +2451,10 @@ func (s *RuntimeStateStore) reduceTerminalLocked(thread *runtimeThreadState, evt
 		terminal.Error = truncateRuntimeText(evt.TerminalInfo.Err.Error(), maxRuntimeInteractionRunes)
 	}
 	thread.LastTerminal = terminal
-	thread.CompletedAt = evt.Timestamp
-	thread.Status = runtimeStatusForTerminal(evt.TerminalInfo.Reason)
-}
-
-func runtimeStatusForTerminal(reason TerminalReason) RuntimeThreadStatus {
-	switch reason {
-	case TerminalWaitingInput:
-		return RuntimeThreadWaitingInput
-	case TerminalCompleted:
-		return RuntimeThreadCompleted
-	case TerminalAbortedStreaming, TerminalAbortedTools:
-		return RuntimeThreadAborted
-	default:
-		return RuntimeThreadFailed
+	thread.Status = decideTurnEnd(*evt.TerminalInfo, false).status
+	thread.CompletedAt = time.Time{}
+	if isRuntimeTerminalStatus(thread.Status) {
+		thread.CompletedAt = evt.Timestamp
 	}
 }
 
@@ -2501,9 +2491,7 @@ func (s *RuntimeStateStore) reduceAgentLocked(thread *runtimeThreadState, evt Qu
 		}
 		agent.Status = string(thread.Status)
 		agent.UpdatedAt = evt.Timestamp
-		if isRuntimeTerminalStatus(thread.Status) {
-			agent.CompletedAt = evt.Timestamp
-		}
+		agent.CompletedAt = thread.CompletedAt
 		s.agents[evt.AgentID] = agent
 		updatedAgents[evt.AgentID] = struct{}{}
 	}

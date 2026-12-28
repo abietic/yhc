@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-28
 
 > **Ownership:** 为一次 exec 选择输入、输出、限额和可检查的结束条件。
 
@@ -74,6 +74,8 @@ flowchart TD
 | `1` | 检查 JSON 的 `.error.code` 或 JSONL 的 `.result.error.code`，区分运行失败、等待输入或回合上限 |
 | `2` | 修正参数或输入，重试同一份错误输入没有帮助 |
 | `130` | 任务取消，先检查已有写入和计量记录 |
+
+例如，`terminal_reason` 为 `waiting_input` 时，普通无头请求以 `1` 退出，错误码为 `waiting_input`。处理这条终态时才收到的取消信号不会把退出码改成 `130`。
 
 ## 为无人值守任务设置边界
 

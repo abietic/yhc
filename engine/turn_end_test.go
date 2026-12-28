@@ -1,0 +1,389 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/notify"
+	"github.com/abietic/yhc/engine/session"
+	"github.com/abietic/yhc/engine/transcript"
+	"github.com/abietic/yhc/tools"
+)
+
+type turnNotifications struct{ completed int }
+
+type turnEndJournal struct {
+	refuseReason TerminalReason
+	*transcript.Recorder
+	refuseGoal        bool
+	cancelAfterCommit context.CancelFunc
+	completing        bool
+}
+
+func (j *turnEndJournal) RecordMetadata(key, value string) error {
+	if key == "session_metadata_full" {
+		var m session.SessionMetadataFull
+		if err := json.Unmarshal([]byte(value), &m); err != nil {
+			return err
+		}
+		if j.refuseReason != "" && m.Status == string(j.refuseReason) {
+			return errGoalGraphWrite
+		}
+		j.completing = m.Status == string(TerminalCompleted)
+		if j.refuseGoal && m.GoalState != nil && m.GoalState.LastTerminalSequence != 0 {
+			return errGoalGraphWrite
+		}
+	}
+	return j.Recorder.RecordMetadata(key, value)
+}
+
+func (j *turnEndJournal) Flush() error {
+	if err := j.Recorder.Flush(); err != nil {
+		return err
+	}
+	if j.completing && j.cancelAfterCommit != nil {
+		j.cancelAfterCommit()
+		j.cancelAfterCommit = nil
+	}
+	return nil
+}
+
+func TestGoalEndRefusalDoesNotAnnounceCompletion(t *testing.T) {
+	model := &canonicalScriptModel{responses: []canonicalModelResponse{{chunks: []*schema.Message{{
+		Role: schema.Assistant, Content: "answer", ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: 8, CompletionTokens: 3, TotalTokens: 11}},
+	}}}}}
+	cfg := sessionWriterConfig(t, t.TempDir(), "jsonl", model, tools.NewRegistry())
+	cfg.GoalCapability = &GoalCapabilityConfig{Enabled: true}
+	n := &turnNotifications{}
+	cfg.NotifyManager = notify.NewNotificationManager()
+	cfg.NotifyManager.AddHandler(n)
+	eng := NewQueryEngine(cfg)
+	defer eng.Close()
+	budget := uint64(40)
+	if _, err := eng.goalService.create(goalCreateRequest{Objective: "continue", TokenBudget: &budget}); err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := transcript.NewRecorderWithJournal(cfg.SessionID, cfg.TranscriptDir, &turnEndJournal{Recorder: eng.GetTranscript(), refuseGoal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.transcript = wrapped
+	events := drainRuntimeEvents(t, eng, "start")
+	last := events[len(events)-1]
+	if last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalPersistenceError || !errors.Is(last.TerminalInfo.Err, errGoalGraphWrite) {
+		t.Fatalf("terminal=%+v", last.TerminalInfo)
+	}
+	meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, wrapped))
+	if meta == nil {
+		t.Fatal("missing Goal checkpoint")
+	}
+	if meta.Status == string(TerminalCompleted) || meta.GoalState == nil || meta.GoalState.LastTerminalSequence != 0 || n.completed != 0 {
+		t.Fatalf("uncommitted Goal announced: notifications=%d, status=%s", n.completed, meta.Status)
+	}
+}
+
+func (n *turnNotifications) IsSupported() bool { return true }
+
+func (n *turnNotifications) Notify(_ context.Context, item *notify.Notification) error {
+	if item.Type == notify.NotificationCompletion {
+		n.completed++
+	}
+	return nil
+}
+
+// Check the actual metadata published before Close can add its own checkpoint.
+func TestSubmittedTurnEnd(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		reason        TerminalReason
+		status        RuntimeThreadStatus
+		notifications int
+	}{
+		{TerminalCompleted, RuntimeThreadCompleted, 1},
+		{TerminalModelError, RuntimeThreadFailed, 0},
+		{TerminalAbortedStreaming, RuntimeThreadAborted, 0},
+		{TerminalWaitingInput, RuntimeThreadWaitingInput, 0},
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			model := &canonicalScriptModel{}
+			registry := tools.NewRegistry()
+			registry.Register(tools.ToolImpl{
+				Info:       &schema.ToolInfo{Name: "GraphWrite"},
+				ExecuteCtx: func(context.Context, string) (string, error) { t.Error("dispatched before approval"); return "", nil },
+			})
+			cfg := sessionWriterConfig(t, t.TempDir(), "jsonl", model, registry)
+			cfg.Clock = func() time.Time { return now }
+			n := &turnNotifications{}
+			cfg.NotifyManager = notify.NewNotificationManager()
+			cfg.NotifyManager.AddHandler(n)
+			var barrier *queuedFollowUpBarrierModel
+			switch tc.reason {
+			case TerminalModelError:
+				model.responses = []canonicalModelResponse{{err: errors.New("model refused request")}}
+			case TerminalWaitingInput:
+				model.responses = []canonicalModelResponse{{chunks: []*schema.Message{{
+					Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "wait", Type: "function", Function: schema.FunctionCall{Name: "GraphWrite", Arguments: "{}"}}},
+					ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"},
+				}}}}
+			case TerminalAbortedStreaming:
+				barrier = &queuedFollowUpBarrierModel{firstStarted: make(chan struct{}), firstRelease: make(chan struct{})}
+				cfg.ChatModel = barrier
+			}
+			eng := NewQueryEngine(cfg)
+			defer eng.Close()
+			events, admission := eng.SubmitMessage(t.Context(), "turn")
+			if admission.Reason != "" || admission.Err != nil {
+				t.Fatal(admission)
+			}
+			if barrier != nil {
+				select {
+				case <-barrier.firstStarted:
+					eng.Interrupt()
+					close(barrier.firstRelease)
+				case <-time.After(5 * time.Second):
+					close(barrier.firstRelease)
+					t.Fatal("model never started")
+				}
+			}
+			var last QueryEvent
+			var terminals int
+			for evt := range events {
+				last = evt
+				if evt.Type == EventTerminal {
+					terminals++
+				}
+			}
+			if terminals != 1 || last.Type != EventTerminal || last.TerminalInfo == nil || last.TerminalInfo.Reason != tc.reason {
+				t.Fatalf("terminals=%d last=%+v", terminals, last.TerminalInfo)
+			}
+			snap := eng.RuntimeSnapshot()
+			thread := snap.Threads[last.ThreadID]
+			reduced := thread.LastTerminal
+			if eng.RuntimeStateError() != nil || thread.Status != tc.status || reduced == nil || last.TurnID == "" || last.SessionID != cfg.SessionID ||
+				reduced.Reason != tc.reason || reduced.Sequence != last.Sequence || reduced.TurnID != last.TurnID || !last.Timestamp.Equal(now) || !reduced.Timestamp.Equal(now) {
+				t.Errorf("thread=%s terminal=%+v event=%+v err=%v", thread.Status, reduced, last.RuntimeEventEnvelope, eng.RuntimeStateError())
+			}
+			waiting := tc.reason == TerminalWaitingInput
+			if thread.CompletedAt.IsZero() != waiting || (len(thread.PendingInteractions) > 0) != waiting {
+				t.Errorf("completed at %v with %d pending", thread.CompletedAt, len(thread.PendingInteractions))
+			}
+			if n.completed != tc.notifications {
+				t.Errorf("completion notifications=%d, want %d", n.completed, tc.notifications)
+			}
+			loaded := sessionWriterProjection(t, eng.GetTranscript())
+			meta := session.ReadSessionMetadataFull(loaded)
+			if meta == nil || meta.Status != string(tc.reason) || meta.MessageCount != len(loaded.Messages) {
+				t.Fatalf("checkpoint does not match terminal %s", tc.reason)
+			}
+			var writes int
+			for _, r := range loaded.Metadata {
+				if r.Key == "session_metadata_full" {
+					var m session.SessionMetadataFull
+					if err := json.Unmarshal([]byte(r.Value), &m); err != nil {
+						t.Fatal(err)
+					}
+					if m.Status == string(tc.reason) {
+						writes++
+					}
+				}
+			}
+			if writes != 1 {
+				t.Errorf("terminal checkpoints=%d, want 1", writes)
+			}
+		})
+	}
+}
+
+func TestTerminalDecisionPrecedesReduction(t *testing.T) {
+	for _, reason := range []TerminalReason{TerminalCompleted, TerminalAbortedTools, TerminalAbortedStreaming, TerminalModelError, TerminalWaitingInput} {
+		t.Run(string(reason), func(t *testing.T) {
+			eng := NewQueryEngine(QueryEngineConfig{CWD: t.TempDir(), TranscriptDir: t.TempDir()})
+			defer eng.Close()
+			if err := os.Mkdir(eng.GetTranscript().Path(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			events := make(chan QueryEvent, 3)
+			emitter := newTurnEventEmitter(t.Context(), eng, events, "turn")
+			candidate := Terminal{Reason: reason, TurnCount: 3, MaxTurns: 5}
+			if !emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &candidate}) {
+				t.Fatal("terminal not delivered")
+			}
+			if emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &Terminal{Reason: TerminalCompleted}}) {
+				t.Error("second terminal delivered")
+			}
+			emitter.Close()
+			close(events)
+			evt := <-events
+			snap := eng.RuntimeSnapshot()
+			thread := snap.Threads[evt.ThreadID]
+			if got := evt.TerminalInfo; got == nil || got.Reason != TerminalPersistenceError || got.Err == nil || got.TurnCount != 3 || got.MaxTurns != 5 || len(events) != 0 ||
+				thread.Status != RuntimeThreadFailed || thread.LastTerminal == nil || thread.LastTerminal.Sequence != evt.Sequence || thread.LastTerminal.Reason != TerminalPersistenceError {
+				t.Fatalf("terminal=%+v reduced=%+v count=%d", got, thread.LastTerminal, len(events)+1)
+			}
+		})
+	}
+}
+
+// Cancel between the durable acknowledgement and terminal publication.
+func TestTurnEndSurvivesCancellationAfterCommit(t *testing.T) {
+	for _, backend := range []string{"jsonl", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			if backend == "sqlite" {
+				if _, err := exec.LookPath("python3"); err != nil {
+					t.Skip("bundled SQLite provider requires Python 3")
+				}
+			}
+			cfg := sessionWriterConfig(t, t.TempDir(), backend, &canonicalScriptModel{}, tools.NewRegistry())
+			eng := NewQueryEngine(cfg)
+			defer eng.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			j := &turnEndJournal{Recorder: eng.GetTranscript(), cancelAfterCommit: cancel}
+			wrapped, err := transcript.NewRecorderWithJournal(cfg.SessionID, cfg.TranscriptDir, j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng.transcript = wrapped
+			events, _ := eng.SubmitMessage(ctx, "answer")
+			var last QueryEvent
+			var terminals int
+			for event := range events {
+				last = event
+				if event.Type == EventTerminal {
+					terminals++
+				}
+			}
+			if ctx.Err() == nil || terminals != 1 || last.Type != EventTerminal || last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalCompleted {
+				t.Fatalf("ctx=%v terminals=%d last=%+v", ctx.Err(), terminals, last.TerminalInfo)
+			}
+			thread := eng.RuntimeSnapshot().Threads[last.ThreadID]
+			meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, wrapped))
+			if thread.Status != RuntimeThreadCompleted || thread.LastTerminal == nil || thread.LastTerminal.Sequence != last.Sequence || meta == nil || meta.Status != string(TerminalCompleted) {
+				t.Fatalf("status=%s terminal=%+v after committed completion", thread.Status, thread.LastTerminal)
+			}
+		})
+	}
+}
+
+func TestTurnEndGraphCleanupFailure(t *testing.T) {
+	cfg := sessionWriterConfig(t, t.TempDir(), "jsonl", &canonicalScriptModel{}, tools.NewRegistry())
+	eng := NewQueryEngine(cfg)
+	defer eng.Close()
+	// Refuse removal without changing transcript write permissions.
+	path := eng.projectGraphCheckpoint.path
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "busy"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	events := drainRuntimeEvents(t, eng, "answer")
+	last := events[len(events)-1]
+	if last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalPersistenceError || last.TerminalInfo.Err == nil {
+		t.Fatalf("terminal=%+v", last.TerminalInfo)
+	}
+	meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, eng.GetTranscript()))
+	if meta == nil || meta.Status == string(TerminalCompleted) {
+		t.Fatal("published completion before graph cleanup succeeded")
+	}
+}
+
+// The tool finished but its follow-up model call failed. Lose the final
+// status write and stop the process before Close can repair the session.
+func TestTurnEndRecoveryAfterSettlement(t *testing.T) {
+	if dir := sessionWriterChildDir(t); dir != "" {
+		runFailedTurnEnd(t, dir, os.Getenv("YHC_TEST_GOAL_GRAPH_STORE"), os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE"))
+		return
+	}
+	for _, backend := range []string{"jsonl", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			if backend == "sqlite" {
+				if _, err := exec.LookPath("python3"); err != nil {
+					t.Skip("bundled SQLite provider requires Python 3")
+				}
+			}
+			dir := t.TempDir()
+			for _, stage := range []string{"write", "open", "reopen"} {
+				if stage != "write" && backend == "sqlite" {
+					if err := os.Remove(filepath.Join(dir, ".yhc-storage", "sqlite-session", goalGraphSession+".jsonl")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+				cmd := sessionWriterChild(ctx, "TestTurnEndRecoveryAfterSettlement", dir, backend, "", stage)
+				out, err := cmd.CombinedOutput()
+				cancel()
+				if err != nil {
+					t.Fatalf("%s: %v\n%s", stage, err, out)
+				}
+				if data, err := os.ReadFile(filepath.Join(dir, "writes")); err != nil || string(data) != "A" {
+					t.Fatalf("tool writes after %s: %s %v", stage, data, err)
+				}
+			}
+		})
+	}
+}
+
+func runFailedTurnEnd(t *testing.T, dir, backend, stage string) {
+	t.Helper()
+	registry := tools.NewRegistry()
+	registry.Register(tools.ToolImpl{
+		Info: &schema.ToolInfo{Name: "GraphWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			f, err := os.OpenFile(filepath.Join(dir, "writes"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				return "", err
+			}
+			_, err = f.WriteString("A")
+			return "written", errors.Join(err, f.Close())
+		},
+	})
+	model := &canonicalScriptModel{}
+	cfg := sessionWriterConfig(t, dir, backend, model, registry)
+	if stage != "write" {
+		cfg.SessionID = "reader"
+		eng := NewQueryEngine(cfg)
+		defer eng.Close()
+		resumed, err := eng.ResumeSession(t.Context(), goalGraphSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resumed.Messages) < 3 || resumed.Messages[2].Role != schema.Tool || resumed.Messages[2].Content != "written" || resumed.Metadata.GraphInterrupt != nil ||
+			eng.sessionStatus != "interrupted" || model.callCount != 0 || len(eng.RuntimeItems()) != 0 {
+			t.Fatalf("recovery: messages=%d status=%s calls=%d items=%d", len(resumed.Messages), eng.sessionStatus, model.callCount, len(eng.RuntimeItems()))
+		}
+		return
+	}
+	model.responses = []canonicalModelResponse{
+		{chunks: []*schema.Message{{
+			Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "write", Type: "function", Function: schema.FunctionCall{Name: "GraphWrite", Arguments: "{}"}}},
+			ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"},
+		}}},
+		{err: errors.New("follow-up failed")},
+	}
+	eng := NewQueryEngine(cfg)
+	events, _ := eng.SubmitMessage(t.Context(), "write")
+	if got := drainQueuedFollowUpTerminal(t, events); got.Reason != TerminalWaitingInput {
+		t.Fatal(got)
+	}
+	j := &turnEndJournal{Recorder: eng.GetTranscript(), refuseReason: TerminalModelError}
+	wrapped, err := transcript.NewRecorderWithJournal(cfg.SessionID, cfg.TranscriptDir, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.transcript = wrapped
+	resolveAndClaimGraphDecision(t, eng, "write")
+	events, _ = eng.SubmitRuntimeItem(t.Context(), mustClaimGraphDecision(t, eng))
+	got := drainQueuedFollowUpTerminal(t, events)
+	if got.Reason != TerminalPersistenceError || !errors.Is(got.Err, errGoalGraphWrite) {
+		t.Fatalf("missing write failure: %+v", got)
+	}
+}
