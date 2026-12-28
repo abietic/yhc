@@ -25,7 +25,7 @@ const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmit
   ${productionBetween('function updateDraft(value)', 'async function send(event)')}
   ${productionBetween('async function send(event)', 'async function cancel()')}
   ${productionBetween('function sessionScopedError(error, sessionID)', 'function handleBackendExit()')}
-  return { send, updateDraft, select: id => { state = { ...state, activeID: id }; }, state: () => state };
+  return { send, updateDraft, finish: event => settleTurnDraft(event), select: id => { state = { ...state, activeID: id }; }, state: () => state };
 `);
 
 function deferred() {
@@ -141,4 +141,51 @@ test('ordinary Send stays isolated by session', async () => {
   await Promise.all([first, second]);
   assert.equal(current.app.state().sessions.first.draft, '');
   assert.equal(current.app.state().sessions.second.draft, '');
+});
+
+function finish(current, data, turnID = current.calls[0].clientTurnID) {
+  current.app.finish({ type: 'turn.finished', session_id: 'first', turn_id: turnID, data });
+}
+
+const writerRejection = { reason: 'persistence_error', prompt_rejected: true };
+
+for (const early of [true, false]) {
+  test('a writer rejection keeps the original local draft ' + (early ? 'before' : 'after') + ' admission reply', async () => {
+    const current = fixture();
+    const text = '  原文\n保留  ';
+    current.edit(text);
+    const sent = current.send();
+    if (early) finish(current, writerRejection);
+    current.requests[0].resolve({ accepted: true });
+    await sent;
+    current.select('second');
+    current.edit('另一会话');
+    if (!early) finish(current, writerRejection);
+    assert.equal(current.app.state().sessions.first.draft, text);
+    assert.equal(current.app.state().sessions.second.draft, '另一会话');
+    assert.equal(current.calls.length, 1);
+    current.select('first');
+    current.edit('');
+    finish(current, writerRejection);
+    assert.equal(current.app.state().sessions.first.draft, '');
+  });
+}
+
+test('late errors, other turns and edits never restore an old prompt', async () => {
+  for (const variant of ['late', 'edit', 'erase', 'other', 'complete']) {
+    const current = fixture();
+    current.edit('old');
+    const sent = current.send();
+    current.requests[0].resolve({ accepted: true });
+    await sent;
+    if (variant === 'edit' || variant === 'erase') current.edit('new');
+    if (variant === 'erase') current.edit('');
+    if (variant === 'other') finish(current, writerRejection, 'unrelated');
+    else if (variant === 'late') finish(current, { reason: 'persistence_error', error: 'Reopen the session' });
+    else {
+      if (variant === 'complete') finish(current, { reason: 'completed' });
+      finish(current, writerRejection);
+    }
+    assert.equal(current.app.state().sessions.first.draft, variant === 'edit' ? 'new' : '', variant);
+  }
 });

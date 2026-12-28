@@ -138,6 +138,21 @@ test('history behind a just admitted prompt cannot erase its only copy', () => {
   assert.deepEqual(state.sessions.s.messages.map(message => message.content), ['hello', 'a']);
 });
 
+test('writer rejection after snapshot replay removes only the unsent copy of a repeated prompt', () => {
+  const snapshot = liveSnapshot(3, '');
+  snapshot.messages[1] = { id: 'pending', role: 'user', turn_id: 'host-turn', completed: true,
+    source: 'runtime', message_id: 'pending-prompt', content: 'hello' };
+  let state = synchronize(initialState(), snapshot);
+  state = deliver(state, 4, 0, '', {
+    type: 'user_message', turn_id: 'host-turn', data: { message_id: 'pending-prompt', content: 'hello' },
+  });
+  assert.deepEqual(state.sessions.s.messages.map(m => m.id), ['question', 'pending']);
+  state = deliver(state, 5, 0, '', {
+    type: 'turn.finished', turn_id: 'host-turn', data: { reason: 'persistence_error', prompt_rejected: true },
+  });
+  assert.deepEqual(state.sessions.s.messages.map(m => m.id), ['question']);
+});
+
 test('initial history absorbs its own replay from zero when the first snapshot fails', () => {
   let state = reducer(initialState(), {
     type: 'SESSION_UPSERT', session: { id: 's', live: true, status: 'restoring' },

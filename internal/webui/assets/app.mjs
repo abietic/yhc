@@ -2070,6 +2070,21 @@ function updateDraft(value) {
   promptSuggestion.dismiss();
 }
 
+// The renderer may receive turn.finished before or after the HTTP reply.
+// Only the submitting tab has the local, unedited text for this client turn.
+function settleTurnDraft(event) {
+  if (event.type !== 'turn.finished') return;
+  const id = event.session_id;
+  const attempt = turnDraftAttempts.get(id);
+  if (!attempt || attempt.clientTurnID !== event.turn_id) return;
+  const rejected = event.data?.prompt_rejected === true && event.data.reason === 'persistence_error';
+  attempt.finished = true;
+  if (rejected || attempt.accepted) turnDraftAttempts.delete(id);
+  if (rejected && attempt.accepted && state.sessions[id]?.draft === '') {
+    dispatch({ type: 'SESSION_DRAFT', id, draft: attempt.draft });
+  }
+}
+
 async function send(event) {
   event.preventDefault();
   if (agentConversationView.isOpen()) return;
@@ -2115,8 +2130,9 @@ async function send(event) {
       }
       return;
     }
-    if (turnDraftAttempts.has(current.id)) return;
-    const attempt = { prompt, clientTurnID: crypto.randomUUID() };
+    const pending = turnDraftAttempts.get(current.id);
+    if (pending && !pending.accepted) return;
+    const attempt = { prompt, clientTurnID: crypto.randomUUID(), draft: current.draft };
     turnDraftAttempts.set(current.id, attempt);
     try {
       await api('startTurn', {
@@ -2125,12 +2141,15 @@ async function send(event) {
         clientTurnID: attempt.clientTurnID,
       });
       if (canClearSubmittedDraft(turnDraftAttempts.get(current.id), attempt, state.sessions[current.id]?.draft)) {
+        attempt.accepted = true;
         dispatch({ type: 'SESSION_DRAFT', id: current.id, draft: '' });
       }
     } catch (error) {
       throw sessionScopedError(error, current.id);
     } finally {
-      if (turnDraftAttempts.get(current.id) === attempt) turnDraftAttempts.delete(current.id);
+      if ((!attempt.accepted || attempt.finished) && turnDraftAttempts.get(current.id) === attempt) {
+        turnDraftAttempts.delete(current.id);
+      }
     }
     return;
   }
@@ -2700,6 +2719,7 @@ function handleEventStream(payload) {
   if (payload.kind === 'event') {
     stream.retries = 0;
     dispatch({ type: 'EVENT', event: payload.event });
+    settleTurnDraft(payload.event);
     if (payload.event.type === 'session.closed') stopStream(payload.sessionID);
     if (['terminal', 'turn.finished'].includes(payload.event.type)) {
       void loadExecutionSettings(payload.sessionID);
