@@ -415,7 +415,13 @@ func selectReverseMessagePage(
 	before := boundary.BeforeOffset
 	validBefore := boundary.ValidRecordsBefore
 	ordinalKnown := boundary.OrdinalKnown
-	for before > 0 && len(*selected) < limit {
+	for before > 0 {
+		// A first-turn checkpoint can be the only record before a full
+		// page. Only look ahead if the prefix could fit in the read budget.
+		full := len(*selected) == limit
+		if full && before > maxBytes-result.BytesRead {
+			break
+		}
 		line, start, end, bytesRead, complete, err := readTranscriptLineBefore(
 			file,
 			before,
@@ -436,11 +442,17 @@ func selectReverseMessagePage(
 			result.Next.OrdinalKnown = ordinalKnown
 			return nil
 		}
-		before = start
 		if len(bytes.TrimSpace(line)) == 0 {
+			before = start
 			continue
 		}
 		entry, decodeErr := decodeMessagePageRecord(line)
+		// Leave every other record for the next page, including rich
+		// prompts, lifecycle boundaries and any errors they may report.
+		if full && (decodeErr != nil || entry.Kind != "metadata" || entry.Message != nil || entryContainsMediaRefs(entry)) {
+			break
+		}
+		before = start
 		if decodeErr != nil {
 			if bytes.Contains(line, []byte(`"user_prompt"`)) ||
 				bytes.Contains(line, []byte(`"prompt_messages"`)) ||
