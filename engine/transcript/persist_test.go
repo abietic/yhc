@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -287,10 +288,18 @@ func TestP300TUILegalImageTurnExceedsTranscriptScannerBudget(t *testing.T) {
 	}
 
 	recorder := NewRecorder("p30-inline-media", t.TempDir())
-	if err := recorder.RecordMessages([]*schema.Message{message}); err != nil {
+	if err := recorder.RecordMessages([]*schema.Message{message}); !errors.Is(err, ErrRecordTooLarge) || IsDurabilityUncertain(err) {
+		t.Fatalf("oversized inline prompt: %v", err)
+	}
+	if err := recorder.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := recorder.Flush(); err != nil {
+	// Older writers could persist this record. Keep the diagnostic on read.
+	raw, err := json.Marshal(recordEntry{Kind: "user", Message: message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recorder.Path(), append(raw, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(recorder.Path())
@@ -301,14 +310,8 @@ func TestP300TUILegalImageTurnExceedsTranscriptScannerBudget(t *testing.T) {
 		t.Fatalf("encoded record size = %d, want > %d", info.Size(), scannerBudget)
 	}
 
-	loaded, err := recorder.LoadFull()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded.Messages) != 0 ||
-		len(loaded.Corruptions) != 1 ||
-		!strings.Contains(loaded.Corruptions[0].Err.Error(), "token too long") {
-		t.Fatalf("load result messages=%d corruptions=%#v", len(loaded.Messages), loaded.Corruptions)
+	if loaded, err := recorder.LoadFull(); !errors.Is(err, ErrRecordTooLarge) || loaded != nil {
+		t.Fatalf("oversized legacy record: got prefix=%t, error=%v", loaded != nil, err)
 	}
 }
 

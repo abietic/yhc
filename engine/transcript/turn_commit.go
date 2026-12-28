@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -161,15 +160,10 @@ func (r *Recorder) encodeTurnLocked(turn TurnCommit, answer *recordEntry) ([]byt
 		return recordEntry{Timestamp: time.Now().UTC(), Kind: "metadata", MetaKey: m.Key, MetaValue: m.Value}
 	}
 	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
 	endOfMarker := 0
 	for i, entry := range []recordEntry{metadata(turn.Settlement), *answer, metadata(turn.Completed)} {
-		start := buf.Len()
-		if err := encodeNewTranscriptEntry(encoder, entry); err != nil {
+		if err := encodeNewTranscriptEntry(&buf, entry); err != nil {
 			return nil, nil, err
-		}
-		if buf.Len()-start > maxTranscriptLine {
-			return nil, nil, errors.New("turn record exceeds transcript reader limit")
 		}
 		if i == 0 {
 			endOfMarker = buf.Len()

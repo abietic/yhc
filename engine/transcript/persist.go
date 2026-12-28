@@ -478,6 +478,14 @@ func loadTranscriptFileContext(
 
 const maxTranscriptLine = 8 * 1024 * 1024
 
+// ErrIncompleteScan distinguishes an unread suffix from a malformed line
+// the reader could skip before continuing to EOF.
+var ErrIncompleteScan = errors.New("incomplete transcript scan")
+
+// ErrRecordTooLarge means a single encoded JSONL record exceeds the reader's
+// budget. New writes reject the record before appending any of its bytes.
+var ErrRecordTooLarge = errors.New("transcript record exceeds the 8 MiB reader limit")
+
 func loadTranscriptFileContextMode(
 	ctx context.Context,
 	path string,
@@ -694,25 +702,16 @@ func loadTranscriptFileContextMode(
 			}
 		}
 	}
+	// Unlike a malformed line, a stopped scanner loses every subsequent
+	// entry, including checkpoints, permissions and settled tool results.
+	// A hash of the unread suffix cannot make that prefix safe to resume.
 	if err := scanner.Err(); err != nil {
-		// Scanner errors (e.g., line too long) are recorded as corruption at the
-		// end but we still return what we recovered so far.
-		result.Corruptions = append(result.Corruptions, CorruptionInfo{
-			Line: lineNum + 1,
-			Err:  fmt.Errorf("scanner: %w", err),
-		})
+		if errors.Is(err, bufio.ErrTooLong) {
+			err = ErrRecordTooLarge
+		}
+		return nil, nil, fmt.Errorf("%w at line %d: %w", ErrIncompleteScan, lineNum+1, err)
 	}
-	revisionComplete := true
-	if _, err := io.Copy(revisionHash, f); err != nil {
-		revisionComplete = false
-		result.Corruptions = append(result.Corruptions, CorruptionInfo{
-			Line: lineNum + 1,
-			Err:  fmt.Errorf("revision fingerprint: %w", err),
-		})
-	}
-	if revisionComplete {
-		result.Revision = TranscriptRevision(fmt.Sprintf("sha256:%x", revisionHash.Sum(nil)))
-	}
+	result.Revision = TranscriptRevision(fmt.Sprintf("sha256:%x", revisionHash.Sum(nil)))
 	for index, message := range result.Messages {
 		if binding, ok := mediaMessages[message]; ok {
 			result.MediaMessageIndexes = append(
@@ -1338,7 +1337,6 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 		return err
 	}
 
-	enc := json.NewEncoder(temp)
 	for index := range rewrittenEntries {
 		if err := ensureTranscriptEntryIdentity(&rewrittenEntries[index]); err != nil {
 			_ = temp.Close()
@@ -1348,7 +1346,7 @@ func (r *Recorder) replaceLocked(messages []*schema.Message, replacements []Repl
 			_ = temp.Close()
 			return err
 		}
-		if err := encodeNewTranscriptEntry(enc, rewrittenEntries[index]); err != nil {
+		if err := encodeNewTranscriptEntry(temp, rewrittenEntries[index]); err != nil {
 			_ = temp.Close()
 			return err
 		}
@@ -1667,6 +1665,13 @@ func (r *Recorder) encodeEntryAtRevisionLocked(entry recordEntry, operation stri
 	if err := r.attachAssistantOriginsLocked(&entry); err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
 	}
+	data, err := marshalTranscriptLine(entry)
+	if err != nil {
+		if errors.Is(err, ErrRecordTooLarge) {
+			return fmt.Errorf("%s: %w", operation, err)
+		}
+		return r.failedEntryWriteLocked(operation, err)
+	}
 	release, err := r.lockAppendLocked(expected)
 	if err != nil {
 		// A lost descriptor used to surface at Encode. Preserve the
@@ -1677,7 +1682,7 @@ func (r *Recorder) encodeEntryAtRevisionLocked(entry recordEntry, operation stri
 		return fmt.Errorf("%s: %w", operation, err)
 	}
 	defer release()
-	if err := json.NewEncoder(r.file).Encode(entry.persistable()); err != nil {
+	if _, err := r.file.Write(data); err != nil {
 		return r.failedEntryWriteLocked(operation, err)
 	}
 	if r.writer != nil {
@@ -1708,11 +1713,29 @@ func (r *Recorder) failedEntryWriteLocked(operation string, err error) error {
 	return &DurabilityUncertainError{Operation: operation, Err: err}
 }
 
-func encodeNewTranscriptEntry(enc *json.Encoder, entry recordEntry) error {
+// Check the actual stored representation, including escapes, private origin
+// bindings and the newline consumed by bufio.Scanner. Never truncate a record.
+func marshalTranscriptLine(entry recordEntry) ([]byte, error) {
+	data, err := json.Marshal(entry.persistable())
+	if err != nil {
+		return nil, err
+	}
+	if len(data) >= maxTranscriptLine {
+		return nil, ErrRecordTooLarge
+	}
+	return append(data, '\n'), nil
+}
+
+func encodeNewTranscriptEntry(w io.Writer, entry recordEntry) error {
 	if err := ensureTranscriptEntryIdentity(&entry); err != nil {
 		return err
 	}
-	return enc.Encode(entry.persistable())
+	data, err := marshalTranscriptLine(entry)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
 }
 
 func (e recordEntry) persistable() recordEntry {
@@ -1876,9 +1899,8 @@ func (r *Recorder) AtomicReplace(messages []*schema.Message) error {
 		return err
 	}
 
-	enc := json.NewEncoder(f)
 	for index := range rewrittenEntries {
-		if err := encodeNewTranscriptEntry(enc, rewrittenEntries[index]); err != nil {
+		if err := encodeNewTranscriptEntry(f, rewrittenEntries[index]); err != nil {
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
 			return err
@@ -2104,8 +2126,6 @@ func (r *Recorder) branchProjectionWithState(
 		return nil, fmt.Errorf("set temp file mode: %w", err)
 	}
 
-	enc := json.NewEncoder(f)
-
 	// Write messages.
 	for _, selected := range messagesToCopy {
 		entry := recordEntry{
@@ -2129,7 +2149,7 @@ func (r *Recorder) branchProjectionWithState(
 			_ = f.Close()
 			return nil, fmt.Errorf("bind branch assistant origin: %w", err)
 		}
-		if err := encodeNewTranscriptEntry(enc, entry); err != nil {
+		if err := encodeNewTranscriptEntry(f, entry); err != nil {
 			_ = f.Close()
 			_ = os.Remove(tmpPath)
 			return nil, fmt.Errorf("encode message: %w", err)
@@ -2137,7 +2157,7 @@ func (r *Recorder) branchProjectionWithState(
 	}
 
 	if len(state.Replacements) > 0 {
-		if err := encodeNewTranscriptEntry(enc, recordEntry{
+		if err := encodeNewTranscriptEntry(f, recordEntry{
 			Timestamp:    time.Now().UTC(),
 			Kind:         "content-replacement",
 			Replacements: cloneReplacements(state.Replacements),
@@ -2150,7 +2170,7 @@ func (r *Recorder) branchProjectionWithState(
 		if len(snapshot) == 0 {
 			continue
 		}
-		if err := encodeNewTranscriptEntry(enc, recordEntry{
+		if err := encodeNewTranscriptEntry(f, recordEntry{
 			Timestamp:  time.Now().UTC(),
 			Kind:       "file-history-snapshot",
 			FileStates: cloneFileStates(snapshot),
@@ -2161,7 +2181,7 @@ func (r *Recorder) branchProjectionWithState(
 	}
 
 	// Write parent session metadata to record lineage.
-	if err := encodeNewTranscriptEntry(enc, recordEntry{
+	if err := encodeNewTranscriptEntry(f, recordEntry{
 		Timestamp: time.Now().UTC(),
 		Kind:      "metadata",
 		MetaKey:   "parent_session_id",
@@ -2173,7 +2193,7 @@ func (r *Recorder) branchProjectionWithState(
 	}
 
 	// Write branch point metadata.
-	if err := encodeNewTranscriptEntry(enc, recordEntry{
+	if err := encodeNewTranscriptEntry(f, recordEntry{
 		Timestamp: time.Now().UTC(),
 		Kind:      "metadata",
 		MetaKey:   "branch_point",
@@ -2191,7 +2211,7 @@ func (r *Recorder) branchProjectionWithState(
 		if timestamp.IsZero() {
 			timestamp = time.Now().UTC()
 		}
-		if err := encodeNewTranscriptEntry(enc, recordEntry{
+		if err := encodeNewTranscriptEntry(f, recordEntry{
 			Timestamp: timestamp,
 			Kind:      "metadata",
 			MetaKey:   metadata.Key,

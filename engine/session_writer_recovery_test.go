@@ -508,7 +508,11 @@ func testBusySessionWriter(t *testing.T, dir, backend, cut string, config QueryE
 // change to the authoritative transcript.
 func appendLegacyAnswer(t *testing.T, dir, backend string) {
 	t.Helper()
-	line := `{"kind":"assistant","message":{"role":"assistant","content":"foreign"}}` + "\n"
+	appendLegacyTranscriptLine(t, dir, backend, `{"kind":"assistant","message":{"role":"assistant","content":"foreign"}}`+"\n")
+}
+
+func appendLegacyTranscriptLine(t *testing.T, dir, backend, line string) {
+	t.Helper()
 	if backend == "sqlite" {
 		cmd := exec.CommandContext(t.Context(), "python3", "-B", "-c", `
 import sys

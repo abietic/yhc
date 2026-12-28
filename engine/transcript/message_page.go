@@ -20,7 +20,7 @@ import (
 const (
 	maxMessagePageLimit     = 128
 	defaultMessagePageBytes = int64(2 * 1024 * 1024)
-	maxMessagePageBytes     = int64(8 * 1024 * 1024)
+	maxMessagePageBytes     = int64(maxTranscriptLine)
 	messagePageReadChunk    = int64(4 * 1024)
 )
 

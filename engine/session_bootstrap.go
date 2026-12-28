@@ -38,6 +38,10 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 				e.messages = repaired
 			}
 		}
+	} else if errors.Is(err, transcript.ErrIncompleteScan) {
+		// Never bind a new writer to a prefix. Explicit resume can still
+		// select a different, fully readable session.
+		e.inputCoordinatorErr = err
 	}
 	e.bindSessionUsage(loadedTranscript)
 	e.bindSessionPreviewHistory(e.messages, loadedTranscript)
@@ -45,6 +49,9 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 }
 
 func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, construction queryEngineConstructionOptions) {
+	if e.inputCoordinatorErr != nil {
+		return
+	}
 	config := e.config
 	scope := RuntimeInputScope{SessionID: config.SessionID, ThreadID: config.ThreadID, AgentID: config.AgentID}
 	e.projectGraphCheckpoint, e.projectGraphCheckpointErr = newProjectGraphCheckpointBinding(
