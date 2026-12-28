@@ -537,8 +537,12 @@ func (s *session) restorePendingProjectGraph() (*InteractionSnapshot, error) {
 func (s *session) runTurn(ctx context.Context, turnID, prompt string) {
 	defer s.wg.Done()
 	reason, err := s.drivePendingProjectGraph(ctx, turnID)
+	var rejected bool
 	if err == nil {
 		events, terminal := s.engine.SubmitMessage(ctx, prompt)
+		// The HTTP acknowledgement only reserved a turn. Never offer to
+		// restore input based on a later checkpoint or tool failure.
+		rejected = terminal.Reason == engine.TerminalPersistenceError && engine.IsSessionWriterConflict(terminal.Err)
 		reason, err = s.driveEvents(ctx, turnID, events, terminal)
 	}
 	if reason == "" {
@@ -550,7 +554,7 @@ func (s *session) runTurn(ctx context.Context, turnID, prompt string) {
 			reason = engine.TerminalCompleted
 		}
 	}
-	s.finishTurn(turnID, reason, err)
+	s.finishSubmittedTurn(turnID, reason, err, rejected)
 }
 
 func (s *session) drivePendingProjectGraph(
@@ -677,11 +681,11 @@ func (s *session) resolveProjectGraphPermission(
 	return nil
 }
 
-func (s *session) finishTurn(
-	turnID string,
-	reason engine.TerminalReason,
-	err error,
-) {
+func (s *session) finishTurn(turnID string, reason engine.TerminalReason, err error) {
+	s.finishSubmittedTurn(turnID, reason, err, false)
+}
+
+func (s *session) finishSubmittedTurn(turnID string, reason engine.TerminalReason, err error, rejected bool) {
 	s.turnAdmissionMu.Lock()
 	defer s.turnAdmissionMu.Unlock()
 	ownedImmediateCancel := s.ownsImmediateCancel(turnID)
@@ -708,10 +712,11 @@ func (s *session) finishTurn(
 	s.updatedAt = time.Now().UTC()
 	s.lastError = errText
 	s.mu.Unlock()
-	s.publishSynthetic("turn.finished", turnID, map[string]any{
-		"reason": reason,
-		"error":  errText,
-	})
+	data := map[string]any{"reason": reason, "error": errText}
+	if rejected && reason == engine.TerminalPersistenceError && engine.IsSessionWriterConflict(err) {
+		data["prompt_rejected"] = true
+	}
+	s.publishSynthetic("turn.finished", turnID, data)
 	if status == "idle" {
 		s.startNextRuntimeItemLocked()
 	}
