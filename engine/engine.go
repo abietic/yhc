@@ -802,17 +802,13 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			return events, terminal
 		}
 		run := e.currentSessionRunState()
+		emitter.release = func() {
+			run.finishTurn()
+			e.endPlanTurn(turnID)
+		}
 		go func() {
 			defer close(events)
 			defer emitter.Close()
-			cleanedUp := false
-			defer func() {
-				if cleanedUp {
-					return
-				}
-				run.finishTurn()
-				e.endPlanTurn(turnID)
-			}()
 			run.startTurn()
 
 			execution := e.executeCommand(ctx, prompt, turnID, emitter.Emit)
@@ -823,13 +819,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				Type:          EventCommandResult,
 				CommandResult: execution.result,
 			})
-			// Terminal visibility is the caller's follow-up boundary. Release
-			// runtime admission and observable session activity before
-			// publishing it, while retaining the submit-time event identity.
-			run.finishTurn()
 			end := emitter.checkpointCommand(execution.terminal())
-			e.endPlanTurn(turnID)
-			cleanedUp = true
 			emitter.publishTurnEnd(end, nil)
 		}()
 		return events, Terminal{}
@@ -853,6 +843,12 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}()
 		return events, terminal
 	}
+	ownsAdmittedPrompt = false
+	releaseAdmission := func() {
+		e.releaseAdmittedPrompt(admittedPrompt)
+		e.endPlanTurn(turnID)
+	}
+	emitter.release = releaseAdmission
 	if isGraphResume {
 		// A ProjectGraph permission decision resumes the same logical Goal
 		// turn through a fresh query transport turn. Rebind the retained
@@ -874,7 +870,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		go func() {
 			defer close(events)
 			defer emitter.Close()
-			defer e.endPlanTurn(turnID)
 			emitter.publishTurnEnd(decideTurnEnd(terminal, false), nil)
 		}()
 		return events, terminal
@@ -905,7 +900,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	}
 	if restoreContextErr != nil {
 		e.releaseRuntimeItem(initialRuntimeItemID)
-		e.endPlanTurn(turnID)
+		emitter.Close()
 		terminal := Terminal{Reason: TerminalPersistenceError, Err: restoreContextErr}
 		go func() { defer close(events); events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal} }()
 		return events, terminal
@@ -923,7 +918,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			go func() {
 				defer close(events)
 				defer emitter.Close()
-				defer e.endPlanTurn(turnID)
 				emitter.Emit(QueryEvent{
 					Type:         EventTerminal,
 					TerminalInfo: &terminal,
@@ -944,7 +938,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		go func() {
 			defer close(events)
 			defer emitter.Close()
-			defer e.endPlanTurn(turnID)
 			emitter.Emit(QueryEvent{
 				Type:         EventTerminal,
 				TerminalInfo: &terminal,
@@ -966,7 +959,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			go func() {
 				defer close(events)
 				defer emitter.Close()
-				defer e.endPlanTurn(turnID)
 				emitter.Emit(QueryEvent{
 					Type:         EventTerminal,
 					TerminalInfo: &terminal,
@@ -985,7 +977,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			go func() {
 				defer close(events)
 				defer emitter.Close()
-				defer e.endPlanTurn(turnID)
 				emitter.Emit(QueryEvent{
 					Type:         EventTerminal,
 					TerminalInfo: &terminal,
@@ -1015,7 +1006,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			go func() {
 				defer close(events)
 				defer emitter.Close()
-				defer e.endPlanTurn(turnID)
 				emitter.Emit(QueryEvent{
 					Type:         EventTerminal,
 					TerminalInfo: &terminal,
@@ -1034,7 +1024,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				go func() {
 					defer close(events)
 					defer emitter.Close()
-					defer e.endPlanTurn(turnID)
 					emitter.Emit(QueryEvent{
 						Type:         EventTerminal,
 						TerminalInfo: &terminal,
@@ -1052,6 +1041,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	e.abortController = turnAbortController
 	inputCoordinator := e.inputCoordinator
 	run := e.sessionRunState
+	notifications := e.config.NotifyManager
 	runtimeInputScope := RuntimeInputScope{
 		SessionID: e.config.SessionID,
 		ThreadID:  e.config.ThreadID,
@@ -1059,22 +1049,18 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	}
 	e.mu.Unlock()
 
-	if admittedPrompt != nil {
-		ownsAdmittedPrompt = false
+	emitter.release = func() {
+		if isGraphResume {
+			inputCoordinator.releaseGraphResults()
+		}
+		run.finishTurn()
+		e.finishRuntimeInputTurn(turnAbortController, inputCoordinator, runtimeInputScope)
+		cancelRunDeadline()
+		releaseAdmission()
 	}
 	go func() {
 		defer close(events)
 		defer emitter.Close()
-		defer e.endPlanTurn(turnID)
-		if admittedPrompt != nil {
-			defer e.releaseAdmittedPrompt(admittedPrompt)
-		}
-		defer cancelRunDeadline()
-		defer e.finishRuntimeInputTurn(
-			turnAbortController,
-			inputCoordinator,
-			runtimeInputScope,
-		)
 		bufferedHookStatuses := make([]QueryEvent, 0)
 		queryCtx := containment.WithSnapshot(ctx, e.executionPolicy)
 		queryCtx = hooks.WithHookTurnID(queryCtx, turnID)
@@ -1094,7 +1080,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			emitter.Emit(event)
 		})
 		run.startTurn()
-		defer run.finishTurn()
 		if initialRuntimeItemID != "" {
 			emitter.Emit(QueryEvent{
 				Type: EventCommandLifecycle,
@@ -1622,7 +1607,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		ownsGoal := emitter.ownsGoalTurn()
 		graphBatchEnd := -1
 		if isGraphResume {
-			defer inputCoordinator.releaseGraphResults()
 			params.recordGraphResults = func(round projectGraphRound, tool canonicalToolRoundResult, previous *graphResultReceipt) error {
 				messages := history.Messages()
 				if transcriptNeedsCheckpoint || transcriptPersistenceErr != nil ||
@@ -1982,8 +1966,8 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 
 		finishPromptHooks()
-		if emitter.publishTurnEnd(end, goalAnswer) && e.config.NotifyManager != nil {
-			notify.NotifyCompletion(e.config.NotifyManager, emitter.identity.SessionID, "Turn completed")
+		if emitter.publishTurnEnd(end, goalAnswer) && notifications != nil {
+			notify.NotifyCompletion(notifications, emitter.identity.SessionID, "Turn completed")
 		}
 	}()
 

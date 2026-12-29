@@ -503,12 +503,25 @@ func writeGoalGraph(t *testing.T, eng *QueryEngine, model *canonicalScriptModel,
 	if _, err := eng.goalService.create(goalCreateRequest{Objective: "one verified write", TokenBudget: &budget}); err != nil {
 		t.Fatal(err)
 	}
-	events, _ := eng.SubmitMessage(t.Context(), "write after approval")
-	for event := range events {
-		if event.Type == EventTerminal && event.TerminalInfo.Reason != TerminalWaitingInput {
-			t.Fatalf("initial terminal: %+v", event.TerminalInfo)
+	initial, _ := eng.SubmitMessage(t.Context(), "write after approval")
+	// The UI may act on waiting_input without first waiting for channel close.
+	for {
+		event, ok := <-initial
+		if !ok {
+			t.Fatal("missing permission wait terminal")
+		}
+		if event.Type == EventTerminal {
+			if event.TerminalInfo == nil || event.TerminalInfo.Reason != TerminalWaitingInput {
+				t.Fatalf("initial terminal: %+v", event.TerminalInfo)
+			}
+			break
 		}
 	}
+	defer func() {
+		for event := range initial {
+			t.Errorf("unexpected event after permission wait: %s", event.Type)
+		}
+	}()
 	if cut == "waiting-edit" || cut == "waiting-stop" {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
@@ -527,7 +540,7 @@ func writeGoalGraph(t *testing.T, eng *QueryEngine, model *canonicalScriptModel,
 		t.Fatal("approval rejected")
 	}
 	item := mustClaimGraphDecision(t, eng)
-	events, _ = eng.SubmitRuntimeItem(t.Context(), item)
+	events, _ := eng.SubmitRuntimeItem(t.Context(), item)
 	var stream []QueryEvent
 	var finished, terminals, completed int
 	for event := range events {
