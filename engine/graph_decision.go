@@ -33,12 +33,21 @@ func graphBatchReviewError(requestID string) error {
 // settles. Do not publish an unanswerable prompt or rewrite the old claim.
 // Both recovery paths call this before publishing the new coordinator.
 func (c *RuntimeInputCoordinator) validateRestoredGraphDecision(checkpoint *projectGraphCheckpointStore) error {
+	// The same interrupt can be approved again after a cancelled claim.
+	// A rolled-back ledger must not revive the earlier approval.
+	var retired uint64
+	if saved := c.controls.interrupt; saved != nil {
+		retired = saved.RetiredDecisionSequence
+		if c.nextSequence < retired {
+			return errGraphDecisionUnbound
+		}
+	}
 	for _, item := range c.items {
 		if item.Kind != RuntimeItemPermissionDecision {
 			continue
 		}
 		active, ok := checkpoint.ActiveInterrupt()
-		if !ok || item.ID != projectGraphPermissionDecisionItemID(active) || item.PermissionDecision == nil ||
+		if !ok || item.Sequence <= retired || item.ID != projectGraphPermissionDecisionItemID(active) || item.PermissionDecision == nil ||
 			validateProjectGraphResumeDecision(active, *item.PermissionDecision) != nil {
 			return errGraphDecisionUnbound
 		}

@@ -536,34 +536,6 @@ func TestP462FallbackNoticeRejectsIncompleteOrUnsafeAttempt(t *testing.T) {
 	}
 }
 
-func TestHeadlessTerminalSurvivesLateCancellation(t *testing.T) {
-	for _, tc := range []struct {
-		reason       engine.TerminalReason
-		err          error
-		status, code string
-		exit         int
-	}{
-		{engine.TerminalCompleted, nil, "completed", "", ExitSuccess},
-		{engine.TerminalModelError, errors.New("failed"), "failed", "runtime_error", ExitFailure},
-		{engine.TerminalPersistenceError, context.Canceled, "failed", "runtime_error", ExitFailure},
-		{engine.TerminalAbortedTools, nil, "cancelled", "cancelled", ExitCancelled},
-		{engine.TerminalWaitingInput, nil, "failed", "waiting_input", ExitFailure},
-		{engine.TerminalBlockingLimit, nil, "failed", "runtime_error", ExitFailure},
-	} {
-		t.Run(string(tc.reason), func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			events := make(chan engine.QueryEvent, 1)
-			events <- engine.QueryEvent{Type: engine.EventTerminal, TerminalInfo: &engine.Terminal{Reason: tc.reason, Err: tc.err}}
-			close(events)
-			result, err := collectHeadlessEventsWithObserver(ctx, io.Discard, events, func(engine.QueryEvent) error { cancel(); return nil })
-			if err != nil || result.TerminalReason != string(tc.reason) || result.Status != tc.status || result.ErrorCode != tc.code || result.ExitCode != tc.exit {
-				t.Fatalf("result=%+v, err=%v", result, err)
-			}
-		})
-	}
-}
-
 func TestHeadlessCancellationUsesExit130(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -634,6 +606,34 @@ func TestParseHeadlessOutputFormatAcceptsJSONL(t *testing.T) {
 	if _, err := parseOutputFormat("ndjson"); err == nil ||
 		!strings.Contains(err.Error(), "text, json, or jsonl") {
 		t.Fatalf("unsupported output format error = %v", err)
+	}
+}
+
+func TestHeadlessTerminalSurvivesLateCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		reason       engine.TerminalReason
+		err          error
+		status, code string
+		exit         int
+	}{
+		{engine.TerminalCompleted, nil, "completed", "", ExitSuccess},
+		{engine.TerminalModelError, errors.New("failed"), "failed", "runtime_error", ExitFailure},
+		{engine.TerminalPersistenceError, context.Canceled, "failed", "runtime_error", ExitFailure},
+		{engine.TerminalAbortedTools, nil, "cancelled", "cancelled", ExitCancelled},
+		{engine.TerminalWaitingInput, nil, "failed", "waiting_input", ExitFailure},
+		{engine.TerminalBlockingLimit, nil, "failed", "runtime_error", ExitFailure},
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			events := make(chan engine.QueryEvent, 1)
+			events <- engine.QueryEvent{Type: engine.EventTerminal, TerminalInfo: &engine.Terminal{Reason: tc.reason, Err: tc.err}}
+			close(events)
+			result, err := collectHeadlessEventsWithObserver(ctx, io.Discard, events, func(engine.QueryEvent) error { cancel(); return nil })
+			if err != nil || result.TerminalReason != string(tc.reason) || result.Status != tc.status || result.ErrorCode != tc.code || result.ExitCode != tc.exit {
+				t.Fatalf("result=%+v, err=%v", result, err)
+			}
+		})
 	}
 }
 

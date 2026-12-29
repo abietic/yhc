@@ -827,7 +827,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			// runtime admission and observable session activity before
 			// publishing it, while retaining the submit-time event identity.
 			run.finishTurn()
-			end := emitter.checkpointTerminal(decideTurnEnd(Terminal{Reason: TerminalCompleted}, false))
+			end := emitter.checkpointTerminal(decideTurnEnd(execution.terminal(), false))
 			e.endPlanTurn(turnID)
 			cleanedUp = true
 			emitter.publishTurnEnd(end, nil)
@@ -4637,10 +4637,16 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 				)
 			}
 			restoredGraphInterrupt = &active
-		} else if resumed.Metadata.GraphInterrupt != nil {
-			return nil, fmt.Errorf(
-				"restore project graph checkpoint: session metadata has no opaque checkpoint",
-			)
+		} else if saved := resumed.Metadata.GraphInterrupt; saved != nil {
+			// The unstarted claim was settled before the sidecar was
+			// removed. Only this explicit retirement can outlive it.
+			if saved.RetiredDecisionSequence > 0 && resumed.Metadata.Status == "interrupted" && !restoredGraphCheckpoint.HasOpaqueCheckpoint() {
+				resumed.Metadata.GraphInterrupt = nil
+			} else {
+				return nil, fmt.Errorf(
+					"restore project graph checkpoint: session metadata has no opaque checkpoint",
+				)
+			}
 		}
 	} else if resumed.Metadata.GraphInterrupt != nil {
 		return nil, fmt.Errorf(

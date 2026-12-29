@@ -27,8 +27,12 @@ func (e *QueryEngine) checkpointTurnEnd(
 ) error {
 	waiting := end.status == RuntimeThreadWaitingInput
 	if decisionID != "" && !waiting {
-		if err := e.checkpointGraphRetirement(messages, coordinator, decisionID); err != nil {
+		retired, err := e.checkpointGraphRetirement(messages, coordinator, decisionID)
+		if err != nil {
 			return fmt.Errorf("persist graph settlement: %w", err)
+		}
+		if retired {
+			decisionID = ""
 		}
 	} else if decisionID != "" || end.commitGoal || !waiting && graph.HasOpaqueCheckpoint() {
 		if err := e.persistSessionCheckpointMessages("running", messages); err != nil {
@@ -55,14 +59,14 @@ func (e *QueryEngine) checkpointTurnEnd(
 
 // The submitted turn still holds the session writer. Bind the interruption
 // marker to its exact decision, never to an unverified replacement.
-func (e *QueryEngine) checkpointGraphRetirement(messages []*schema.Message, c *RuntimeInputCoordinator, id string) error {
+func (e *QueryEngine) checkpointGraphRetirement(messages []*schema.Message, c *RuntimeInputCoordinator, id string) (bool, error) {
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
 	recorder, meta, err := e.sessionCheckpointLocked("interrupted", messages, e.goalState, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	c.mu.Lock()
 	item, ok := runtimeItemByID(c.items, id)
@@ -72,10 +76,21 @@ func (e *QueryEngine) checkpointGraphRetirement(messages []*schema.Message, c *R
 	if !ok || !reserved || item.PermissionDecision == nil ||
 		proof.receipt != nil && proof.receipt.DecisionID != id ||
 		meta.GraphInterrupt != nil && meta.GraphInterrupt.RequestID != item.PermissionDecision.RequestID {
-		return errRuntimeInputChanged
+		return false, errRuntimeInputChanged
+	}
+	if item.State == RuntimeItemProcessing && proof.receipt == nil && meta.GraphInterrupt != nil {
+		// No dispatch took place. Retire the claim first, leaving the
+		// original interrupt identifiable until the sidecar is removed.
+		// A crash here must never turn the cancelled claim into approval.
+		if err := c.Settle(id); err != nil {
+			return false, err
+		}
+		meta.GraphInterrupt.RetiredDecisionSequence = item.Sequence
+		meta.PendingRequestIDs = proof.withoutRequest(meta.PendingRequestIDs)
+		return true, e.writeSessionCheckpointLocked(recorder, meta)
 	}
 	proof.markSettlement(meta)
-	return e.writeSessionCheckpointLocked(recorder, meta)
+	return false, e.writeSessionCheckpointLocked(recorder, meta)
 }
 
 // persistSessionCheckpoint appends one self-contained execution-context
@@ -288,6 +303,10 @@ func (e *QueryEngine) sessionCheckpointLocked(
 	}
 	runtimeState := e.runtimeState
 	graphCheckpoint := e.projectGraphCheckpoint
+	var previousInterrupt *session.PersistedGraphInterrupt
+	if e.inputCoordinator != nil {
+		previousInterrupt = e.inputCoordinator.controls.interrupt
+	}
 	kernelSelectionErr := e.queryKernelSelection.err
 	e.mu.Unlock()
 
@@ -309,6 +328,9 @@ func (e *QueryEngine) sessionCheckpointLocked(
 	if graphCheckpoint != nil {
 		if active, ok := graphCheckpoint.ActiveInterrupt(); ok {
 			meta.GraphInterrupt = persistedProjectGraphInterrupt(active)
+			if persistedProjectGraphInterruptMatches(previousInterrupt, active) {
+				meta.GraphInterrupt.RetiredDecisionSequence = previousInterrupt.RetiredDecisionSequence
+			}
 			meta.PendingRequestIDs = appendUniqueSorted(
 				meta.PendingRequestIDs,
 				active.RequestID,

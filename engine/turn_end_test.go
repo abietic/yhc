@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,10 @@ import (
 type turnNotifications struct{ completed int }
 
 type turnEndJournal struct {
-	refuseReason TerminalReason
+	refuseReason      TerminalReason
+	crashOnRetirement bool
+	rollbackClaim     []byte
+	retiring          bool
 	*transcript.Recorder
 	refuseGoal        bool
 	cancelAfterCommit context.CancelFunc
@@ -38,6 +42,7 @@ func (j *turnEndJournal) RecordMetadata(key, value string) error {
 			return errGoalGraphWrite
 		}
 		j.completing = m.Status == string(TerminalCompleted)
+		j.retiring = m.Status == "interrupted"
 		if j.refuseGoal && m.GoalState != nil && m.GoalState.LastTerminalSequence != 0 {
 			return errGoalGraphWrite
 		}
@@ -48,6 +53,15 @@ func (j *turnEndJournal) RecordMetadata(key, value string) error {
 func (j *turnEndJournal) Flush() error {
 	if err := j.Recorder.Flush(); err != nil {
 		return err
+	}
+	if j.crashOnRetirement && j.retiring {
+		if j.rollbackClaim != nil {
+			// Only the input ledger reverts to its pre-cancellation copy.
+			if err := os.WriteFile(RuntimeInputPersistencePath(j.Path()), j.rollbackClaim, 0o600); err != nil {
+				return err
+			}
+		}
+		os.Exit(goalGraphExit)
 	}
 	if j.completing && j.cancelAfterCommit != nil {
 		j.cancelAfterCommit()
@@ -296,11 +310,11 @@ func TestTurnEndGraphCleanupFailure(t *testing.T) {
 	}
 }
 
-// The tool finished but its follow-up model call failed. Lose the final
-// status write and stop the process before Close can repair the session.
+// Stop before Close can repair the session. Distinguish a dispatched batch
+// from a cancelled claim and an unrelated, missing live checkpoint.
 func TestTurnEndRecoveryAfterSettlement(t *testing.T) {
 	if dir := sessionWriterChildDir(t); dir != "" {
-		runFailedTurnEnd(t, dir, os.Getenv("YHC_TEST_GOAL_GRAPH_STORE"), os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE"))
+		runFailedTurnEnd(t, dir, os.Getenv("YHC_TEST_GOAL_GRAPH_STORE"), os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE"), os.Getenv("YHC_TEST_GOAL_GRAPH_CUT"))
 		return
 	}
 	for _, backend := range []string{"jsonl", "sqlite"} {
@@ -310,29 +324,46 @@ func TestTurnEndRecoveryAfterSettlement(t *testing.T) {
 					t.Skip("bundled SQLite provider requires Python 3")
 				}
 			}
-			dir := t.TempDir()
-			for _, stage := range []string{"write", "open", "reopen"} {
-				if stage != "write" && backend == "sqlite" {
-					if err := os.Remove(filepath.Join(dir, ".yhc-storage", "sqlite-session", goalGraphSession+".jsonl")); err != nil {
-						t.Fatal(err)
+			for _, cut := range []string{"model-error", "cancel-before-delete", "cancel-after-delete", "missing-live", "rolled-back-claim"} {
+				t.Run(cut, func(t *testing.T) {
+					dir := t.TempDir()
+					stages := []string{"write", "open", "reopen"}
+					if cut == "cancel-before-delete" {
+						stages = append(stages, "reapproved")
 					}
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-				cmd := sessionWriterChild(ctx, "TestTurnEndRecoveryAfterSettlement", dir, backend, "", stage)
-				out, err := cmd.CombinedOutput()
-				cancel()
-				if err != nil {
-					t.Fatalf("%s: %v\n%s", stage, err, out)
-				}
-				if data, err := os.ReadFile(filepath.Join(dir, "writes")); err != nil || string(data) != "A" {
-					t.Fatalf("tool writes after %s: %s %v", stage, data, err)
-				}
+					for _, stage := range stages {
+						if stage != "write" && backend == "sqlite" {
+							if err := os.Remove(filepath.Join(dir, ".yhc-storage", "sqlite-session", goalGraphSession+".jsonl")); err != nil {
+								t.Fatal(err)
+							}
+						}
+						ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+						cmd := sessionWriterChild(ctx, "TestTurnEndRecoveryAfterSettlement", dir, backend, cut, stage)
+						out, err := cmd.CombinedOutput()
+						cancel()
+						if stage == "write" && (cut == "cancel-before-delete" || cut == "rolled-back-claim") {
+							if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != goalGraphExit {
+								t.Fatalf("missed retirement: %v\n%s", err, out)
+							}
+						} else if err != nil {
+							t.Fatalf("%s: %v\n%s", stage, err, out)
+						}
+						data, err := os.ReadFile(filepath.Join(dir, "writes"))
+						if cut == "model-error" {
+							if err != nil || string(data) != "A" {
+								t.Fatalf("tool writes after %s: %s %v", stage, data, err)
+							}
+						} else if !os.IsNotExist(err) {
+							t.Fatalf("unexpected dispatch after %s: %s %v", stage, data, err)
+						}
+					}
+				})
 			}
 		})
 	}
 }
 
-func runFailedTurnEnd(t *testing.T, dir, backend, stage string) {
+func runFailedTurnEnd(t *testing.T, dir, backend, stage, cut string) {
 	t.Helper()
 	registry := tools.NewRegistry()
 	registry.Register(tools.ToolImpl{
@@ -349,12 +380,52 @@ func runFailedTurnEnd(t *testing.T, dir, backend, stage string) {
 	model := &canonicalScriptModel{}
 	cfg := sessionWriterConfig(t, dir, backend, model, registry)
 	if stage != "write" {
+		if cut == "rolled-back-claim" && stage == "reopen" {
+			eng := NewQueryEngine(cfg)
+			defer eng.Close()
+			if _, ok, err := eng.ClaimNextRuntimeItem(); ok || !errors.Is(err, errGraphDecisionUnbound) {
+				t.Fatalf("bootstrap accepted retired decision: claimed=%t err=%v", ok, err)
+			}
+			return
+		}
 		cfg.SessionID = "reader"
 		eng := NewQueryEngine(cfg)
 		defer eng.Close()
 		resumed, err := eng.ResumeSession(t.Context(), goalGraphSession)
+		if cut == "rolled-back-claim" {
+			if !errors.Is(err, errGraphDecisionUnbound) {
+				t.Fatalf("resume accepted retired decision: %v", err)
+			}
+			return
+		}
+		if cut == "missing-live" {
+			if err == nil || !strings.Contains(err.Error(), "session metadata has no opaque checkpoint") {
+				t.Fatalf("missing live checkpoint should block restore: %v", err)
+			}
+			return
+		}
 		if err != nil {
 			t.Fatal(err)
+		}
+		if stage == "reapproved" {
+			item := mustClaimGraphDecision(t, eng)
+			if saved := resumed.Metadata.GraphInterrupt; saved == nil || saved.RetiredDecisionSequence == 0 ||
+				item.Sequence <= saved.RetiredDecisionSequence || model.callCount != 0 {
+				t.Fatalf("new approval lost its ordering: sequence=%d, calls=%d", item.Sequence, model.callCount)
+			}
+			return
+		}
+		if cut != "model-error" {
+			request, pending := eng.PendingProjectGraphPermissionRequest()
+			if model.callCount != 0 || len(eng.RuntimeItems()) != 0 ||
+				(cut == "cancel-before-delete" && (!pending || request.ToolUseID != "write" || resumed.Metadata.GraphInterrupt == nil)) ||
+				(cut == "cancel-after-delete" && (pending || resumed.Metadata.GraphInterrupt != nil || eng.sessionStatus != "interrupted")) {
+				t.Fatalf("cancelled decision: pending=%t status=%s calls=%d items=%d", pending, eng.sessionStatus, model.callCount, len(eng.RuntimeItems()))
+			}
+			if pending && stage == "reopen" {
+				resolveAndClaimGraphDecision(t, eng, request.ToolUseID)
+			}
+			return
 		}
 		if len(resumed.Messages) < 3 || resumed.Messages[2].Role != schema.Tool || resumed.Messages[2].Content != "written" || resumed.Metadata.GraphInterrupt != nil ||
 			eng.sessionStatus != "interrupted" || model.callCount != 0 || len(eng.RuntimeItems()) != 0 {
@@ -374,14 +445,37 @@ func runFailedTurnEnd(t *testing.T, dir, backend, stage string) {
 	if got := drainQueuedFollowUpTerminal(t, events); got.Reason != TerminalWaitingInput {
 		t.Fatal(got)
 	}
+	if cut == "missing-live" {
+		if err := eng.persistSessionCheckpoint("interrupted"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(eng.projectGraphCheckpoint.path); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	j := &turnEndJournal{Recorder: eng.GetTranscript(), refuseReason: TerminalModelError}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if cut != "model-error" {
+		cancel()
+		j.crashOnRetirement = cut == "cancel-before-delete" || cut == "rolled-back-claim"
+		j.refuseReason = TerminalAbortedStreaming
+	}
 	wrapped, err := transcript.NewRecorderWithJournal(cfg.SessionID, cfg.TranscriptDir, j)
 	if err != nil {
 		t.Fatal(err)
 	}
 	eng.transcript = wrapped
 	resolveAndClaimGraphDecision(t, eng, "write")
-	events, _ = eng.SubmitRuntimeItem(t.Context(), mustClaimGraphDecision(t, eng))
+	item := mustClaimGraphDecision(t, eng)
+	if cut == "rolled-back-claim" {
+		j.rollbackClaim, err = os.ReadFile(eng.inputCoordinator.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, _ = eng.SubmitRuntimeItem(ctx, item)
 	got := drainQueuedFollowUpTerminal(t, events)
 	if got.Reason != TerminalPersistenceError || !errors.Is(got.Err, errGoalGraphWrite) {
 		t.Fatalf("missing write failure: %+v", got)
