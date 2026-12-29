@@ -141,7 +141,7 @@ through the ordinary hook-message drain.
 
 ## 同一会话有多个写入方时
 
-普通回合和[根 Goal 回合](goals.md)从准入到终态持有[会话写锁](../../../engine/session_writer.go)，包括模型请求和工具执行。当前协调器仍能接收后续输入。另一进程可以只读查看，不能同时激活、改写、分叉或删除这个会话。回合进入 `waiting_input` 或进程退出后释放锁。
+普通回合和[根 Goal 回合](goals.md)在模型请求、工具执行和终态提交期间持有[会话写锁](../../../engine/session_writer.go)。当前协调器仍能接收后续输入。另一进程可以只读查看，不能同时激活、改写、分叉或删除这个会话。引擎在[发布终态](query-engine.md#完成条件与评测范围)前释放本轮写锁，包括进入 `waiting_input` 的情况。进程退出也会释放锁。
 
 1. 使用输入账本的空锁文件取得写入权，[核对账本摘要](../../../engine/input_ledger.go)。即使账本没变，也要核对最新消息或生命周期边界的身份、保存的 Goal、权限、Plan、模型和中断状态。标题变更不改变执行权限。
 2. [普通追加](../../../engine/transcript/session_writer.go)在会话锁内打开文件，先锁文件描述符，再取 `.write.lock` 的共享锁。持锁期间已写过记录的句柄还会核对文件长度，发现旧版客户端插写就停止。重写和[终答发布](../../../engine/transcript/turn_commit.go)需要独占 `.write.lock`。SQLite 在事务内从数据库取得记录，投影文件不能单独证明写入成功。

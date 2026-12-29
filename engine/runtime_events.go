@@ -24,6 +24,9 @@ type turnEventEmitter struct {
 
 	mu     sync.Mutex
 	closed bool
+	// Installed by the owner of an admitted turn before handing the emitter
+	// to producers. Held through the last durable write and reduction.
+	release func()
 }
 
 func newTurnEventEmitter(ctx context.Context, engine *QueryEngine, events chan<- QueryEvent, turnID string) *turnEventEmitter {
@@ -164,7 +167,7 @@ func (e *turnEventEmitter) publishTurnEndLocked(end turnEndDecision, answer *gra
 	// The transaction has already reduced these ordered events.
 	e.engine.recordExecutionTurnEvent(events[len(events)-1])
 	for _, event := range events {
-		e.events <- event
+		e.sendLosslessLocked(event)
 	}
 	return true, end.status == RuntimeThreadCompleted
 }
@@ -195,7 +198,7 @@ func (e *turnEventEmitter) reduceAndPublishLocked(evt QueryEvent) (QueryEvent, b
 		}
 	}
 	if IsLosslessRuntimeEvent(evt.Type) {
-		e.events <- evt
+		e.sendLosslessLocked(evt)
 		return evt, true, true
 	}
 	select {
@@ -203,6 +206,23 @@ func (e *turnEventEmitter) reduceAndPublishLocked(evt QueryEvent) (QueryEvent, b
 		return evt, true, true
 	case <-e.ctx.Done():
 		return evt, true, false
+	}
+}
+
+// A consumer can submit its next turn as soon as it sees the terminal.
+// Goal aftercare still precedes it, and a slow notification cannot hold
+// admission or the session writer past this point.
+func (e *turnEventEmitter) sendLosslessLocked(evt QueryEvent) {
+	if evt.Type == EventTerminal {
+		e.releaseLocked()
+	}
+	e.events <- evt
+}
+
+func (e *turnEventEmitter) releaseLocked() {
+	if release := e.release; release != nil {
+		e.release = nil
+		release()
 	}
 }
 
@@ -225,8 +245,9 @@ func (e *turnEventEmitter) Close() {
 		return
 	}
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.closed = true
-	e.mu.Unlock()
+	e.releaseLocked()
 }
 
 func (e *QueryEngine) decorateRuntimeEvent(turnID string, evt QueryEvent) QueryEvent {
