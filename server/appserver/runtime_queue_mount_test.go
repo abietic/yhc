@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,15 +166,20 @@ func TestPendingMountDefersRuntimeClaim(t *testing.T) {
 
 func TestCapabilitySetupWakesRuntimeQueue(t *testing.T) {
 	h := newCapabilityHost(t)
-	installCapabilityPeers(t, h)
+	// The Chrome stdio handshake also runs on Windows, where local preview is unavailable.
+	project := t.TempDir()
+	h.server.desktopBrowser.Npx = writeChromeHandoffPeer(t, project)
 	s := h.server.sessions["owned-session"]
 	s.runtimeWake = make(chan struct{}, 1)
-	mount := h.call("owned-session", "browser-use", "POST", chatBrowserRequest{Kind: "preview", Port: 4173}, 202)
+	mount := h.call("owned-session", "browser-use", "POST", chatBrowserRequest{Kind: "chrome", Profile: filepath.Join(project, "Default")}, 202)
 	defer h.call("owned-session", "browser-use", "DELETE", chatBrowserRequest{ID: mount.ID}, 200)
 	select {
 	case <-s.runtimeWake:
 		if _, ready := s.browserUse.turnGate(); !ready {
 			t.Fatal("woke queue before handshake finished")
+		}
+		if !s.browserUse.connected {
+			t.Fatal("Chrome handshake failed")
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no wake after handshake")

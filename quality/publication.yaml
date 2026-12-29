@@ -216,12 +216,12 @@ privacy:
       match_sha256: 7ed5a52165e5df0f9007b07faf013ea74523fecf1b7ef47c2fad31a92cd012f3
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_handoff_test.go
-      line: 81
+      line: 87
       rule_id: private-url
       match_sha256: f1e2c7da767e6e0fc3eac0819fdd3a622967f18748c6f0a875c3a5b0a165031e
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser_handoff_test.go
-      line: 110
+      line: 116
       rule_id: private-url
       match_sha256: 7ed5a52165e5df0f9007b07faf013ea74523fecf1b7ef47c2fad31a92cd012f3
       purpose: synthetic-security-fixture
@@ -3289,7 +3289,7 @@ privacy:
       match_sha256: 0398673719884a6295ed087fe9520379ddb77f6a812044908fca120b687cc4b2
       purpose: synthetic-security-fixture
     - path: server/appserver/chat_browser.go
-      line: 117
+      line: 128
       rule_id: private-url
       match_sha256: 9deeb77a1ebfc7b923b68a5d20b9f86483188dc9630bdf57c2c828f0ebcecf65
       purpose: runtime-loopback
