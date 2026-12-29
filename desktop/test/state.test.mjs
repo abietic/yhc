@@ -1967,5 +1967,44 @@ test('only an active session keeps an unfinished stream after refreshing an over
     }).sessions.saved.messages.map(m => m.id);
   }
   assert.deepEqual(refresh(session), ['a', 'b', 'c', 'partial']);
-  assert.deepEqual(refresh(retainedClosedDescriptor(session)), ['a', 'b', 'c']);
+  const closed = retainedClosedDescriptor(session);
+  assert.deepEqual(refresh(closed), ['b', 'c']);
+  assert.deepEqual(refresh({ ...closed, transcriptHistoryComplete: true }), ['a', 'b', 'c']);
 });
+
+// An old prefix can extend past the next page or contain revision-scoped IDs.
+for (const mixed of [false, true]) {
+  const kind = mixed ? 'mixed' : 'persisted';
+  test('refresh of partial ' + kind + ' history follows the new cursor without stale rows', () => {
+    const id = 'saved';
+    let state = reducer(initialState(), {
+      type: 'DURABLE_SESSION_PAGE', sessions: [{ id, resumable: true }],
+    });
+    const rows = (start, end, revision) => Array.from({ length: end - start + 1 }, (_, index) => {
+      const n = start + index;
+      return {
+        id: mixed && n <= 2 ? 'legacy/' + revision + '/' + n : 'v1/' + n,
+        role: 'assistant', content: String(n),
+      };
+    });
+    const read = (start, end, revision, replace) => {
+      const next = start > 1 ? revision + '-' + start : '';
+      state = reducer(state, {
+        type: 'SESSION_TRANSCRIPT_PAGE', id, replace,
+        page: { messages: rows(start, end, revision), next_cursor: next, has_more: Boolean(next) },
+      });
+      const session = state.sessions[id];
+      assert.equal(session.transcriptNextCursor, next);
+      assert.equal(session.transcriptHistoryComplete, !next);
+      return session.messages.map(m => m.id);
+    };
+    const last = mixed ? 102 : 301;
+    read(last - 100, last - 1, 'old', true);
+    if (!mixed) read(101, 200, 'old', false);
+    read(last - 99, last, 'new', true);
+    for (let end = last - 100; end > 0; end -= 100) {
+      const start = Math.max(1, end - 99);
+      assert.deepEqual(read(start, end, 'new', false), rows(start, last, 'new').map(m => m.id));
+    }
+  });
+}

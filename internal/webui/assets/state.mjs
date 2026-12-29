@@ -976,16 +976,17 @@ function applyTranscriptPage(
   const savedQuestionAtEnd = replace
     ? last?.role === 'user' && durableMessage(last)
     : current.savedQuestionAtEnd;
-  // A detached history read owns its saved rows. Keep a cached prefix only
-  // when the newest page proves continuity. Otherwise older rows are reachable
-  // through its cursor, never as a tail after the latest reply.
+  // A new cursor starts immediately before the incoming page. Reusing a
+  // partial prefix would replay it on prepend, possibly with new legacy IDs.
+  // Only a complete, continuously overlapping history can retire that cursor.
   const savedRefresh = replace && current.durable && !current.live;
   const existing = replace
     ? current.messages.filter(message => savedRefresh
       ? durableMessage(message)
       : retainLiveProjection(message, current.active_turn_id))
     : current.messages;
-  const reconciled = replace && (!savedRefresh || page?.has_more)
+  const reusePrefix = !savedRefresh || (current.transcriptHistoryComplete && page?.has_more);
+  const reconciled = replace && reusePrefix
     ? reconcileReplacementPage(existing, incoming)
     : null;
   const messages = reconciled || (savedRefresh
