@@ -6,7 +6,13 @@ export function mountDraftSelection(input) {
   const saved = new Map();
   const doc = input.ownerDocument;
   let id, editing = false, composing = false, tab = false, allowed = false;
-  const eligible = session => session?.draft && canEditDraft(session) && !activeInteraction(session);
+  // A read temporarily disables the shared textarea. Only retain the
+  // position for an otherwise editable, unchanged saved draft.
+  const reading = (session, loads, key) => session?.status === 'restoring' &&
+    !session.live && session.durable && session.resumable && !session.import_required &&
+    loads?.has(key) && canEditDraft({...session, status:'saved'});
+  const eligible = (session, loads, key) => session?.draft && !activeInteraction(session) &&
+    (canEditDraft(session) || reading(session, loads, key));
 
   doc.addEventListener('keydown', event => {
     tab = event.key === 'Tab' && !event.defaultPrevented && !event.isComposing &&
@@ -33,16 +39,18 @@ export function mountDraftSelection(input) {
 
   // Called before render replaces the previous draft. A passive render must
   // neither focus the input nor overwrite a pending position with 0–0.
-  return (sessions, next, enabled) => {
+  return (sessions, next, enabled, loads) => {
     for (const [key, position] of saved) {
-      if (!eligible(sessions[key]) || sessions[key].draft !== position.draft) saved.delete(key);
+      if (!eligible(sessions[key], loads, key) || sessions[key].draft !== position.draft) saved.delete(key);
+    }
+    const previous = sessions[id];
+    const paused = reading(sessions[next], loads, next);
+    if ((id !== next || paused) && editing && !composing &&
+        eligible(previous, loads, id) && previous.draft === input.value) {
+      saved.set(id, {draft:input.value, start:input.selectionStart, end:input.selectionEnd,
+        direction:input.selectionDirection});
     }
     if (id !== next) {
-      const previous = sessions[id];
-      if (editing && !composing && eligible(previous) && previous.draft === input.value) {
-        saved.set(id, {draft:input.value, start:input.selectionStart, end:input.selectionEnd,
-          direction:input.selectionDirection});
-      }
       editing = composing = tab = false;
       // Assigning an identical string is a no-op, even for a different session.
       if (input.value && input.value === sessions[next]?.draft) input.setSelectionRange(0,0);
@@ -51,7 +59,7 @@ export function mountDraftSelection(input) {
     allowed = enabled && !activeInteraction(sessions[id]);
     if (!allowed) {
       editing = false;
-      saved.delete(id);
+      if (!paused) saved.delete(id);
     }
   };
 }

@@ -10,8 +10,8 @@ function client() {
     Object.assign(input,{selectionStart:start,selectionEnd:end,selectionDirection:direction});
   };
   const sync = mountDraftSelection(input);
-  function show(id,enabled = true) {
-    sync(sessions,id,enabled);
+  function show(id,enabled = true,loads) {
+    sync(sessions,id,enabled,loads);
     if (input.value !== sessions[id]?.draft) input.setSelectionRange(0,0);
     input.value = sessions[id]?.draft;
     input.disabled = !enabled;
@@ -78,5 +78,52 @@ test('invalidate old ranges on changed drafts, close, composition, permissions a
     if (why === 'composition-on-return') c.input.dispatchEvent(new Event('compositionstart'));
     c.focus();
     assert.deepEqual(c.range(),[0,0,'none'],why);
+  }
+});
+
+test('returning to a saved draft keeps its position across a pending history read', () => {
+  for (const leaveDuringRead of [true,false]) {
+    const c = client();
+    const a = c.sessions.a;
+    Object.assign(a,{live:false,durable:true,resumable:true,status:'saved'});
+    const loads = new Set(['a']);
+    if (leaveDuringRead) {
+      a.status = 'restoring';
+      c.show('a',false,loads);
+    }
+    c.show('b',true,loads);
+    c.focus();
+    c.input.setSelectionRange(2,2);
+    c.show('a',true,loads);
+    a.status = 'restoring';
+    c.show('a',false,loads);
+    c.show('a',false,loads);
+    a.status = 'saved';
+    c.show('a');
+    assert.deepEqual(c.range(),[0,0,'none']);
+    c.focus();
+    assert.deepEqual(c.range(),[1,5,'backward']);
+  }
+});
+
+test('a pending read cannot preserve an invalid or unrelated selection', () => {
+  for (const reason of ['other','disabled','live','attach','permission','changed','read-only','composing']) {
+    const c = client();
+    const a = c.sessions.a;
+    Object.assign(a,{live:false,durable:true,resumable:true,status:'saved'});
+    if (reason === 'composing') c.input.dispatchEvent(new Event('compositionstart'));
+    c.show('b');
+    const pending = {...a,status:'restoring'};
+    if (reason === 'live') pending.live = true;
+    if (reason === 'attach') pending.activation = 'attaching';
+    if (reason === 'permission') pending.interactions = [{kind:'permission'}];
+    if (reason === 'changed') pending.draft = 'changed';
+    if (reason === 'read-only') pending.resumable = false;
+    c.sessions.a = pending;
+    c.show('a',false,reason === 'disabled' ? null : new Set([reason === 'other' ? 'b' : 'a']));
+    c.sessions.a = a;
+    c.show('a');
+    c.focus();
+    assert.deepEqual(c.range(),[0,0,'none'],reason);
   }
 });

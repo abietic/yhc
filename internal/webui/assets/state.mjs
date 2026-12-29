@@ -971,17 +971,27 @@ function applyTranscriptPage(
     ? page.entries
     : (page?.messages || []);
   const incoming = entries.map(transcriptMessage);
-  // A disjoint refresh can retain older rows after the incoming page.
   // Only a replacement supplies the newest saved row, never a prepend.
   const last = incoming.at(-1);
   const savedQuestionAtEnd = replace
     ? last?.role === 'user' && durableMessage(last)
     : current.savedQuestionAtEnd;
+  // A new cursor starts immediately before the incoming page. Reusing a
+  // partial prefix would replay it on prepend, possibly with new legacy IDs.
+  // Only a complete, continuously overlapping history can retire that cursor.
+  const savedRefresh = replace && current.durable && !current.live;
   const existing = replace
-    ? current.messages.filter(message => retainLiveProjection(message, current.active_turn_id))
+    ? current.messages.filter(message => savedRefresh
+      ? durableMessage(message)
+      : retainLiveProjection(message, current.active_turn_id))
     : current.messages;
-  const reconciled = replace ? reconcileReplacementPage(existing, incoming) : null;
-  const messages = reconciled || mergeMessages(incoming, existing);
+  const reusePrefix = !savedRefresh || (current.transcriptHistoryComplete && page?.has_more);
+  const reconciled = replace && reusePrefix
+    ? reconcileReplacementPage(existing, incoming)
+    : null;
+  const messages = reconciled || (savedRefresh
+    ? mergeMessages(incoming)
+    : mergeMessages(incoming, existing));
   // If the first snapshot fails we subscribe from zero. The page may already
   // contain rows whose original events are still in that replay.
   const initialPage = replace && current.live && current.cursor === 0;

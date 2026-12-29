@@ -187,18 +187,29 @@ func LoadMessagePage(request MessagePageRequest) (*MessagePageResult, error) {
 		return result, nil
 	}
 
-	legacyOffsets := make(map[int64]struct{})
-	for _, selectedRecord := range selected {
-		if selectedRecord.entry.EntryID == nil ||
-			!isPersistedEntryIdentity(*selectedRecord.entry.EntryID) {
-			legacyOffsets[selectedRecord.recordOffset] = struct{}{}
+	needsScan := boundary.LegacyRevision != ""
+	for _, record := range selected {
+		if record.entry.EntryID == nil || !isPersistedEntryIdentity(*record.entry.EntryID) {
+			needsScan = true
+			break
 		}
 	}
-	if boundary.LegacyRevision != "" || len(legacyOffsets) > 0 {
+	if needsScan {
+		// A mixed page can also contain persisted records without known
+		// ordinals. Collect every offset the page or its continuation needs.
+		offsets := make(map[int64]struct{}, len(selected))
+		for _, record := range selected {
+			if !record.ordinalKnown {
+				offsets[record.recordOffset] = struct{}{}
+			}
+		}
+		if result.Next.LifecycleOffset >= 0 && !result.Next.RecordOrdinalKnown {
+			offsets[result.Next.LifecycleOffset] = struct{}{}
+		}
 		analysis, analyzeErr := analyzeMessagePageSnapshot(
 			file,
 			snapshotSize,
-			legacyOffsets,
+			offsets,
 			result.Next.BeforeOffset,
 		)
 		if analyzeErr != nil {

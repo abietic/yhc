@@ -212,6 +212,10 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   proven from the current record/payload. Newly synthesized replacement and
   compact records, legacy records promoted by a rewrite, and branch copies get
   fresh IDs.
+- A message page may mix persisted and legacy records. The compatibility
+  scan resolves missing record ordinals for the page and any lifecycle
+  continuation. Persisted IDs remain intact. Only legacy identities depend
+  on the snapshot revision.
 - Persisted entry identity remains usable across a rewrite. A legacy identity
   is cursor-safe only while its exact transcript revision matches;
   `ValidateEntryCursorRevision` returns `ErrTranscriptRevisionChanged` after an
