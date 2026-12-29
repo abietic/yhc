@@ -22,6 +22,7 @@ import {
   streamEventPaint,
   retainedClosedDescriptor,
   sameQueueAttempt,
+  savedHistoryNotice,
   sessionMatchesQuery,
   unverifiedPersistedDescriptor,
 } from '../../internal/webui/assets/state.mjs';
@@ -685,6 +686,88 @@ test('same-session event replay is idempotent', () => {
     }),
     state,
   );
+});
+
+test('saved history distinguishes a pending reply without deciding whether another writer is active', () => {
+  const catalog = {
+    type: 'DURABLE_SESSION_PAGE',
+    sessions: [{ id: 's1', resumable: true, status: 'running' }],
+  };
+  let state = reducer(initialState(), catalog);
+  const question = { id: 'question', role: 'user', content: 'first' };
+  const answer = { id: 'reply', role: 'assistant', content: 'done' };
+  const page = (messages, replace = true) => {
+    state = reducer(state, {
+      type: 'SESSION_TRANSCRIPT_PAGE', id: 's1', replace, page: { messages },
+    });
+    return state.sessions.s1;
+  };
+  const pending = page([question]);
+  assert.match(savedHistoryNotice(pending), /No reply saved/);
+  assert.equal(pending.status, 'saved');
+  assert.equal(pending.live, false);
+  assert.equal(pending.draft, '');
+  assert.equal(canSubmitTurn(pending), true);
+  state = reducer(state, catalog);
+  assert.equal(state.sessions.s1.notice, savedHistoryNotice(pending));
+  assert.match(savedHistoryNotice(page([question, answer])), /Send a message/);
+  assert.match(savedHistoryNotice(page([{ ...question, id: 'older' }], false)), /Send a message/);
+  assert.match(savedHistoryNotice({ ...pending, resumable: false }), /read-only/);
+});
+
+test('empty, transient, unidentified and tool rows do not imply an unanswered saved question', () => {
+  for (const messages of [
+    [],
+    [{ id: 'runtime', role: 'user', source: 'runtime' }],
+    [{ role: 'user' }],
+    [{ id: 'tool', role: 'tool' }],
+  ]) {
+    const catalog = reducer(initialState(), {
+      type: 'DURABLE_SESSION_PAGE', sessions: [{ id: 's1', resumable: true }],
+    });
+    const state = reducer(catalog, {
+      type: 'SESSION_TRANSCRIPT_PAGE', id: 's1', replace: true, page: { messages },
+    });
+    assert.match(savedHistoryNotice(state.sessions.s1), /Send a message/);
+  }
+});
+
+test('saved reply notice follows the newest page even when older cached rows do not overlap', () => {
+  const catalog = {
+    type: 'DURABLE_SESSION_PAGE', sessions: [{ id: 's1', resumable: true }],
+  };
+  let state = reducer(initialState(), catalog);
+  const load = (messages, replace = true) => {
+    state = reducer(state, {
+      type: 'SESSION_TRANSCRIPT_PAGE', id: 's1', replace,
+      page: { messages, has_more: replace, next_cursor: replace ? 'older' : '' },
+    });
+    return savedHistoryNotice(state.sessions.s1);
+  };
+  const question = { id: 'q1', role: 'user' };
+  const newer = Array.from({ length: 100 }, (_, i) => ({
+    id: 'new-' + i, role: i % 2 ? 'assistant' : 'user',
+  }));
+  assert.match(load([question]), /No reply saved/);
+  assert.match(load(newer), /Send a message/);
+  state = reducer(state, catalog);
+  assert.doesNotMatch(state.sessions.s1.notice, /No reply saved/);
+  assert.match(load([question], false), /Send a message/);
+  assert.match(load([{ id: 'next', role: 'user' }]), /No reply saved/);
+  assert.match(load(newer, false), /No reply saved/);
+  assert.match(load([]), /Send a message/);
+
+  assert.match(load([question]), /No reply saved/);
+  state = reducer(state, {
+    type: 'SESSION_UPSERT', session: { id: 's1', live: true, notice: 'Working' },
+  });
+  state = reducer(state, catalog);
+  assert.equal(state.sessions.s1.notice, 'Working');
+  state = reducer(state, {
+    type: 'SESSION_UPSERT', session: retainedClosedDescriptor(state.sessions.s1),
+  });
+  state = reducer(state, catalog);
+  assert.doesNotMatch(state.sessions.s1.notice, /No reply saved/);
 });
 
 test('transcript pages prepend idempotently and retain the next cursor', () => {

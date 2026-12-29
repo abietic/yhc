@@ -21,6 +21,7 @@ import {
   streamEventPaint,
   retainedClosedDescriptor,
   sameQueueAttempt,
+  savedHistoryNotice,
   sessionMatchesQuery,
   unverifiedPersistedDescriptor,
 } from './state.mjs';
@@ -2441,9 +2442,7 @@ async function loadTranscript(
           type: 'SESSION_NOTICE',
           id: result.sessionID,
           status: loaded.resumable ? 'saved' : 'archived',
-          notice: loaded.resumable
-            ? 'Saved session. Send a message to continue.'
-            : 'This durable session is available as read-only history.',
+          notice: savedHistoryNotice(loaded),
         });
       }
     } catch (error) {
