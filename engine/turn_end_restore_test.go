@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/session"
 )
 
@@ -31,7 +33,7 @@ func TestRestoredTurnOutcome(t *testing.T) {
 					dir := t.TempDir()
 					stages := []string{"write", "staged", "direct", "command"}
 					if reason == TerminalWaitingInput {
-						stages = append(stages, "bootstrap")
+						stages = append(stages, "binding-retry", "bootstrap")
 					}
 					for _, stage := range append(stages, "reopen") {
 						if backend == "sqlite" && stage != "write" {
@@ -61,6 +63,10 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 	cfg := turnEndConfig(t, dir, backend, model)
 	if stage != "bootstrap" {
 		cfg.SessionID = "restore-host"
+	}
+	if stage == "binding-retry" {
+		checkStagedApprovalRetry(t, cfg)
+		return
 	}
 	open := OpenQueryEngine
 	if stage == "staged" {
@@ -155,6 +161,72 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 			meta == nil || meta.Status != "completed" || len(meta.PendingRequestIDs) != 0 || model.callCount != 0 {
 			t.Errorf("after external resolution: thread=%s pending=%d last=%+v session=%s calls=%d", thread.Status, len(thread.PendingInteractions), thread.LastTerminal, eng.sessionStatus, model.callCount)
 		}
+	}
+}
+
+// Project binding is the last fallible step after native runtime activation.
+// A retry must publish the approval exactly once to both snapshot consumers.
+func checkStagedApprovalRetry(t *testing.T, cfg QueryEngineConfig) {
+	t.Helper()
+	reject := errors.New("reject first project binding")
+	attempts := 0
+	profile, err := plugins.NewRuntimeProfile(plugins.RuntimeModule{
+		Name: "test.binding", SessionRequires: []string{"engine.session"},
+		Session: func(s *plugins.ModuleScope) error {
+			return plugins.OnSessionProject(s, func(plugins.SessionIdentity) (func(), error) {
+				attempts++
+				if attempts == 1 {
+					return nil, reject
+				}
+				return nil, nil
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := cfg.RuntimeProfile.CommandSelection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeProfile, err = profile.ConfigureInstalled("", selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := OpenRestoreStagingQueryEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ResumeSession(t.Context(), goalGraphSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.CommitRestoreStaging(); !errors.Is(err, reject) {
+		t.Fatalf("first commit: %v", err)
+	}
+	thread := eng.RuntimeSnapshot().Threads[eng.ThreadID()]
+	attention := eng.ThreadAttentionSnapshots()
+	if _, ok := eng.PendingProjectGraphPermissionRequest(); ok || len(thread.PendingInteractions) != 0 || len(attention) != 0 {
+		t.Errorf("failed binding exposed approval: direct=%t pending=%d attention=%d", ok, len(thread.PendingInteractions), len(attention))
+	}
+	for range 2 {
+		if err := eng.CommitRestoreStaging(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if request, ok := eng.PendingProjectGraphPermissionRequest(); !ok || request.ToolUseID != "wait" || eng.RuntimeStateError() != nil {
+		t.Fatalf("approval after retry: id=%q present=%t runtime=%v", request.ToolUseID, ok, eng.RuntimeStateError())
+	}
+	thread = eng.RuntimeSnapshot().Threads[eng.ThreadID()]
+	attention = eng.ThreadAttentionSnapshots()
+	requests := 0
+	for _, event := range thread.Events {
+		if event.Type == EventPermissionRequest {
+			requests++
+		}
+	}
+	if attempts != 2 || requests != 1 || len(thread.PendingInteractions) != 1 || len(attention) != 1 ||
+		len(attention[0].Requests) != 1 || attention[0].Requests[0].ID != "wait" {
+		t.Fatalf("binding retry: attempts=%d events=%d pending=%d attention=%+v", attempts, requests, len(thread.PendingInteractions), attention)
 	}
 }
 
