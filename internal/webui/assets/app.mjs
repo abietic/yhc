@@ -2204,12 +2204,22 @@ async function send(event) {
       clientTurnID: attempt.clientTurnID,
     });
     if (response?.status === 'turn_accepted') {
+      const pending = state.sessions[current.id];
+      const clearDraft = canClearSubmittedDraft(attachAttempts.get(current.id), attempt, pending?.draft);
       dispatch({
         type: 'ATTACH_ACCEPTED',
         id: current.id,
         clientTurnID: attempt.clientTurnID,
+        clearDraft,
         response,
       });
+      // The first snapshot can already contain a pre-dispatch rejection.
+      // Only transfer the original text after the reducer accepts this attach.
+      if (clearDraft && pending.activation === 'attaching' && state.sessions[current.id]?.live) {
+        turnDraftAttempts.set(current.id, {
+          clientTurnID: response.turn_id, draft: pending.draft, accepted: true,
+        });
+      }
     } else if (response?.status === 'interaction_required') {
       dispatch({
         type: 'ATTACH_INTERACTION_REQUIRED',

@@ -478,7 +478,7 @@ function settleAttach(state, action, outcome) {
     if (outcome === 'turn_accepted') {
       return {
         ...attached,
-        draft: '',
+        draft: action.clearDraft === false ? session.draft : '',
         status: 'running',
         active_turn_id: response.turn_id,
         notice: 'Agent is working.',
