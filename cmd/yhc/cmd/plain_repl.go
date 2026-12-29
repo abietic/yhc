@@ -229,6 +229,11 @@ func drivePlainInput(
 		stderr,
 		events,
 	); driveErr != nil {
+		// The terminal reason has already been printed. A bounded stop
+		// such as max_turns still lets an interactive user try again.
+		if !eofAfterInput && errors.Is(driveErr, errPlainTurnStopped) {
+			return false, false, nil
+		}
 		return false, eofAfterInput, fmt.Errorf(
 			"drive plain query events: %w",
 			driveErr,

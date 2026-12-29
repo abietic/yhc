@@ -239,8 +239,9 @@ func (a *App) handleInterrupt() tea.Cmd {
 			a.showToast("Cancellation in progress")
 			return nil
 		}
-		if a.engine != nil {
-			if err := a.engine.RequestStop(engine.RuntimeStopImmediate, "tui_ctrl_c"); err != nil {
+		if a.stopTurn != nil {
+			err := a.stopTurn(engine.RuntimeStopImmediate, "tui_ctrl_c")
+			if err != nil {
 				a.showNotification("Cancellation request was not persisted: "+err.Error(), NotifyError)
 			}
 		}

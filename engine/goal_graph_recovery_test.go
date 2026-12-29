@@ -46,7 +46,7 @@ func TestGoalGraphRecovery(t *testing.T) {
 				"confirmed", "marker-refused", "refused", "lost-ack",
 				"settled", "retired", "published", "admitted", "metered",
 				"usage-ack", "aggregate-refused",
-				"limited", "complete", "steering", "contended", "continuing", "waiting-edit", "waiting-stop",
+				"limited", "complete", "steering", "contended", "continuing", "waiting-edit", "waiting-stop", "stop-before-delivery",
 			} {
 				t.Run(cut, func(t *testing.T) {
 					dir := t.TempDir()
@@ -257,6 +257,9 @@ func runGoalGraphProcess(t *testing.T, dir, backend, cut, stage string) {
 		writer = NewQueryEngine(config)
 		defer writer.Close()
 		writeGoalGraph(t, writer, model, cut)
+		if cut == "stop-before-delivery" {
+			stopBeforeGoalDelivery(t, writer, model)
+		}
 		if cut == "continuing" {
 			item, ok, err := writer.ClaimNextGoalContinuation()
 			if !ok || err != nil {
@@ -589,6 +592,54 @@ func writeGoalGraph(t *testing.T, eng *QueryEngine, model *canonicalScriptModel,
 	}
 }
 
+func stopBeforeGoalDelivery(t *testing.T, eng *QueryEngine, model *canonicalScriptModel) {
+	t.Helper()
+	item, ok, err := eng.ClaimNextGoalContinuation()
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	stop := eng.BindTurnStop(&item)
+	// Running is observed after durable admission but before the prompt
+	// is written. Hold that boundary until the other goroutine stops it.
+	running, release := make(chan struct{}), make(chan struct{})
+	eng.currentSessionRunState().sessionState.OnStateChanged(func(state session.State, _ *session.RequiresActionDetails) {
+		if state == session.StateRunning {
+			close(running)
+			<-release
+		}
+	})
+	before := model.callCount
+	events, admission := eng.SubmitGoalContinuation(t.Context(), item)
+	if admission.Reason != "" {
+		t.Fatalf("admission: %+v", admission)
+	}
+	select {
+	case <-running:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("continuation did not start")
+	}
+	err = stop(RuntimeStopGraceful, "stop before prompt delivery")
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous, last QueryEvent
+	var terminals int
+	for event := range events {
+		previous, last = last, event
+		if event.Type == EventTerminal {
+			terminals++
+		}
+	}
+	state := eng.goalService.snapshot()
+	if terminals != 1 || last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalAbortedStreaming ||
+		previous.GoalLifecycle == nil || previous.GoalLifecycle.Phase != GoalLifecycleTurnFinished ||
+		previous.Sequence+1 != last.Sequence || state.LastTerminalSequence != last.Sequence || model.callCount != before {
+		t.Fatalf("stop outcome=%+v terminals=%d sequence=%d/%d model calls=%d", last.TerminalInfo, terminals, last.Sequence, state.LastTerminalSequence, model.callCount-before)
+	}
+}
+
 func verifyGoalGraphRecovery(t *testing.T, eng *QueryEngine, resumed *session.ResumedSession, model *canonicalScriptModel, cut, stage string) {
 	t.Helper()
 	state := eng.goalService.snapshot()
@@ -604,7 +655,7 @@ func verifyGoalGraphRecovery(t *testing.T, eng *QueryEngine, resumed *session.Re
 		status, count = goalStatusBudgetLimited, 4
 	case "complete":
 		status, count = goalStatusComplete, 4
-	case "steering", "usage-ack", "aggregate-refused":
+	case "steering", "usage-ack", "aggregate-refused", "stop-before-delivery":
 		count = 4
 	case "admitted":
 		status, records, used = goalStatusUsageLimited, 1, 11
@@ -617,7 +668,9 @@ func verifyGoalGraphRecovery(t *testing.T, eng *QueryEngine, resumed *session.Re
 		t.Fatalf("reopen mutated settled Goal revision %d to %d", resumed.Metadata.GoalState.Revision, state.Revision)
 	}
 	wantStatus := "interrupted"
-	if cut == "usage-ack" || cut == "aggregate-refused" {
+	if cut == "stop-before-delivery" {
+		wantStatus = string(TerminalAbortedStreaming)
+	} else if cut == "usage-ack" || cut == "aggregate-refused" {
 		wantStatus = string(TerminalModelError)
 	} else if count == 4 {
 		wantStatus = string(TerminalCompleted)
@@ -627,12 +680,27 @@ func verifyGoalGraphRecovery(t *testing.T, eng *QueryEngine, resumed *session.Re
 		resumed.Metadata.Status != wantStatus || (wantStatus == string(TerminalCompleted) && loaded.Messages[3].Content != "done") {
 		t.Fatalf("messages=%d/%d status=%s reads=%d", len(loaded.Messages), len(resumed.Messages), resumed.Metadata.Status, model.callCount)
 	}
+	usageTurn := state.LastGoalTurnID
+	if cut == "stop-before-delivery" {
+		cursor := state.Continuation
+		if cursor == nil || cursor.Disposition != goalContinuationDispositionRejected || cursor.ContinuationTurnID != state.LastGoalTurnID ||
+			state.LastTerminalSequence <= cursor.PredecessorTerminalSequence || len(eng.RuntimeItems()) != 0 {
+			t.Fatal("cancelled continuation was lost or requeued")
+		}
+		usageTurn = cursor.PredecessorGoalTurnID
+	}
 	for i, record := range loaded.GoalUsageRecords {
-		if record.LedgerRevision != uint64(i+1) || record.BillableTokens != uint64(11*(i+1)) || record.GoalTurnID != state.LastGoalTurnID {
+		if record.LedgerRevision != uint64(i+1) || record.BillableTokens != uint64(11*(i+1)) || record.GoalTurnID != usageTurn {
 			t.Fatalf("unexpected usage record %d: %+v", i, record)
 		}
 	}
 	items := eng.RuntimeItems()
+	if cut == "stop-before-delivery" {
+		if _, claimed, err := eng.ClaimNextGoalContinuation(); err != nil || claimed {
+			t.Fatalf("cancelled claim: %t %v", claimed, err)
+		}
+		return
+	}
 	if cut == "steering" {
 		queued := eng.QueuedUserInputs()
 		if len(items) != 1 || len(queued) != 1 || queued[0].Prompt != "check the write" || state.Continuation != nil || state.LastTerminalSequence == 0 {

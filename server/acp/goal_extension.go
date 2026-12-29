@@ -360,8 +360,10 @@ func (a *Agent) handleGoalContinue(
 	if err != nil {
 		return nil, err
 	}
-	turnCtx, cancel := context.WithCancel(ctx)
-	if !sess.beginGoalContinuation(cancel) {
+	// Persist a targeted stop before cancelling model work. A late request
+	// must never pause the successor created by terminal settlement.
+	turnCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	if !sess.beginPrompt(cancel) {
 		cancel()
 		return nil, newACPGoalConflict(
 			"session_busy",
@@ -375,15 +377,12 @@ func (a *Agent) handleGoalContinue(
 	go func() {
 		defer close(cancelWatchFinished)
 		select {
-		case <-turnCtx.Done():
-			_, _ = sess.cancelPrompt()
+		case <-ctx.Done():
+			_, _ = sess.cancelPrompt(nil)
 		case <-cancelWatchDone:
 		}
 	}()
 	defer func() {
-		if turnCtx.Err() != nil {
-			_, _ = sess.cancelPrompt()
-		}
 		close(cancelWatchDone)
 		<-cancelWatchFinished
 		cancel()
@@ -397,7 +396,16 @@ func (a *Agent) handleGoalContinue(
 			sess.Engine,
 		)
 	}
+	sess.mu.Lock()
+	if sess.CancelFn == nil || ctx.Err() != nil {
+		sess.mu.Unlock()
+		return nil, context.Canceled
+	}
 	item, claimed, err := sess.Engine.ClaimNextGoalContinuation()
+	if err == nil && claimed && item.GoalContinuation != nil {
+		sess.stopContinuation = sess.Engine.BindTurnStop(&item)
+	}
+	sess.mu.Unlock()
 	if err != nil {
 		return nil, newACPGoalConflict(
 			"continuation_unavailable",
@@ -418,8 +426,9 @@ func (a *Agent) handleGoalContinue(
 		turnCtx,
 		sess,
 		events,
-		cancel,
+		func() { _, _ = sess.cancelPrompt(nil) },
 	)
+	sess.retireCancellation()
 	current, _ = sess.Engine.GoalSnapshot()
 	if driveErr != nil {
 		return nil, driveErr

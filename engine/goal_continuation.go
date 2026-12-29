@@ -20,7 +20,10 @@ const (
 	goalContinuationDispositionAdmitting = "admitting"
 	goalContinuationDispositionRejected  = "rejected"
 	goalContinuationDispositionDelivered = "delivered"
+	goalContinuationUserCancelled        = "superseded-by-user-cancel"
 )
+
+var errGoalContinuationCancelled = errors.New("goal continuation stopped before delivery")
 
 var errGoalContinuationPermanentlyRejected = fmt.Errorf(
 	"goal continuation was permanently rejected",
@@ -725,10 +728,14 @@ func runtimeItemsEqualForGoalClaim(left, right RuntimeItem) bool {
 	return runtimeItemsEqual(left, right)
 }
 
-func (s *goalService) markContinuationDelivered(
+// deliverContinuation serializes the prompt append and its receipt with
+// cancellation. They remain separate durable writes: recovery reconciles
+// a crash between them using the transcript's runtime item ID.
+func (s *goalService) deliverContinuation(
 	itemID string,
 	turnID string,
 	now time.Time,
+	record func() error,
 ) error {
 	if s == nil || s.engine == nil {
 		return errGoalUnsupportedScope
@@ -746,12 +753,22 @@ func (s *goalService) markContinuationDelivered(
 	if current == nil ||
 		current.Continuation == nil ||
 		current.Continuation.ItemID != strings.TrimSpace(itemID) ||
-		current.Continuation.ContinuationTurnID != strings.TrimSpace(turnID) ||
-		current.Continuation.Disposition != goalContinuationDispositionAdmitting {
+		current.Continuation.ContinuationTurnID != strings.TrimSpace(turnID) {
+		return fmt.Errorf("goal continuation delivery identity is stale")
+	}
+	cursor := current.Continuation
+	if current.Status == goalStatusPaused && cursor.Disposition == goalContinuationDispositionRejected &&
+		cursor.DispositionReason == goalContinuationUserCancelled {
+		return errGoalContinuationCancelled
+	}
+	if cursor.Disposition != goalContinuationDispositionAdmitting {
 		return fmt.Errorf("goal continuation delivery identity is stale")
 	}
 	next, err := nextGoalRevision(current, now)
 	if err != nil {
+		return err
+	}
+	if err := record(); err != nil {
 		return err
 	}
 	next.Continuation = cloneGoalContinuationCursor(current.Continuation)
@@ -812,6 +829,11 @@ func (s *goalService) pauseForCancellation(reason string, now time.Time) error {
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
+	return s.pauseForCancellationLocked(now)
+}
+
+func (s *goalService) pauseForCancellationLocked(now time.Time) error {
+	e := s.engine
 	current := e.goalState
 	if current == nil ||
 		current.unavailable ||
@@ -847,7 +869,7 @@ func (s *goalService) pauseForCancellation(reason string, now time.Time) error {
 		}
 		next.Continuation = cloneGoalContinuationCursor(next.Continuation)
 		next.Continuation.Disposition = goalContinuationDispositionRejected
-		next.Continuation.DispositionReason = "superseded-by-user-cancel"
+		next.Continuation.DispositionReason = goalContinuationUserCancelled
 		next.Continuation.DispositionAt = now
 		retired = cloneGoalContinuationCursor(next.Continuation)
 	}

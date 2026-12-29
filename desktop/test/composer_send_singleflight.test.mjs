@@ -149,6 +149,17 @@ function finish(current, data, turnID = current.calls[0].clientTurnID) {
 
 const writerRejection = { reason: 'persistence_error', prompt_rejected: true };
 
+test('a failed recovery restores only the prompt the engine never received', async () => {
+  const current = fixture();
+  current.edit('keep this draft');
+  const sent = current.send();
+  current.requests[0].resolve({ accepted: true });
+  await sent;
+  finish(current, { reason: 'hook_stopped', prompt_rejected: true });
+  assert.equal(current.app.state().sessions.first.draft, 'keep this draft');
+  assert.equal(current.calls.length, 1);
+});
+
 for (const early of [true, false]) {
   test('a writer rejection keeps the original local draft ' + (early ? 'before' : 'after') + ' admission reply', async () => {
     const current = fixture();

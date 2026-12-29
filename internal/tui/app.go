@@ -162,6 +162,7 @@ type App struct {
 	eventChan <-chan engine.QueryEvent
 	running   bool // whether a query is in progress
 	cancelFn  contextPkg.CancelFunc
+	stopTurn  engine.TurnStopFunc
 	queryID   uint64 // monotonically increasing query identifier
 	// commandPaletteSubmission is live presentation provenance only. An
 	// unbound record is claimed synchronously by sendSlashCommand; an engine
@@ -1257,7 +1258,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 		// If handleEngineEvent didn't terminate the run, continue consuming
-		if a.running {
+		if a.running && a.queryID == msg.queryID {
 			cmds = append(cmds, a.waitForEvent())
 		}
 		a.updateLayout()
@@ -1322,16 +1323,27 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			if cmd != nil {
 				cmds = append(cmds, cmd)
 			}
+			if a.queryID != msg.queryID {
+				// A committed command started a follow-up. The batch and
+				// its close belong to the previous subscription.
+				a.updateLayout()
+				return a, tea.Batch(cmds...)
+			}
 		}
 		if msg.done {
 			a.clearCommandPaletteEngineSubmission(msg.queryID)
+			a.pendingCommandPrompt = ""
+			a.stopTurn = nil
+			wasRunning := a.running
 			a.running = false
 			a.eventChan = nil
 			a.cancelFn = nil
 			a.chat.FinishAssistant()
 			a.updateLayout()
-			if next := a.scheduleNextRuntimeWork(); next != nil {
-				cmds = append(cmds, next)
+			if wasRunning {
+				if next := a.scheduleNextRuntimeWork(); next != nil {
+					cmds = append(cmds, next)
+				}
 			}
 			if save := a.scheduleSessionViewSave(); save != nil {
 				cmds = append(cmds, save)
@@ -1354,6 +1366,8 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			return a, nil // stale done from old query
 		}
 		a.clearCommandPaletteEngineSubmission(msg.queryID)
+		a.pendingCommandPrompt = ""
+		a.stopTurn = nil
 		a.running = false
 		a.eventChan = nil
 		a.cancelFn = nil
@@ -2558,6 +2572,8 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventTerminal:
+		a.eventChan = nil
+		a.stopTurn = nil
 		a.appendExecutionCompletionRecap(evt)
 		a.refreshInputDeliveryReceipts()
 		assistantSeen := a.composerSuggestionTurnSeen
@@ -2590,7 +2606,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 		followUpPrompt := a.pendingCommandPrompt
 		a.pendingCommandPrompt = ""
-		if followUpPrompt != "" {
+		if followUpPrompt != "" && evt.TerminalInfo != nil && evt.TerminalInfo.Reason == engine.TerminalCompleted {
 			return a.startEngineRequest(followUpPrompt)
 		}
 		if next := a.scheduleNextRuntimeWork(); next != nil {
@@ -4995,6 +5011,7 @@ func (a *App) startEngineRequest(prompt string) tea.Cmd {
 	qid := a.queryID
 	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
 	a.cancelFn = cancel
+	a.stopTurn = a.engine.BindTurnStop(nil)
 	return func() tea.Msg {
 		events, _ := a.engine.SubmitMessage(ctx, prompt)
 		return engineStartMsg{events: events, queryID: qid}
@@ -5021,6 +5038,7 @@ func (a *App) startEngineRuntimeItem(item engine.RuntimeItem) tea.Cmd {
 	qid := a.queryID
 	ctx, cancel := contextPkg.WithCancel(contextPkg.Background())
 	a.cancelFn = cancel
+	a.stopTurn = a.engine.BindTurnStop(nil)
 	return func() tea.Msg {
 		events, _ := a.engine.SubmitRuntimeItem(ctx, item)
 		return engineStartMsg{events: events, queryID: qid}
@@ -5035,6 +5053,7 @@ func (a *App) startEngineGoalContinuation(item engine.RuntimeItem) tea.Cmd {
 		return nil
 	}
 	a.running = true
+	a.stopTurn = a.engine.BindTurnStop(&item)
 	a.spinnerCount = 0
 	a.streamingCtx.Reset()
 	a.thinkingInd.Stop()

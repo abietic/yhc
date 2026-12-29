@@ -160,7 +160,9 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 		"/goal finish the migration ledger",
 	) {
 	}
-	for range mustSubmitP244TUIMessage(t, eng, "perform one Goal step") {
+	first := New(Config{Engine: eng, Resumed: true, ReducedMotion: true})
+	initial := p244EngineStartMessage(t, first.startEngineRequest("perform one Goal step"))
+	for range initial.events {
 	}
 	items := eng.RuntimeItems()
 	if len(items) != 1 ||
@@ -168,6 +170,10 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 		t.Fatalf("eligible Goal turn did not enqueue one continuation: %#v", items)
 	}
 	firstItemID := items[0].ID
+	first.handleInterrupt()
+	if left := eng.RuntimeItems(); len(left) != 1 || left[0].ID != firstItemID {
+		t.Fatal("late interrupt of the initial turn retired the first continuation")
+	}
 
 	app := New(Config{
 		Engine:        eng,
@@ -216,6 +222,17 @@ func TestP244GoalSignalMakesIdleTUIClaimAndSubmitDedicatedContinuation(
 			"dedicated submit did not settle once and advance once: %#v",
 			items,
 		)
+	}
+	// The engine committed the successor while the TUI still owns the
+	// previous stream. Ctrl+C targets only the turn the user is seeing.
+	app.handleInterrupt()
+	after, ok := eng.GoalSnapshot()
+	left := eng.RuntimeItems()
+	if !ok || after == nil {
+		t.Fatal("late interrupt removed the goal")
+	}
+	if after.Status != "active" || len(left) != 1 || left[0].ID != items[0].ID {
+		t.Fatalf("late interrupt changed the successor: status=%s items=%d", after.Status, len(left))
 	}
 }
 

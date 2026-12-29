@@ -127,6 +127,7 @@ type session struct {
 	activePrompt            string
 	activePromptID          string
 	activeCancel            context.CancelFunc
+	activeStop              engine.TurnStopFunc
 	promptSuggestionRequest *promptSuggestionRequest
 	immediateCancelTurnID   string
 	runtimeDrainBlocked     bool
@@ -488,6 +489,7 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 	promptID := uuid.NewString()
 	s.activePromptID = promptID
 	s.activeCancel = cancel
+	s.activeStop = s.bindTurnStop(nil)
 	s.immediateCancelTurnID = ""
 	s.status = "running"
 	s.updatedAt = time.Now().UTC()
@@ -520,6 +522,7 @@ func (s *session) restorePendingProjectGraph() (*InteractionSnapshot, error) {
 		return nil, fmt.Errorf("recovered project graph permission is unavailable")
 	}
 	turnCtx, cancel := context.WithCancel(s.rootCtx)
+	stop := s.bindTurnStop(nil)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -530,6 +533,7 @@ func (s *session) restorePendingProjectGraph() (*InteractionSnapshot, error) {
 	s.activePrompt = ""
 	s.activePromptID = ""
 	s.activeCancel = cancel
+	s.activeStop = stop
 	s.immediateCancelTurnID = ""
 	s.status = "waiting"
 	s.updatedAt = time.Now().UTC()
@@ -570,8 +574,17 @@ func (s *session) restorePendingProjectGraph() (*InteractionSnapshot, error) {
 func (s *session) runTurn(ctx context.Context, turnID, prompt, promptID string) {
 	defer s.wg.Done()
 	reason, err := s.drivePendingProjectGraph(ctx, turnID)
-	var rejected bool
-	if err == nil {
+	// The pending interaction belongs to the previous prompt. If it did
+	// not finish successfully, keep the new draft out of the engine.
+	rejected := err != nil || (reason != "" && reason != engine.TerminalCompleted)
+	if !rejected {
+		if reason == engine.TerminalCompleted {
+			// The resumed prompt may have advanced the Goal boundary.
+			stop := s.bindTurnStop(nil)
+			s.mu.Lock()
+			s.activeStop = stop
+			s.mu.Unlock()
+		}
 		// Only the native engine owns this metadata contract. Do not bypass a
 		// SessionEngine adapter's SubmitMessage via an embedded engine method.
 		var events <-chan engine.QueryEvent
@@ -587,15 +600,19 @@ func (s *session) runTurn(ctx context.Context, turnID, prompt, promptID string) 
 		reason, err = s.driveEvents(ctx, turnID, events, terminal)
 	}
 	if reason == "" {
-		if ctx.Err() != nil {
-			reason = engine.TerminalAbortedStreaming
-		} else if err != nil {
-			reason = engine.TerminalModelError
-		} else {
-			reason = engine.TerminalCompleted
-		}
+		reason, err = missingTurnOutcome(ctx, err)
 	}
 	s.finishSubmittedTurn(turnID, reason, err, rejected)
+}
+
+func missingTurnOutcome(ctx context.Context, err error) (engine.TerminalReason, error) {
+	if ctx.Err() != nil && (err == nil || errors.Is(err, ctx.Err())) {
+		return engine.TerminalAbortedStreaming, ctx.Err()
+	}
+	if err == nil {
+		err = errors.New("engine stream closed without a terminal reason")
+	}
+	return engine.TerminalModelError, err
 }
 
 func (s *session) drivePendingProjectGraph(
@@ -628,10 +645,8 @@ func (s *session) driveEvents(
 ) (engine.TerminalReason, error) {
 	for {
 		terminalReason := submitTerminal.Reason
-		var terminalErr error
-		if submitTerminal.Err != nil {
-			terminalErr = submitTerminal.Err
-		}
+		terminalErr := submitTerminal.Err
+		var interactionErr error
 		for event := range events {
 			if event.Type == engine.EventPermissionRequest && event.PermissionRequest != nil {
 				request := permissionPromptRequest(s.id, s.threadID, s.engine.AgentID(), *event.PermissionRequest)
@@ -662,22 +677,28 @@ func (s *session) driveEvents(
 			if event.Type == engine.EventPermissionRequest &&
 				event.PermissionRequest != nil &&
 				event.PermissionRequest.Source == "project_graph" {
-				if err := s.resolveProjectGraphPermission(
+				// Drain the stream even if the local answer was rejected.
+				// The engine may still be committing its waiting checkpoint.
+				interactionErr = s.resolveProjectGraphPermission(
 					ctx,
 					clientTurnID,
 					*event.PermissionRequest,
 					true,
-				); err != nil {
-					return terminalReason, err
-				}
+				)
 			}
 			if event.Type == engine.EventTerminal && event.TerminalInfo != nil {
 				terminalReason = event.TerminalInfo.Reason
 				terminalErr = event.TerminalInfo.Err
 			}
 		}
-		if terminalReason != engine.TerminalWaitingInput {
+		if terminalReason == "" {
+			return missingTurnOutcome(ctx, errors.Join(terminalErr, interactionErr))
+		}
+		if terminalReason != engine.TerminalWaitingInput || terminalErr != nil {
 			return terminalReason, terminalErr
+		}
+		if interactionErr != nil {
+			return terminalReason, interactionErr
 		}
 		item, ok, err := s.engine.ClaimNextRuntimeItem()
 		if err != nil {
@@ -727,6 +748,10 @@ func (s *session) finishTurn(turnID string, reason engine.TerminalReason, err er
 }
 
 func (s *session) finishSubmittedTurn(turnID string, reason engine.TerminalReason, err error, rejected bool) {
+	// RequestStop may wait for engine events, so keep their publication
+	// independent. Serialize the outer finish and the next admission only.
+	s.cancelRequestMu.Lock()
+	defer s.cancelRequestMu.Unlock()
 	s.turnAdmissionMu.Lock()
 	defer s.turnAdmissionMu.Unlock()
 	ownedImmediateCancel := s.ownsImmediateCancel(turnID)
@@ -744,6 +769,7 @@ func (s *session) finishSubmittedTurn(turnID string, reason engine.TerminalReaso
 		s.activePrompt = ""
 		s.activePromptID = ""
 		s.activeCancel = nil
+		s.activeStop = nil
 	}
 	if s.immediateCancelTurnID == turnID {
 		s.immediateCancelTurnID = ""
@@ -755,13 +781,22 @@ func (s *session) finishSubmittedTurn(turnID string, reason engine.TerminalReaso
 	s.lastError = errText
 	s.mu.Unlock()
 	data := map[string]any{"reason": reason, "error": errText}
-	if rejected && reason == engine.TerminalPersistenceError && engine.IsSessionWriterConflict(err) {
+	if rejected {
 		data["prompt_rejected"] = true
 	}
 	s.publishSynthetic("turn.finished", turnID, data)
 	if status == "idle" {
 		s.startNextRuntimeItemLocked()
 	}
+}
+
+func (s *session) bindTurnStop(item *engine.RuntimeItem) engine.TurnStopFunc {
+	if controller, ok := s.engine.(interface {
+		BindTurnStop(*engine.RuntimeItem) engine.TurnStopFunc
+	}); ok {
+		return controller.BindTurnStop(item)
+	}
+	return nil
 }
 
 func (s *session) cancelTurn(input CancelTurnRequest) error {
@@ -784,6 +819,7 @@ func (s *session) cancelTurn(input CancelTurnRequest) error {
 	}
 	activeTurnID := s.activeTurnID
 	cancel := s.activeCancel
+	stop := s.activeStop
 	if activeTurnID == "" {
 		s.mu.Unlock()
 		return fmt.Errorf("session has no active turn")
@@ -800,8 +836,10 @@ func (s *session) cancelTurn(input CancelTurnRequest) error {
 	}
 	s.mu.Unlock()
 
-	err := s.engine.RequestStop(mode, reason)
-	if err != nil {
+	if stop == nil {
+		stop = s.engine.RequestStop
+	}
+	if err := stop(mode, reason); err != nil {
 		if recordedImmediateCancel {
 			s.mu.Lock()
 			if s.immediateCancelTurnID == activeTurnID {
@@ -824,7 +862,7 @@ func (s *session) cancelTurn(input CancelTurnRequest) error {
 func (s *session) ownsImmediateCancel(turnID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.immediateCancelTurnID == turnID
+	return turnID != "" && s.immediateCancelTurnID == turnID
 }
 
 func (s *session) resolveInteraction(
@@ -996,7 +1034,9 @@ func (s *session) publishEngine(event engine.QueryEvent, fallbackTurnID string) 
 	wireType := string(event.Type)
 	ownedImmediateCancel := false
 	if event.Type == engine.EventTerminal {
-		ownedImmediateCancel = s.ownsImmediateCancel(turnID)
+		// The command targets the client turn, which may own several
+		// engine turns. Preserve the engine ID on the wire.
+		ownedImmediateCancel = s.ownsImmediateCancel(fallbackTurnID)
 	}
 	data := queryEventData(event, ownedImmediateCancel)
 	if event.Type == engine.EventPermissionRequest && event.PermissionRequest != nil {
@@ -1184,8 +1224,13 @@ func terminalErrorText(
 	err error,
 	ownedImmediateCancel bool,
 ) string {
-	if err == nil || ownedImmediateCancel &&
-		reason == engine.TerminalAbortedStreaming && errors.Is(err, context.Canceled) {
+	if err == nil {
+		if reason.ThreadStatus() == engine.RuntimeThreadFailed {
+			return fmt.Sprintf("execution stopped: %s", reason)
+		}
+		return ""
+	}
+	if ownedImmediateCancel && reason.ThreadStatus() == engine.RuntimeThreadAborted && errors.Is(err, context.Canceled) {
 		return ""
 	}
 	return err.Error()

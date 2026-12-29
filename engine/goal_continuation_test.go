@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/internal/filelease"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/cloudwego/eino/schema"
@@ -424,13 +425,11 @@ func TestP243ClaimAdmissionReceiptAndRejectedRecovery(t *testing.T) {
 		Content: "internal continuation",
 		Extra:   runtimeItemMetadata(item),
 	}
-	if err := eng.recordTranscriptMessages([]*schema.Message{message}); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.goalService.markContinuationDelivered(
+	if err := eng.goalService.deliverContinuation(
 		item.ID,
 		turnID,
 		now.Add(2*time.Second),
+		func() error { return eng.recordTranscriptMessages([]*schema.Message{message}) },
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -860,6 +859,40 @@ func TestP243UserInputAndGoalControlsPermanentlySupersedeCursor(t *testing.T) {
 				t.Fatalf("%s claim after control: ok=%v err=%v", test.name, ok, err)
 			}
 		})
+	}
+}
+
+func TestCancelledClaimCannotAppendGoalPrompt(t *testing.T) {
+	now := time.Date(2026, 7, 29, 6, 20, 0, 0, time.UTC)
+	eng := newP241GoalEngine(t, QueryEngineConfig{
+		Clock:             func() time.Time { return now },
+		ChatModel:         &canonicalScriptModel{},
+		CommandEntrypoint: commands.EntrypointTUI,
+		GoalCapability:    &GoalCapabilityConfig{Enabled: true},
+	})
+	if _, err := eng.goalService.create(goalCreateRequest{Objective: "stop before submit"}); err != nil {
+		t.Fatal(err)
+	}
+	finishP243EligibleTurn(t, eng, "cancel-before-submit", &now)
+	item, ok, err := eng.ClaimNextGoalContinuation()
+	if err != nil || !ok {
+		t.Fatalf("claim=%v err=%v", ok, err)
+	}
+	stop := eng.BindTurnStop(&item)
+	if err := stop(RuntimeStopGraceful, "stop before submit"); err != nil {
+		t.Fatal(err)
+	}
+	before := sessionWriterProjection(t, eng.GetTranscript())
+	events, _ := eng.SubmitGoalContinuation(t.Context(), item)
+	var reasons []TerminalReason
+	for event := range events {
+		if event.Type == EventTerminal {
+			reasons = append(reasons, event.TerminalInfo.Reason)
+		}
+	}
+	after := sessionWriterProjection(t, eng.GetTranscript())
+	if len(reasons) != 1 || reasons[0] != TerminalAbortedStreaming || len(before.Messages) != len(after.Messages) || len(eng.RuntimeItems()) != 0 {
+		t.Fatalf("outcome=%v messages=%d→%d queue=%d", reasons, len(before.Messages), len(after.Messages), len(eng.RuntimeItems()))
 	}
 }
 
