@@ -299,6 +299,7 @@ function sessionDefaults(session) {
   )].slice(-MAX_SETTLED_TURNS);
   return {
     ...normalized,
+    savedQuestionAtEnd: !normalized.live && Boolean(normalized.savedQuestionAtEnd),
     tasks: canReadTaskExplorer(normalized) ? tasksDefaults(publicSession.tasks) : tasksDefaults(),
     import_required: Boolean(normalized.import_required),
     queuedPrompts: queuedPromptQueue(normalized.queuedPrompts),
@@ -496,6 +497,16 @@ function settleAttach(state, action, outcome) {
   });
 }
 
+export function savedHistoryNotice(session, fallback = 'Saved session. Send a message to continue.') {
+  if (!session.resumable) return 'This durable session is available as read-only history.';
+  // A catalog entry can still say running after a crash. Another process
+  // might also own a live turn. Describe only the loaded transcript.
+  if (session.savedQuestionAtEnd) {
+    return 'No reply saved. This turn may be running or interrupted.';
+  }
+  return fallback;
+}
+
 function applyDurableSessionPage(state, rows) {
   const sessions = { ...state.sessions };
   let firstID = '';
@@ -552,7 +563,7 @@ function applyDurableSessionPage(state, rows) {
         : (importRequired
           ? 'Import this legacy session before continuing.'
           : (resumable
-            ? 'Saved session. Select it to view history.'
+            ? savedHistoryNotice(merged, 'Saved session. Select it to view history.')
             : 'This catalog entry is available as read-only history.'));
     }
     sessions[incoming.id] = merged;
@@ -960,6 +971,12 @@ function applyTranscriptPage(
     ? page.entries
     : (page?.messages || []);
   const incoming = entries.map(transcriptMessage);
+  // A disjoint refresh can retain older rows after the incoming page.
+  // Only a replacement supplies the newest saved row, never a prepend.
+  const last = incoming.at(-1);
+  const savedQuestionAtEnd = replace
+    ? last?.role === 'user' && durableMessage(last)
+    : current.savedQuestionAtEnd;
   const existing = replace
     ? current.messages.filter(message => retainLiveProjection(message, current.active_turn_id))
     : current.messages;
@@ -984,6 +1001,7 @@ function applyTranscriptPage(
       [id]: sessionDefaults({
         ...current,
         messages,
+        savedQuestionAtEnd,
         snapshotRows,
         transcriptNextCursor: complete ? '' : nextCursor,
         transcriptHasMore: hasMore,
