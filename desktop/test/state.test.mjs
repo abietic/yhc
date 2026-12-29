@@ -1892,3 +1892,80 @@ test('a replay snapshot preserves the server conflict notice and removes only re
   assert.equal(next.sessions.s.notice, 'Reopen the session');
   assert.deepEqual(next.sessions.s.messages.map(m => m.content), ['saved']);
 });
+
+test('detached history refresh keeps the newest reply last until paging reaches the cached question', () => {
+  for (const added of [99, 100, 101, 200]) {
+    const id = 'saved';
+    const rows = Array.from({ length: added + 1 }, (_, i) => ({
+      id: 'row-' + i, role: i === 0 || (added - i) % 2 ? 'user' : 'assistant',
+      content: 'entry ' + i,
+    }));
+    let state = reducer(initialState(), {
+      type: 'DURABLE_SESSION_PAGE', sessions: [{ id, resumable: true, draft: '未发送' }],
+    });
+    const load = (messages, start, replace) => {
+      state = reducer(state, {
+        type: 'SESSION_TRANSCRIPT_PAGE', id, replace,
+        page: { messages, has_more: start > 0, next_cursor: start ? 'before-' + start : '' },
+      });
+      return state.sessions[id];
+    };
+    assert.match(savedHistoryNotice(load(rows.slice(0, 1), 0, true)), /No reply saved/);
+    for (let end = rows.length; end > 0; end -= 100) {
+      const start = Math.max(0, end - 100);
+      const replace = end === rows.length;
+      const page = rows.slice(start, end);
+      const session = load(page, start, replace);
+      const verify = (current) => {
+        assert.equal(current.messages.at(-1).id, rows.at(-1).id, 'added ' + added);
+        assert.deepEqual(current.messages.map(m => m.id), rows.slice(start).map(m => m.id));
+        assert.equal(current.transcriptHasMore, start > 0);
+        assert.equal(current.transcriptHistoryComplete, start === 0);
+        assert.equal(current.transcriptNextCursor, start ? 'before-' + start : '');
+        assert.match(savedHistoryNotice(current), /Send a message/);
+        assert.equal(current.draft, '未发送');
+      };
+      verify(session);
+      if (replace) verify(load(page, start, true));
+    }
+  }
+});
+
+test('a detached refresh drops stale rows on replacement but preserves a proven older prefix', () => {
+  const id = 'saved';
+  let state = reducer(initialState(), {
+    type: 'DURABLE_SESSION_PAGE', sessions: [{ id, resumable: true }],
+  });
+  function replace(ids, more = false) {
+    state = reducer(state, {
+      type: 'SESSION_TRANSCRIPT_PAGE', id, replace: true,
+      page: { messages: ids.map(id => ({ id, role: 'assistant' })),
+        has_more: more, next_cursor: more ? 'older' : '' },
+    });
+    return state.sessions[id].messages.map(m => m.id);
+  }
+  assert.deepEqual(replace(['a', 'b', 'c']), ['a', 'b', 'c']);
+  assert.deepEqual(replace(['b', 'c', 'd'], true), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(replace(['b', 'different'], true), ['b', 'different']);
+  assert.deepEqual(replace(['new']), ['new']);
+  assert.deepEqual(replace([]), []);
+});
+
+test('only an active session keeps an unfinished stream after refreshing an overlapping page', () => {
+  const durable = id => ({ id, source: 'durable', role: 'assistant', completed: true });
+  const session = {
+    id: 'saved', durable: true, live: true, resumable: true, active_turn_id: 't',
+    messages: [durable('a'), durable('b'), {
+      id: 'partial', source: 'runtime', role: 'assistant', completed: false, turnID: 't',
+    }],
+  };
+  function refresh(descriptor) {
+    const state = reducer(initialState(), { type: 'SESSION_UPSERT', session: descriptor });
+    return reducer(state, {
+      type: 'SESSION_TRANSCRIPT_PAGE', id: session.id, replace: true,
+      page: { messages: [durable('b'), durable('c')], has_more: true, next_cursor: 'older' },
+    }).sessions.saved.messages.map(m => m.id);
+  }
+  assert.deepEqual(refresh(session), ['a', 'b', 'c', 'partial']);
+  assert.deepEqual(refresh(retainedClosedDescriptor(session)), ['a', 'b', 'c']);
+});

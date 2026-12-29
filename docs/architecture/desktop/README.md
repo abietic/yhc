@@ -1,7 +1,7 @@
 # 桌面工作台的会话与信任边界
 
 **Status:** current
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-29
 
 > **Ownership:** 说明 Electron、Web、AppServer 与 QueryEngine 如何分担工作区选择、会话激活、排队和故障恢复。
 
@@ -64,6 +64,8 @@ sequenceDiagram
 ### 打开历史与激活
 
 读取目录和历史分页不构造引擎，不发模型请求，不执行工具，也不改写对话记录。首次发送才通过 [`admitDurableSession`](../../../server/appserver/durable_sessions.go) 和 attach 预留激活，随后 [`runServeApp`](../../../cmd/yhc/cmd/serve_app.go) 让工厂恢复选中的会话，`startTurn` 才能提交提示。恢复中的 ProjectGraph 交互以原类型重新展示，不伪造新消息。
+
+Desktop 和配对 Web 重选未激活的历史会话时，[共用的消息列表](../../../internal/webui/assets/state.mjs)以最新页为准。只有新页仍有更早记录，且开头与旧列表末段的持久 ID 连续、同序重叠时，才沿用之前读过的前缀。否则通过新页的游标向前读取，避免旧问题排到最新回复之后。活动会话仍按[快照和事件游标](#事件游标落后时)保留进行中的消息。
 
 旧版记录可以展示历史和保留草稿，但不能直接取得写入租约。**Import and continue** 需要确认旧进程已停止，不传源路径。导入不会修改旧数据。服务端刷新列表并找到唯一可续跑的新记录后，首次发送才能绑定。取消或失败不会创建活动引擎。目录复核失败时仍可显式重试。
 
