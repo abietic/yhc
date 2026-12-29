@@ -502,3 +502,64 @@ func writeLegacyPageRecords(t *testing.T, path string, contents ...string) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadMessagePageMixedRecordIdentities(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mixed.jsonl")
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	for _, id := range []string{"first", "", "second", ""} {
+		entry := recordEntry{
+			Timestamp: time.Unix(123, 0).UTC(), Kind: "user",
+			Message: &schema.Message{Role: schema.User, Content: "same"},
+		}
+		if id != "" {
+			entry.EntryID = &EntryIdentity{Version: 1, ID: id}
+		}
+		if err := encoder.Encode(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, raw.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := func(req MessagePageRequest) *MessagePageResult {
+		t.Helper()
+		req.Path, req.Scope = path, MessagePageScopeAudit
+		page, err := LoadMessagePage(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	full := read(MessagePageRequest{Limit: 4})
+	assertPageContents(t, full, "same", "same", "same", "same")
+	rows := full.Entries
+	if rows[0].Identity.Record.ID != "first" || rows[2].Identity.Record.ID != "second" ||
+		!rows[1].Identity.Record.IsLegacy() || !rows[3].Identity.Record.IsLegacy() ||
+		rows[1].Identity.Key() == rows[3].Identity.Key() {
+		t.Fatalf("unexpected mixed identities: %#v", rows)
+	}
+
+	last := read(MessagePageRequest{Limit: 2})
+	if !last.HasMore || last.Next.LegacyRevision == "" {
+		t.Fatalf("missing mixed-page cursor: %#v", last.Next)
+	}
+	prev := MessagePageRequest{Limit: 2, SnapshotSize: last.SnapshotSize, Boundary: last.Next, ExpectedFile: last.FileInfo}
+	first := read(prev)
+	assertPageContents(t, first, "same", "same")
+	if first.HasMore || len(last.Entries) != 2 {
+		t.Fatal("unexpected mixed page boundaries")
+	}
+	for i, entry := range append(first.Entries, last.Entries...) {
+		if entry.Identity.Key() != rows[i].Identity.Key() {
+			t.Fatalf("identity changed across pages at %d", i)
+		}
+	}
+	prev.Path, prev.Scope = path, MessagePageScopeAudit
+	if err := os.WriteFile(path, bytes.Replace(raw.Bytes(), []byte("same"), []byte("edit"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMessagePage(prev); !errors.Is(err, ErrTranscriptRevisionChanged) {
+		t.Fatalf("same-size rewrite error = %v", err)
+	}
+}

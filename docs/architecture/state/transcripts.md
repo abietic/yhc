@@ -2,7 +2,7 @@
 
 **Status:** current
 **Authority:** durable conversation history
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-29
 
 > **Ownership:** JSONL 如何追加、重写、加载与恢复，以及哪些内容会进入下一轮上下文。
 
@@ -212,6 +212,10 @@ See the [transactional journal](../../../engine/transcript/transactional_journal
   proven from the current record/payload. Newly synthesized replacement and
   compact records, legacy records promoted by a rewrite, and branch copies get
   fresh IDs.
+- A message page may mix persisted and legacy records. The compatibility
+  scan resolves missing record ordinals for the page and any lifecycle
+  continuation. Persisted IDs remain intact. Only legacy identities depend
+  on the snapshot revision.
 - Persisted entry identity remains usable across a rewrite. A legacy identity
   is cursor-safe only while its exact transcript revision matches;
   `ValidateEntryCursorRevision` returns `ErrTranscriptRevisionChanged` after an
