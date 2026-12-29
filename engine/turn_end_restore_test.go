@@ -99,9 +99,13 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 	if eng.SessionID() != goalGraphSession || model.callCount != 0 || eng.RuntimeStateError() != nil {
 		t.Fatalf("session=%s model calls=%d reduction=%v", eng.SessionID(), model.callCount, eng.RuntimeStateError())
 	}
-	meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, eng.GetTranscript()))
+	loaded := sessionWriterProjection(t, eng.GetTranscript())
+	meta := session.ReadSessionMetadataFull(loaded)
 	if meta == nil {
 		t.Fatal("no checkpoint")
+	}
+	if len(eng.GetMessages()) != len(loaded.Messages) || meta.MessageCount != len(loaded.Messages) {
+		t.Errorf("%s %s: memory=%d checkpoint=%d transcript=%d", stage, reason, len(eng.GetMessages()), meta.MessageCount, len(loaded.Messages))
 	}
 	if meta.Status != string(reason) || eng.sessionStatus != string(reason) || eng.inputCoordinator.controls.status != string(reason) {
 		t.Errorf("checkpoint=%s session=%s want %s", meta.Status, eng.sessionStatus, reason)
@@ -117,6 +121,11 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 		t.Errorf("thread=%s catalog=%s want %s", thread.Status, catalogStatus, want)
 	}
 	waiting := reason == TerminalWaitingInput
+	if waiting && stage == "staged" {
+		if request, ok := eng.PendingProjectGraphPermissionRequest(); !ok || request.ToolUseID != "wait" {
+			t.Fatal("verified approval unavailable after staging commit")
+		}
+	}
 	if !thread.CompletedAt.IsZero() || (len(thread.PendingInteractions) > 0) != waiting || !waiting && thread.LastTerminal != nil {
 		t.Errorf("completed=%v pending=%d last=%+v", thread.CompletedAt, len(thread.PendingInteractions), thread.LastTerminal)
 	}

@@ -131,8 +131,7 @@ func checkSessionWriterChild(t *testing.T, dir, backend, cut, stage string) {
 	}
 }
 
-func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
-	t.Helper()
+func sessionWriterTools(dir string) *tools.Registry {
 	registry := tools.NewRegistry()
 	registry.Register(tools.ToolImpl{
 		Info: &schema.ToolInfo{Name: "GraphWrite"},
@@ -145,6 +144,12 @@ func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
 			return "written", errors.Join(err, f.Close())
 		},
 	})
+	return registry
+}
+
+func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
+	t.Helper()
+	registry := sessionWriterTools(dir)
 	model := &canonicalScriptModel{}
 	config := sessionWriterConfig(t, dir, backend, model, registry)
 	if stage == "legacy" {

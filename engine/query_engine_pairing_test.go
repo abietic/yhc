@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -337,7 +338,7 @@ func TestRepairLoadedMessagesWithInterruptionInjectsContinuation(t *testing.T) {
 		}}},
 	}
 
-	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	repaired, kind := repairLoadedMessagesWithInterruption(messages, nil)
 	if kind != InterruptionTurn {
 		t.Fatalf("expected InterruptionTurn, got %d", kind)
 	}
@@ -350,13 +351,37 @@ func TestRepairLoadedMessagesWithInterruptionInjectsContinuation(t *testing.T) {
 	}
 }
 
+func TestRepairLoadedMessagesUsesSettledTurnOnlyForCoveredTail(t *testing.T) {
+	messages := []*schema.Message{
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "t1", Type: "function", Function: schema.FunctionCall{Name: "GraphWrite", Arguments: "{}"}}}},
+		{Role: schema.Tool, ToolCallID: "t1", ToolName: "GraphWrite", Content: "written"},
+	}
+	for _, tc := range []struct {
+		status string
+		count  int
+		want   InterruptionKind
+	}{
+		{"running", 2, InterruptionTurn},
+		{"aborted_tools", 1, InterruptionTurn},
+		{"aborted_tools", 2, InterruptionNone},
+		{"model_error", 2, InterruptionNone},
+		{"interrupted", 2, InterruptionNone},
+	} {
+		meta := &session.SessionMetadataFull{Status: tc.status, MessageCount: tc.count}
+		repaired, kind := repairLoadedMessagesWithInterruption(messages, meta)
+		if kind != tc.want || len(repaired) < 2 || repaired[1].Content != "written" || (repaired[len(repaired)-1].Content == ContinuationPrompt) != (tc.want == InterruptionTurn) {
+			t.Errorf("status=%s count=%d: kind=%v messages=%d", tc.status, tc.count, kind, len(repaired))
+		}
+	}
+}
+
 func TestRepairLoadedMessagesWithInterruptionNoContinuationForCompletedTurn(t *testing.T) {
 	messages := []*schema.Message{
 		{Role: schema.User, Content: "hi"},
 		{Role: schema.Assistant, Content: "hello"},
 	}
 
-	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	repaired, kind := repairLoadedMessagesWithInterruption(messages, nil)
 	if kind != InterruptionNone {
 		t.Fatalf("expected InterruptionNone, got %d", kind)
 	}
@@ -373,7 +398,7 @@ func TestRepairLoadedMessagesWithInterruptionPromptNoInjection(t *testing.T) {
 		{Role: schema.User, Content: "second"},
 	}
 
-	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	repaired, kind := repairLoadedMessagesWithInterruption(messages, nil)
 	if kind != InterruptionPrompt {
 		t.Fatalf("expected InterruptionPrompt, got %d", kind)
 	}
@@ -476,7 +501,7 @@ func TestRepairWithInterruptionFiltersThinkingAndWhitespace(t *testing.T) {
 		{Role: schema.User, Content: "second"},
 	}
 
-	repaired, kind := repairLoadedMessagesWithInterruption(messages)
+	repaired, kind := repairLoadedMessagesWithInterruption(messages, nil)
 	if kind != InterruptionPrompt {
 		t.Fatalf("expected InterruptionPrompt after filtering bad assistants, got %d", kind)
 	}

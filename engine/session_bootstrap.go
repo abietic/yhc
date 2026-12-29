@@ -20,7 +20,7 @@ func (e *QueryEngine) loadBootstrapTranscript() *transcript.LoadResult {
 	if loaded, err := e.transcript.LoadFull(); err == nil {
 		loadedTranscript = loaded
 		if len(loaded.Messages) > 0 {
-			repaired, _ := repairLoadedMessagesWithInterruption(loaded.Messages)
+			repaired, _ := repairLoadedMessagesWithInterruption(loaded.Messages, session.ReadSessionMetadataFull(loaded))
 			promptErr := e.transcript.RebindPromptRecords(
 				loaded.Messages,
 				repaired,
@@ -101,6 +101,17 @@ func (e *QueryEngine) validateBootstrapControls(meta *session.SessionMetadataFul
 	if meta != nil && meta.GoalState != nil {
 		return errGoalResumeRequired
 	}
+	// Recorded results have already verified the original interrupt and
+	// prepared its retirement. Their private checkpoint is now empty.
+	if e.inputCoordinator.graphRecovery == nil {
+		controls := e.inputCoordinator.controls
+		if controls.interrupt != nil && e.projectGraphCheckpointErr != nil {
+			return e.projectGraphCheckpointErr
+		}
+		if _, err := e.projectGraphCheckpoint.restoredInterrupt(controls.interrupt, controls.status); err != nil {
+			return err
+		}
+	}
 	child := construction.admittedChild
 	if child != nil {
 		if !currentChildAdmission(meta, *child, e.config.CWD) || meta.Status != "running" ||
@@ -176,7 +187,7 @@ func (e *QueryEngine) selectInitialQueryKernel(loaded *transcript.LoadResult, co
 	// Only project an interrupt backed by both the checkpoint and history.
 	if !construction.administration && !construction.restoreStaging && e.queryKernelSelection.err == nil &&
 		e.inputCoordinatorErr == nil && e.inputCoordinator != nil && e.inputCoordinator.controls.interrupt != nil {
-		if request, ok := e.projectGraphCheckpoint.ActiveInterrupt(); ok && persistedProjectGraphInterruptMatches(e.inputCoordinator.controls.interrupt, request) {
+		if request, ok := e.projectGraphCheckpoint.ActiveInterrupt(); ok {
 			e.sessionStatus = string(TerminalWaitingInput)
 			e.reprojectProjectGraphInterrupt(request)
 		}

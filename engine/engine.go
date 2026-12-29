@@ -4113,7 +4113,7 @@ func (e *QueryEngine) ResolvePermission(toolUseID string, decision permission.Pe
 // ResolvePermissionInteraction resolves an event-driven request through the
 // same atomic terminal claim used by structured adapters.
 func (e *QueryEngine) ResolvePermissionInteraction(toolUseID string, result PermissionInteractionResult) bool {
-	if e == nil {
+	if e == nil || e.ensureRestoreStagingCommitted() != nil {
 		return false
 	}
 	e.mu.Lock()
@@ -4616,32 +4616,14 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		if err := recovery.applyTo(resumed); err != nil {
 			return nil, err
 		}
-	} else if restoredGraphCheckpoint != nil {
-		if active, ok := restoredGraphCheckpoint.ActiveInterrupt(); ok {
-			if !persistedProjectGraphInterruptMatches(
-				resumed.Metadata.GraphInterrupt,
-				active,
-			) {
-				return nil, fmt.Errorf(
-					"restore project graph checkpoint: session metadata identity mismatch",
-				)
-			}
-			restoredGraphInterrupt = &active
-		} else if saved := resumed.Metadata.GraphInterrupt; saved != nil {
-			// The unstarted claim was settled before the sidecar was
-			// removed. Only this explicit retirement can outlive it.
-			if saved.RetiredDecisionSequence > 0 && resumed.Metadata.Status == "interrupted" && !restoredGraphCheckpoint.HasOpaqueCheckpoint() {
-				resumed.Metadata.GraphInterrupt = nil
-			} else {
-				return nil, fmt.Errorf(
-					"restore project graph checkpoint: session metadata has no opaque checkpoint",
-				)
-			}
+	} else {
+		restoredGraphInterrupt, err = restoredGraphCheckpoint.restoredInterrupt(resumed.Metadata.GraphInterrupt, resumed.Metadata.Status)
+		if err != nil {
+			return nil, err
 		}
-	} else if resumed.Metadata.GraphInterrupt != nil {
-		return nil, fmt.Errorf(
-			"restore session: legacy query kernel cannot own a project graph interrupt",
-		)
+		if restoredGraphInterrupt == nil {
+			resumed.Metadata.GraphInterrupt = nil
+		}
 	}
 	if err := rebind.inputs.validateRestoredGraphDecision(restoredGraphCheckpoint); err != nil {
 		return nil, err

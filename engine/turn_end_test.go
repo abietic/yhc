@@ -337,12 +337,14 @@ func TestTurnEndRecoveryAfterSettlement(t *testing.T) {
 					t.Skip("bundled SQLite provider requires Python 3")
 				}
 			}
-			for _, cut := range []string{"model-error", "cancel-before-delete", "cancel-after-delete", "missing-live", "rolled-back-claim"} {
+			for _, cut := range []string{"model-error", "cancel-before-delete", "cancel-after-delete", "retired-bootstrap", "missing-live", "rolled-back-claim"} {
 				t.Run(cut, func(t *testing.T) {
 					dir := t.TempDir()
 					stages := []string{"write", "open", "reopen"}
 					if cut == "cancel-before-delete" {
 						stages = []string{"write", "staged", "open", "reopen", "reapproved"}
+					} else if cut == "retired-bootstrap" {
+						stages = []string{"write", "bootstrap"}
 					}
 					for _, stage := range stages {
 						if stage != "write" && backend == "sqlite" {
@@ -393,6 +395,31 @@ func runFailedTurnEnd(t *testing.T, dir, backend, stage, cut string) {
 	model := &canonicalScriptModel{}
 	cfg := sessionWriterConfig(t, dir, backend, model, registry)
 	if stage != "write" {
+		if cut == "retired-bootstrap" {
+			capture := &pairingCaptureModel{}
+			cfg.ChatModel = capture
+			eng := NewQueryEngine(cfg)
+			if _, ok := eng.PendingProjectGraphPermissionRequest(); ok {
+				t.Fatal("retired approval is still pending")
+			}
+			events, _ := eng.SubmitMessage(t.Context(), "a new request")
+			if got := drainQueuedFollowUpTerminal(t, events); got.Reason != TerminalCompleted || len(capture.inputs) != 1 {
+				t.Fatalf("after retirement: %+v calls=%d", got, len(capture.inputs))
+			}
+			pairs := 0
+			for i, msg := range capture.inputs[0] {
+				if strings.Contains(msg.Content, ContinuationPrompt) {
+					t.Fatal("requested continuation after cancellation")
+				}
+				if msg.Role == schema.Tool && msg.ToolCallID == "write" && i > 0 && capture.inputs[0][i-1].Role == schema.Assistant {
+					pairs++
+				}
+			}
+			if pairs != 1 {
+				t.Fatalf("got %d pairs for the retired call", pairs)
+			}
+			return
+		}
 		if cut == "rolled-back-claim" && stage == "reopen" {
 			eng := NewQueryEngine(cfg)
 			defer eng.Close()
