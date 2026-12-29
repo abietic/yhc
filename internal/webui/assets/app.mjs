@@ -478,11 +478,11 @@ function render() {
   $('settings-tools').hidden = toolsToggle.hidden = !current;
   if (!current && !capabilities.hidden) showTools(false);
   const backendReady = backendAvailable(state);
-  const speechReady = backendReady && !agentConversationView.isOpen();
-  const speechCanRead = speechReady && nativeSpeechCapabilities?.read_aloud === true;
+  const parentReady = backendReady && !agentConversationView.isOpen();
+  const speechCanRead = parentReady && nativeSpeechCapabilities?.read_aloud === true;
   nativeSpeech?.sync({
     id: current?.id,
-    record: speechReady && nativeSpeechCapabilities?.record_draft === true && canEditDraft(current),
+    record: parentReady && nativeSpeechCapabilities?.record_draft === true && canEditDraft(current),
     read: speechCanRead,
   });
   settingsView.updateContext();
@@ -504,7 +504,7 @@ function render() {
   chatComputerView?.show();
 
   $('prompt').disabled = agentConversationView.isOpen() || !backendReady || !canEditDraft(current);
-  syncDraftSelection(state.sessions, current?.id, !$('prompt').disabled);
+  syncDraftSelection(state.sessions, current?.id, !$('prompt').disabled, parentReady ? transcriptLoads : null);
 
   const loadEarlier = $('load-earlier');
   loadEarlier.hidden = !current?.transcriptHasMore;
