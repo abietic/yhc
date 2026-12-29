@@ -475,13 +475,11 @@ func (s *session) startTurnLocked(input StartTurnRequest) (StartTurnResponse, er
 		s.mu.Unlock()
 		return StartTurnResponse{}, errSessionBusy
 	}
-	browser, browserReady := s.browserUse.turnGate()
-	computer, computerReady := s.computerUse.turnGate()
-	if !browserReady || !computerReady {
+	parent, ready := s.turnParentLocked()
+	if !ready {
 		s.mu.Unlock()
 		return StartTurnResponse{}, errSessionBusy
 	}
-	parent := computer.BindContext(browser.BindContext(s.rootCtx))
 	turnCtx, cancel := context.WithCancel(parent)
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID

@@ -1,7 +1,7 @@
 # YHC Desktop 如何在后台操作网页和原生窗口
 
 **Status:** current
-**Last verified:** 2026-12-24
+**Last verified:** 2026-12-29
 
 > **Ownership:** 对话绑定的操作目标、启动依赖、前台焦点、人工接管和进程回收。
 
@@ -60,6 +60,10 @@ Desktop 通过 `/v1/sessions/{session_id}/capabilities/{capability}` 管理挂�
 | 查看 | GET 返回该对话这一类能力的状态。初始与卸载完成时均为 `none`。切换对话会收起浮窗，保留两边已有的连接。 |
 | 接管或归还 | Chrome 和通用窗口以 PATCH 提交 `action`、当前 ID 和 epoch。先停止接收新动作，再等在途调用结束。归还后须用新回合重新观察。隔离网页和 TextEdit 的接管沿用各自的私有 socket。 |
 | 卸载 | DELETE 提交当前 ID，可在连接中或回合中执行。服务端取消握手、撤下该命名空间并回收其私有目录。重新挂载产生新 ID。结束对话会释放两个连接。 |
+
+任一挂载仍在连接时，直接发送会收到忙提示，排队输入和 Goal 续跑保留在队列中。连接结束后，App Server 重新检查会话是否空闲，优先领取用户输入。连接失败不会授予操作权限。[回合准入](../../../server/appserver/session.go) · [自动领取](../../../server/appserver/runtime_queue.go)
+
+直接发送、排队输入和 Goal 续跑都在回合开始时记录 Chrome 和通用窗口各自的控制版本。接管某个目标再归还后，旧回合即使刚获得单次批准，也不能再观察或操作该目标。另一目标的控制版本不变。尚未领取的输入在实际开始时才绑定版本，仍须遵守原有授权与重新观察要求。[两路挂载与回合测试](../../../server/appserver/runtime_queue_mount_test.go)
 
 两个挂载均属于运行中的对话。宿主一次显示一个置顶浮窗，可在另一块面板点 **Show preview** 切换观看目标。旧版 `/chat-browser` 仍可用，旧客户端挂载 TextEdit 时沿用原工具名称。项目级 `.mcp.json` 中的 `existing-tabs` 有自己的配置生命周期。[浮窗所有权](../../../desktop/floating_preview.cjs) · [Chrome 项目配置](../../guides/chrome.md#连接工作-profile)
 
