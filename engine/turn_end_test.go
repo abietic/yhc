@@ -173,19 +173,21 @@ func submitTestTurn(t *testing.T, dir, backend string, reason TerminalReason, no
 	return eng, last, n
 }
 
+var submittedTurnCases = []struct {
+	reason        TerminalReason
+	status        RuntimeThreadStatus
+	notifications int
+}{
+	{TerminalCompleted, RuntimeThreadCompleted, 1},
+	{TerminalModelError, RuntimeThreadFailed, 0},
+	{TerminalAbortedStreaming, RuntimeThreadAborted, 0},
+	{TerminalWaitingInput, RuntimeThreadWaitingInput, 0},
+}
+
 // Check the actual metadata published before Close can add its own checkpoint.
 func TestSubmittedTurnEnd(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		reason        TerminalReason
-		status        RuntimeThreadStatus
-		notifications int
-	}{
-		{TerminalCompleted, RuntimeThreadCompleted, 1},
-		{TerminalModelError, RuntimeThreadFailed, 0},
-		{TerminalAbortedStreaming, RuntimeThreadAborted, 0},
-		{TerminalWaitingInput, RuntimeThreadWaitingInput, 0},
-	} {
+	for _, tc := range submittedTurnCases {
 		t.Run(string(tc.reason), func(t *testing.T) {
 			eng, last, n := submitTestTurn(t, t.TempDir(), "jsonl", tc.reason, now)
 			defer eng.Close()

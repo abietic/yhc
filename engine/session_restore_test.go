@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -20,8 +19,6 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
-
-const sessionRestartReplayHelperEnv = "YHC_SESSION_RESTART_REPLAY_HELPER"
 
 func TestSessionCheckpointPersistsExecutionReferencesWithoutRequestPayloads(t *testing.T) {
 	cwd := t.TempDir()
@@ -302,7 +299,7 @@ func TestResumeRestoresPersistedAgentAsReplayOnly(t *testing.T) {
 }
 
 func TestProcessRestartRestoresAgentReplayAndLineage(t *testing.T) {
-	if cwd := os.Getenv(sessionRestartReplayHelperEnv); cwd != "" {
+	if cwd := sessionWriterChildDir(t); cwd != "" {
 		assertProcessRestartAgentReplay(t, cwd)
 		return
 	}
@@ -343,9 +340,11 @@ func TestProcessRestartRestoresAgentReplayAndLineage(t *testing.T) {
 	})
 
 	for _, stage := range []string{"staged", "reopen"} {
-		command := exec.Command(os.Args[0], "-test.run=^TestProcessRestartRestoresAgentReplayAndLineage$")
-		command.Env = append(os.Environ(), sessionRestartReplayHelperEnv+"="+cwd, "YHC_TEST_REPLAY_STAGE="+stage)
-		if output, err := command.CombinedOutput(); err != nil {
+		childCtx, stop := context.WithTimeout(t.Context(), 60*time.Second)
+		command := sessionWriterChild(childCtx, t.Name(), cwd, "jsonl", "agent-replay", stage)
+		output, err := command.CombinedOutput()
+		stop()
+		if err != nil {
 			t.Fatalf("%s restart helper failed: %v\n%s", stage, err, output)
 		}
 	}
@@ -1093,7 +1092,7 @@ func assertProcessRestartAgentReplay(t *testing.T, cwd string) {
 	cfg := QueryEngineConfig{
 		SessionID: "new-process", CWD: cwd, TranscriptDir: dir, AgentRunner: fresh,
 	}
-	staged := os.Getenv("YHC_TEST_REPLAY_STAGE") == "staged"
+	staged := os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE") == "staged"
 	open := NewQueryEngine
 	if staged {
 		open = NewRestoreStagingQueryEngine

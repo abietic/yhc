@@ -14,10 +14,6 @@ import (
 // Exit each process without Close so a later checkpoint cannot hide a bad
 // turn commit. Rebuild SQLite's local projection from its canonical store.
 func TestRestoredTurnOutcome(t *testing.T) {
-	if dir := sessionWriterChildDir(t); dir != "" {
-		checkRestoredTurn(t, dir, os.Getenv("YHC_TEST_GOAL_GRAPH_STORE"), TerminalReason(os.Getenv("YHC_TEST_GOAL_GRAPH_CUT")), os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE"))
-		return
-	}
 	for _, backend := range []string{"jsonl", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
 			if backend == "sqlite" {
@@ -25,8 +21,13 @@ func TestRestoredTurnOutcome(t *testing.T) {
 					t.Skip("bundled SQLite provider requires Python 3")
 				}
 			}
-			for _, reason := range []TerminalReason{TerminalCompleted, TerminalModelError, TerminalAbortedStreaming, TerminalWaitingInput} {
+			for _, tc := range submittedTurnCases {
+				reason := tc.reason
 				t.Run(string(reason), func(t *testing.T) {
+					if dir := sessionWriterChildDir(t); dir != "" {
+						checkRestoredTurn(t, dir, backend, reason, tc.status, os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE"))
+						return
+					}
 					dir := t.TempDir()
 					stages := []string{"write", "staged", "direct", "command"}
 					if reason == TerminalWaitingInput {
@@ -39,7 +40,7 @@ func TestRestoredTurnOutcome(t *testing.T) {
 							}
 						}
 						ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-						out, err := sessionWriterChild(ctx, "TestRestoredTurnOutcome", dir, backend, string(reason), stage).CombinedOutput()
+						out, err := sessionWriterChild(ctx, t.Name(), dir, backend, string(reason), stage).CombinedOutput()
 						cancel()
 						if err != nil {
 							t.Errorf("%s: %v\n%s", stage, err, out)
@@ -51,7 +52,7 @@ func TestRestoredTurnOutcome(t *testing.T) {
 	}
 }
 
-func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason, stage string) {
+func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason, want RuntimeThreadStatus, stage string) {
 	if stage == "write" {
 		submitTestTurn(t, dir, backend, reason, time.Now())
 		return
@@ -112,7 +113,7 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 			catalogStatus = row.Status
 		}
 	}
-	if want := reason.ThreadStatus(); thread.Status != want || catalogStatus != want {
+	if thread.Status != want || catalogStatus != want {
 		t.Errorf("thread=%s catalog=%s want %s", thread.Status, catalogStatus, want)
 	}
 	waiting := reason == TerminalWaitingInput
@@ -132,7 +133,7 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 		// A second process settles the wait while this reader retains the old projection.
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 		defer cancel()
-		out, err := sessionWriterChild(ctx, "TestRestoredTurnOutcome", dir, backend, string(reason), "resolve").CombinedOutput()
+		out, err := sessionWriterChild(ctx, t.Name(), dir, backend, string(reason), "resolve").CombinedOutput()
 		if err != nil {
 			t.Fatalf("resolve: %v\n%s", err, out)
 		}
