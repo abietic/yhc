@@ -229,7 +229,7 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 		)
 	}
 	if activation.runtimePublished {
-		return e.finishStagedProjectBindings(lifecycle)
+		return e.finishStagedProjectBindings(lifecycle, activation)
 	}
 	var applied *session.PersistedGoalState
 	if lifecycle.state == restoreStagingStateCommitting {
@@ -310,11 +310,11 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	e.activateResumedRuntime(context.Background(), activation)
 	e.planMu.Unlock()
 	activation.runtimePublished = true
-	return e.finishStagedProjectBindings(lifecycle)
+	return e.finishStagedProjectBindings(lifecycle, activation)
 }
 
 // The caller holds lifecycle.mu across publication and the commit decision.
-func (e *QueryEngine) finishStagedProjectBindings(lifecycle *restoreStagingLifecycle) error {
+func (e *QueryEngine) finishStagedProjectBindings(lifecycle *restoreStagingLifecycle, activation *restoreStagingActivation) error {
 	if err := e.profileScope.PublishSessionProject(e.profileSessionIdentity()); err != nil {
 		return fmt.Errorf("%w: bind staged project: %w", ErrRestoreStagingTransition, err)
 	}
@@ -322,6 +322,11 @@ func (e *QueryEngine) finishStagedProjectBindings(lifecycle *restoreStagingLifec
 	e.pendingRestoreActivation = nil
 	e.mu.Unlock()
 	lifecycle.state = restoreStagingStateCommitted
+	// Snapshot readers do not take lifecycle.mu. Publish the request only
+	// after the last fallible binding, including on a successful retry.
+	if request := activation.restoredGraphInterrupt; request != nil && !e.administrationOnly {
+		e.reprojectProjectGraphInterrupt(*request)
+	}
 	return nil
 }
 
@@ -422,7 +427,7 @@ func (e *QueryEngine) activateResumedRuntime(
 			appendWarning("could not rebind session activities: " + err.Error())
 		}
 	}
-	if activation.restoredGraphInterrupt != nil {
+	if !activation.staged && activation.restoredGraphInterrupt != nil {
 		e.reprojectProjectGraphInterrupt(*activation.restoredGraphInterrupt)
 	}
 	worktreeWarnings := activation.rebind.publishProject(ctx, e, activation.sessionID, activation.executor)

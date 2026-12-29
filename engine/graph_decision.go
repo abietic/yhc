@@ -68,6 +68,9 @@ func (c *RuntimeInputCoordinator) graphDecisionInFlight(request projectGraphHITL
 // Reserve the authoritative claim before invoking Compose. A stale or modified
 // copy must not run the graph or settle another invocation's checkpoint.
 func (e *QueryEngine) reserveGraphDecision(item RuntimeItem) error {
+	if err := e.ensureRestoreStagingCommitted(); err != nil {
+		return err
+	}
 	coordinator, _, err := e.runtimeInputOwner()
 	if err != nil {
 		return err

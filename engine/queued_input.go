@@ -520,6 +520,9 @@ func (e *QueryEngine) ClaimNextQueuedUserInput() (QueuedUserInput, bool) {
 // transport. TUI uses this to auto-rewake; transports that cannot legally
 // originate a prompt leave the item pending until their next inbound request.
 func (e *QueryEngine) ClaimNextRuntimeItem() (RuntimeItem, bool, error) {
+	if err := e.ensureRestoreStagingCommitted(); err != nil {
+		return RuntimeItem{}, false, err
+	}
 	coordinator, scope, err := e.runtimeInputOwner()
 	if err != nil {
 		return RuntimeItem{}, false, err

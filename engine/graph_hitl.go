@@ -183,6 +183,29 @@ func persistedProjectGraphInterruptMatches(
 		persisted.Kind == request.Kind
 }
 
+// Both activation paths must verify the saved approval against the same
+// graph checkpoint before exposing it or committing any queue repairs.
+func (s *projectGraphCheckpointStore) restoredInterrupt(saved *session.PersistedGraphInterrupt, status string) (*projectGraphHITLRequest, error) {
+	if active, ok := s.ActiveInterrupt(); ok {
+		if !persistedProjectGraphInterruptMatches(saved, active) {
+			return nil, fmt.Errorf("restore project graph checkpoint: session metadata identity mismatch")
+		}
+		return &active, nil
+	}
+	if saved == nil {
+		return nil, nil
+	}
+	if s == nil {
+		return nil, fmt.Errorf("restore session: legacy query kernel cannot own a project graph interrupt")
+	}
+	// An unstarted claim can be retired before its sidecar is removed.
+	// Only that explicit retirement can outlive the sidecar.
+	if saved.RetiredDecisionSequence > 0 && status == "interrupted" && !s.HasOpaqueCheckpoint() {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("restore project graph checkpoint: session metadata has no opaque checkpoint")
+}
+
 func newProjectGraphCheckpointStore(
 	path string,
 	scope RuntimeInputScope,
@@ -1081,7 +1104,7 @@ func (e *QueryEngine) PendingProjectGraphPermissionRequest() (
 	PermissionRequestEvent,
 	bool,
 ) {
-	if e == nil {
+	if e == nil || e.ensureRestoreStagingCommitted() != nil {
 		return PermissionRequestEvent{}, false
 	}
 	e.mu.Lock()

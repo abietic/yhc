@@ -3,6 +3,7 @@ package engine
 import (
 	"strings"
 
+	"github.com/abietic/yhc/engine/session"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -345,13 +346,23 @@ func filterWhitespaceOnlyAssistantMessages(messages []*schema.Message) []*schema
 	return result
 }
 
-// repairLoadedMessagesWithInterruption repairs messages and handles interruption state.
-// Returns the repaired messages (with continuation prompt appended if interrupted_turn).
-// Mirrors the reference flow: repair → filter thinking → filter whitespace → detect → inject continuation.
-func repairLoadedMessagesWithInterruption(messages []*schema.Message) ([]*schema.Message, InterruptionKind) {
+// A pending approval intentionally has no tool result yet. Preserve the
+// original call batch until activation has verified the graph checkpoint.
+func repairLoadedMessagesWithInterruption(messages []*schema.Message, meta *session.SessionMetadataFull) ([]*schema.Message, InterruptionKind) {
+	if meta != nil && meta.GraphInterrupt != nil {
+		return append([]*schema.Message(nil), messages...), InterruptionNone
+	}
 	repaired := repairLoadedMessages(messages)
 	repaired = filterThinkingOnlyAssistantMessages(repaired)
 	repaired = filterWhitespaceOnlyAssistantMessages(repaired)
+	// A cancelled or failed turn can end at a real tool result. Infer a
+	// continuation from the tail only when no settled outcome covers it.
+	if meta != nil && meta.MessageCount == len(messages) {
+		turn := decideRestoredTurn(meta.Status, false, false)
+		if turn.threadStatus != "" && !turn.interrupted {
+			return repaired, InterruptionNone
+		}
+	}
 	kind := detectTurnInterruption(repaired)
 
 	switch kind {
