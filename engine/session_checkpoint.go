@@ -306,6 +306,17 @@ func (e *QueryEngine) sessionCheckpointLocked(
 	var previousInterrupt *session.PersistedGraphInterrupt
 	if e.inputCoordinator != nil {
 		previousInterrupt = e.inputCoordinator.controls.interrupt
+	} else if activation := e.pendingRestoreActivation; activation != nil {
+		previousInterrupt = activation.rebind.inputs.controls.interrupt
+		// Staging normalizes the checkpoint before publishing the runtime
+		// or attaching children. Its empty store cannot replace the saved
+		// lineage and diagnostic references from the verified revision.
+		runtimeState = nil
+		saved := activation.metadata
+		meta.BranchPoint, meta.IsLeaf = saved.BranchPoint, saved.IsLeaf
+		meta.RuntimeRevision = saved.RuntimeRevision
+		meta.AgentIDs = append([]string(nil), saved.AgentIDs...)
+		meta.PendingRequestIDs = append([]string(nil), saved.PendingRequestIDs...)
 	}
 	kernelSelectionErr := e.queryKernelSelection.err
 	e.mu.Unlock()

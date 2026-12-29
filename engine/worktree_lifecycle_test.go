@@ -194,6 +194,27 @@ func TestRuntimeStateRejectsWorktreeRevisionGapWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestRuntimeStateWorktreePreservesRestoredOutcome(t *testing.T) {
+	store := NewRuntimeStateStore()
+	evt := runtimeWorktreeEvent(1, 1, "", worktree.StateCreating)
+	completedAt := evt.Timestamp.Add(-time.Minute)
+	err := store.RestoreAgentSnapshot(RuntimeAgentSnapshot{
+		SessionID: evt.SessionID, ThreadID: evt.ThreadID, AgentID: evt.AgentID,
+		ParentSessionID: evt.ParentSessionID, ParentThreadID: evt.ParentThreadID,
+		Status: "failed", CompletedAt: completedAt,
+	}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Apply(evt); err != nil {
+		t.Fatal(err)
+	}
+	thread, _ := store.ThreadSnapshot(evt.ThreadID)
+	if thread.Status != RuntimeThreadFailed || !thread.CompletedAt.Equal(completedAt) {
+		t.Fatalf("worktree changed restored outcome to %s at %v", thread.Status, thread.CompletedAt)
+	}
+}
+
 func TestRuntimeStateWorktreeReplayIsDeterministicAndSideEffectFree(t *testing.T) {
 	events := []QueryEvent{
 		runtimeWorktreeEvent(1, 1, "", worktree.StateCreating),

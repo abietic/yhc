@@ -597,6 +597,10 @@ func TestCommandExecutorForkCreatesAndSwitchesOnce(t *testing.T) {
 	if eng.SessionID() == sourceID {
 		t.Fatal("fork did not switch to the child session")
 	}
+	child := session.ReadSessionMetadataFull(sessionWriterProjection(t, eng.GetTranscript()))
+	if child == nil || child.Status != "idle" || eng.sessionStatus != "idle" {
+		t.Errorf("fork child inherited the command outcome: %q", eng.sessionStatus)
+	}
 	for _, event := range events {
 		if event.SessionID != sourceID || event.ThreadID != sourceID {
 			t.Fatalf(
@@ -937,6 +941,7 @@ func TestCommandExecutorNewCreatesDurableEmptyIdentityWithoutErasingSource(t *te
 	}
 	newMetadata := session.ReadSessionMetadataFull(newLoaded)
 	if newMetadata == nil ||
+		newMetadata.Status != "idle" || eng.sessionStatus != "idle" ||
 		newMetadata.QueryKernelVersion != queryKernelVersionProjectGraph ||
 		newMetadata.QueryKernelStage != string(queryKernelStageFull) {
 		t.Fatalf("new session query kernel metadata = %#v", newMetadata)

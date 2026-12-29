@@ -827,7 +827,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			// runtime admission and observable session activity before
 			// publishing it, while retaining the submit-time event identity.
 			run.finishTurn()
-			end := emitter.checkpointTerminal(decideTurnEnd(execution.terminal(), false))
+			end := emitter.checkpointCommand(execution.terminal())
 			e.endPlanTurn(turnID)
 			cleanedUp = true
 			emitter.publishTurnEnd(end, nil)
@@ -4716,12 +4716,9 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		))
 	}
 
-	restoredStatus := firstSessionValue(resumed.Metadata.Status, "idle")
-	if restoredGraphInterrupt != nil {
-		restoredStatus = string(TerminalWaitingInput)
-	}
-	if restoredStatus == "running" && len(resumed.ActionableRequestIDs) == 0 {
-		restoredStatus = "interrupted"
+	restored := decideRestoredTurn(resumed.Metadata.Status, restoredGraphInterrupt != nil, len(resumed.ActionableRequestIDs) > 0)
+	resumed.Metadata.Status = restored.sessionStatus
+	if restored.interrupted {
 		resumed.Warnings = append(resumed.Warnings, "the previous process ended during an active turn; restored the durable checkpoint as interrupted")
 	}
 	restoredGitBranch := resumed.Metadata.GitBranch
@@ -4897,7 +4894,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		e.sessionStartedAt = e.config.Clock().UTC()
 	}
 	e.sessionGitBranch = restoredGitBranch
-	e.sessionStatus = restoredStatus
+	e.sessionStatus = restored.sessionStatus
 	e.queryKernelSelection = restoredKernelSelection
 	e.projectGraphHITLEnabled = projectGraphDurableInterruptEnabled(
 		e.config.PermissionPrompt,
@@ -4947,6 +4944,7 @@ func (e *QueryEngine) resumeSessionWithOptionsForTurn(
 		sessionID:                resumed.SessionID,
 		threadID:                 restoredThreadID,
 		metadata:                 cloneRestoreSessionMetadata(resumed.Metadata),
+		turn:                     restored,
 		rebind:                   rebind,
 		restoredGraphInterrupt:   restoredGraphInterrupt,
 		restoredPlanState:        restoredPlanState,

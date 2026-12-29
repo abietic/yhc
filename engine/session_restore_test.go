@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -20,8 +19,6 @@ import (
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/tools"
 )
-
-const sessionRestartReplayHelperEnv = "YHC_SESSION_RESTART_REPLAY_HELPER"
 
 func TestSessionCheckpointPersistsExecutionReferencesWithoutRequestPayloads(t *testing.T) {
 	cwd := t.TempDir()
@@ -302,7 +299,7 @@ func TestResumeRestoresPersistedAgentAsReplayOnly(t *testing.T) {
 }
 
 func TestProcessRestartRestoresAgentReplayAndLineage(t *testing.T) {
-	if cwd := os.Getenv(sessionRestartReplayHelperEnv); cwd != "" {
+	if cwd := sessionWriterChildDir(t); cwd != "" {
 		assertProcessRestartAgentReplay(t, cwd)
 		return
 	}
@@ -337,14 +334,19 @@ func TestProcessRestartRestoresAgentReplayAndLineage(t *testing.T) {
 	recorder := writeEngineSelectedSession(t, dir, "selected", "prompt")
 	writeProjectGraphRootTestMetadata(t, recorder, &session.SessionMetadataFull{
 		SessionID: "selected", ThreadID: "selected-thread", CWD: cwd,
+		Status: "running", RuntimeRevision: 7,
 		AgentIDs: []string{"agent-restart"}, PendingRequestIDs: []string{"stale-permission"},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MessageCount: 2,
 	})
 
-	command := exec.Command(os.Args[0], "-test.run=^TestProcessRestartRestoresAgentReplayAndLineage$")
-	command.Env = append(os.Environ(), sessionRestartReplayHelperEnv+"="+cwd)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("restart helper failed: %v\n%s", err, output)
+	for _, stage := range []string{"staged", "reopen"} {
+		childCtx, stop := context.WithTimeout(t.Context(), 60*time.Second)
+		command := sessionWriterChild(childCtx, t.Name(), cwd, "jsonl", "agent-replay", stage)
+		output, err := command.CombinedOutput()
+		stop()
+		if err != nil {
+			t.Fatalf("%s restart helper failed: %v\n%s", stage, err, output)
+		}
 	}
 }
 
@@ -1087,10 +1089,18 @@ func assertProcessRestartAgentReplay(t *testing.T, cwd string) {
 	dir := filepath.Join(cwd, "transcripts")
 	fresh := tools.NewAgentRunner(1)
 	fresh.SetOutputDir(filepath.Join(cwd, "agent-output"))
-	query := NewQueryEngine(QueryEngineConfig{
+	cfg := QueryEngineConfig{
 		SessionID: "new-process", CWD: cwd, TranscriptDir: dir, AgentRunner: fresh,
-	})
-	t.Cleanup(query.Close)
+	}
+	staged := os.Getenv("YHC_TEST_GOAL_GRAPH_STAGE") == "staged"
+	open := NewQueryEngine
+	if staged {
+		open = NewRestoreStagingQueryEngine
+	}
+	query := open(cfg)
+	if !staged {
+		t.Cleanup(query.Close)
+	}
 
 	resumed, err := query.ResumeSessionInfo(t.Context(), session.SessionInfo{
 		SessionID: "selected", CWD: cwd, TranscriptDir: dir,
@@ -1098,6 +1108,15 @@ func assertProcessRestartAgentReplay(t *testing.T, cwd string) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if staged {
+		if err := query.CommitRestoreStaging(); err != nil {
+			t.Fatal(err)
+		}
+		meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, query.GetTranscript()))
+		if meta == nil || meta.Status != "interrupted" || meta.RuntimeRevision != 7 || len(meta.AgentIDs) != 1 || meta.AgentIDs[0] != "agent-restart" {
+			t.Error("staging discarded the saved Agent references during status normalization")
+		}
 	}
 	if len(resumed.RestoredAgents) != 1 || resumed.RestoredAgents[0].Mode != string(ThreadModeReplayOnly) ||
 		resumed.RestoredAgents[0].Status != "aborted" || len(resumed.ActionableRequestIDs) != 0 ||

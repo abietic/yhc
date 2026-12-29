@@ -108,6 +108,8 @@ Eino Compose 把节点、分支和中断恢复编译成可复用的 `compose.Run
 
 入口按 `TerminalReason.ThreadStatus()` 区分完成、取消、等待和失败。即使没有 Go 错误，`max_turns` 和 `hook_stopped` 仍表示失败。仅观察到通道关闭不能推断成功。[Plain 和无头模式](../../../cmd/yhc/cmd/turn_end_test.go)缺少终态时报告异常退出。[TUI](../../../internal/tui/command_turn_end_test.go) 只有在命令回合确认完成后才启动后续请求。旧事件流的关闭不能结束新请求。
 
+排查斜杠命令时，先看事件所属的会话和线程。`/resume`、`/new` 和 `/fork` 切换会话后，命令终态仍属于源线程。目标会话保留[恢复时确认的状态](../state/sessions.md)，新建和分叉的会话初始为 `idle`。等待审批时执行 `/status`，命令可以返回 `completed`，线程仍为 `waiting_input`，直到原请求得到处理。
+
 TUI 和 AppServer 在提交前用 [`BindTurnStop`](../../../engine/input_sources.go) 绑定当前回合的取消操作。对于已领取的 Goal 续跑，ACP 也使用这个接口。引擎在更新目标前核对目标身份、目标内容版本和前一回合的终态序号，避免旧请求暂停已生成的下一次续跑。显式暂停整个会话仍走 `RequestStop`。
 
 普通查询在处理 Stop Hook 和配置的 token 续跑后才能返回 `TerminalCompleted`。主流程没有独立的自动复核步骤。`SubmitMessageWithMetadata` 保留已接收的用户任务，历史复核元数据无法重新启用已移除的配置或参数。

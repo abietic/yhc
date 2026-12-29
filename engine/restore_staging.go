@@ -38,6 +38,7 @@ type restoreStagingActivation struct {
 	sessionID                string
 	threadID                 string
 	metadata                 session.SessionMetadata
+	turn                     restoredTurn
 	rebind                   *preparedSessionRebind
 	restoredGraphInterrupt   *projectGraphHITLRequest
 	restoredPlanState        PlanState
@@ -266,10 +267,12 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 			err,
 		)
 	}
-	if activation.persistGoalCheckpoint {
+	// The first reader after a crash may be a staged host. Compare against
+	// the writer's view after graph settlement, before publishing the root.
+	if activation.persistGoalCheckpoint || activation.turn.needsCheckpoint(activation.rebind.inputs.controls.status) {
 		if err := e.persistRestoredCheckpoint(); err != nil {
 			return fmt.Errorf(
-				"%w: persist normalized Goal checkpoint: %w",
+				"%w: persist normalized session checkpoint: %w",
 				ErrRestoreStagingTransition,
 				err,
 			)
@@ -383,6 +386,9 @@ func (e *QueryEngine) activateResumedRuntime(
 		activation.sessionID,
 	)
 	identity, _ := e.runtimeIdentitySnapshot()
+	if err := e.runtimeState.restoreTurnSnapshot(identity, activation.turn, activation.metadata.LastActiveAt); err != nil {
+		appendWarning("could not rebuild the runtime turn projection: " + err.Error())
+	}
 	if !activation.preserveLivePlanApproval {
 		if err := e.runtimeState.restorePlanSnapshot(
 			identity,

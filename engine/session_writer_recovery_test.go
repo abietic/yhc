@@ -90,7 +90,11 @@ func TestSessionWriterRecovery(t *testing.T) {
 			for _, cut := range []string{"goal", "waiting", "answer", "approved", "same-count", "mode", "status", "split", "busy", "crash", "legacy"} {
 				t.Run(cut, func(t *testing.T) {
 					dir := t.TempDir()
-					for _, stage := range []string{"stale", "open", "reopen"} {
+					stages := []string{"stale", "open", "reopen"}
+					if cut == "crash" {
+						stages = []string{"stale", "staged", "open", "reopen"}
+					}
+					for _, stage := range stages {
 						if backend == "sqlite" && stage != "stale" {
 							if err := os.Remove(filepath.Join(dir, ".yhc-storage", "sqlite-session", goalGraphSession+".jsonl")); err != nil {
 								t.Fatal(err)
@@ -171,6 +175,24 @@ func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
 	}
 	config.SessionID = "other"
 	config.GoalCapability = &GoalCapabilityConfig{Enabled: true}
+	if stage == "staged" {
+		// Make staging the first reader. Neither an earlier direct resume
+		// nor Close may repair its checkpoint.
+		eng := NewRestoreStagingQueryEngine(config)
+		if _, err := eng.ResumeSession(t.Context(), goalGraphSession); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.CommitRestoreStaging(); err != nil {
+			t.Fatal(err)
+		}
+		thread := eng.RuntimeSnapshot().Threads[eng.ThreadID()]
+		meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, eng.GetTranscript()))
+		if meta == nil || meta.Status != "interrupted" || eng.inputCoordinator.controls.status != "interrupted" ||
+			eng.sessionStatus != "interrupted" || thread.Status != RuntimeThreadFailed || model.callCount != 0 {
+			t.Errorf("staged interrupt: session=%s controls=%s thread=%s calls=%d", eng.sessionStatus, eng.inputCoordinator.controls.status, thread.Status, model.callCount)
+		}
+		return
+	}
 	eng := NewQueryEngine(config)
 	defer eng.Close()
 	resumed, err := eng.ResumeSession(t.Context(), goalGraphSession)

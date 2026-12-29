@@ -42,3 +42,38 @@ func (d turnEndDecision) persistenceFailure(err error) turnEndDecision {
 	t.Reason, t.Err = TerminalPersistenceError, err
 	return decideTurnEnd(t, d.commitGoal)
 }
+
+// The command still publishes its own terminal on its source thread. It
+// cannot complete the graph turn whose permission request is outstanding.
+func (d turnEndDecision) commandOutcome(graphWaiting bool) TerminalReason {
+	if graphWaiting {
+		return TerminalWaitingInput
+	}
+	return d.terminal.Reason
+}
+
+type restoredTurn struct {
+	sessionStatus string
+	threadStatus  RuntimeThreadStatus
+	interrupted   bool
+}
+
+func (t restoredTurn) needsCheckpoint(saved string) bool {
+	return t.sessionStatus != saved && (t.sessionStatus == "interrupted" || t.threadStatus == RuntimeThreadWaitingInput)
+}
+
+// A verified graph interrupt takes precedence over an older checkpoint.
+// A running process cannot be inferred from a saved status alone.
+func decideRestoredTurn(saved string, graphWaiting, liveRequest bool) restoredTurn {
+	status := firstSessionValue(saved, "idle")
+	switch {
+	case graphWaiting:
+		status = string(TerminalWaitingInput)
+	case !liveRequest && (status == "running" || status == string(TerminalWaitingInput)):
+		return restoredTurn{sessionStatus: "interrupted", threadStatus: RuntimeThreadFailed, interrupted: true}
+	case status == "running" || status == "idle":
+		// Preserve an existing live projection or the store's idle default.
+		return restoredTurn{sessionStatus: status}
+	}
+	return restoredTurn{sessionStatus: status, threadStatus: TerminalReason(status).ThreadStatus()}
+}

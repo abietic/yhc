@@ -172,4 +172,13 @@ func (e *QueryEngine) selectInitialQueryKernel(loaded *transcript.LoadResult, co
 		e.config.PermissionPrompt,
 		e.queryKernelSelection,
 	)
+	// A host opened by ID may submit commands before explicit Resume.
+	// Only project an interrupt backed by both the checkpoint and history.
+	if !construction.administration && !construction.restoreStaging && e.queryKernelSelection.err == nil &&
+		e.inputCoordinatorErr == nil && e.inputCoordinator != nil && e.inputCoordinator.controls.interrupt != nil {
+		if request, ok := e.projectGraphCheckpoint.ActiveInterrupt(); ok && persistedProjectGraphInterruptMatches(e.inputCoordinator.controls.interrupt, request) {
+			e.sessionStatus = string(TerminalWaitingInput)
+			e.reprojectProjectGraphInterrupt(request)
+		}
+	}
 }
