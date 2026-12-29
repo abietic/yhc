@@ -1113,6 +1113,9 @@ type PersistedGraphInterrupt struct {
 	InvocationDigest string `json:"invocation_digest"`
 	PolicyRevision   string `json:"policy_revision"`
 	Kind             string `json:"kind"`
+	// An unstarted decision was removed from the ledger. Its matching
+	// sidecar may still exist until the interrupted turn finishes cleanup.
+	RetiredDecisionSequence uint64 `json:"retired_decision_sequence,omitempty"`
 }
 
 // SessionMetadataFull holds extended metadata for a session including lineage info.

@@ -1050,6 +1050,40 @@ func TestPlainREPLHandleAction(t *testing.T) {
 	}
 }
 
+func TestHeadlessCommandCancellationBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason engine.TerminalReason
+		exit   int
+	}{
+		{"before dispatch", engine.TerminalAbortedStreaming, ExitCancelled},
+		{"after command result", engine.TerminalCompleted, ExitSuccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := engine.NewQueryEngine(engine.QueryEngineConfig{
+				CWD: t.TempDir(), TranscriptDir: t.TempDir(), CommandEntrypoint: commands.EntrypointHeadless,
+			})
+			defer eng.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.exit == ExitCancelled {
+				cancel()
+			}
+			events, _ := eng.SubmitMessage(ctx, "/status")
+			got, err := collectHeadlessEventsWithObserver(ctx, io.Discard, events, func(event engine.QueryEvent) error {
+				if event.Type == engine.EventCommandResult {
+					cancel()
+				}
+				return nil
+			})
+			if err != nil || ctx.Err() == nil || got.TerminalReason != string(tc.reason) || got.ExitCode != tc.exit ||
+				tc.exit == ExitCancelled && !errors.Is(got.Err, context.Canceled) {
+				t.Fatalf("terminal=%s status=%s exit=%d error=%v observer=%v", got.TerminalReason, got.Status, got.ExitCode, got.Err, err)
+			}
+		})
+	}
+}
+
 func TestPlainCommandRunsThroughEngine(t *testing.T) {
 	registry := commands.NewRegistry()
 	commands.RegisterDefaults(registry)

@@ -72,27 +72,20 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 		if err != nil {
 			e.engine.recordRuntimeStateError(err)
 		} else if changed {
-			_, _, _ = e.emitOneLocked(waitEvent)
+			_, _, _ = e.reduceAndPublishLocked(waitEvent)
 		}
 	}
-	if evt.Type == EventTerminal &&
-		evt.TerminalInfo != nil &&
-		ownsGoalTurn {
-		if evt.TerminalInfo.Reason == TerminalWaitingInput {
-			// ProjectGraph permission handling returns control to the
-			// transport and later resumes through a new query turn. Keep the
-			// logical Goal turn and its excluded wait interval open.
-			_, _, delivered := e.emitOneLocked(evt)
-			return delivered
-		}
-		delivered, _ := e.emitGoalTerminalLocked(evt, nil)
+	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
+		end := decideTurnEnd(*evt.TerminalInfo, ownsGoalTurn)
+		end = e.checkpointTerminal(end)
+		delivered, _ := e.publishTurnEndLocked(end, nil)
 		return delivered
 	}
-	decorated, reducerAccepted, delivered := e.emitOneLocked(evt)
+	decorated, reducerAccepted, delivered := e.reduceAndPublishLocked(evt)
 	if reducerAccepted {
 		derived := e.engine.deriveSubagentProgressEvent(evt)
 		if derived != nil {
-			_, _, _ = e.emitOneLocked(*derived)
+			_, _, _ = e.reduceAndPublishLocked(*derived)
 		}
 	}
 	if reducerAccepted &&
@@ -107,38 +100,50 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 		if err != nil {
 			e.engine.recordRuntimeStateError(err)
 		} else if changed {
-			_, _, _ = e.emitOneLocked(resumeEvent)
+			_, _, _ = e.reduceAndPublishLocked(resumeEvent)
 		}
 	}
 	return delivered
 }
 
-// Return whether the caller may notify success. A delivered storage error
-// closes the event stream too, but must never trigger that notification.
-func (e *turnEventEmitter) emitGoalGraphTerminal(terminal Terminal, answer *graphTurnAnswer) bool {
+// Commands checkpoint while holding admission, then release it before
+// publishing. Early exits use this same write before reduction.
+func (e *turnEventEmitter) checkpointTerminal(end turnEndDecision) turnEndDecision {
+	if !end.commitGoal && end.terminal.Reason != TerminalPersistenceError {
+		if err := e.engine.persistSessionCheckpoint(string(end.terminal.Reason)); err != nil {
+			return end.persistenceFailure(fmt.Errorf("persist terminal session checkpoint: %w", err))
+		}
+	}
+	return end
+}
+
+// publishTurnEnd follows the session or graph write. Only a pending Goal
+// transaction may still write. Return true only for a published success.
+func (e *turnEventEmitter) publishTurnEnd(end turnEndDecision, answer *graphTurnAnswer) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
 		return false
 	}
-	_, committed := e.emitGoalTerminalLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}, answer)
-	return committed
+	_, completed := e.publishTurnEndLocked(end, answer)
+	return completed
 }
 
-func (e *turnEventEmitter) emitGoalTerminalLocked(evt QueryEvent, answer *graphTurnAnswer) (delivered, committed bool) {
+func (e *turnEventEmitter) publishTurnEndLocked(end turnEndDecision, answer *graphTurnAnswer) (delivered, completed bool) {
+	e.closed = true
+	evt := QueryEvent{Type: EventTerminal, TerminalInfo: &end.terminal}
+	if !end.commitGoal {
+		_, _, delivered = e.reduceAndPublishLocked(evt)
+		return delivered, delivered && end.status == RuntimeThreadCompleted
+	}
 	events, err := e.engine.commitGoalTerminalEvents(e.turnID, e.identity, e.clock, evt, answer)
 	if err != nil {
 		if answer != nil {
 			e.engine.blockRuntimeInput(answer.coordinator, fmt.Errorf("%w: %w", errGraphTurnCommit, err))
 		}
 		e.engine.goalService.abandonTurn(e.identity.GoalTurnID)
-		failure := Terminal{
-			Reason:    TerminalPersistenceError,
-			TurnCount: evt.TerminalInfo.TurnCount,
-			MaxTurns:  evt.TerminalInfo.MaxTurns,
-			Err:       fmt.Errorf("commit Goal terminal boundary: %w", err),
-		}
-		_, _, delivered = e.emitOneLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &failure})
+		failure := end.persistenceFailure(fmt.Errorf("commit Goal terminal boundary: %w", err))
+		_, _, delivered = e.reduceAndPublishLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &failure.terminal})
 		return delivered, false
 	}
 	// The transaction has already reduced these ordered events.
@@ -146,37 +151,7 @@ func (e *turnEventEmitter) emitGoalTerminalLocked(evt QueryEvent, answer *graphT
 	for _, event := range events {
 		e.events <- event
 	}
-	return true, true
-}
-
-func (e *turnEventEmitter) emitOneLocked(evt QueryEvent) (QueryEvent, bool, bool) {
-	if evt.Type == EventTerminal && evt.TerminalInfo != nil && evt.TerminalInfo.Reason == TerminalCompleted {
-		terminal := e.checkpointCompletion(*evt.TerminalInfo)
-		evt.TerminalInfo = &terminal
-	}
-	return e.reduceAndPublishLocked(evt)
-}
-
-// Commands must finish the write while their turn still owns the session,
-// then release admission before the caller can see the terminal.
-func (e *turnEventEmitter) checkpointCompletion(terminal Terminal) Terminal {
-	if err := e.engine.persistSessionCheckpoint(string(TerminalCompleted)); err != nil {
-		return Terminal{
-			Reason: TerminalPersistenceError, TurnCount: terminal.TurnCount, MaxTurns: terminal.MaxTurns,
-			Err: fmt.Errorf("persist terminal session checkpoint: %w", err),
-		}
-	}
-	return terminal
-}
-
-// emitCheckpointedTerminal is for a completed storage decision, including
-// an uncertain acknowledgement. A second write could overwrite the evidence.
-func (e *turnEventEmitter) emitCheckpointedTerminal(terminal Terminal) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if !e.closed {
-		e.reduceAndPublishLocked(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
-	}
+	return true, end.status == RuntimeThreadCompleted
 }
 
 func (e *turnEventEmitter) reduceAndPublishLocked(evt QueryEvent) (QueryEvent, bool, bool) {
@@ -191,10 +166,6 @@ func (e *turnEventEmitter) reduceAndPublishLocked(evt QueryEvent) (QueryEvent, b
 		return evt, false, false
 	}
 	e.engine.recordExecutionTurnEvent(evt)
-	if evt.Type == EventTerminal && evt.TerminalInfo != nil &&
-		evt.TerminalInfo.Reason != TerminalCompleted && evt.TerminalInfo.Reason != TerminalPersistenceError {
-		_ = e.engine.persistSessionCheckpoint(string(evt.TerminalInfo.Reason))
-	}
 	// Tool progress is a replacement snapshot, including the final preview.
 	// Leave room for tool output capture and result settlement under pressure.
 	// Canonical start, input, and terminal facts stay on the lossless path.

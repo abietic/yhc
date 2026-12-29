@@ -18,6 +18,81 @@ import (
 
 const sessionGitBranchTimeout = 500 * time.Millisecond
 
+// checkpointTurnEnd writes the ordinary session outcome. A resumed graph
+// needs a recoverable message count before retiring its decision. Its final
+// answer, when eligible, goes through commitGraphAnswer instead.
+func (e *QueryEngine) checkpointTurnEnd(
+	ctx context.Context, end turnEndDecision, messages []*schema.Message,
+	graph *projectGraphCheckpointStore, coordinator *RuntimeInputCoordinator, decisionID string,
+) error {
+	waiting := end.status == RuntimeThreadWaitingInput
+	if decisionID != "" && !waiting {
+		retired, err := e.checkpointGraphRetirement(messages, coordinator, decisionID)
+		if err != nil {
+			return fmt.Errorf("persist graph settlement: %w", err)
+		}
+		if retired {
+			decisionID = ""
+		}
+	} else if decisionID != "" || end.commitGoal || !waiting && graph.HasOpaqueCheckpoint() {
+		if err := e.persistSessionCheckpointMessages("running", messages); err != nil {
+			return fmt.Errorf("persist session before settlement: %w", err)
+		}
+	}
+	if graph != nil && !waiting {
+		if err := graph.Delete(context.WithoutCancel(ctx), graph.checkpointID); err != nil {
+			return fmt.Errorf("delete completed project graph checkpoint: %w", err)
+		}
+	}
+	if decisionID != "" {
+		if err := coordinator.Settle(decisionID); err != nil {
+			return fmt.Errorf("settle project graph decision: %w", err)
+		}
+	}
+	if !end.commitGoal {
+		if err := e.persistSessionCheckpointMessages(string(end.terminal.Reason), messages); err != nil {
+			return fmt.Errorf("persist final session checkpoint: %w", err)
+		}
+	}
+	return nil
+}
+
+// The submitted turn still holds the session writer. Bind the interruption
+// marker to its exact decision, never to an unverified replacement.
+func (e *QueryEngine) checkpointGraphRetirement(messages []*schema.Message, c *RuntimeInputCoordinator, id string) (bool, error) {
+	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	recorder, meta, err := e.sessionCheckpointLocked("interrupted", messages, e.goalState, nil)
+	if err != nil {
+		return false, err
+	}
+	c.mu.Lock()
+	item, ok := runtimeItemByID(c.items, id)
+	_, reserved := c.submitting[id]
+	proof := graphResultRecovery{item: item, receipt: c.graphResults}
+	c.mu.Unlock()
+	if !ok || !reserved || item.PermissionDecision == nil ||
+		proof.receipt != nil && proof.receipt.DecisionID != id ||
+		meta.GraphInterrupt != nil && meta.GraphInterrupt.RequestID != item.PermissionDecision.RequestID {
+		return false, errRuntimeInputChanged
+	}
+	if item.State == RuntimeItemProcessing && proof.receipt == nil && meta.GraphInterrupt != nil {
+		// No dispatch took place. Retire the claim first, leaving the
+		// original interrupt identifiable until the sidecar is removed.
+		// A crash here must never turn the cancelled claim into approval.
+		if err := c.Settle(id); err != nil {
+			return false, err
+		}
+		meta.GraphInterrupt.RetiredDecisionSequence = item.Sequence
+		meta.PendingRequestIDs = proof.withoutRequest(meta.PendingRequestIDs)
+		return true, e.writeSessionCheckpointLocked(recorder, meta)
+	}
+	proof.markSettlement(meta)
+	return false, e.writeSessionCheckpointLocked(recorder, meta)
+}
+
 // persistSessionCheckpoint appends one self-contained execution-context
 // checkpoint after the transcript message rewrite. It persists references to
 // pending interactions, never their payloads.
@@ -228,6 +303,10 @@ func (e *QueryEngine) sessionCheckpointLocked(
 	}
 	runtimeState := e.runtimeState
 	graphCheckpoint := e.projectGraphCheckpoint
+	var previousInterrupt *session.PersistedGraphInterrupt
+	if e.inputCoordinator != nil {
+		previousInterrupt = e.inputCoordinator.controls.interrupt
+	}
 	kernelSelectionErr := e.queryKernelSelection.err
 	e.mu.Unlock()
 
@@ -249,6 +328,9 @@ func (e *QueryEngine) sessionCheckpointLocked(
 	if graphCheckpoint != nil {
 		if active, ok := graphCheckpoint.ActiveInterrupt(); ok {
 			meta.GraphInterrupt = persistedProjectGraphInterrupt(active)
+			if persistedProjectGraphInterruptMatches(previousInterrupt, active) {
+				meta.GraphInterrupt.RetiredDecisionSequence = previousInterrupt.RetiredDecisionSequence
+			}
 			meta.PendingRequestIDs = appendUniqueSorted(
 				meta.PendingRequestIDs,
 				active.RequestID,

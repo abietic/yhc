@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,6 +21,16 @@ import (
 type commandExecution struct {
 	result     *CommandResultEvent
 	attachment *QueryEvent
+	err        error
+}
+
+// Command failures have their own result. Only a cancellation observed by
+// the command itself aborts the turn. A later context change cannot do so.
+func (c commandExecution) terminal() Terminal {
+	if errors.Is(c.err, context.Canceled) {
+		return Terminal{Reason: TerminalAbortedStreaming, Err: c.err}
+	}
+	return Terminal{Reason: TerminalCompleted}
 }
 
 // executeCommand is the sole engine/service boundary that dispatches and
@@ -79,7 +90,7 @@ func (e *QueryEngine) executeCommand(
 		}
 		outcome.Error = dispatchErr.Error()
 		outcome.Output = dispatchErr.Error()
-		return commandExecution{result: outcome}
+		return commandExecution{result: outcome, err: dispatchErr}
 	}
 	if result != nil &&
 		(result.Availability == commands.AvailabilityDisabled ||
@@ -100,7 +111,7 @@ func (e *QueryEngine) executeCommand(
 		outcome.Status = CommandResultFailed
 		outcome.Error = fmt.Sprintf("command canceled before action apply: %v", err)
 		outcome.Output = outcome.Error
-		return commandExecution{result: outcome}
+		return commandExecution{result: outcome, err: err}
 	}
 	attachment, followUpPrompt, applyErr := e.applyCommandAction(
 		ctx,
@@ -112,7 +123,7 @@ func (e *QueryEngine) executeCommand(
 		outcome.Status = CommandResultFailed
 		outcome.Error = applyErr.Error()
 		outcome.Output = fmt.Sprintf("%s failed: %v", canonicalName, applyErr)
-		return commandExecution{result: outcome}
+		return commandExecution{result: outcome, err: applyErr}
 	}
 	outcome.Output = result.Output
 	outcome.FollowUpPrompt = followUpPrompt

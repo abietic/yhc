@@ -21,7 +21,14 @@ func TestTerminalCheckpointFailurePrecedesReduction(t *testing.T) {
 	if err := os.Mkdir(eng.GetTranscript().Path(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	events := drainRuntimeEvents(t, eng, "/help")
+	stream, admission := eng.SubmitMessage(t.Context(), "/help")
+	var events []QueryEvent
+	for event := range stream {
+		events = append(events, event)
+	}
+	if admission.Reason != "" || admission.Err != nil {
+		t.Errorf("asynchronous command returned a terminal before checkpoint: %+v", admission)
+	}
 	snapshot := eng.RuntimeSnapshot()
 	last := snapshot.Threads[snapshot.ActiveThreadID].LastTerminal
 	terminals := 0

@@ -1,7 +1,7 @@
 # 运行中的输入何时生效
 
 **Status:** current
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-29
 
 > **Ownership:** 每个会话用一个 `engine.RuntimeInputCoordinator` 管理查询期间收到的输入。
 
@@ -124,6 +124,7 @@ through the ordinary hook-message drain.
 |---|---|
 | 中断还在等待用户决定 | 重新展示有效请求，等待授权 |
 | 决定 v2 为 `pending` 或 `processing`，原始转录没有相反证据 | 允许重新领取，仍须匹配原中断并复核当前策略 |
+| 工具派发前取消，旧决定已从账本移除 | 图检查点还在时重新询问用户。新决定的序号必须大于 `retired_decision_sequence`，避免账本回滚后重用旧授权。检查点已删除时，带该标记的 `interrupted` 记录仍可恢复 |
 | 决定与当前中断不匹配 | 可能在保存下一项请求后、结算上一项决定前退出。保留两条记录，拒绝激活这个会话 |
 | 决定 v2 为 `dispatching`，且 `graph_results` 能逐项核对 | 在原会话保留工具结果和错误，结算旧决定。其他已排队的输入仍按原规则交付 |
 | 缺少可信的整批结果，已有结果与旧账本冲突，或存在未结算的 v1 决定 | 保留原记录并返回 `ErrToolExecutionUncertain`。[核对实际影响后再分叉](../../guides/sessions.md#工具执行到一半时进程退出了) |

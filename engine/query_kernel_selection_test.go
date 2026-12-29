@@ -601,15 +601,21 @@ func TestP1310NewCommandEscapesRetiredSessionWithoutSourceRewrite(
 		t.Fatalf("retired selection = %#v", eng.queryKernelSelection)
 	}
 
-	events, terminal := eng.SubmitMessage(context.Background(), "/new")
-	if terminal.Reason != TerminalCompleted || terminal.Err != nil {
-		t.Fatalf("terminal = %#v", terminal)
+	events, admission := eng.SubmitMessage(context.Background(), "/new")
+	if admission.Reason != "" || admission.Err != nil {
+		t.Fatalf("admission = %#v", admission)
 	}
 	var result *CommandResultEvent
+	var last QueryEvent
 	for event := range events {
+		last = event
 		if event.Type == EventCommandResult {
 			result = event.CommandResult
 		}
+	}
+	if last.Type != EventTerminal || last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalCompleted ||
+		last.TerminalInfo.Err != nil || last.SessionID != sourceSessionID {
+		t.Fatalf("terminal = %#v", last)
 	}
 	if result == nil || result.Status != CommandResultSucceeded {
 		t.Fatalf("command result = %#v", result)

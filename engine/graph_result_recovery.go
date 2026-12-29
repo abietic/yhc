@@ -143,6 +143,18 @@ func (r *graphResultRecovery) withoutRequest(ids []string) []string {
 	return slices.DeleteFunc(ids, func(id string) bool { return id == r.item.PermissionDecision.RequestID })
 }
 
+// A process may stop after retiring the graph but before the final
+// checkpoint. Its durable fallback must not point to a deleted interrupt.
+// Only an existing receipt can prove a dispatched batch on restart.
+func (r *graphResultRecovery) markSettlement(meta *session.SessionMetadataFull) {
+	meta.GraphInterrupt = nil
+	meta.PendingRequestIDs = r.withoutRequest(meta.PendingRequestIDs)
+	meta.Status = "interrupted"
+	if r.receipt != nil {
+		meta.GraphResultSettlement = r.receipt.Digest
+	}
+}
+
 // Only this activation's own settlement append may have advanced the
 // revision that was replayed. Check both the original prefix and exact entry.
 func (r *graphResultRecovery) matchesRevision(loaded *transcript.LoadResult) bool {
@@ -175,10 +187,7 @@ func (r *graphResultRecovery) commitSettlement() error {
 	}
 	var entry *transcript.MetadataEntry
 	if meta.GraphResultSettlement == "" {
-		meta.GraphInterrupt = nil
-		meta.PendingRequestIDs = r.withoutRequest(meta.PendingRequestIDs)
-		meta.Status = "interrupted"
-		meta.GraphResultSettlement = r.receipt.Digest
+		r.markSettlement(meta)
 		r.settlementBase = loaded.Entries
 		entry, err = meta.TranscriptMetadata()
 		if err != nil {

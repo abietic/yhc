@@ -1,11 +1,13 @@
 # QueryEngine 怎样完成一轮查询
 
 **Status:** current
-**Last verified:** 2026-12-26
+**Last verified:** 2026-12-28
 
 > **Ownership:** 说明会话、ProjectGraph 遍历、工具调度与中断恢复的职责，以及每种终态能够证明什么。
 
-`QueryEngine` 管理一段对话。每次 `SubmitMessage` 提交一条输入，返回事件流和终态。一轮可能包含多次模型请求和工具调用。支持的生产入口共用 `projectGraphQueryKernel`，并按保存的会话身份、当前策略和本轮输入决定下一步。
+`QueryEngine` 管理一段对话。`SubmitMessage` 返回事件流和准入结果。普通输入和斜杠命令被异步接收时，第二个返回值是 `Terminal{}`。读完事件流，从最后的 `EventTerminal` 判断这一轮怎样结束。斜杠命令本身是否成功还要查 `EventCommandResult`。
+
+一轮可能包含多次模型请求和工具调用。支持的生产入口共用 `projectGraphQueryKernel`，并按保存的会话身份、当前策略和本轮输入决定下一步。
 
 | 遇到的问题 | 先核对 |
 |---|---|
@@ -93,6 +95,16 @@ Eino Compose 把节点、分支和中断恢复编译成可复用的 `compose.Run
 从用户要求推导预期，列出默认配置、支持的非默认配置、失败路径和并发中间状态。分别记录已通过、失败和未执行的检查。[默认提示词](../../../engine/context/prompt_builder.go)给 CLI、`general-purpose` 和 `verification` 子代理这项指导。它不会替换自定义根提示词，也不会自动启动第二个模型。所选检查仍受工具权限和调用预算约束。
 
 ## 完成条件与评测范围
+
+[回合结束决策](../../../engine/turn_end.go)根据本轮结果决定线程状态和 Goal 是否需要结算。[事件发布器](../../../engine/runtime_events.go)按提交时的会话身份发布一次终态。根 Goal 的结束事件和终态按顺序相邻发布，序号由独立事务确认。
+
+| 终态 | 如何处理 |
+|---|---|
+| `completed` | 本轮提交成功。之后到达的取消不会改写它。收到普通查询的完成通知时，仍须单独核对任务结果 |
+| `aborted_streaming`、`aborted_tools` | 本轮已取消。重试前核实已发生的工具操作 |
+| `waiting_input` | 本次事件流已经结束。线程没有完成时间，逻辑 Goal 回合保持打开。按[中断恢复步骤](#中断怎样恢复)提交决定 |
+| `persistence_error` | 提交未获确认。先核对持久记录，不能从回答预览推断执行成功 |
+| 其他失败原因 | 按具体原因排查，例如 `model_error` 或 `max_turns`。失败、取消和等待都不会触发查询完成通知 |
 
 普通查询在处理 Stop Hook 和配置的 token 续跑后才能返回 `TerminalCompleted`。主流程没有独立的自动复核步骤。`SubmitMessageWithMetadata` 保留已接收的用户任务，历史复核元数据无法重新启用已移除的配置或参数。
 
