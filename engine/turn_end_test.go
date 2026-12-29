@@ -113,6 +113,66 @@ func (n *turnNotifications) Notify(_ context.Context, item *notify.Notification)
 	return nil
 }
 
+func turnEndConfig(t *testing.T, dir, backend string, model *canonicalScriptModel) QueryEngineConfig {
+	t.Helper()
+	registry := tools.NewRegistry()
+	registry.Register(tools.ToolImpl{
+		Info:       &schema.ToolInfo{Name: "GraphWrite"},
+		ExecuteCtx: func(context.Context, string) (string, error) { t.Error("dispatched before approval"); return "", nil },
+	})
+	return sessionWriterConfig(t, dir, backend, model, registry)
+}
+
+func submitTestTurn(t *testing.T, dir, backend string, reason TerminalReason, now time.Time) (*QueryEngine, QueryEvent, *turnNotifications) {
+	t.Helper()
+	model := &canonicalScriptModel{}
+	cfg := turnEndConfig(t, dir, backend, model)
+	cfg.Clock = func() time.Time { return now }
+	n := &turnNotifications{}
+	cfg.NotifyManager = notify.NewNotificationManager()
+	cfg.NotifyManager.AddHandler(n)
+	var barrier *queuedFollowUpBarrierModel
+	switch reason {
+	case TerminalModelError:
+		model.responses = []canonicalModelResponse{{err: errors.New("model refused request")}}
+	case TerminalWaitingInput:
+		model.responses = []canonicalModelResponse{{chunks: []*schema.Message{{
+			Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "wait", Type: "function", Function: schema.FunctionCall{Name: "GraphWrite", Arguments: "{}"}}},
+			ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"},
+		}}}}
+	case TerminalAbortedStreaming:
+		barrier = &queuedFollowUpBarrierModel{firstStarted: make(chan struct{}), firstRelease: make(chan struct{})}
+		cfg.ChatModel = barrier
+	}
+	eng := NewQueryEngine(cfg)
+	events, admission := eng.SubmitMessage(t.Context(), "turn")
+	if admission.Reason != "" || admission.Err != nil {
+		t.Fatal(admission)
+	}
+	if barrier != nil {
+		select {
+		case <-barrier.firstStarted:
+			eng.Interrupt()
+			close(barrier.firstRelease)
+		case <-time.After(5 * time.Second):
+			close(barrier.firstRelease)
+			t.Fatal("model never started")
+		}
+	}
+	var last QueryEvent
+	var terminals int
+	for evt := range events {
+		last = evt
+		if evt.Type == EventTerminal {
+			terminals++
+		}
+	}
+	if terminals != 1 || last.Type != EventTerminal || last.TerminalInfo == nil || last.TerminalInfo.Reason != reason {
+		t.Fatalf("terminals=%d last=%+v", terminals, last.TerminalInfo)
+	}
+	return eng, last, n
+}
+
 // Check the actual metadata published before Close can add its own checkpoint.
 func TestSubmittedTurnEnd(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
@@ -127,61 +187,12 @@ func TestSubmittedTurnEnd(t *testing.T) {
 		{TerminalWaitingInput, RuntimeThreadWaitingInput, 0},
 	} {
 		t.Run(string(tc.reason), func(t *testing.T) {
-			model := &canonicalScriptModel{}
-			registry := tools.NewRegistry()
-			registry.Register(tools.ToolImpl{
-				Info:       &schema.ToolInfo{Name: "GraphWrite"},
-				ExecuteCtx: func(context.Context, string) (string, error) { t.Error("dispatched before approval"); return "", nil },
-			})
-			cfg := sessionWriterConfig(t, t.TempDir(), "jsonl", model, registry)
-			cfg.Clock = func() time.Time { return now }
-			n := &turnNotifications{}
-			cfg.NotifyManager = notify.NewNotificationManager()
-			cfg.NotifyManager.AddHandler(n)
-			var barrier *queuedFollowUpBarrierModel
-			switch tc.reason {
-			case TerminalModelError:
-				model.responses = []canonicalModelResponse{{err: errors.New("model refused request")}}
-			case TerminalWaitingInput:
-				model.responses = []canonicalModelResponse{{chunks: []*schema.Message{{
-					Role: schema.Assistant, ToolCalls: []schema.ToolCall{{ID: "wait", Type: "function", Function: schema.FunctionCall{Name: "GraphWrite", Arguments: "{}"}}},
-					ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls"},
-				}}}}
-			case TerminalAbortedStreaming:
-				barrier = &queuedFollowUpBarrierModel{firstStarted: make(chan struct{}), firstRelease: make(chan struct{})}
-				cfg.ChatModel = barrier
-			}
-			eng := NewQueryEngine(cfg)
+			eng, last, n := submitTestTurn(t, t.TempDir(), "jsonl", tc.reason, now)
 			defer eng.Close()
-			events, admission := eng.SubmitMessage(t.Context(), "turn")
-			if admission.Reason != "" || admission.Err != nil {
-				t.Fatal(admission)
-			}
-			if barrier != nil {
-				select {
-				case <-barrier.firstStarted:
-					eng.Interrupt()
-					close(barrier.firstRelease)
-				case <-time.After(5 * time.Second):
-					close(barrier.firstRelease)
-					t.Fatal("model never started")
-				}
-			}
-			var last QueryEvent
-			var terminals int
-			for evt := range events {
-				last = evt
-				if evt.Type == EventTerminal {
-					terminals++
-				}
-			}
-			if terminals != 1 || last.Type != EventTerminal || last.TerminalInfo == nil || last.TerminalInfo.Reason != tc.reason {
-				t.Fatalf("terminals=%d last=%+v", terminals, last.TerminalInfo)
-			}
 			snap := eng.RuntimeSnapshot()
 			thread := snap.Threads[last.ThreadID]
 			reduced := thread.LastTerminal
-			if eng.RuntimeStateError() != nil || thread.Status != tc.status || reduced == nil || last.TurnID == "" || last.SessionID != cfg.SessionID ||
+			if eng.RuntimeStateError() != nil || thread.Status != tc.status || reduced == nil || last.TurnID == "" || last.SessionID != goalGraphSession ||
 				reduced.Reason != tc.reason || reduced.Sequence != last.Sequence || reduced.TurnID != last.TurnID || !last.Timestamp.Equal(now) || !reduced.Timestamp.Equal(now) {
 				t.Errorf("thread=%s terminal=%+v event=%+v err=%v", thread.Status, reduced, last.RuntimeEventEnvelope, eng.RuntimeStateError())
 			}
@@ -329,7 +340,7 @@ func TestTurnEndRecoveryAfterSettlement(t *testing.T) {
 					dir := t.TempDir()
 					stages := []string{"write", "open", "reopen"}
 					if cut == "cancel-before-delete" {
-						stages = append(stages, "reapproved")
+						stages = []string{"write", "staged", "open", "reopen", "reapproved"}
 					}
 					for _, stage := range stages {
 						if stage != "write" && backend == "sqlite" {
@@ -389,6 +400,20 @@ func runFailedTurnEnd(t *testing.T, dir, backend, stage, cut string) {
 			return
 		}
 		cfg.SessionID = "reader"
+		if stage == "staged" {
+			eng := NewRestoreStagingQueryEngine(cfg)
+			if _, err := eng.ResumeSession(t.Context(), goalGraphSession); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.CommitRestoreStaging(); err != nil {
+				t.Fatal(err)
+			}
+			meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, eng.GetTranscript()))
+			if meta == nil || meta.Status != "waiting_input" || meta.GraphInterrupt == nil || meta.GraphInterrupt.RetiredDecisionSequence == 0 {
+				t.Fatal("staged wait lost the retired approval sequence")
+			}
+			return
+		}
 		eng := NewQueryEngine(cfg)
 		defer eng.Close()
 		resumed, err := eng.ResumeSession(t.Context(), goalGraphSession)
@@ -406,6 +431,11 @@ func runFailedTurnEnd(t *testing.T, dir, backend, stage, cut string) {
 		}
 		if err != nil {
 			t.Fatal(err)
+		}
+		if eng.sessionStatus == "interrupted" {
+			if thread := eng.RuntimeSnapshot().Threads[eng.ThreadID()]; thread.Status != RuntimeThreadFailed || thread.LastTerminal != nil || !thread.CompletedAt.IsZero() {
+				t.Errorf("interrupted checkpoint projected as %s, terminal=%+v", thread.Status, thread.LastTerminal)
+			}
 		}
 		if stage == "reapproved" {
 			item := mustClaimGraphDecision(t, eng)

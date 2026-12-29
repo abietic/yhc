@@ -376,7 +376,8 @@ func (s RuntimeThreadTimingSnapshot) Elapsed(now time.Time) time.Duration {
 
 type runtimeThreadState struct {
 	RuntimeThreadSnapshot
-	liveText *runtimeLiveText
+	liveText      *runtimeLiveText
+	commandTurnID string
 }
 
 // The reconnecting workbench needs the full current answer in addition to
@@ -571,29 +572,21 @@ func (s *RuntimeStateStore) apply(evt QueryEvent) error {
 			Tools:               make(map[string]RuntimeToolSnapshot),
 			PendingInteractions: make(map[string]RuntimeInteractionSnapshot),
 		}}
-		if isGoalUsageLifecycle(evt) {
+		if isGoalUsageLifecycle(evt) || evt.Type == EventWorktreeLifecycle {
 			thread.Status = RuntimeThreadCompleted
 			thread.CompletedAt = evt.Timestamp
 		}
 		s.threads[evt.ThreadID] = thread
 	}
 
-	if isGoalUsageLifecycle(evt) {
-		// Durable child usage can settle after its root turn ends or while a
-		// different root turn is active. It never owns thread execution state.
+	if isGoalUsageLifecycle(evt) || evt.Type == EventWorktreeLifecycle {
+		// Child usage and worktree changes can arrive outside a turn.
+		// Neither may replace the outcome of a live or restored thread.
 	} else if isExternalPlanStateTransition(evt) ||
 		isExternalGoalLifecycle(evt) {
 		thread.ActiveTurnID = ""
 		thread.LiveMessage = nil
 		if thread.Status == "" || thread.Status == RuntimeThreadRunning {
-			thread.Status = RuntimeThreadCompleted
-			thread.CompletedAt = evt.Timestamp
-		}
-	} else if evt.Type == EventWorktreeLifecycle {
-		// Worktree operations are out-of-band lifecycle work. They may occur
-		// before child launch or while the parent turn remains active, so they
-		// never seize or clear the thread's active turn.
-		if thread.ActiveTurnID == "" {
 			thread.Status = RuntimeThreadCompleted
 			thread.CompletedAt = evt.Timestamp
 		}
@@ -1194,6 +1187,43 @@ func (s *RuntimeStateStore) restoredThreadLocked(identity RuntimeEventEnvelope, 
 	}}
 	s.threads[identity.ThreadID] = thread
 	return thread, nil
+}
+
+// An explicit activation replaces stale graph requests. Live callbacks and
+// in-flight execution remain owned by the process that admitted them.
+func (s *RuntimeStateStore) restoreTurnSnapshot(identity RuntimeEventEnvelope, turn restoredTurn, updatedAt time.Time) error {
+	if s == nil || turn.threadStatus == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	thread, err := s.restoredThreadLocked(identity, updatedAt)
+	if err != nil {
+		return err
+	}
+	if thread.ActiveTurnID != "" && !isRuntimeTerminalStatus(thread.Status) && thread.Status != RuntimeThreadWaitingInput {
+		return nil
+	}
+	for id, request := range thread.PendingInteractions {
+		if request.Source == "project_graph" {
+			// Activation will reproject only the verified interrupt, if any.
+			delete(thread.PendingInteractions, id)
+		}
+	}
+	if len(thread.PendingInteractions) == 0 {
+		// The checkpoint carries no terminal identity, sequence or completion
+		// time. Discard a conflicting observation without fabricating a new one.
+		if thread.Status != turn.threadStatus || thread.LastTerminal != nil && string(thread.LastTerminal.Reason) != turn.sessionStatus {
+			thread.LastTerminal = nil
+			thread.ActiveTurnID = ""
+			thread.TurnStartedAt = time.Time{}
+			thread.CompletedAt = time.Time{}
+		}
+		thread.Status = turn.threadStatus
+	}
+	thread.Revision++
+	s.revision++
+	return nil
 }
 
 // RestorePlanSnapshot installs the durable Plan read model without replaying a
@@ -2436,6 +2466,9 @@ func isGoalUsageLifecycle(evt QueryEvent) bool {
 }
 
 func (s *RuntimeStateStore) reduceTerminalLocked(thread *runtimeThreadState, evt QueryEvent) {
+	if evt.Type == EventCommandResult {
+		thread.commandTurnID = evt.TurnID
+	}
 	if evt.Type != EventTerminal || evt.TerminalInfo == nil {
 		return
 	}
@@ -2451,7 +2484,17 @@ func (s *RuntimeStateStore) reduceTerminalLocked(thread *runtimeThreadState, evt
 		terminal.Error = truncateRuntimeText(evt.TerminalInfo.Err.Error(), maxRuntimeInteractionRunes)
 	}
 	thread.LastTerminal = terminal
-	thread.Status = decideTurnEnd(*evt.TerminalInfo, false).status
+	end := decideTurnEnd(*evt.TerminalInfo, false)
+	thread.Status = end.status
+	if thread.commandTurnID == evt.TurnID {
+		thread.commandTurnID = ""
+		for _, pending := range thread.PendingInteractions {
+			if pending.Source == "project_graph" {
+				thread.Status = end.commandOutcome(true).ThreadStatus()
+				break
+			}
+		}
+	}
 	thread.CompletedAt = time.Time{}
 	if isRuntimeTerminalStatus(thread.Status) {
 		thread.CompletedAt = evt.Timestamp

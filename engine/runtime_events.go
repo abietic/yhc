@@ -77,7 +77,7 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	}
 	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
 		end := decideTurnEnd(*evt.TerminalInfo, ownsGoalTurn)
-		end = e.checkpointTerminal(end)
+		end = e.checkpointTerminal(end, string(end.terminal.Reason))
 		delivered, _ := e.publishTurnEndLocked(end, nil)
 		return delivered
 	}
@@ -106,11 +106,26 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	return delivered
 }
 
-// Commands checkpoint while holding admission, then release it before
-// publishing. Early exits use this same write before reduction.
-func (e *turnEventEmitter) checkpointTerminal(end turnEndDecision) turnEndDecision {
+// Command admission still excludes a second session switch. After a switch
+// checkpoint the target with its own status, keeping the writer check and
+// failure handling even though the terminal belongs to the source.
+func (e *turnEventEmitter) checkpointCommand(terminal Terminal) turnEndDecision {
+	end := decideTurnEnd(terminal, false)
+	e.engine.mu.Lock()
+	same := e.identity.SessionID == e.engine.config.SessionID && e.identity.ThreadID == e.engine.config.ThreadID
+	graph := e.engine.projectGraphCheckpoint
+	e.engine.mu.Unlock()
+	status := ""
+	if same {
+		_, waiting := graph.ActiveInterrupt()
+		status = string(end.commandOutcome(waiting))
+	}
+	return e.checkpointTerminal(end, status)
+}
+
+func (e *turnEventEmitter) checkpointTerminal(end turnEndDecision, status string) turnEndDecision {
 	if !end.commitGoal && end.terminal.Reason != TerminalPersistenceError {
-		if err := e.engine.persistSessionCheckpoint(string(end.terminal.Reason)); err != nil {
+		if err := e.engine.persistSessionCheckpoint(status); err != nil {
 			return end.persistenceFailure(fmt.Errorf("persist terminal session checkpoint: %w", err))
 		}
 	}
