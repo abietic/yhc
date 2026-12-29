@@ -350,12 +350,18 @@ func (s *session) startNextRuntimeItemLocked() {
 	if item.Kind == engine.RuntimeItemUserPrompt && item.UserPrompt != nil {
 		display = strings.TrimSpace(item.UserPrompt.Display)
 	}
+	var continuation *engine.RuntimeItem
+	if item.Kind == engine.RuntimeItemGoalContinuation {
+		continuation = &item
+	}
+	stop := s.bindTurnStop(continuation)
 	s.mu.Lock()
 	s.cancelPromptSuggestionLocked()
 	s.activeTurnID = turnID
 	s.activePrompt = display
 	s.activePromptID = projectionUUID(item.ID)
 	s.activeCancel = cancel
+	s.activeStop = stop
 	s.immediateCancelTurnID = ""
 	s.status = "running"
 	s.updatedAt = time.Now().UTC()
@@ -392,15 +398,6 @@ func (s *session) runRuntimeItem(
 		events, terminal = s.engine.SubmitRuntimeItem(ctx, item)
 	}
 	reason, err := s.driveEvents(ctx, turnID, events, terminal)
-	if reason == "" {
-		if ctx.Err() != nil {
-			reason = engine.TerminalAbortedStreaming
-		} else if err != nil {
-			reason = engine.TerminalModelError
-		} else {
-			reason = engine.TerminalCompleted
-		}
-	}
 	s.finishTurn(turnID, reason, err)
 }
 

@@ -138,15 +138,17 @@ Goal 创建或恢复先提交状态，才可请求初始回合。[续跑条件�
 
 ## 事件迟到、重连与退出
 
-工作台收到普通发送的接收回执时，引擎可能尚未取得会话写锁。只有提交时就被写入冲突拒绝，[AppServer](../../../server/appserver/session.go) 才在对应客户端回合的 `turn.finished` 上标出 `prompt_rejected`。[工作台](../../../internal/webui/assets/app.mjs)移除这条临时消息，保留发送窗口中未经编辑的草稿。用户已经修改或清空草稿时不覆盖。执行后持久化失败不能证明没有发生外部操作，不自动恢复或重发。
+工作台收到普通发送的回执时，[AppServer](../../../server/appserver/session.go) 可能还在恢复上次审批，也可能尚未取得会话写锁。上次审批恢复后仍在等待、已取消或失败，或者提交新输入时发生写入冲突，服务端会在客户端回合的 `turn.finished` 上标出 `prompt_rejected: true`。
+
+只有收到这个标记，[工作台](../../../internal/webui/assets/app.mjs)才移除该回合的临时消息，恢复发送后未经编辑的草稿。用户已经修改或清空草稿时不覆盖。执行后持久化失败不能证明没有发生外部操作，不自动恢复或重发。
 
 事件流断开时，接收回执可能已经清空输入框。若重连游标早于可回放范围，[会话快照](../../../server/appserver/protocol.go)的 `rejected_prompt_turn_ids` 可补回丢失的拒绝通知。[事件日志](../../../server/appserver/event_log.go)在同一把锁下读取游标和最近 256 个派发前被拒的回合 ID。记录仅保留在当前会话内存中，不含草稿正文。再次接收相同 ID 的回合时移除旧记录。
 
 只有发起窗口仍持有对应的未改动草稿时才恢复。其他窗口不复制草稿，已保存的历史仍然保留。旧服务端、会话重建或记录超出范围时，缺少拒绝证据不会触发恢复。见[断线后草稿回归](../../../desktop/test/composer_send_singleflight.test.mjs)与[服务端回放缺口测试](../../../server/appserver/writer_rejection_test.go)。
 
-终态只结算对应的 Turn ID。已结束回合的文本、工具、输入、取消和交互不能替换更新的活动回合。只读的 [Activity](../../../internal/webui/assets/activity.mjs) 可补充历史，只展示合法的类别与状态组合。
+一次发送可能先恢复审批，再执行新输入。每个引擎阶段的 `terminal` 保留引擎 Turn ID。所有阶段结束后，服务端只发一次带客户端 Turn ID 的 `turn.finished`。已结束回合的文本、工具、输入、取消和交互不能替换更新的活动回合。只读的 [Activity](../../../internal/webui/assets/activity.mjs) 可补充历史，只展示合法的类别与状态组合。
 
-即时取消当前回合时，终态保留 `aborted_streaming`。由此次取消产生的 `context canceled` 视为控制成功，终态和快照清除该错误并结算部分输出。无归属的取消或未产生终态就被拒绝的停止请求仍是错误。
+即时取消当前回合时，终态保留 `aborted_streaming` 或 `aborted_tools`。只有属于此次取消的 `context canceled` 才会从终态和快照中清除。引擎可能先返回终态，服务端仍会在 `turn.finished` 前发出已受理的 `turn.cancel.requested`。无归属的取消或被拒绝的停止请求仍是错误。
 
 ### 事件游标落后时
 

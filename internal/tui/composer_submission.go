@@ -22,6 +22,7 @@ type composerAdmissionRequest struct {
 	SafeText  string
 	Elements  []threadComposerElement
 	Cancel    context.CancelFunc
+	StopTurn  engine.TurnStopFunc
 	Cancelled bool
 }
 
@@ -100,6 +101,9 @@ func (a *App) beginComposerAdmissionWithDelivery(
 		Cancel:   cancel,
 	}
 	a.composerAdmissionPending = request
+	if !busy {
+		request.StopTurn = a.engine.BindTurnStop(nil)
+	}
 	eng := a.engine
 	input := snapshot.Input
 	display := snapshot.Display
@@ -219,6 +223,7 @@ func (a *App) handleComposerAdmissionSettled(msg composerAdmissionSettledMsg) te
 	a.chat.AppendUserWithComposer(request.Display, request.Elements)
 	a.clearAcceptedComposer(request)
 	a.startAcceptedComposerQuery(msg.Events, request.Cancel)
+	a.stopTurn = request.StopTurn
 	return tea.Batch(a.waitForEvent(), a.ensureSpinnerTick(), a.scheduleSessionViewSave())
 }
 

@@ -1,7 +1,7 @@
 # ACP 会话与协议适配
 
 **Status:** current
-**Last verified:** 2026-12-26
+**Last verified:** 2026-12-29
 
 > **Ownership:** stdio 入口如何建立会话、转换工具事件及回放记录。
 
@@ -48,6 +48,12 @@ The adapter currently uses ACP protocol v1. Its reusable runtime behavior
 comes from `QueryEngine`; `server/acp` is responsible only for protocol
 negotiation, session-to-engine binding, prompt-content ingestion, client
 requests, and event projection.
+
+## 怎样判断 prompt 是否执行
+
+先看 [`Prompt` 的回包](../../../server/acp/agent.go)。ACP v1 的 `stopReason: end_turn` 也可能对应模型失败。YHC 在 `_meta.terminal_reason` 保留引擎给出的具体原因。正常投递时，`_session/status` 以 `completed`、`cancelled`、`waiting_input` 或 `error` 收尾。失败后不会再发完成通知。
+
+若上次会话仍有待审批的操作，服务端先恢复它。只有恢复成功才提交这次输入。`_meta.prompt_submitted` 为 `true` 表示引擎已异步接收这次输入，不能据此判断工具执行或持久化是否成功。若恢复失败，该字段为 `false`，终态描述的是恢复结果。可对照 [JSONL 和 SQLite 跨进程测试](../../../server/acp/turn_end_test.go)。
 
 ## 协议与 SDK 版本
 

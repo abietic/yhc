@@ -412,6 +412,25 @@ func drivePlainPendingProjectGraphPermission(
 	)
 }
 
+var errPlainTurnStopped = errors.New("turn stopped")
+
+func plainTerminalError(terminal engine.Terminal) error {
+	if terminal.Err != nil {
+		return terminal.Err
+	}
+	if terminal.Reason == "" {
+		return errors.New("engine stream closed without a terminal reason")
+	}
+	switch terminal.Reason.ThreadStatus() {
+	case engine.RuntimeThreadCompleted:
+		return nil
+	case engine.RuntimeThreadAborted:
+		return context.Canceled
+	default:
+		return fmt.Errorf("%w: %s", errPlainTurnStopped, terminal.Reason)
+	}
+}
+
 func drivePlainQueryEvents(
 	ctx context.Context,
 	eng *engine.QueryEngine,
@@ -430,8 +449,8 @@ func drivePlainQueryEvents(
 		stderr = io.Discard
 	}
 	for {
-		waitingForResume := false
-		var terminalErr error
+		var terminal engine.Terminal
+		var interactionErr error
 		for evt := range events {
 			switch evt.Type {
 			case engine.EventAssistant:
@@ -486,24 +505,19 @@ func drivePlainQueryEvents(
 			case engine.EventPermissionRequest:
 				if evt.PermissionRequest != nil &&
 					evt.PermissionRequest.Source == "project_graph" {
-					if err := resolvePlainProjectGraphPermission(
+					interactionErr = resolvePlainProjectGraphPermission(
 						ctx,
 						eng,
 						prompt,
 						*evt.PermissionRequest,
-					); err != nil {
-						return err
-					}
+					)
 				}
 			case engine.EventTerminal:
 				if evt.TerminalInfo == nil {
 					continue
 				}
-				waitingForResume = evt.TerminalInfo.Reason == engine.TerminalWaitingInput
-				if evt.TerminalInfo.Err != nil {
-					terminalErr = evt.TerminalInfo.Err
-				}
-				if !waitingForResume && evt.TerminalInfo.Reason != "" {
+				terminal = *evt.TerminalInfo
+				if terminal.Reason != engine.TerminalWaitingInput && terminal.Reason != "" {
 					fmt.Fprintf(
 						stderr,
 						"\n[session ended: %s]\n",
@@ -512,11 +526,11 @@ func drivePlainQueryEvents(
 				}
 			}
 		}
-		if terminalErr != nil {
-			return terminalErr
+		if terminal.Reason != engine.TerminalWaitingInput || terminal.Err != nil {
+			return plainTerminalError(terminal)
 		}
-		if !waitingForResume {
-			return nil
+		if interactionErr != nil {
+			return interactionErr
 		}
 		var err error
 		events, err = claimPlainProjectGraphResume(ctx, eng)
@@ -599,15 +613,17 @@ func runPlainEngineCommand(
 ) (*engine.CommandResultEvent, error) {
 	events, _ := eng.SubmitMessage(ctx, input)
 	var outcome *engine.CommandResultEvent
+	var terminal engine.Terminal
 	for event := range events {
 		if event.Type == engine.EventCommandResult {
 			outcome = event.CommandResult
 		}
-		if event.Type == engine.EventTerminal &&
-			event.TerminalInfo != nil &&
-			event.TerminalInfo.Err != nil {
-			return outcome, event.TerminalInfo.Err
+		if event.Type == engine.EventTerminal && event.TerminalInfo != nil {
+			terminal = *event.TerminalInfo
 		}
+	}
+	if err := plainTerminalError(terminal); err != nil {
+		return outcome, err
 	}
 	if outcome == nil {
 		return nil, fmt.Errorf("engine command returned no typed result")

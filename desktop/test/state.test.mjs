@@ -1866,17 +1866,19 @@ test('renderer state strips path-bearing fields from session and review response
   assert.equal(Object.hasOwn(state.sessions.s1.review.sources[0], rootKey), false);
 });
 
-test('writer rejection removes only that turn’s provisional user echo, preserving saved history', () => {
-  let state = reducer(initialState(), { type: 'SESSION_UPSERT', session: {
-    id: 's1', live: true, messages: [{role: 'user', turnID: 'turn-1', source: 'durable', content: 'saved'}],
-  } });
-  const push = (id, type, data) => { state = reducer(state, { type: 'EVENT', event: event(id, type, data) }); };
-  push(1, 'user_message', { content: 'never submitted' });
-  push(2, 'turn.accepted', {});
-  push(3, 'turn.finished', { reason: 'persistence_error', error: 'conflict', prompt_rejected: true });
-  assert.deepEqual(state.sessions.s1.messages.map(m => m.content), ['saved']);
-  assert.equal(state.sessions.s1.status, 'error');
-});
+for (const reason of ['persistence_error', 'hook_stopped']) {
+  test(`rejected prompt after ${reason} removes only the provisional echo, preserving saved history`, () => {
+    let state = reducer(initialState(), { type: 'SESSION_UPSERT', session: {
+      id: 's1', live: true, messages: [{role: 'user', turnID: 'turn-1', source: 'durable', content: 'saved'}],
+    } });
+    const push = (id, type, data) => { state = reducer(state, { type: 'EVENT', event: event(id, type, data) }); };
+    push(1, 'user_message', { content: 'never submitted' });
+    push(2, 'turn.accepted', {});
+    push(3, 'turn.finished', { reason, error: 'not submitted', prompt_rejected: true });
+    assert.deepEqual(state.sessions.s1.messages.map(m => m.content), ['saved']);
+    assert.equal(state.sessions.s1.status, 'error');
+  });
+}
 
 test('a replay snapshot preserves the server conflict notice and removes only rejected provisional input', () => {
   const messages = [

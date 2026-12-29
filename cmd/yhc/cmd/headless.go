@@ -455,6 +455,9 @@ func classifyHeadlessResult(ctx context.Context, result *headlessResult) {
 		if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
 			result.Err = context.Canceled
 		}
+		if result.Err == nil {
+			result.Err = errors.New("engine stream closed without a terminal reason")
+		}
 		if !errors.Is(result.Err, context.Canceled) && !engineerrors.IsAbort(result.Err) {
 			break
 		}

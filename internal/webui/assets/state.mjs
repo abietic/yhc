@@ -1213,7 +1213,7 @@ function applyEvent(state, event) {
     case 'terminal':
     case 'turn.finished':
       if (event.type === 'turn.finished' && event.turn_id &&
-          data.prompt_rejected === true && data.reason === 'persistence_error') {
+          data.prompt_rejected === true) {
         next.messages = next.messages.filter(message =>
           message.turnID !== event.turn_id || message.role !== 'user' || message.source !== 'runtime');
       }

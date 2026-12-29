@@ -2099,7 +2099,7 @@ function settleTurnDraft(event) {
   const id = event.session_id;
   const attempt = turnDraftAttempts.get(id);
   if (!attempt || attempt.clientTurnID !== event.turn_id) return;
-  const rejected = event.data?.prompt_rejected === true && event.data.reason === 'persistence_error';
+  const rejected = event.data?.prompt_rejected === true;
   settleDraftAttempt(id, attempt, rejected);
 }
 

@@ -1,7 +1,7 @@
 # QueryEngine 怎样完成一轮查询
 
 **Status:** current
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-29
 
 > **Ownership:** 说明会话、ProjectGraph 遍历、工具调度与中断恢复的职责，以及每种终态能够证明什么。
 
@@ -105,6 +105,10 @@ Eino Compose 把节点、分支和中断恢复编译成可复用的 `compose.Run
 | `waiting_input` | 本次事件流已经结束。线程没有完成时间，逻辑 Goal 回合保持打开。按[中断恢复步骤](#中断怎样恢复)提交决定 |
 | `persistence_error` | 提交未获确认。先核对持久记录，不能从回答预览推断执行成功 |
 | 其他失败原因 | 按具体原因排查，例如 `model_error` 或 `max_turns`。失败、取消和等待都不会触发查询完成通知 |
+
+入口按 `TerminalReason.ThreadStatus()` 区分完成、取消、等待和失败。即使没有 Go 错误，`max_turns` 和 `hook_stopped` 仍表示失败。仅观察到通道关闭不能推断成功。[Plain 和无头模式](../../../cmd/yhc/cmd/turn_end_test.go)缺少终态时报告异常退出。[TUI](../../../internal/tui/command_turn_end_test.go) 只有在命令回合确认完成后才启动后续请求。旧事件流的关闭不能结束新请求。
+
+TUI 和 AppServer 在提交前用 [`BindTurnStop`](../../../engine/input_sources.go) 绑定当前回合的取消操作。对于已领取的 Goal 续跑，ACP 也使用这个接口。引擎在更新目标前核对目标身份、目标内容版本和前一回合的终态序号，避免旧请求暂停已生成的下一次续跑。显式暂停整个会话仍走 `RequestStop`。
 
 普通查询在处理 Stop Hook 和配置的 token 续跑后才能返回 `TerminalCompleted`。主流程没有独立的自动复核步骤。`SubmitMessageWithMetadata` 保留已接收的用户任务，历史复核元数据无法重新启用已移除的配置或参数。
 

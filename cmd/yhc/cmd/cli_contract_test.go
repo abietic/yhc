@@ -438,8 +438,8 @@ func TestPermissionReviewDiagnosticsExposeOnlyBoundedShadowStatus(t *testing.T) 
 			RequestID:     secret,
 		},
 	}
+	events <- engine.QueryEvent{Type: engine.EventTerminal, TerminalInfo: &engine.Terminal{Reason: engine.TerminalCompleted}}
 	close(events)
-
 	var stderr bytes.Buffer
 	result := collectHeadlessEvents(context.Background(), &stderr, events)
 	if result.Status != "completed" {
