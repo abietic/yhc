@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { canClearSubmittedDraft } from '../../internal/webui/assets/state.mjs';
+import { canClearSubmittedDraft, canSubmitTurn, initialState, reducer } from '../../internal/webui/assets/state.mjs';
 
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 
@@ -14,7 +14,7 @@ function productionBetween(start, end) {
 }
 
 const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmitTurn', 'canQueuePrompt',
-  'canClearSubmittedDraft', 'api', 'crypto', '$', 'commandCompletion', 'promptSuggestion', 'agentConversationView', `
+  'canClearSubmittedDraft', 'api', 'crypto', '$', 'commandCompletion', 'promptSuggestion', 'agentConversationView', 'firstSnapshot', `
   const attachAttempts = new Map();
   const queueAttempts = new Map();
   const turnDraftAttempts = new Map();
@@ -25,6 +25,11 @@ const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmit
   ${productionBetween('function updateDraft(value)', 'async function send(event)')}
   ${productionBetween('async function send(event)', 'async function cancel()')}
   ${productionBetween('function sessionScopedError(error, sessionID)', 'function handleBackendExit()')}
+  ${productionBetween('function prepareSessionHydration(', 'async function hydratePreparedSession(')}
+  async function synchronizeSession(summary, draft, durable) {
+    prepareSessionHydration(summary, draft, durable);
+    if (firstSnapshot) settleSnapshotDraft(firstSnapshot);
+  }
   return { send, updateDraft, snapshot: value => settleSnapshotDraft(value), finish: event => settleTurnDraft(event), select: id => { state = { ...state, activeID: id }; }, state: () => state };
 `);
 
@@ -35,28 +40,27 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ childConversationOpen = false } = {}) {
+function fixture({ childConversationOpen = false, saved = false, firstSnapshot } = {}) {
   const prompt = { value: '' };
   const calls = [];
   const requests = [];
-  const initialState = {
+  const state = {
+    ...initialState(),
     activeID: 'first',
     sessions: {
-      first: { id: 'first', live: true, draft: '' },
+      first: { id: 'first', durable: true, resumable: true, live: !saved, draft: '' },
       second: { id: 'second', live: true, draft: '' },
     },
   };
   const app = bind(
-    initialState,
+    state,
     state => state.sessions[state.activeID],
-    (state, action) => action.type === 'SESSION_DRAFT'
-      ? { ...state, sessions: { ...state.sessions, [action.id]: { ...state.sessions[action.id], draft: action.draft } } }
-      : state,
-    current => current.live,
+    reducer,
+    canSubmitTurn,
     () => false,
     canClearSubmittedDraft,
     (op, input) => {
-      assert.equal(op, 'startTurn');
+      assert.equal(op, saved ? 'attachTurn' : 'startTurn');
       calls.push(input);
       const request = deferred();
       requests.push(request);
@@ -67,6 +71,7 @@ function fixture({ childConversationOpen = false } = {}) {
     { dismiss() {} },
     { dismiss() {} },
     { isOpen: () => childConversationOpen },
+    firstSnapshot,
   );
   const event = { preventDefault() {} };
   return {
@@ -235,4 +240,87 @@ test('snapshot after a replay gap restores only a confirmed untouched local subm
     assert.equal(current.app.state().sessions.second.draft, '另一项目');
     assert.equal(current.calls.length, variant === 'newer' ? 2 : 1);
   }
+});
+
+function acceptAttach(current) {
+  const id = current.calls[0].clientTurnID;
+  current.requests[0].resolve({
+    status: 'turn_accepted', session: { id: 'first' }, client_turn_id: id, turn_id: id,
+  });
+  return id;
+}
+
+test('the initial attach snapshot can be the only rejection receipt', async () => {
+  const firstSnapshot = { session: { id: 'first' }, rejected_prompt_turn_ids: [] };
+  const current = fixture({ saved: true, firstSnapshot });
+  current.edit('keep original');
+  const sent = current.send();
+  firstSnapshot.rejected_prompt_turn_ids.push(acceptAttach(current));
+  await sent;
+  assert.equal(current.app.state().sessions.first.draft, 'keep original');
+  assert.equal(current.calls.length, 1);
+});
+
+for (const delivery of ['event', 'snapshot']) {
+  test('rejected first send on saved history restores only the submitting draft via ' + delivery, async () => {
+    const current = fixture({ saved: true });
+    const text = '  历史首发\n保留原文  ';
+    current.edit(text);
+    const sent = current.send();
+    current.select('second');
+    current.edit('另一会话');
+    const id = acceptAttach(current);
+    await sent;
+    const draft = () => current.app.state().sessions.first.draft;
+    assert.equal(draft(), '');
+    const reject = turnID => delivery === 'event'
+      ? finish(current, writerRejection, turnID)
+      : current.app.snapshot({ session: { id: 'first' }, rejected_prompt_turn_ids: [turnID] });
+    reject('another');
+    assert.equal(draft(), '');
+    reject(id);
+    assert.equal(draft(), text);
+    assert.equal(current.app.state().sessions.second.draft, '另一会话');
+    current.select('first');
+    current.edit('');
+    reject(id);
+    assert.equal(draft(), '');
+    assert.equal(current.calls.length, 1);
+  });
+}
+
+test('saved first send respects edits, explicit erasure and failures after dispatch', async () => {
+  for (const variant of ['pending', 'edited', 'erased', 'late', 'no receipt']) {
+    const current = fixture({ saved: true });
+    current.edit('original');
+    const sent = current.send();
+    if (variant === 'pending') current.edit('new');
+    const id = acceptAttach(current);
+    await sent;
+    if (variant === 'edited' || variant === 'erased') current.edit('new');
+    if (variant === 'erased') current.edit('');
+    if (variant === 'late') finish(current, { reason: 'persistence_error' });
+    current.app.snapshot({ session: { id: 'first' }, rejected_prompt_turn_ids: variant === 'no receipt' ? [] : [id] });
+    assert.equal(current.app.state().sessions.first.draft, ['pending', 'edited'].includes(variant) ? 'new' : '', variant);
+    assert.equal(current.calls.length, 1);
+  }
+});
+
+test('an attach failure or a recovered interaction never submits the draft to the old turn', async () => {
+  const current = fixture({ saved: true });
+  current.edit('keep me');
+  const failed = current.send();
+  current.requests[0].reject(new Error('busy'));
+  await assert.rejects(failed, /busy/);
+  assert.equal(current.app.state().sessions.first.draft, 'keep me');
+  const retry = current.send();
+  assert.equal(current.calls[1].clientTurnID, current.calls[0].clientTurnID);
+  current.requests[1].resolve({
+    status: 'interaction_required', session: { id: 'first', active_turn_id: 'prior' },
+    client_turn_id: current.calls[1].clientTurnID,
+    interaction: { request_id: 'permission', turn_id: 'prior', kind: 'permission' },
+  });
+  await retry;
+  assert.equal(current.app.state().sessions.first.draft, 'keep me');
+  assert.equal(current.calls.length, 2);
 });
