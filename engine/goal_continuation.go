@@ -812,6 +812,11 @@ func (s *goalService) pauseForCancellation(reason string, now time.Time) error {
 	defer e.planMu.Unlock()
 	e.goalMu.Lock()
 	defer e.goalMu.Unlock()
+	return s.pauseForCancellationLocked(now)
+}
+
+func (s *goalService) pauseForCancellationLocked(now time.Time) error {
+	e := s.engine
 	current := e.goalState
 	if current == nil ||
 		current.unavailable ||

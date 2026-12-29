@@ -14,19 +14,26 @@ func decideTurnEnd(t Terminal, ownsGoal bool) turnEndDecision {
 	if t.Reason == TerminalCompleted && t.Err != nil {
 		t.Reason = TerminalModelError
 	}
-	status := RuntimeThreadFailed
-	switch t.Reason {
-	case TerminalCompleted:
-		status = RuntimeThreadCompleted
-	case TerminalWaitingInput:
-		status = RuntimeThreadWaitingInput
-	case TerminalAbortedStreaming, TerminalAbortedTools:
-		status = RuntimeThreadAborted
-	}
+	status := t.Reason.ThreadStatus()
 	return turnEndDecision{
 		terminal:   t,
 		status:     status,
 		commitGoal: ownsGoal && status != RuntimeThreadWaitingInput,
+	}
+}
+
+// ThreadStatus classifies a terminal even when it carries no Go error.
+// A missing or unknown reason cannot establish successful completion.
+func (r TerminalReason) ThreadStatus() RuntimeThreadStatus {
+	switch r {
+	case TerminalCompleted:
+		return RuntimeThreadCompleted
+	case TerminalWaitingInput:
+		return RuntimeThreadWaitingInput
+	case TerminalAbortedStreaming, TerminalAbortedTools:
+		return RuntimeThreadAborted
+	default:
+		return RuntimeThreadFailed
 	}
 }
 

@@ -999,16 +999,18 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			runtimeItem,
 			emitter.clock().UTC(),
 		)
-		if goalErr != nil {
+		if goalErr != nil || (isGoalContinuation && goalIdentity == nil) {
+			// A pause can retire a claimed continuation before admission.
+			// It must never fall through as an ordinary user message.
+			terminal := Terminal{Reason: TerminalAbortedStreaming}
+			if goalErr != nil {
+				terminal = Terminal{Reason: TerminalPersistenceError, Err: goalErr}
+			}
 			if !errors.Is(
 				goalErr,
 				errGoalContinuationPermanentlyRejected,
 			) {
 				e.releaseRuntimeItem(initialRuntimeItemID)
-			}
-			terminal := Terminal{
-				Reason: TerminalPersistenceError,
-				Err:    goalErr,
 			}
 			go func() {
 				defer close(events)

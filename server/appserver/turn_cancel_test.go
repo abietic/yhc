@@ -369,6 +369,7 @@ func TestStartTurnStreamsAndImmediateCancelReturnsIdle(t *testing.T) {
 	}
 	if positions["user_message"] >= positions["turn.accepted"] ||
 		positions["turn.accepted"] >= positions["turn.cancel.requested"] ||
+		positions["turn.cancel.requested"] >= positions["turn.finished"] ||
 		positions["terminal"] >= positions["turn.finished"] {
 		t.Fatalf("invalid turn event order = %#v", observed)
 	}

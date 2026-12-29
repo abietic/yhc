@@ -134,17 +134,18 @@ type Session struct {
 	CreatedAt time.Time
 	CWD       string
 
-	mu                     sync.Mutex
-	CancelFn               context.CancelFunc
-	promptActive           bool
-	goalContinuationActive bool
-	closed                 bool
-	promptWG               sync.WaitGroup
-	hookWG                 sync.WaitGroup
-	hookCancel             context.CancelFunc
-	toolLedger             *acpToolLifecycleLedger
-	stateNotify            chan struct{}
-	closeOnce              sync.Once
+	mu               sync.Mutex
+	CancelFn         context.CancelFunc
+	promptActive     bool
+	stopContinuation engine.TurnStopFunc
+	cancelWG         sync.WaitGroup
+	closed           bool
+	promptWG         sync.WaitGroup
+	hookWG           sync.WaitGroup
+	hookCancel       context.CancelFunc
+	toolLedger       *acpToolLifecycleLedger
+	stateNotify      chan struct{}
+	closeOnce        sync.Once
 
 	commandProjectionMu         sync.Mutex
 	commandDigest               string
@@ -177,7 +178,6 @@ func signalSession(ch chan struct{}) {
 func (s *Session) beginExclusive(
 	cancel context.CancelFunc,
 	resetToolLedger bool,
-	goalContinuation bool,
 ) bool {
 	if s == nil {
 		return false
@@ -189,7 +189,6 @@ func (s *Session) beginExclusive(
 		return false
 	}
 	s.promptActive = true
-	s.goalContinuationActive = goalContinuation
 	s.CancelFn = cancel
 	if resetToolLedger {
 		s.toolLedger = newACPToolLifecycleLedger()
@@ -202,15 +201,11 @@ func (s *Session) beginExclusive(
 }
 
 func (s *Session) beginPrompt(cancel context.CancelFunc) bool {
-	return s.beginExclusive(cancel, true, false)
-}
-
-func (s *Session) beginGoalContinuation(cancel context.CancelFunc) bool {
-	return s.beginExclusive(cancel, true, true)
+	return s.beginExclusive(cancel, true)
 }
 
 func (s *Session) beginGoalControl() bool {
-	return s.beginExclusive(nil, false, false)
+	return s.beginExclusive(nil, false)
 }
 
 func (s *Session) beginRead() bool {
@@ -237,23 +232,33 @@ func (s *Session) endPrompt() {
 	if s == nil {
 		return
 	}
+	s.retireCancellation()
 	s.mu.Lock()
 	s.ensureSignalsLocked()
-	s.CancelFn = nil
 	s.promptActive = false
-	s.goalContinuationActive = false
 	stateNotify := s.stateNotify
 	s.mu.Unlock()
 	s.promptWG.Done()
 	signalSession(stateNotify)
 }
 
-func (s *Session) cancelPrompt() (bool, error) {
+// Keep exclusive prompt ownership through delivery, but stop accepting
+// cancellation before reporting the outcome. A cancellation that already
+// won may finish sending its acknowledgement without holding the mutex.
+func (s *Session) retireCancellation() {
+	s.mu.Lock()
+	s.CancelFn = nil
+	s.stopContinuation = nil
+	s.mu.Unlock()
+	s.cancelWG.Wait()
+}
+
+func (s *Session) cancelPrompt(acknowledge func()) (bool, error) {
 	if s == nil {
 		return false, nil
 	}
 	s.mu.Lock()
-	if !s.promptActive {
+	if !s.promptActive || s.CancelFn == nil {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -262,22 +267,27 @@ func (s *Session) cancelPrompt() (bool, error) {
 		"ACP Goal continuation cancelled",
 	)
 	s.CancelFn = nil
-	s.mu.Unlock()
-	if cancel == nil {
-		return false, stopErr
+	if acknowledge != nil {
+		s.cancelWG.Add(1)
+		defer s.cancelWG.Done()
 	}
+	s.mu.Unlock()
 	cancel()
+	if acknowledge != nil {
+		acknowledge()
+	}
 	return true, stopErr
 }
 
 func (s *Session) stopGoalContinuationLocked(reason string) error {
-	if !s.goalContinuationActive || s.Engine == nil {
+	if s.stopContinuation == nil {
 		return nil
 	}
 	// Clearing the marker under Session ownership makes repeated Cancel,
 	// request-context, and close paths converge on one durable stop.
-	s.goalContinuationActive = false
-	return s.Engine.RequestStop(engine.RuntimeStopImmediate, reason)
+	stop := s.stopContinuation
+	s.stopContinuation = nil
+	return stop(engine.RuntimeStopImmediate, reason)
 }
 
 func (s *Session) close() {
@@ -776,31 +786,33 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 			)
 		}
 		resumeEvents, _ := sess.Engine.SubmitRuntimeItem(promptCtx, item)
-		if _, _, err := a.driveSessionEvents(
+		reason, _, err := a.driveSessionEvents(
 			ctx,
 			promptCtx,
 			sess,
 			resumeEvents,
 			cancel,
-		); err != nil {
+		)
+		if err != nil {
 			return acpsdk.PromptResponse{}, err
+		}
+		if reason != engine.TerminalCompleted {
+			return a.finishPrompt(ctx, sess, reason, false)
 		}
 	}
 
 	var events <-chan engine.QueryEvent
+	var admission engine.Terminal
 	if promptInput.Rich != nil {
-		var terminal engine.Terminal
-		events, terminal = sess.Engine.SubmitPromptInput(
+		events, admission = sess.Engine.SubmitPromptInput(
 			promptCtx,
 			*promptInput.Rich,
 		)
-		if terminal.Err != nil {
-			if mapped := mapACPPromptAdmissionError(terminal.Err); mapped != nil {
-				return acpsdk.PromptResponse{}, mapped
-			}
+		if mapped := mapACPPromptAdmissionError(admission.Err); mapped != nil {
+			return acpsdk.PromptResponse{}, mapped
 		}
 	} else {
-		events, _ = sess.Engine.SubmitMessage(promptCtx, promptText)
+		events, admission = sess.Engine.SubmitMessage(promptCtx, promptText)
 	}
 	terminalReason, _, driveErr := a.driveSessionEvents(
 		ctx,
@@ -815,6 +827,11 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 		}
 		return acpsdk.PromptResponse{}, driveErr
 	}
+	return a.finishPrompt(ctx, sess, terminalReason, admission.Reason == "")
+}
+
+func (a *Agent) finishPrompt(ctx context.Context, sess *Session, terminalReason engine.TerminalReason, submitted bool) (acpsdk.PromptResponse, error) {
+	sess.retireCancellation()
 	if err := a.publishCommandSnapshot(ctx, sess, false); err != nil {
 		return acpsdk.PromptResponse{}, fmt.Errorf(
 			"deliver prompt command snapshot: %w",
@@ -822,16 +839,16 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 		)
 	}
 
-	// If the prompt context was canceled (via Cancel notification), report as cancelled
-	// regardless of what the engine's terminal reason was, since context cancellation
-	// causes model errors that mask the real cause.
-	if promptCtx.Err() != nil {
-		_ = a.streamStatusEvent(ctx, p.SessionId, "cancelled", "Prompt cancelled")
-		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+	// streamEvent has already delivered failure diagnostics. Never re-sample
+	// the prompt context after the engine and its checkpoint have settled.
+	switch terminalReason.ThreadStatus() {
+	case engine.RuntimeThreadCompleted:
+		_ = a.streamStatusEvent(ctx, sess.ID, "completed", "Turn complete")
+	case engine.RuntimeThreadAborted:
+		_ = a.streamStatusEvent(ctx, sess.ID, "cancelled", "Prompt cancelled")
+	case engine.RuntimeThreadWaitingInput:
+		_ = a.streamStatusEvent(ctx, sess.ID, "waiting_input", "Waiting for input")
 	}
-
-	// Emit completion status
-	_ = a.streamStatusEvent(ctx, p.SessionId, "completed", "Turn complete")
 
 	// Build response with session metadata
 	resp := acpsdk.PromptResponse{StopReason: mapStopReason(terminalReason)}
@@ -846,8 +863,10 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 
 	// Attach additional session metadata via Meta field
 	meta, err := acpsdk.NewMeta(map[string]any{
-		"model":      sess.Engine.GetModelName(),
-		"session_id": string(sess.ID),
+		"model":            sess.Engine.GetModelName(),
+		"session_id":       string(sess.ID),
+		"terminal_reason":  string(terminalReason),
+		"prompt_submitted": submitted,
 	})
 	if err != nil {
 		return acpsdk.PromptResponse{}, fmt.Errorf("encode ACP prompt metadata: %w", err)
@@ -883,14 +902,21 @@ func (a *Agent) driveSessionEvents(
 		lastGoalEvent = &captured
 	}
 	for {
+		var waitErr error
 		terminalReason, currentErr := consumeACPQueryEvents(
 			events,
 			eventErr,
 			func(evt engine.QueryEvent) error {
 				captureGoal(evt)
+				if evt.Type == engine.EventTerminal && evt.TerminalInfo != nil && evt.TerminalInfo.Reason.ThreadStatus() == engine.RuntimeThreadFailed {
+					sess.retireCancellation()
+				}
 				if evt.Type == engine.EventTerminal &&
 					evt.TerminalInfo != nil &&
 					evt.TerminalInfo.Err != nil {
+					if evt.TerminalInfo.Reason == engine.TerminalWaitingInput {
+						waitErr = evt.TerminalInfo.Err
+					}
 					var admissionErr *engine.PromptInputAdmissionError
 					if errors.As(evt.TerminalInfo.Err, &admissionErr) {
 						promptAdmissionErr = evt.TerminalInfo.Err
@@ -930,6 +956,12 @@ func (a *Agent) driveSessionEvents(
 			},
 		)
 		eventErr = currentErr
+		if terminalReason == "" && eventErr == nil {
+			return "", lastGoalEvent, errors.New("ACP engine stream closed without a terminal reason")
+		}
+		if waitErr != nil && eventErr == nil {
+			return terminalReason, lastGoalEvent, waitErr
+		}
 		if terminalReason != engine.TerminalWaitingInput {
 			if eventErr == nil && promptAdmissionErr != nil {
 				eventErr = promptAdmissionErr
@@ -1061,16 +1093,13 @@ func (a *Agent) Cancel(ctx context.Context, p acpsdk.CancelNotification) error {
 	if !ok {
 		return nil
 	}
-	cancelled, cancelErr := sess.cancelPrompt()
-	if !cancelled {
-		return nil
-	}
-
 	// Ordinary prompts stop through their captured context only. A Goal
 	// continuation additionally persists its Goal pause/stop while Session
 	// ownership is still held, so a late cancellation cannot target the next
 	// turn.
-	_ = a.streamStatusEvent(ctx, p.SessionId, "cancelling", "Cancellation requested")
+	_, cancelErr := sess.cancelPrompt(func() {
+		_ = a.streamStatusEvent(ctx, p.SessionId, "cancelling", "Cancellation requested")
+	})
 	return cancelErr
 }
 
@@ -2189,11 +2218,12 @@ func (a *Agent) streamEvent(ctx context.Context, sessionID acpsdk.SessionId, evt
 			return a.streamStatusEvent(ctx, sessionID, "attachment", content)
 		}
 	case engine.EventTerminal:
-		// Terminal events are captured in the Prompt handler for the response.
-		// Emit an error-class status if the terminal reason indicates failure.
-		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil {
-			return a.streamStatusEvent(ctx, sessionID, "error",
-				fmt.Sprintf("Error: %v", evt.TerminalInfo.Err))
+		if terminal := evt.TerminalInfo; terminal != nil && terminal.Reason.ThreadStatus() == engine.RuntimeThreadFailed {
+			message := string(terminal.Reason)
+			if terminal.Err != nil {
+				message = terminal.Err.Error()
+			}
+			return a.streamStatusEvent(ctx, sessionID, "error", "Error: "+message)
 		}
 	}
 

@@ -333,6 +333,57 @@ func (e *QueryEngine) RequestStop(mode RuntimeStopMode, reason string) error {
 	); err != nil {
 		return err
 	}
+	return e.requestRuntimeStop(mode, reason)
+}
+
+// TurnStopFunc is valid while an adapter owns a single turn.
+type TurnStopFunc func(RuntimeStopMode, string) error
+
+// BindTurnStop snapshots the Goal boundary before submission. Unlike a
+// session-wide RequestStop, an in-flight cancellation can pause a Goal
+// before its first model call, but cannot pause its committed successor.
+// Pass the claim for a dedicated Goal continuation and nil otherwise.
+func (e *QueryEngine) BindTurnStop(continuation *RuntimeItem) TurnStopFunc {
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	var goalID, itemID string
+	var objective, sequence uint64
+	if current := e.goalState; current != nil && current.Status == goalStatusActive {
+		goalID, objective, sequence = current.GoalID, current.ObjectiveRevision, current.LastTerminalSequence
+	}
+	if continuation != nil {
+		if goalID == "" || continuation.State != RuntimeItemProcessing ||
+			!runtimeGoalContinuationMatchesCursor(*continuation, e.goalState.Continuation) ||
+			sequence != continuation.GoalContinuation.PredecessorTerminalSequence {
+			return func(RuntimeStopMode, string) error { return nil }
+		}
+		itemID = continuation.ID
+	}
+	return func(mode RuntimeStopMode, reason string) error {
+		if mode != RuntimeStopImmediate && mode != RuntimeStopGraceful {
+			return fmt.Errorf("unsupported runtime stop mode %q", mode)
+		}
+		if goalID == "" {
+			return e.requestRuntimeStop(mode, reason)
+		}
+		e.planMu.Lock()
+		defer e.planMu.Unlock()
+		e.goalMu.Lock()
+		defer e.goalMu.Unlock()
+		current := e.goalState
+		if current == nil || current.GoalID != goalID || current.ObjectiveRevision != objective ||
+			current.LastTerminalSequence != sequence ||
+			(itemID != "" && (current.Continuation == nil || current.Continuation.ItemID != itemID)) {
+			return nil
+		}
+		if err := e.goalService.pauseForCancellationLocked(e.config.Clock().UTC()); err != nil {
+			return err
+		}
+		return e.requestRuntimeStop(mode, reason)
+	}
+}
+
+func (e *QueryEngine) requestRuntimeStop(mode RuntimeStopMode, reason string) error {
 	e.mu.Lock()
 	abortController := e.abortController
 	if abortController == nil {
