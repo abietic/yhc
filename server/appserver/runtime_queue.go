@@ -318,6 +318,12 @@ func (s *session) startNextRuntimeItemLocked() {
 		return
 	}
 	s.mu.Unlock()
+	// Claiming changes durable state. Leave both queues untouched until
+	// setup settles and wakes the pump again.
+	parent, ready := s.turnParentLocked()
+	if !ready {
+		return
+	}
 	item, claimed, err := s.engine.ClaimNextRuntimeItem()
 	// Explicit user work is always offered first. Goal has its own wake,
 	// claimant and submitter; generic runtime APIs remain unchanged.
@@ -345,7 +351,7 @@ func (s *session) startNextRuntimeItemLocked() {
 		return
 	}
 	turnID := uuid.NewString()
-	turnCtx, cancel := context.WithCancel(s.rootCtx)
+	turnCtx, cancel := context.WithCancel(parent)
 	display := ""
 	if item.Kind == engine.RuntimeItemUserPrompt && item.UserPrompt != nil {
 		display = strings.TrimSpace(item.UserPrompt.Display)

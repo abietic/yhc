@@ -87,6 +87,17 @@ func (binding *capabilityMount) turnGate() (*mcp.ToolCallGate, bool) {
 	}
 }
 
+// turnParentLocked captures both attachment epochs under turnAdmissionMu,
+// before a direct turn starts or a queued prompt or Goal is claimed.
+func (s *session) turnParentLocked() (context.Context, bool) {
+	browser, browserReady := s.browserUse.turnGate()
+	computer, computerReady := s.computerUse.turnGate()
+	if !browserReady || !computerReady {
+		return nil, false
+	}
+	return computer.BindContext(browser.BindContext(s.rootCtx)), true
+}
+
 func (host DesktopBrowserLaunch) floating(kind string) bool {
 	if !host.FloatingPreview || runtime.GOOS != "darwin" {
 		return false
@@ -377,6 +388,8 @@ func (s *Server) handleDesktopCapability(w http.ResponseWriter, r *http.Request)
 	owned.wg.Add(1)
 	go func() {
 		defer owned.wg.Done()
+		// Publish success, failure or cancellation before waking a deferred claim.
+		defer owned.signalRuntimeDrain()
 		defer close(binding.done)
 		defer cancel()
 		defer func() {
