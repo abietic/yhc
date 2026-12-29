@@ -16,17 +16,8 @@ import (
 	"github.com/abietic/yhc/tools"
 )
 
-func TestChatBrowserChromeHandoff(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("requires a Node stdio fixture")
-	}
-	project := t.TempDir()
-	manager, err := tools.InitMCPManager(t.Context(), project, tools.NewRegistry())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = manager.DisconnectAll() })
+func writeChromeHandoffPeer(t *testing.T, project string) string {
+	t.Helper()
 	peer := filepath.Join(project, "chrome.cjs")
 	const fixture = `
 const lines = require('node:readline').createInterface({input:process.stdin});
@@ -42,6 +33,21 @@ lines.on('line', line=>{
 	if err := os.WriteFile(peer, []byte(fixture), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return peer
+}
+
+func TestChatBrowserChromeHandoff(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires a Node stdio fixture")
+	}
+	project := t.TempDir()
+	manager, err := tools.InitMCPManager(t.Context(), project, tools.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.DisconnectAll() })
+	peer := writeChromeHandoffPeer(t, project)
 	e := &browserTestEngine{fakeSessionEngine: newFakeSessionEngine(EngineOptions{}, false), manager: manager}
 	server, host := newTaskExplorerServer(t, e)
 	endpoint := host.URL + "/v1/sessions/owned-session/chat-browser"
