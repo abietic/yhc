@@ -2,7 +2,7 @@
 
 **Status:** current
 **Authority:** durable conversation history
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-29
 
 > **Ownership:** JSONL 如何追加、重写、加载与恢复，以及哪些内容会进入下一轮上下文。
 
@@ -424,7 +424,7 @@ inert aborted replay and does not synthesize a completion.
 | fsynced lifecycle and cumulative usage commit | [`Recorder.RecordLifecycleBoundaryWithUsage`](../../../engine/transcript/persist.go) |
 | provider usage aggregation and coverage | [`UsageSummary`](../../../engine/transcript/usage.go) |
 | exact Goal provider usage commit | [`Recorder.RecordGoalUsage`](../../../engine/transcript/goal_usage.go) |
-| Goal continuation receipt and delivered disposition | [`QueryEngine.recordTranscriptMessages`](../../../engine/engine.go), [`goalService.markContinuationDelivered`](../../../engine/goal_continuation.go) |
+| Goal continuation receipt and delivered disposition | [`QueryEngine.recordTranscriptMessages`](../../../engine/engine.go), [`goalService.deliverContinuation`](../../../engine/goal_continuation.go) |
 | uncertain durability and parent-directory sync | [`DurabilityUncertainError`](../../../engine/transcript/persist.go), [`Recorder.Flush`](../../../engine/transcript/persist.go) |
 | incremental message append | [`Recorder.RecordMessages`](../../../engine/transcript/persist.go) |
 | compatibility rewrite | [`Recorder.ReplaceWithReplacements`](../../../engine/transcript/persist.go) |

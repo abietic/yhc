@@ -425,13 +425,11 @@ func TestP243ClaimAdmissionReceiptAndRejectedRecovery(t *testing.T) {
 		Content: "internal continuation",
 		Extra:   runtimeItemMetadata(item),
 	}
-	if err := eng.recordTranscriptMessages([]*schema.Message{message}); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.goalService.markContinuationDelivered(
+	if err := eng.goalService.deliverContinuation(
 		item.ID,
 		turnID,
 		now.Add(2*time.Second),
+		func() error { return eng.recordTranscriptMessages([]*schema.Message{message}) },
 	); err != nil {
 		t.Fatal(err)
 	}

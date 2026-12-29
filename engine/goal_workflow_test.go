@@ -765,10 +765,11 @@ func TestP244UpdateGoalEnforcesThreeDistinctBlockedTurns(t *testing.T) {
 			t.Fatal("Goal turn-start event rejected")
 		}
 		if continuation != nil {
-			if err := eng.goalService.markContinuationDelivered(
+			if err := eng.goalService.deliverContinuation(
 				continuation.ID,
 				turnID,
 				now,
+				func() error { return nil },
 			); err != nil {
 				t.Fatal(err)
 			}

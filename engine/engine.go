@@ -1451,13 +1451,27 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if len(turnStartAttachments) > 0 {
 				transcriptPersistenceErr = e.recordTranscriptMessages(turnStartAttachments)
 			}
-		} else if transcriptNeedsCheckpoint {
-			transcriptPersistenceErr = e.recordTranscriptBoundary(
-				transcript.LifecycleCheckpoint,
-				baseMessages,
-			)
 		} else {
-			transcriptPersistenceErr = e.recordTranscriptMessages(turnMessages)
+			recordPrompt := func() error {
+				if transcriptNeedsCheckpoint {
+					return e.recordTranscriptBoundary(transcript.LifecycleCheckpoint, baseMessages)
+				}
+				return e.recordTranscriptMessages(turnMessages)
+			}
+			if isGoalContinuation {
+				transcriptPersistenceErr = e.goalService.deliverContinuation(
+					initialRuntimeItemID, turnID, emitter.clock().UTC(), recordPrompt,
+				)
+				if errors.Is(transcriptPersistenceErr, errGoalContinuationCancelled) {
+					emitter.Emit(QueryEvent{
+						Type:         EventTerminal,
+						TerminalInfo: &Terminal{Reason: TerminalAbortedStreaming},
+					})
+					return
+				}
+			} else {
+				transcriptPersistenceErr = recordPrompt()
+			}
 		}
 		if transcriptPersistenceErr == nil {
 			persistedMessageCount = len(baseMessages)
@@ -1486,16 +1500,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					Type:              EventAttachment,
 					AttachmentMessage: attachment,
 				})
-			}
-		}
-		if isGoalContinuation && transcriptPersistenceErr == nil {
-			transcriptPersistenceErr = e.goalService.markContinuationDelivered(
-				initialRuntimeItemID,
-				turnID,
-				emitter.clock().UTC(),
-			)
-			if transcriptPersistenceErr != nil {
-				transcriptNeedsCheckpoint = true
 			}
 		}
 		if isGoalContinuation && transcriptPersistenceErr != nil {
