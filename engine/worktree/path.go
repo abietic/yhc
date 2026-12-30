@@ -97,6 +97,11 @@ func secureMkdirAll(root, target string, mode os.FileMode) error {
 			!errors.Is(mkdirErr, os.ErrExist) {
 			return mkdirErr
 		}
+		// A concurrent creator can win after Lstat. Never follow a symlink
+		// it installed in place of the requested directory.
+		if info, err := os.Lstat(current); err != nil || !info.IsDir() {
+			return fmt.Errorf("worktree: managed directory %q changed during creation", current)
+		}
 	}
 	return nil
 }

@@ -90,16 +90,25 @@ func (CommandGit) BranchCommit(
 	repoRoot string,
 	branch string,
 ) (string, bool, error) {
+	ref := "refs/heads/" + branch
+	// Even a dangling symbolic ref must not be treated as a missing branch.
+	_, err := runGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--no-recurse", ref)
+	if err == nil {
+		return "", false, fmt.Errorf("branch %q is a symbolic ref", branch)
+	}
+	var commandErr *gitCommandError
+	if !errors.As(err, &commandErr) || commandErr.ExitCode != 1 {
+		return "", false, fmt.Errorf("inspect branch type %q: %w", branch, err)
+	}
 	out, err := runGit(
 		ctx,
 		repoRoot,
 		"rev-parse",
 		"--verify",
 		"--quiet",
-		"refs/heads/"+branch+"^{commit}",
+		ref+"^{commit}",
 	)
 	if err != nil {
-		var commandErr *gitCommandError
 		if errors.As(err, &commandErr) && commandErr.ExitCode == 1 {
 			return "", false, nil
 		}
@@ -266,12 +275,23 @@ func (CommandGit) DeleteBranch(
 	branch string,
 	expectedCommit string,
 ) error {
+	ref := "refs/heads/" + branch
+	// The former checkout is gone. Any remaining checkout or symbolic ref
+	// means the branch is no longer exclusively ours, even at the same OID.
+	status, err := runGit(ctx, repoRoot, "for-each-ref", "--format=%(refname)%00%(symref)%00%(worktreepath)", ref)
+	if err != nil {
+		return fmt.Errorf("inspect branch use %q: %w", branch, err)
+	}
+	if strings.TrimRight(status, "\r\n") != ref+"\x00\x00" {
+		return fmt.Errorf("branch %q is missing, indirect or in use", branch)
+	}
 	if _, err := runGit(
 		ctx,
 		repoRoot,
 		"update-ref",
+		"--no-deref",
 		"-d",
-		"refs/heads/"+branch,
+		ref,
 		expectedCommit,
 	); err != nil {
 		return fmt.Errorf("delete owned branch %q: %w", branch, err)

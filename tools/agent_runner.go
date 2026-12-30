@@ -38,6 +38,12 @@ type AgentWorktreeLifecycle interface {
 	Remove(context.Context, string, worktree.Owner) (worktree.Record, error)
 }
 
+// The durable service pins a checkout across launch, execution and teardown.
+// Keep lightweight lifecycle implementations usable without a file store.
+type agentWorktreeExecutionLifecycle interface {
+	BeginExecution(context.Context, worktree.Record) (*worktree.Execution, error)
+}
+
 // AgentWorktreeRecoveryLifecycle is an optional restart capability. Normal
 // launches depend only on AgentWorktreeLifecycle; continuation must fail
 // closed unless the engine-owned service exposes fresh recovery admission.
@@ -465,6 +471,7 @@ type RunningAgent struct {
 	lifecycleRecorder  AgentLifecycleRecorder
 	sessionWriter      AgentSessionWriter
 	worktreeLifecycle  AgentWorktreeLifecycle
+	worktreeExecution  *worktree.Execution
 	worktreeOwner      worktree.Owner
 	transcriptOpener   func(sessionID, dir string) (*transcript.Recorder, error)
 	terminalDurable    bool
@@ -975,6 +982,13 @@ func recoverAgentWorktreeContinuation(
 	}, nil
 }
 
+func (r *recoveredAgentWorktree) admittedRecord() worktree.Record {
+	if r == nil {
+		return worktree.Record{}
+	}
+	return r.record
+}
+
 func recoveredLifecycle(
 	recovered *recoveredAgentWorktree,
 ) AgentWorktreeLifecycle {
@@ -1036,6 +1050,7 @@ func (r *AgentRunner) GetAgentSnapshot(id string) (RunningAgent, bool) {
 	snapshot.lifecycleRecorder = nil
 	snapshot.sessionWriter = nil
 	snapshot.worktreeLifecycle = nil
+	snapshot.worktreeExecution = nil
 	snapshot.worktreeOwner = worktree.Owner{}
 	snapshot.mu = nil
 	return snapshot, true
@@ -1405,13 +1420,9 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		running.WorktreeBranch = worktreeResult.Branch
 	}
 
-	preparedCtx, err := r.prepareAgentLaunch(launchCtx, agentCtx, executor, running)
+	preparedCtx, err := r.prepareAgentLaunch(launchCtx, agentCtx, executor, running, worktreeRecord)
 	if err != nil {
-		cleanupErr := cleanupPreparedAgentWorktree(
-			lifecycle,
-			worktreeRecord,
-			owner,
-		)
+		cleanupErr := cleanupPreparedAgentWorktree(running)
 		err = errors.Join(err, cleanupErr)
 		persistErr := persistLinkedPredispatchAgentFailure(running, err)
 		cancel()
@@ -1431,11 +1442,7 @@ func (r *AgentRunner) launchAgent(ctx context.Context, opts AgentExecOptions) (*
 		reservation.Generation != running.runGeneration {
 		delete(r.launchingAgents, agentID)
 		r.mu.Unlock()
-		cleanupErr := cleanupPreparedAgentWorktree(
-			lifecycle,
-			worktreeRecord,
-			owner,
-		)
+		cleanupErr := cleanupPreparedAgentWorktree(running)
 		cancel()
 		r.executionWG.Done()
 		return nil, nil, nil, nil, AgentExecOptions{}, errors.Join(
@@ -1748,15 +1755,19 @@ func (r *AgentRunner) finishAgentLaunchReservation(agentID string) {
 	r.mu.Unlock()
 }
 
-func cleanupPreparedAgentWorktree(
-	lifecycle AgentWorktreeLifecycle,
-	record worktree.Record,
-	owner worktree.Owner,
-) error {
-	if lifecycle == nil || record.ID == "" || record.State != worktree.StateReady {
+func (a *RunningAgent) finishWorktree(ctx context.Context) (worktree.Record, error) {
+	if execution := a.worktreeExecution; execution != nil {
+		a.worktreeExecution = nil
+		return execution.Finish(ctx)
+	}
+	return a.worktreeLifecycle.Remove(ctx, a.Worktree.RecordID, a.worktreeOwner)
+}
+
+func cleanupPreparedAgentWorktree(running *RunningAgent) error {
+	if running.worktreeLifecycle == nil || running.Worktree == nil || running.Worktree.State != worktree.StateReady {
 		return nil
 	}
-	_, err := lifecycle.Remove(context.Background(), record.ID, owner)
+	_, err := running.finishWorktree(context.Background())
 	if err == nil {
 		return nil
 	}
@@ -1813,9 +1824,27 @@ type agentSessionWriterBinder interface {
 	BindAgentSessionWriter(AgentExecOptions) AgentSessionWriter
 }
 
-func (r *AgentRunner) prepareAgentLaunch(ctx, executionCtx context.Context, executor AgentExecutor, running *RunningAgent) (context.Context, error) {
+func (r *AgentRunner) prepareAgentLaunch(ctx, executionCtx context.Context, executor AgentExecutor, running *RunningAgent, admitted worktree.Record) (context.Context, error) {
 	if running == nil {
 		return nil, fmt.Errorf("agent_runner: cannot prepare nil agent launch")
+	}
+	if lifecycle, ok := running.worktreeLifecycle.(agentWorktreeExecutionLifecycle); ok {
+		pinCtx := ctx
+		if running.runGeneration == 1 {
+			// Even a cancelled initial launch owns a newly created checkout.
+			// Pin it for pre-dispatch cleanup before returning cancellation.
+			pinCtx = context.WithoutCancel(ctx)
+		}
+		execution, err := lifecycle.BeginExecution(pinCtx, admitted)
+		if err != nil {
+			// The stale admission no longer authorizes pre-dispatch cleanup.
+			running.worktreeLifecycle = nil
+			return nil, fmt.Errorf("agent_runner: pin worktree: %w", err)
+		}
+		running.worktreeExecution = execution
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	running.sessionWriter = nil
 	if binder, ok := executor.(agentSessionWriterBinder); ok {
@@ -2013,11 +2042,7 @@ func finalizeAgentWorktreeLocked(
 		running.Worktree.RecordID == "" {
 		return nil
 	}
-	record, removeErr := running.worktreeLifecycle.Remove(
-		ctx,
-		running.Worktree.RecordID,
-		running.worktreeOwner,
-	)
+	record, removeErr := running.finishWorktree(ctx)
 	if record.ID == "" {
 		if removeErr == nil {
 			removeErr = errors.New("worktree lifecycle returned an empty record")
@@ -2852,8 +2877,10 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 	agent.mu.Unlock()
 	r.mu.Unlock()
 
-	preparedCtx, err := r.prepareAgentLaunch(agentCtx, agentCtx, executor, &proposed)
+	preparedCtx, err := r.prepareAgentLaunch(agentCtx, agentCtx, executor, &proposed, recoveredWorktree.admittedRecord())
 	if err != nil {
+		proposed.worktreeExecution.Close()
+		proposed.worktreeExecution = nil
 		persistErr := persistLinkedPredispatchAgentFailure(&proposed, err)
 		cancel()
 		r.mu.Lock()
@@ -2889,6 +2916,7 @@ func (r *AgentRunner) sendOrResumeAgentMessage(
 		delete(r.launchingAgents, agentID)
 		agent.mu.Unlock()
 		r.mu.Unlock()
+		proposed.worktreeExecution.Close()
 		cancel()
 		r.executionWG.Done()
 		return "", "", fmt.Errorf(
@@ -3136,8 +3164,10 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 	r.executionWG.Add(1)
 	r.mu.Unlock()
 
-	preparedCtx, err := r.prepareAgentLaunch(agentCtx, agentCtx, executor, running)
+	preparedCtx, err := r.prepareAgentLaunch(agentCtx, agentCtx, executor, running, recoveredWorktree.admittedRecord())
 	if err != nil {
+		running.worktreeExecution.Close()
+		running.worktreeExecution = nil
 		persistErr := persistLinkedPredispatchAgentFailure(running, err)
 		cancel()
 		r.mu.Lock()
@@ -3170,6 +3200,7 @@ func (r *AgentRunner) resumeEvictedAgentMessage(
 		r.launchingAgents[agentID] != reservation {
 		delete(r.launchingAgents, agentID)
 		r.mu.Unlock()
+		running.worktreeExecution.Close()
 		cancel()
 		r.executionWG.Done()
 		return "", "", fmt.Errorf(
