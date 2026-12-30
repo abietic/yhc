@@ -10,8 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -43,38 +45,33 @@ func LSPTool() ToolImpl {
 	return ToolImpl{
 		Info: &schema.ToolInfo{
 			Name: "LSP",
-			Desc: "Query Language Server Protocol servers for code intelligence. Supports go-to-definition, find-references, hover info, and workspace symbol search.",
+			Desc: "Search workspace text for definition, reference, hover and symbol candidates. Matches may include unrelated names and do not resolve types or scope.",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"action":    {Type: schema.String, Desc: "LSP action: 'definition', 'references', 'hover', 'symbols'", Required: true},
 				"file_path": {Type: schema.String, Desc: "Path to the source file"},
 				"line":      {Type: schema.Integer, Desc: "1-based line number in the file"},
-				"character": {Type: schema.Integer, Desc: "0-based character offset in the line"},
-				"query":     {Type: schema.String, Desc: "Symbol name for workspace symbol search"},
+				"character": {Type: schema.Integer, Desc: "0-based Unicode code point index on the identifier (not bytes or UTF-16 units)"},
+				"query":     {Type: schema.String, Desc: "Symbol name prefix for workspace symbol search"},
 			}),
 		},
 		IsConcurrencySafe: func(input map[string]any) bool {
 			return true
 		},
-		Execute: executeLSP,
-		ExecuteCtx: func(ctx context.Context, input string) (string, error) {
-			cwd, err := effectiveExecutionCWD(ctx)
-			if err != nil {
-				return "", fmt.Errorf("lsp: %w", err)
-			}
-			return executeLSPAt(input, cwd)
+		Execute: func(input string) (string, error) {
+			return executeLSP(context.Background(), input)
 		},
+		ExecuteCtx: executeLSP,
 	}
 }
 
-func executeLSP(input string) (string, error) {
-	cwd, err := effectiveExecutionCWD(context.Background())
+func executeLSP(ctx context.Context, input string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("lsp: %w", err)
+	}
+	cwd, err := effectiveExecutionCWD(ctx)
 	if err != nil {
 		return "", fmt.Errorf("lsp: %w", err)
 	}
-	return executeLSPAt(input, cwd)
-}
-
-func executeLSPAt(input, cwd string) (string, error) {
 	var params struct {
 		Action   string `json:"action"`
 		FilePath string `json:"file_path"`
@@ -86,273 +83,219 @@ func executeLSPAt(input, cwd string) (string, error) {
 		return "", fmt.Errorf("lsp: invalid params: %w", err)
 	}
 
-	// Validate action
-	validActions := map[string]bool{
-		"definition": true,
-		"references": true,
-		"hover":      true,
-		"symbols":    true,
-	}
-	if !validActions[params.Action] {
-		return "", fmt.Errorf("lsp: action must be one of: definition, references, hover, symbols")
-	}
-
-	// Validate required params based on action
 	switch params.Action {
+	case "symbols":
+		if strings.TrimSpace(params.Query) == "" || strings.ContainsAny(params.Query, "\r\n\x00") {
+			return "", errors.New("lsp: query must be a non-empty single-line symbol prefix")
+		}
+		matches, err := searchLSP(ctx, cwd, lspDeclarationPattern(regexp.QuoteMeta(params.Query)))
+		if err != nil {
+			return "", err
+		}
+		return formatLocations("Symbol", matches), nil
 	case "definition", "references", "hover":
-		if params.FilePath == "" {
-			return "", fmt.Errorf("lsp: file_path is required for action '%s'", params.Action)
+		if strings.TrimSpace(params.FilePath) == "" {
+			return "", errors.New("lsp: file_path is required")
 		}
-		if params.Line == nil {
-			return "", fmt.Errorf("lsp: line is required for action '%s'", params.Action)
+		if params.Line == nil || *params.Line < 1 {
+			return "", errors.New("lsp: line must be a positive 1-based line number")
 		}
-		if params.Char == nil {
-			return "", fmt.Errorf("lsp: character is required for action '%s'", params.Action)
+		if params.Char == nil || *params.Char < 0 {
+			return "", errors.New("lsp: character must be a non-negative Unicode code point index")
 		}
-	case "symbols":
-		if params.Query == "" {
-			return "", fmt.Errorf("lsp: query is required for action 'symbols'")
-		}
+	default:
+		return "", errors.New("lsp: action must be one of: definition, references, hover, symbols")
 	}
 
-	// Resolve file path to absolute
-	filePath := params.FilePath
-	if filePath != "" && !filepath.IsAbs(filePath) {
-		filePath = filepath.Join(cwd, filePath)
+	path := params.FilePath
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	line := *params.Line
+	text, err := lspSource(ctx, path, line, 0)
+	if err != nil {
+		return "", err
+	}
+	symbol, err := lspIdentifier(text, line, *params.Char)
+	if err != nil {
+		return "", err
+	}
+	name := regexp.QuoteMeta(symbol)
+	if params.Action == "references" {
+		matches, err := searchLSP(ctx, cwd, `\b`+name+`\b`)
+		if err != nil {
+			return "", err
+		}
+		return formatLocations("Reference", matches), nil
 	}
 
-	// Use grep-based fallback (LSP server integration would require a running server)
-	switch params.Action {
-	case "definition":
-		locations, err := findDefinitionWithGrep(filePath, *params.Line, *params.Char, cwd)
-		if err != nil {
-			return "", err
-		}
-		return formatLocations("Definition", locations), nil
-
-	case "references":
-		locations, err := findReferencesWithGrep(filePath, *params.Line, *params.Char, cwd)
-		if err != nil {
-			return "", err
-		}
-		return formatLocations("References", locations), nil
-
-	case "hover":
-		info, err := getHoverWithGrep(filePath, *params.Line, *params.Char, cwd)
-		if err != nil {
-			return "", err
-		}
-		return formatHover(info), nil
-
-	case "symbols":
-		symbols, err := findSymbolsWithGrep(params.Query, cwd)
-		if err != nil {
-			return "", err
-		}
-		return formatSymbols(symbols), nil
+	// Include short declarations and possible fields as well as named declarations.
+	pattern := lspDeclarationPattern(name+`\b`) + `|^\s*` + name + `(?:\s*:=|\s+\S)`
+	matches, err := searchLSP(ctx, cwd, pattern)
+	if err != nil {
+		return "", err
 	}
-
-	return "", fmt.Errorf("lsp: unknown action: %s", params.Action)
+	if params.Action == "hover" {
+		return lspHover(ctx, symbol, path, line, matches)
+	}
+	return formatLocations("Definition", matches), nil
 }
 
-// extractSymbolAtPosition reads the file and extracts the symbol name at the given position.
-func extractSymbolAtPosition(filePath string, line, char int) (string, error) {
-	f, err := os.Open(filePath)
+func lspDeclarationPattern(prefix string) string {
+	return `^\s*(?:func\s+(?:\([^)]*\)\s+)?|(?:type|def|class|function)\s+|(?:export\s+)?(?:const|let|var)\s+)` + prefix
+}
+
+// lspSource reads a window without granting the full-file Read required by Edit.
+func lspSource(ctx context.Context, path string, line, radius int) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("lsp: %w", err)
+	}
+	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("lsp: cannot open file: %w", err)
+		return "", fmt.Errorf("lsp: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("lsp: expected a regular source file: %s", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("lsp: open source: %w", err)
 	}
 	defer f.Close() //nolint:errcheck
 
 	scanner := bufio.NewScanner(f)
-	currentLine := 0
-	for scanner.Scan() {
-		currentLine++
-		if currentLine == line {
-			text := scanner.Text()
-			if char >= len(text) {
-				// Try end of line
-				char = len(text) - 1
-				if char < 0 {
-					return "", fmt.Errorf("lsp: line %d is empty", line)
-				}
+	var lines []string
+	n := 0
+	for n < line+radius && scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return "", fmt.Errorf("lsp: %w", err)
+		}
+		n++
+		if n >= line-radius {
+			if !utf8.Valid(scanner.Bytes()) {
+				return "", fmt.Errorf("lsp: invalid UTF-8 at %s:%d", path, n)
 			}
-
-			// Expand outward from char position to find the full identifier
-			start := char
-			end := char
-
-			isIdentChar := func(c byte) bool {
-				return c == '_' || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c))
-			}
-
-			for start > 0 && isIdentChar(text[start-1]) {
-				start--
-			}
-			for end < len(text)-1 && isIdentChar(text[end+1]) {
-				end++
-			}
-
-			if start > end || !isIdentChar(text[start]) {
-				return "", fmt.Errorf("lsp: no symbol at position %d:%d", line, char)
-			}
-
-			return text[start : end+1], nil
+			lines = append(lines, scanner.Text())
 		}
 	}
-
-	return "", fmt.Errorf("lsp: line %d not found in file (file has %d lines)", line, currentLine)
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("lsp: read %s at line %d: %w", path, n+1, err)
+	}
+	if n < line {
+		return "", fmt.Errorf("lsp: line %d not found in %s (file has %d lines)", line, path, n)
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
-// findDefinitionWithGrep uses pattern-based search to locate definitions.
-func findDefinitionWithGrep(filePath string, line, char int, cwd string) ([]LSPLocation, error) {
-	symbol, err := extractSymbolAtPosition(filePath, line, char)
+func lspIdentifier(text string, line, column int) (string, error) {
+	runes := []rune(text)
+	if column < 0 || column >= len(runes) {
+		return "", fmt.Errorf("lsp: character %d outside line %d (%d Unicode code points, indexed from 0)", column, line, len(runes))
+	}
+	ident := func(r rune) bool {
+		return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
+	}
+	if !ident(runes[column]) {
+		return "", fmt.Errorf("lsp: no symbol at position %d:%d", line, column)
+	}
+	start, end := column, column+1
+	for start > 0 && ident(runes[start-1]) {
+		start--
+	}
+	if runes[start] != '_' && !unicode.IsLetter(runes[start]) {
+		return "", fmt.Errorf("lsp: no symbol at position %d:%d", line, column)
+	}
+	for end < len(runes) && ident(runes[end]) {
+		end++
+	}
+	return string(runes[start:end]), nil
+}
+
+func lspHover(ctx context.Context, symbol, path string, line int, matches lspMatches) (string, error) {
+	header := "Symbol: " + symbol + "\n"
+	radius := 3
+	switch {
+	case matches.truncated || len(matches.locations) > 1:
+		return header + "Definition is ambiguous.\n" + formatLocations("Definition", matches), nil
+	case len(matches.locations) == 1:
+		loc := matches.locations[0]
+		path, line, radius = loc.File, loc.Line, 5
+		header += fmt.Sprintf("Possible definition (text match):\n  %s:%d", path, line)
+	default:
+		header += "No definition candidates found (text search). Showing the query location."
+	}
+	text, err := lspSource(ctx, path, line, radius)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-
-	// Build patterns for common definition forms across languages
-	patterns := []string{
-		// Go: func Name, type Name, var Name, const Name
-		fmt.Sprintf(`^\s*func\s+(\([^)]*\)\s+)?%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*type\s+%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*var\s+%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*const\s+%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*%s\s*:=`, regexp.QuoteMeta(symbol)),
-		// Python/JS/TS: def/class/function/const/let/var
-		fmt.Sprintf(`^\s*def\s+%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*class\s+%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*function\s+%s\b`, regexp.QuoteMeta(symbol)),
-		fmt.Sprintf(`^\s*(export\s+)?(const|let|var)\s+%s\b`, regexp.QuoteMeta(symbol)),
-		// Interface/struct field patterns
-		fmt.Sprintf(`^\s*%s\s+\S`, regexp.QuoteMeta(symbol)),
-	}
-
-	combinedPattern := strings.Join(patterns, "|")
-	return grepForLocations(combinedPattern, cwd, symbol)
+	return header + "\n\n" + formatHover(&LSPHoverInfo{Content: text, Language: detectLanguage(path)}), nil
 }
 
-// findReferencesWithGrep uses grep to find symbol usages.
-func findReferencesWithGrep(filePath string, line, char int, cwd string) ([]LSPLocation, error) {
-	symbol, err := extractSymbolAtPosition(filePath, line, char)
-	if err != nil {
-		return nil, err
-	}
+const lspResultLimit = 50
 
-	// Search for word-boundary matches of the symbol
-	pattern := fmt.Sprintf(`\b%s\b`, regexp.QuoteMeta(symbol))
-	return grepForLocations(pattern, cwd, symbol)
+type lspMatches struct {
+	locations []LSPLocation
+	truncated bool
 }
 
-// getHoverWithGrep returns the definition context with surrounding lines.
-func getHoverWithGrep(filePath string, line, char int, cwd string) (*LSPHoverInfo, error) {
-	symbol, err := extractSymbolAtPosition(filePath, line, char)
-	if err != nil {
-		return nil, err
+func searchLSP(ctx context.Context, cwd, pattern string) (lspMatches, error) {
+	if err := ctx.Err(); err != nil {
+		return lspMatches{}, fmt.Errorf("lsp: %w", err)
 	}
-
-	// First try to find the definition
-	locations, err := findDefinitionWithGrep(filePath, line, char, cwd)
-	if err != nil || len(locations) == 0 {
-		// Fall back to just showing context around the current position
-		context, lang := getFileContext(filePath, line, 3)
-		return &LSPHoverInfo{
-			Content:  fmt.Sprintf("Symbol: %s\n\n%s", symbol, context),
-			Language: lang,
-		}, nil
+	cmd := exec.CommandContext(ctx, rgPath, buildRgArgs(pattern, cwd)...)
+	stdout, stderr := newBoundedCommandBuffer(1<<20), newBoundedCommandBuffer(4096)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return lspMatches{}, fmt.Errorf("lsp: %w", ctxErr)
 	}
-
-	// Read context around the first definition
-	loc := locations[0]
-	context, lang := getFileContext(loc.File, loc.Line, 5)
-	return &LSPHoverInfo{
-		Content:  fmt.Sprintf("Symbol: %s\nDefined in: %s:%d\n\n%s", symbol, loc.File, loc.Line, context),
-		Language: lang,
-	}, nil
-}
-
-// findSymbolsWithGrep searches for symbol declarations matching a query.
-func findSymbolsWithGrep(query, cwd string) ([]LSPSymbol, error) { //nolint:unparam
-	// Build patterns for declarations
-	patterns := []string{
-		// Go
-		fmt.Sprintf(`^\s*func\s+(\([^)]*\)\s+)?%s`, regexp.QuoteMeta(query)),
-		fmt.Sprintf(`^\s*type\s+%s`, regexp.QuoteMeta(query)),
-		fmt.Sprintf(`^\s*var\s+%s`, regexp.QuoteMeta(query)),
-		fmt.Sprintf(`^\s*const\s+%s`, regexp.QuoteMeta(query)),
-		// Python/JS/TS
-		fmt.Sprintf(`^\s*def\s+%s`, regexp.QuoteMeta(query)),
-		fmt.Sprintf(`^\s*class\s+%s`, regexp.QuoteMeta(query)),
-		fmt.Sprintf(`^\s*function\s+%s`, regexp.QuoteMeta(query)),
-		fmt.Sprintf(`^\s*(export\s+)?(const|let|var)\s+%s`, regexp.QuoteMeta(query)),
-	}
-
-	combinedPattern := strings.Join(patterns, "|")
-
-	args := buildRgArgs(combinedPattern, cwd)
-	args = append(args, "-n") // line numbers
-
-	cmd := exec.Command(rgPath, args...)
-	output, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return []LSPSymbol{}, nil
+			return lspMatches{}, nil
 		}
-		// Return empty on other errors
-		return []LSPSymbol{}, nil
+		detail := strings.TrimSpace(trimIncompleteUTF8Suffix(string(stderr.Bytes())))
+		if stderr.exceeded {
+			detail += " (truncated)"
+		}
+		if detail != "" {
+			return lspMatches{}, fmt.Errorf("lsp: ripgrep: %w: %s", err, detail)
+		}
+		return lspMatches{}, fmt.Errorf("lsp: ripgrep: %w", err)
 	}
-
-	var symbols []LSPSymbol
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-		sym := parseSymbolFromLine(line, cwd)
-		if sym != nil {
-			symbols = append(symbols, *sym)
-		}
-		if len(symbols) >= 50 {
-			break
-		}
-	}
-
-	return symbols, nil
+	return parseLSPMatches(string(stdout.Bytes()), stdout.exceeded)
 }
 
-// grepForLocations runs ripgrep and parses file:line:content output into LSPLocations.
-func grepForLocations(pattern, cwd, _ string) ([]LSPLocation, error) {
-	args := buildRgArgs(pattern, cwd)
-	args = append(args, "-n") // line numbers
-
-	cmd := exec.Command(rgPath, args...)
-	output, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return []LSPLocation{}, nil
-		}
-		return []LSPLocation{}, nil
-	}
-
-	var locations []LSPLocation
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-		loc := parseLocationFromLine(line)
-		if loc != nil {
-			locations = append(locations, *loc)
-		}
-		if len(locations) >= 100 {
+// ripgrep --null separates paths (including drive letters and colons) from
+// line:content. A bounded capture can end partway through the last record.
+func parseLSPMatches(output string, truncated bool) (lspMatches, error) {
+	matches := lspMatches{truncated: truncated}
+	for output != "" {
+		if len(matches.locations) == lspResultLimit {
+			matches.truncated = true
 			break
 		}
+		path, rest, hasPath := strings.Cut(output, "\x00")
+		record, tail, complete := strings.Cut(rest, "\n")
+		if truncated && !complete {
+			break
+		}
+		number, preview, ok := strings.Cut(record, ":")
+		line, err := strconv.Atoi(number)
+		if !hasPath || path == "" || !ok || err != nil || line < 1 {
+			return lspMatches{}, errors.New("lsp: malformed ripgrep location")
+		}
+		matches.locations = append(matches.locations, LSPLocation{
+			File:    path,
+			Line:    line,
+			Preview: strings.ToValidUTF8(strings.TrimSpace(preview), "\uFFFD"),
+		})
+		output = tail
 	}
-
-	return locations, nil
+	if len(matches.locations) == 0 {
+		return lspMatches{}, errors.New("lsp: ripgrep returned no complete locations")
+	}
+	return matches, nil
 }
 
 // buildRgArgs creates common ripgrep arguments for LSP searches.
@@ -374,155 +317,8 @@ func buildRgArgs(pattern, searchPath string) []string {
 	// Max columns to avoid binary/minified lines
 	args = append(args, "--max-columns", "500")
 
-	// Pattern
-	if strings.HasPrefix(pattern, "-") {
-		args = append(args, "-e", pattern)
-	} else {
-		args = append(args, pattern)
-	}
-
-	// Search path
-	args = append(args, searchPath)
-
-	return args
-}
-
-// parseLocationFromLine parses a ripgrep output line (file:line:content) into an LSPLocation.
-func parseLocationFromLine(line string) *LSPLocation {
-	// Format: file:line:content or file:line:col:content
-	parts := strings.SplitN(line, ":", 3)
-	if len(parts) < 3 {
-		return nil
-	}
-
-	file := parts[0]
-	lineNum := 0
-	_, _ = fmt.Sscanf(parts[1], "%d", &lineNum)
-	if lineNum == 0 {
-		return nil
-	}
-
-	preview := strings.TrimSpace(parts[2])
-	if len(preview) > 200 {
-		preview = preview[:200] + "..."
-	}
-
-	return &LSPLocation{
-		File:      file,
-		Line:      lineNum,
-		Character: 0,
-		Preview:   preview,
-	}
-}
-
-// parseSymbolFromLine parses a ripgrep output line into an LSPSymbol.
-func parseSymbolFromLine(line, _ string) *LSPSymbol {
-	parts := strings.SplitN(line, ":", 3)
-	if len(parts) < 3 {
-		return nil
-	}
-
-	file := parts[0]
-	lineNum := 0
-	_, _ = fmt.Sscanf(parts[1], "%d", &lineNum)
-	if lineNum == 0 {
-		return nil
-	}
-
-	content := strings.TrimSpace(parts[2])
-
-	// Determine kind and name from content
-	kind, name := classifySymbol(content)
-	if name == "" {
-		return nil
-	}
-
-	return &LSPSymbol{
-		Name: name,
-		Kind: kind,
-		File: file,
-		Line: lineNum,
-	}
-}
-
-// classifySymbol determines the kind and name of a symbol from a source line.
-func classifySymbol(line string) (kind, name string) {
-	line = strings.TrimSpace(line)
-
-	// Go patterns
-	if match := regexp.MustCompile(`^func\s+(?:\([^)]*\)\s+)?(\w+)`).FindStringSubmatch(line); match != nil {
-		return "function", match[1]
-	}
-	if match := regexp.MustCompile(`^type\s+(\w+)\s+struct`).FindStringSubmatch(line); match != nil {
-		return "class", match[1]
-	}
-	if match := regexp.MustCompile(`^type\s+(\w+)\s+interface`).FindStringSubmatch(line); match != nil {
-		return "interface", match[1]
-	}
-	if match := regexp.MustCompile(`^type\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "type", match[1]
-	}
-	if match := regexp.MustCompile(`^var\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "variable", match[1]
-	}
-	if match := regexp.MustCompile(`^const\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "constant", match[1]
-	}
-
-	// Python
-	if match := regexp.MustCompile(`^def\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "function", match[1]
-	}
-	if match := regexp.MustCompile(`^class\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "class", match[1]
-	}
-
-	// JS/TS
-	if match := regexp.MustCompile(`^(?:export\s+)?function\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "function", match[1]
-	}
-	if match := regexp.MustCompile(`^(?:export\s+)?(?:const|let|var)\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "variable", match[1]
-	}
-	if match := regexp.MustCompile(`^(?:export\s+)?class\s+(\w+)`).FindStringSubmatch(line); match != nil {
-		return "class", match[1]
-	}
-
-	return "", ""
-}
-
-// getFileContext reads lines around a given line number from a file.
-func getFileContext(filePath string, line, contextLines int) (string, string) {
-	f, err := os.Open(filePath)
-	if err != nil {
-		return "", ""
-	}
-	defer f.Close() //nolint:errcheck
-
-	scanner := bufio.NewScanner(f)
-	var lines []string
-	currentLine := 0
-
-	startLine := line - contextLines
-	if startLine < 1 {
-		startLine = 1
-	}
-	endLine := line + contextLines
-
-	for scanner.Scan() {
-		currentLine++
-		if currentLine >= startLine && currentLine <= endLine {
-			lines = append(lines, scanner.Text())
-		}
-		if currentLine > endLine {
-			break
-		}
-	}
-
-	// Detect language from file extension
-	lang := detectLanguage(filePath)
-
-	return strings.Join(lines, "\n"), lang
+	args = excludeTranscriptSearch(args, searchPath)
+	return append(args, "--no-config", "--no-heading", "--color", "never", "--null", "--with-filename", "--line-number", "--max-columns-preview", "-e", pattern, "--", searchPath)
 }
 
 // detectLanguage returns the language identifier based on file extension.
@@ -558,50 +354,64 @@ func detectLanguage(filePath string) string {
 	}
 }
 
-// formatLocations formats a list of LSPLocations into a readable string.
-func formatLocations(title string, locations []LSPLocation) string {
-	if len(locations) == 0 {
-		return fmt.Sprintf("No %s found.", strings.ToLower(title))
-	}
+// Classify the text we actually found, without assuming a receiver or scope.
+const lspName = `([\p{L}\p{M}\p{Nd}_]+)`
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%d result%s):\n", title, len(locations), pluralS(len(locations)))
-
-	for i, loc := range locations {
-		if i >= 50 {
-			fmt.Fprintf(&b, "\n... and %d more results", len(locations)-50)
-			break
-		}
-		fmt.Fprintf(&b, "\n  %s:%d", loc.File, loc.Line)
-		if loc.Preview != "" {
-			fmt.Fprintf(&b, "\n    %s", loc.Preview)
-		}
-	}
-
-	return b.String()
+var lspDeclarations = []struct {
+	kind    string
+	pattern *regexp.Regexp
+}{
+	{"function", regexp.MustCompile(`^func\s+(?:\([^)]*\)\s+)?` + lspName)},
+	{"class", regexp.MustCompile(`^type\s+` + lspName + `\s+struct`)},
+	{"interface", regexp.MustCompile(`^type\s+` + lspName + `\s+interface`)},
+	{"type", regexp.MustCompile(`^type\s+` + lspName)},
+	{"constant", regexp.MustCompile(`^const\s+` + lspName)},
+	{"function", regexp.MustCompile(`^(?:def|function)\s+` + lspName)},
+	{"class", regexp.MustCompile(`^class\s+` + lspName)},
+	{"variable", regexp.MustCompile(`^(?:export\s+)?(?:const|let|var)\s+` + lspName)},
 }
 
-// formatSymbols formats a list of LSPSymbols into a readable string.
-func formatSymbols(symbols []LSPSymbol) string {
-	if len(symbols) == 0 {
-		return "No symbols found."
+func classifyLSPDeclaration(preview string) (kind, name string) {
+	for _, decl := range lspDeclarations {
+		if m := decl.pattern.FindStringSubmatch(preview); m != nil {
+			return decl.kind, m[1]
+		}
 	}
+	return "", ""
+}
 
+func lspHeading(kind string, matches lspMatches) string {
+	n := len(matches.locations)
+	if n == 0 {
+		return fmt.Sprintf("No %s candidates found (text search).", strings.ToLower(kind))
+	}
+	if matches.truncated {
+		return fmt.Sprintf("%s candidates (text search, truncated to %d):\n", kind, n)
+	}
+	return fmt.Sprintf("%s candidates (text search) (%d result%s):\n", kind, n, pluralS(n))
+}
+
+func formatLocations(kind string, matches lspMatches) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Symbols (%d result%s):\n", len(symbols), pluralS(len(symbols)))
-
-	for i, sym := range symbols {
-		if i >= 50 {
-			fmt.Fprintf(&b, "\n... and %d more results", len(symbols)-50)
-			break
+	b.WriteString(lspHeading(kind, matches))
+	for _, loc := range matches.locations {
+		if kind == "Symbol" {
+			if class, name := classifyLSPDeclaration(loc.Preview); name != "" {
+				fmt.Fprintf(&b, "\n  [%s] %s\n    %s:%d", class, name, loc.File, loc.Line)
+				continue
+			}
+			// ripgrep and Go can disagree on Unicode whitespace. Preserve
+			// the matching line even if its declaration kind is unknown.
 		}
-		fmt.Fprintf(&b, "\n  [%s] %s", sym.Kind, sym.Name)
-		fmt.Fprintf(&b, "\n    %s:%d", sym.File, sym.Line)
-		if sym.ContainerName != "" {
-			fmt.Fprintf(&b, " (in %s)", sym.ContainerName)
+		fmt.Fprintf(&b, "\n  %s:%d", loc.File, loc.Line)
+		preview := loc.Preview
+		if len(preview) > 200 {
+			preview = trimIncompleteUTF8Suffix(preview[:200]) + "..."
+		}
+		if preview != "" {
+			fmt.Fprintf(&b, "\n    %s", preview)
 		}
 	}
-
 	return b.String()
 }
 
