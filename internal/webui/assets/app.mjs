@@ -2569,7 +2569,7 @@ async function hydratePreparedSession(summary, { requireSnapshot = false } = {})
     });
   }
   void openStream(summary.id, stream);
-  await loadExecutionSettings(summary.id);
+  if (!stream.needsSnapshot) await loadExecutionSettings(summary.id);
 }
 
 async function synchronizeSession(summary, draft = '', durable = true) {
@@ -2685,6 +2685,9 @@ async function openStream(sessionID, stream) {
       await reloadInteractionSnapshot(sessionID);
       if (!isCurrentStream(sessionID, stream)) return;
       stream.needsSnapshot = false;
+      // Hydration deferred settings until a snapshot could leave restoring.
+      // Block dispatch while loading without delaying the event subscription.
+      void loadExecutionSettings(sessionID);
     }
     const after = state.sessions[sessionID].cursor;
     const result = await transport.startEvents(sessionID, after);

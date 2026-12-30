@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { createPendingWorkspaceRetry } from '../../internal/webui/assets/provider_setup.mjs';
 import { activateCreatedSession, createSessionCreationGate } from '../../internal/webui/assets/session_creation.mjs';
+import { canSubmitTurn, initialState, reducer } from '../../internal/webui/assets/state.mjs';
 
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 function productionBetween(start, end) {
@@ -28,11 +29,14 @@ const created = { id: 'created', workspace_label: 'Fixture' };
 function sessionReads(api, loadTranscript = async () => {}) {
   const streams = new Map();
   const actions = [];
-  const state = { sessions: { s: { id: 's', live: true, status: 'restoring' } } };
+  const state = reducer(initialState(), {
+    type: 'SESSION_UPSERT', session: { id: 's', live: true, status: 'restoring', draft: 'keep' },
+  });
   const read = new Function('api', 'state', 'streams', 'dispatch', 'loadTranscript', `
     const backendAvailable = () => true;
     const scheduleReconnect = () => dispatch({ type: 'reconnect' });
-    const loadExecutionSettings = async () => dispatch({ type: 'settings' });
+    let executionRequestID = 0;
+    ${productionBetween('async function loadExecutionSettings(', 'async function selectSession(')}
     const transport = {
       stopEvents: async () => {},
       startEvents: async (id, after) => {
@@ -46,7 +50,7 @@ function sessionReads(api, loadTranscript = async () => {}) {
     ${productionBetween('function stopStream(', 'async function recoverReplayGap(')}
     return { reloadInteractionSnapshot, hydratePreparedSession, stopStream, registerStream, retry: () => openStream('s', streams.get('s')) };
   `)(api, state, streams, action => {
-    if (action.type === 'SESSION_SNAPSHOT') state.sessions.s.cursor = action.snapshot.event_cursor;
+    Object.assign(state, reducer(state, action));
     actions.push(action);
   }, loadTranscript);
   return { ...read, actions, state };
@@ -66,17 +70,25 @@ test('manual interaction refresh works before subscription and ignores a superse
 });
 
 test('a failed history page still loads the snapshot before subscribing to live events', async () => {
-  const view = sessionReads(async () => ({ session: { id: 's' }, event_cursor: 12 }),
+  const view = sessionReads(async op => op === 'snapshot'
+    ? { session: { id: 's', status: 'idle' }, event_cursor: 12 }
+    : { model: 'current' },
     async () => { throw new Error('unavailable'); });
   await view.hydratePreparedSession({ id: 's' });
-  assert.deepEqual(view.actions.map(action => action.type), ['SESSION_SNAPSHOT', 'SESSION_NOTICE', 'open', 'settings']);
+  assert.deepEqual(view.actions.map(action => action.type), [
+    'SESSION_SNAPSHOT', 'SESSION_NOTICE', 'open', 'EXECUTION_SETTINGS_LOADING', 'EXECUTION_SETTINGS_SUCCESS',
+  ]);
   assert.equal(view.actions[0].snapshot.event_cursor, 12);
 });
 
 for (const status of ['waiting', 'idle']) {
-  test(`restoring a ${status} session needs a current snapshot before replay after a failed retry`, async () => {
+  test(`restoring from ${status} reloads settings and subscribes only after snapshot recovery`, async () => {
     let attempts = 0;
+    let finishSettings;
     const view = sessionReads(async op => {
+      if (op === 'getExecutionSettings') {
+        return new Promise(resolve => { finishSettings = resolve; });
+      }
       assert.equal(op, 'snapshot');
       if (++attempts <= 2) throw new Error('snapshot offline');
       return { session: { id: 's', status: 'idle' }, event_cursor: 8 };
@@ -87,10 +99,25 @@ for (const status of ['waiting', 'idle']) {
     assert.equal(view.actions.some(action => action.type === 'open'), false);
     assert.equal(view.actions.filter(action => action.type === 'reconnect').length, 1);
     assert.equal(view.actions.some(action => action.status === 'waiting'), false);
+    assert.equal(finishSettings, undefined);
     await view.retry();
     assert.equal(attempts, 3);
-    assert.deepEqual(view.actions.slice(-2).map(action => action.type), ['SESSION_SNAPSHOT', 'open']);
+    assert.deepEqual(view.actions.slice(-3).map(action => action.type), [
+      'SESSION_SNAPSHOT', 'EXECUTION_SETTINGS_LOADING', 'open',
+    ]);
     assert.equal(view.actions.at(-1).after, 8);
+    assert.equal(canSubmitTurn(view.state.sessions.s), false);
+    finishSettings({
+      model: 'current', permission_mode: 'plan',
+      dispatch_block: { code: 'model_binding_invalid', context_only: false },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    const current = view.state.sessions.s;
+    assert.equal(current.execution.model, 'current');
+    assert.equal(current.execution.permissionMode, 'plan');
+    assert.equal(current.draft, 'keep');
+    assert.equal(canSubmitTurn(current), false);
+    assert.equal(view.actions.filter(action => action.type === 'EXECUTION_SETTINGS_LOADING').length, 1);
   });
 }
 
