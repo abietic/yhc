@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,8 +24,6 @@ const (
 	managedBranchPrefix     = "yhc/worktree/"
 )
 
-var operationLockRegistry sync.Map
-
 type TransitionSink func(context.Context, Transition) error
 
 type ServiceConfig struct {
@@ -36,6 +33,7 @@ type ServiceConfig struct {
 	Clock            func() time.Time
 	ID               func() string
 	TransitionSink   TransitionSink
+	RestoreSnapshot  func(RecoveryRecord) error
 }
 
 // Service owns durable worktree lifecycle records and Git side effects. It is
@@ -49,6 +47,7 @@ type Service struct {
 	clock            func() time.Time
 	id               func() string
 	transitionSink   TransitionSink
+	restoreSnapshot  func(RecoveryRecord) error
 }
 
 func NewService(config ServiceConfig) *Service {
@@ -82,6 +81,7 @@ func NewService(config ServiceConfig) *Service {
 		clock:            clock,
 		id:               id,
 		transitionSink:   config.TransitionSink,
+		restoreSnapshot:  config.RestoreSnapshot,
 	}
 }
 
@@ -150,8 +150,11 @@ func (s *Service) Create(
 		UpdatedAt: now,
 	}
 
-	unlock := operationLock(s.store.recordPath(id))
-	defer unlock()
+	lease, err := s.lockOperation(ctx, id)
+	if err != nil {
+		return Record{}, err
+	}
+	defer lease.Close()
 	if err := secureMkdirAll(s.projectRoot, s.store.Root(), 0o700); err != nil {
 		return Record{}, categorize(
 			ErrorCategoryValidation,
@@ -306,6 +309,16 @@ func (s *Service) Remove(
 	id string,
 	owner Owner,
 ) (Record, error) {
+	return s.cleanup(ctx, id, owner, false)
+}
+
+// RetryCleanup can also take over a creation or removal left by a dead
+// process. Keep admission, classification and Git mutations under one lease.
+func (s *Service) RetryCleanup(ctx context.Context, id string, owner Owner) (Record, error) {
+	return s.cleanup(ctx, id, owner, true)
+}
+
+func (s *Service) cleanup(ctx context.Context, id string, owner Owner, retry bool) (Record, error) {
 	if s == nil {
 		return Record{}, errors.New("worktree: nil lifecycle service")
 	}
@@ -315,20 +328,25 @@ func (s *Service) Remove(
 	if err := owner.Validate(); err != nil {
 		return Record{}, err
 	}
-	unlock := operationLock(s.store.recordPath(id))
-	defer unlock()
-	record, found, err := s.store.Get(context.Background(), id)
+	record, lease, err := s.lockRecord(ctx, id, owner)
 	if err != nil {
-		return Record{}, err
+		return record, err
 	}
-	if !found {
-		return Record{}, fmt.Errorf("worktree: record %q not found", id)
-	}
-	if !record.Owner.Equal(owner) {
-		return record, errors.New("worktree: cleanup owner does not match durable record")
-	}
+	defer lease.Close()
+	return s.cleanupLocked(ctx, record, retry)
+}
+
+func (s *Service) cleanupLocked(ctx context.Context, record Record, retry bool) (Record, error) {
+	id := record.ID
+	var err error
 	if record.State == StateRemoved {
 		return record, nil
+	}
+	if record.State == StateCleanupFailed || retry && (record.State == StateCreating || record.State == StateRemoving) {
+		record, err = s.recoverLocked(ctx, record, record.State == StateCreating)
+		if err != nil || record.State == StateRemoved {
+			return record, err
+		}
 	}
 	if record.State != StateReady &&
 		record.State != StateRetained &&
@@ -398,39 +416,43 @@ func (s *Service) Discover(ctx context.Context) (Discovery, error) {
 		Diagnostics: append([]DiscoveryDiagnostic(nil), diagnostics...),
 	}
 	for _, record := range records {
-		recovery := RecoveryRecord{Record: record}
-		expectedPath := filepath.Join(s.managedRoot, record.ID)
-		switch {
-		case !sameCanonicalPath(record.RepoRoot, s.projectRoot):
-			recovery.Disposition = RecoveryUnavailable
-			recovery.Diagnostic = "record repository root does not match the active project"
-		case !s.ownsManagedRecordPath(record.Path, expectedPath):
-			recovery.Disposition = RecoveryUnavailable
-			recovery.Diagnostic = "record path is outside the project-managed worktree root"
-		default:
-			exists, pathErr := existingPath(record.Path)
-			switch {
-			case pathErr != nil:
-				recovery.Disposition = RecoveryUnavailable
-				recovery.Diagnostic = boundedMessage("inspect recorded worktree path", pathErr)
-			case !exists &&
-				record.State != StateRemoved &&
-				record.State != StateFailed:
-				recovery.Disposition = RecoveryUnavailable
-				recovery.Diagnostic = "recorded worktree path is unavailable"
-			case record.State == StateCreating ||
-				record.State == StateRemoving:
-				recovery.Disposition = RecoveryPending
-				recovery.Diagnostic = "lifecycle operation was interrupted and requires explicit recovery"
-			case record.State == StateRemoved || record.State == StateFailed:
-				recovery.Disposition = RecoveryTerminal
-			default:
-				recovery.Disposition = RecoveryInspectOnly
-			}
-		}
-		discovery.Records = append(discovery.Records, recovery)
+		discovery.Records = append(discovery.Records, s.recoveryRecord(record))
 	}
 	return discovery, nil
+}
+
+func (s *Service) recoveryRecord(record Record) RecoveryRecord {
+	recovery := RecoveryRecord{Record: record}
+	expectedPath := filepath.Join(s.managedRoot, record.ID)
+	switch {
+	case !s.projectWithinRepository(record.RepoRoot):
+		recovery.Disposition = RecoveryUnavailable
+		recovery.Diagnostic = "record repository root does not match the active project"
+	case !s.ownsManagedRecordPath(record.Path, expectedPath):
+		recovery.Disposition = RecoveryUnavailable
+		recovery.Diagnostic = "record path is outside the project-managed worktree root"
+	default:
+		exists, pathErr := existingPath(record.Path)
+		switch {
+		case pathErr != nil:
+			recovery.Disposition = RecoveryUnavailable
+			recovery.Diagnostic = boundedMessage("inspect recorded worktree path", pathErr)
+		case !exists &&
+			record.State != StateRemoved &&
+			record.State != StateFailed:
+			recovery.Disposition = RecoveryUnavailable
+			recovery.Diagnostic = "recorded worktree path is unavailable"
+		case record.State == StateCreating ||
+			record.State == StateRemoving:
+			recovery.Disposition = RecoveryPending
+			recovery.Diagnostic = "lifecycle operation was interrupted and requires explicit recovery"
+		case record.State == StateRemoved || record.State == StateFailed:
+			recovery.Disposition = RecoveryTerminal
+		default:
+			recovery.Disposition = RecoveryInspectOnly
+		}
+	}
+	return recovery
 }
 
 // RecoverForContinuation performs the fresh read-only Git admission required
@@ -451,20 +473,15 @@ func (s *Service) RecoverForContinuation(
 	if err := owner.Validate(); err != nil {
 		return Record{}, err
 	}
-	unlock := operationLock(s.store.recordPath(id))
-	defer unlock()
-	record, found, err := s.store.Get(context.Background(), id)
+	record, lease, err := s.lockRecord(ctx, id, owner)
 	if err != nil {
-		return Record{}, err
+		return record, err
 	}
-	if !found {
-		return Record{}, fmt.Errorf("worktree: record %q not found", id)
-	}
-	if !record.Owner.Equal(owner) {
-		return record, errors.New(
-			"worktree: continuation owner does not match durable record",
-		)
-	}
+	defer lease.Close()
+	return s.recoverLocked(ctx, record, true)
+}
+
+func (s *Service) recoverLocked(ctx context.Context, record Record, requirePath bool) (Record, error) {
 	switch record.State {
 	case StateReady, StateRetained, StateCleanupFailed, StateCreating, StateRemoving:
 	default:
@@ -476,13 +493,25 @@ func (s *Service) RecoverForContinuation(
 
 	operationCtx, cancel := context.WithTimeout(ctx, s.operationTimeout)
 	defer cancel()
-	report, category, inspectErr := s.inspectRecovery(
+	report, category, inspectErr := s.inspectRecoveryWithGit(
 		operationCtx,
 		ctx,
 		record,
-		true,
+		requirePath,
+		s.git,
 	)
-	if inspectErr == nil && report != nil && report.Dirty {
+	if !requirePath && inspectErr == nil && report == nil {
+		// Git already finished both deletions. Publish only the missing
+		// transitions, without acting on a ref that might be recreated.
+		if record.State == StateCleanupFailed {
+			removing, err := s.transition(record.ID, StateCleanupFailed, StateRemoving, nil)
+			if err != nil {
+				return removing, err
+			}
+		}
+		return s.transition(record.ID, StateRemoving, StateRemoved, nil)
+	}
+	if inspectErr == nil && report != nil && report.Dirty && (requirePath || record.State == StateRemoving) {
 		category = ErrorCategoryDirty
 		inspectErr = errors.New(
 			"recovered worktree contains changes or new commits",
@@ -539,6 +568,9 @@ func (s *Service) RecoverForContinuation(
 		return classified, nil
 	}
 	if inspectErr != nil {
+		if !requirePath {
+			return record, categorize(category, "admit cleanup retry", inspectErr)
+		}
 		return record, categorize(
 			category,
 			"admit recovered continuation",
@@ -548,140 +580,11 @@ func (s *Service) RecoverForContinuation(
 	return record, nil
 }
 
-// RetryCleanup is the explicit restart-safe cleanup entrypoint. It accepts
-// only the immutable durable owner and delegates actual deletion to Remove,
-// which repeats the clean-state check at the commit boundary.
-func (s *Service) RetryCleanup(
-	ctx context.Context,
-	id string,
-	owner Owner,
-) (Record, error) {
-	if s == nil {
-		return Record{}, errors.New("worktree: nil lifecycle service")
+func (s *Service) projectWithinRepository(root string) bool {
+	if canonical, err := canonicalExistingPath(root); err == nil {
+		root = canonical
 	}
-	record, found, err := s.store.Get(context.Background(), id)
-	if err != nil {
-		return Record{}, err
-	}
-	if !found {
-		return Record{}, fmt.Errorf("worktree: record %q not found", id)
-	}
-	if !record.Owner.Equal(owner) {
-		return record, errors.New(
-			"worktree: cleanup owner does not match durable record",
-		)
-	}
-	if record.State == StateRemoved {
-		return record, nil
-	}
-	if record.State == StateCreating {
-		recovered, recoverErr := s.RecoverForContinuation(
-			ctx,
-			id,
-			owner,
-		)
-		if recoverErr != nil {
-			return recovered, recoverErr
-		}
-		return s.Remove(ctx, id, owner)
-	}
-	if record.State == StateCleanupFailed {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		operationCtx, cancel := context.WithTimeout(ctx, s.operationTimeout)
-		_, category, inspectErr := s.inspectRecovery(
-			operationCtx,
-			ctx,
-			record,
-			false,
-		)
-		cancel()
-		if inspectErr != nil {
-			return record, categorize(
-				category,
-				"admit cleanup retry",
-				inspectErr,
-			)
-		}
-	}
-	if record.State != StateRemoving {
-		return s.Remove(ctx, id, owner)
-	}
-
-	classified, inspectErr := s.classifyInterruptedRemoval(ctx, record)
-	if inspectErr != nil {
-		return classified, inspectErr
-	}
-	return s.Remove(ctx, id, owner)
-}
-
-func (s *Service) classifyInterruptedRemoval(
-	ctx context.Context,
-	record Record,
-) (Record, error) {
-	unlock := operationLock(s.store.recordPath(record.ID))
-	defer unlock()
-	current, found, err := s.store.Get(context.Background(), record.ID)
-	if err != nil {
-		return Record{}, err
-	}
-	if !found {
-		return Record{}, fmt.Errorf(
-			"worktree: record %q not found",
-			record.ID,
-		)
-	}
-	if current.State != StateRemoving {
-		return current, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	operationCtx, cancel := context.WithTimeout(ctx, s.operationTimeout)
-	defer cancel()
-	report, category, inspectErr := s.inspectRecovery(
-		operationCtx,
-		ctx,
-		current,
-		false,
-	)
-	classified, transitionErr := s.transition(
-		current.ID,
-		StateRemoving,
-		StateCleanupFailed,
-		func(next *Record) {
-			next.LastErrorCategory = firstErrorCategory(
-				category,
-				ErrorCategoryInterrupted,
-			)
-			next.LastError = boundedMessage(
-				"cleanup was interrupted before process restart",
-				inspectErr,
-			)
-			next.ResultDirtyReport = CloneDirtyReport(report)
-		},
-	)
-	if transitionErr != nil {
-		return current, transitionErr
-	}
-	if inspectErr != nil {
-		return classified, categorize(
-			category,
-			"classify interrupted cleanup",
-			inspectErr,
-		)
-	}
-	return classified, nil
-}
-
-func (s *Service) inspectRecovery(
-	ctx context.Context,
-	parentCtx context.Context,
-	record Record,
-	requirePath bool,
-) (*DirtyReport, ErrorCategory, error) {
-	return s.inspectRecoveryWithGit(ctx, parentCtx, record, requirePath, s.git)
+	return pathContained(root, s.projectRoot)
 }
 
 func (s *Service) inspectRecoveryWithGit(
@@ -691,7 +594,7 @@ func (s *Service) inspectRecoveryWithGit(
 	requirePath bool,
 	git ReadOnlyGit,
 ) (*DirtyReport, ErrorCategory, error) {
-	if !sameCanonicalPath(record.RepoRoot, s.projectRoot) {
+	if !s.projectWithinRepository(record.RepoRoot) {
 		return nil, ErrorCategoryValidation, errors.New(
 			"record repository root does not match the active project",
 		)
@@ -704,7 +607,9 @@ func (s *Service) inspectRecoveryWithGit(
 			"record path is outside the project-managed worktree root",
 		)
 	}
-	repository, err := git.Repository(ctx, record.RepoRoot)
+	// ProjectRoot can be a subdirectory. Resolve its actual Git root and
+	// common directory independently of the values in the record.
+	repository, err := git.Repository(ctx, s.projectRoot)
 	if err != nil {
 		return nil, categoryForContext(
 			ctx,
@@ -740,7 +645,12 @@ func (s *Service) inspectRecoveryWithGit(
 				ErrorCategoryUnknown,
 			), branchErr
 		}
-		if !branchExists || commit != record.BaseCommit {
+		if !branchExists {
+			// Only cleanup may succeed without a report. Both the managed
+			// path and its branch are already gone.
+			return nil, "", nil
+		}
+		if commit != record.BaseCommit {
 			return nil, ErrorCategoryValidation, errors.New(
 				"managed branch ownership changed",
 			)
@@ -1035,7 +945,7 @@ func (s *Service) inspectDirtyReportWithGit(
 }
 
 func (s *Service) sourceDirtyExcludes(repositoryRoot string) []string {
-	paths := []string{s.store.Root(), s.managedRoot}
+	paths := []string{s.store.Root(), s.managedRoot, s.lockRoot()}
 	excluded := make([]string, 0, len(paths))
 	for _, path := range paths {
 		relative, err := filepath.Rel(repositoryRoot, path)
@@ -1210,13 +1120,6 @@ func (s *Service) emit(ctx context.Context, transition Transition) error {
 		return nil
 	}
 	return s.transitionSink(ctx, transition)
-}
-
-func operationLock(key string) func() {
-	value, _ := operationLockRegistry.LoadOrStore(key, &sync.Mutex{})
-	mutex := value.(*sync.Mutex)
-	mutex.Lock()
-	return mutex.Unlock
 }
 
 func validateReadyInspection(record Record, inspection Inspection) error {
