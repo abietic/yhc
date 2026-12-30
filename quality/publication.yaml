@@ -5515,6 +5515,11 @@ privacy:
     - path: internal/webui/assets/rich/math.mjs
       line: 1
       rule_id: credential-assignment
+      match_sha256: 5d4a99e84ce48a39af27cef7d8ee8179ae19d8fe1d3cc9a8671b1c86502ee317
+      purpose: build-metadata
+    - path: internal/webui/assets/rich/math.mjs
+      line: 1
+      rule_id: credential-assignment
       match_sha256: 2395bcad60c446cef3a326ba2f6b16f73f42665696d60f9b3ae155f66dc5134e
       purpose: build-metadata
     - path: internal/webui/assets/rich/math.mjs
@@ -6470,12 +6475,12 @@ privacy:
     - path: webui/package-lock.json
       line: 1498
       rule_id: private-url
-      match_sha256: a5e2ecba86c435cfe40deacab35c150ff481dd098bef66bebadec5e873ea44e6
+      match_sha256: b309bda8e0db40cbd9dad01a00084932be91cb2f318f1c5a11c85b607b17545b
       purpose: build-metadata
     - path: webui/package-lock.json
       line: 1499
       rule_id: high-entropy-token
-      match_sha256: 4c0770b6635f2cf8ecbf06c264daaf1c1487bd9d33986a8e409ca9bab1e80642
+      match_sha256: 36af71a505606da15d985ccc8d3d5a0b3caf383ff5fa47db9e7b7471b3d263eb
       purpose: build-metadata
     - path: webui/package-lock.json
       line: 1507
@@ -6640,12 +6645,12 @@ privacy:
     - path: webui/package-lock.json
       line: 1716
       rule_id: private-url
-      match_sha256: e75c696cc38ab627ab0c05bc103bf0d53fbf7f0f2c43d84b2c9a25b4b42f18d5
+      match_sha256: 1de7d452e994cbc4877a1fdfb0ac347a9f5330ed9a7ef3e1f26621b23dc06574
       purpose: build-metadata
     - path: webui/package-lock.json
       line: 1717
       rule_id: high-entropy-token
-      match_sha256: 8259e97d53dab539e9ae427504bb76acf38beef62e52734a90c3a294d545c66b
+      match_sha256: 436b4c157dbd346632f71796e64b3f0919dff8ccec4ee3f4b062af6ebd08f82a
       purpose: build-metadata
     - path: webui/package-lock.json
       line: 1719
