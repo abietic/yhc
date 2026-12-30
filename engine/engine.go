@@ -1609,6 +1609,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				RecordWorkspaceTool: e.workspaceRecorderForTurn(turnID),
 			},
 		}
+		params.goalBlocksQueuedInput = e.goalBlocksQueuedInput
 		params.modelDispatchGuard = e.checkModelDispatch
 		params.modelCompactionGuard = e.checkModelCompaction
 		ownsGoal := emitter.ownsGoalTurn()

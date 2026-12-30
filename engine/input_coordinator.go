@@ -959,7 +959,7 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 	return c.claimNextIdle(scope, false)
 }
 
-func (c *RuntimeInputCoordinator) claimNextIdle(scope RuntimeInputScope, goalPaused bool) (RuntimeItem, bool, error) {
+func (c *RuntimeInputCoordinator) claimNextIdle(scope RuntimeInputScope, blockPrompt bool) (RuntimeItem, bool, error) {
 	if c == nil {
 		return RuntimeItem{}, false, nil
 	}
@@ -984,7 +984,7 @@ func (c *RuntimeInputCoordinator) claimNextIdle(scope RuntimeInputScope, goalPau
 	}
 	// Don't claim and then release a blocked prompt. Release would wake the
 	// idle consumer again and increment the ledger revision on every attempt.
-	if goalPaused && c.items[best].Kind == RuntimeItemUserPrompt {
+	if blockPrompt && c.items[best].Kind == RuntimeItemUserPrompt {
 		return RuntimeItem{}, false, errGoalUsageCapabilityUnavailable
 	}
 	candidate := cloneRuntimeItems(c.items)

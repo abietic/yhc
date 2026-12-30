@@ -516,6 +516,16 @@ func (e *QueryEngine) ClaimNextQueuedUserInput() (QueuedUserInput, bool) {
 	return QueuedUserInput{}, false
 }
 
+// Active Goals can open a metered turn. Completed Goals no longer require
+// metering. In all other Goal states, keep queued work pending.
+func (e *QueryEngine) goalBlocksQueuedInput() bool {
+	e.goalMu.Lock()
+	defer e.goalMu.Unlock()
+	goal := e.goalState
+	return goal != nil && (goal.unavailable ||
+		(goal.Status != goalStatusActive && goal.Status != goalStatusComplete))
+}
+
 // ClaimNextRuntimeItem atomically claims the next pending input for an idle
 // transport. TUI uses this to auto-rewake; transports that cannot legally
 // originate a prompt leave the item pending until their next inbound request.
@@ -551,8 +561,7 @@ func (e *QueryEngine) ClaimNextRuntimeItem() (RuntimeItem, bool, error) {
 			return RuntimeItem{}, false, nil
 		}
 	}
-	goal := e.goalService.snapshot()
-	item, ok, err := coordinator.claimNextIdle(scope, goal != nil && goal.Status == goalStatusPaused)
+	item, ok, err := coordinator.claimNextIdle(scope, e.goalBlocksQueuedInput())
 	if err != nil || !ok {
 		return item, ok, err
 	}

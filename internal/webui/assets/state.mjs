@@ -339,7 +339,8 @@ function beginExecutionSettings(state, action) {
 function settleExecutionSettings(state, action, failed) {
   const current = state.sessions[action.id];
   if (!current || current.execution?.requestID !== action.requestID) return state;
-  if (failed) {
+  const response = action.response;
+  if (failed || typeof response?.model !== 'string' || typeof response?.permission_mode !== 'string') {
     return updateSession(state, action.id, (session) => ({
       ...session,
       execution: executionDefaults({
@@ -352,14 +353,13 @@ function settleExecutionSettings(state, action, failed) {
       }),
     }));
   }
-  const response = action.response || {};
   return updateSession(state, action.id, (session) => ({
     ...session,
     execution: executionDefaults({
       ...session.execution,
       status: 'ready',
       confirmed: true,
-      model: typeof response.model === 'string' ? response.model : '',
+      model: response.model,
       models: Array.isArray(response.models) ? response.models : [],
       reasoningEffort: typeof response.reasoning_effort === 'string'
         ? response.reasoning_effort
@@ -368,9 +368,7 @@ function settleExecutionSettings(state, action, failed) {
       reasoningEffortOptions: Array.isArray(response.reasoning_effort_options)
         ? response.reasoning_effort_options
         : ['default'],
-      permissionMode: typeof response.permission_mode === 'string'
-        ? response.permission_mode
-        : 'default',
+      permissionMode: response.permission_mode,
       permissionModeOptions: Array.isArray(response.permission_mode_options)
         ? response.permission_mode_options
         : [],

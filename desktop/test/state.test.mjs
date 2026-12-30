@@ -1641,6 +1641,18 @@ test('review responses ignore stale request generations', () => {
   assert.equal(state.sessions.s1.review.sources[0].id, 'worktree');
 });
 
+test('empty or malformed execution responses cannot confirm the first read', () => {
+  for (const response of [undefined, null, {}, { model: 'main' }, { permission_mode: 'default' }]) {
+    let state = reducer(initialState(), {
+      type: 'SESSION_UPSERT', session: { id: 's1', live: true, status: 'idle' },
+    });
+    state = reducer(state, { type: 'EXECUTION_SETTINGS_LOADING', id: 's1', requestID: 1 });
+    state = reducer(state, { type: 'EXECUTION_SETTINGS_SUCCESS', id: 's1', requestID: 1, response });
+    assert.equal(state.sessions.s1.execution.status, 'unverified');
+    assert.equal(canSubmitTurn(state.sessions.s1), false);
+  }
+});
+
 test('failed refresh or mutation keeps the last confirmed controls for this binding only', () => {
   for (const block of [null, { context_only: true }, { context_only: false }]) {
     let state = reducer(initialState(), {

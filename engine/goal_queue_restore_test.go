@@ -123,3 +123,60 @@ func TestColdGoalDecisionRetainsQueuedPrompt(t *testing.T) {
 		t.Fatalf("resume: %+v calls=%d", terminal, model.callCount)
 	}
 }
+
+func TestGoalBudgetAtToolBoundaryPreservesNextPrompt(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	registry := tools.NewRegistry()
+	var ran bool
+	info := &schema.ToolInfo{Name: "GraphRead"}
+	registry.Register(tools.ToolImpl{
+		Info:       info,
+		IsReadOnly: true, DefaultPermissionAllowed: true,
+		Capabilities: tools.ToolCapabilities{Declared: true, Origin: tools.ToolOriginApp, ActionKind: tools.ToolActionRead},
+		ExecuteCtx: func(context.Context, string) (string, error) {
+			ran = true
+			return "read result", nil
+		},
+	})
+	model := &canonicalScriptModel{responses: []canonicalModelResponse{
+		{chunks: []*schema.Message{{
+			Role:         schema.Assistant,
+			ToolCalls:    []schema.ToolCall{{ID: "goal-read", Type: "function", Function: schema.FunctionCall{Name: "GraphRead", Arguments: "{}"}}},
+			ResponseMeta: &schema.ResponseMeta{FinishReason: "tool_calls", Usage: &schema.TokenUsage{PromptTokens: 8, CompletionTokens: 3, TotalTokens: 11}},
+		}}},
+	}}
+	cfg := QueryEngineConfig{CWD: dir, TranscriptDir: t.TempDir(), ChatModel: model, ToolRegistry: registry, Tools: []*schema.ToolInfo{info}}
+	cfg.GoalCapability = &GoalCapabilityConfig{Enabled: true}
+	eng := NewQueryEngine(cfg)
+	defer eng.Close()
+	budget := uint64(11)
+	if _, err := eng.goalService.create(goalCreateRequest{Objective: "one read", TokenBudget: &budget}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := eng.EnqueueUserInput(UserTurnInput{Prompt: "read once"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := eng.EnqueueUserInput(UserTurnInput{Prompt: "check the result"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok, err := eng.ClaimNextRuntimeItem()
+	if err != nil || !ok || item.ID != first.ID {
+		t.Fatalf("claim first: %+v %v", item, err)
+	}
+	events, _ := eng.SubmitRuntimeItem(t.Context(), item)
+	var terminal *Terminal
+	for event := range events {
+		if event.Type == EventTerminal {
+			terminal = event.TerminalInfo
+		}
+	}
+	items := eng.QueuedUserInputs()
+	goal := eng.goalService.snapshot()
+	if !ran || goal.Status != goalStatusBudgetLimited || goal.TokensUsed != budget || model.callCount != 1 ||
+		len(items) != 1 || items[0].ID != second.ID || items[0].State != RuntimeItemPending {
+		t.Fatalf("ran=%t status=%s used=%d calls=%d pending=%+v terminal=%+v", ran, goal.Status, goal.TokensUsed, model.callCount, items, terminal)
+	}
+}

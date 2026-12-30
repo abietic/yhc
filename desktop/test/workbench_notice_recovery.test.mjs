@@ -106,7 +106,7 @@ test('a shorter replacement event log invalidates an old read and requires fresh
       return new Promise(resolve => { secondSnapshot = resolve; });
     }
     assert.equal(op, 'getExecutionSettings');
-    if (++reads === 1) return { model: 'old' };
+    if (++reads === 1) return { model: 'old', permission_mode: 'default' };
     if (reads === 2) return new Promise(resolve => { reply = resolve; });
     throw new Error('new settings unavailable');
   });
@@ -114,7 +114,7 @@ test('a shorter replacement event log invalidates an old read and requires fresh
   const oldRead = view.loadExecutionSettings('s');
   const recovering = view.recoverReplayGap('s', view.registerStream('s'), { after: 81, latest: 4 });
   await new Promise(resolve => setImmediate(resolve));
-  reply({ model: 'late' });
+  reply({ model: 'late', permission_mode: 'default' });
   await oldRead;
   assert.equal(canSubmitTurn(view.state.sessions.s), false);
   secondSnapshot({ session: { id: 's', status: 'idle' }, event_cursor: 4 });
@@ -131,7 +131,7 @@ test('a shorter replacement event log invalidates an old read and requires fresh
 test('a failed reopen snapshot is retried before resubscribing even if the new log catches up', async () => {
   let snapshots = 0;
   const view = sessionReads(async op => {
-    if (op !== 'snapshot') return { model: snapshots === 1 ? 'old' : 'new' };
+    if (op !== 'snapshot') return { model: snapshots === 1 ? 'old' : 'new', permission_mode: 'default' };
     if (++snapshots === 2) throw new Error('interrupted');
     return { session: { id: 's', status: 'idle' }, event_cursor: snapshots === 1 ? 81 : 85 };
   });
@@ -150,7 +150,7 @@ test('ordinary replay loss retains the current binding and its dispatch block', 
   const view = sessionReads(async op => {
     if (op === 'snapshot') return { session: { id: 's', status: 'idle' }, event_cursor: reads ? 100 : 4 };
     reads++;
-    return { model: 'known', dispatch_block: { context_only: false } };
+    return { model: 'known', permission_mode: 'default', dispatch_block: { context_only: false } };
   });
   await view.hydratePreparedSession({ id: 's' }, { requireSnapshot: true });
   assert.equal(await view.recoverReplayGap('s', view.registerStream('s'), { after: 4, latest: 100 }), true);
@@ -175,7 +175,7 @@ test('manual interaction refresh works before subscription and ignores a superse
 test('a failed history page still loads the snapshot before subscribing to live events', async () => {
   const view = sessionReads(async op => op === 'snapshot'
     ? { session: { id: 's', status: 'idle' }, event_cursor: 12 }
-    : { model: 'current' },
+    : { model: 'current', permission_mode: 'default' },
     async () => { throw new Error('unavailable'); });
   await view.hydratePreparedSession({ id: 's' });
   assert.deepEqual(view.actions.map(action => action.type), [

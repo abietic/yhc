@@ -343,7 +343,7 @@ func TestDesktopGoalOwnershipLeaseRewakesFastAttachQueue(t *testing.T) {
 
 func TestDesktopGoalResumeHonorsWaitingUser(t *testing.T) {
 	s, owned, e, m, _ := newDesktopGoalPump(t)
-	budget := uint64(20)
+	budget := uint64(10)
 	created, err := e.ApplyGoalControl(engine.GoalControlRequest{Operation: engine.GoalControlCreate, Objective: "bounded recovery", TokenBudget: &budget})
 	if err != nil {
 		t.Fatal(err)
@@ -358,11 +358,20 @@ func TestDesktopGoalResumeHonorsWaitingUser(t *testing.T) {
 	if _, err = e.EnqueueUserInput(engine.UserTurnInput{Prompt: "check before continuing"}); err != nil {
 		t.Fatal(err)
 	}
+	second, err := e.EnqueueUserInput(engine.UserTurnInput{Prompt: "wait for the next budget"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wake, unsubscribe, _, err := owned.events.subscribe(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubscribe()
 	result, err := s.goalResult(t.Context(), owned, true, engine.GoalControlRequest{Operation: engine.GoalControlResume, ExpectedGoalID: paused.Goal.GoalID, ExpectedRevision: paused.Goal.Revision})
 	if err != nil || !result.(goalControlResponse).Started {
 		t.Fatalf("resume: %+v %v", result, err)
 	}
-	defer close(m.release)
+	close(m.release)
 	select {
 	case first := <-m.inputs:
 		if first != "check before continuing" {
@@ -370,6 +379,26 @@ func TestDesktopGoalResumeHonorsWaitingUser(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("missing queued input")
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		owned.turnAdmissionMu.Lock()
+		summary := owned.summary()
+		owned.turnAdmissionMu.Unlock()
+		if summary.ActiveTurnID == "" {
+			break
+		}
+		select {
+		case <-wake:
+		case <-deadline:
+			t.Fatal("queue did not settle")
+		}
+	}
+	goal, _ := e.GoalSnapshot()
+	items := e.QueuedUserInputs()
+	if goal == nil || goal.Status != "budget_limited" || goal.TokensUsed != budget || m.calls.Load() != 1 ||
+		len(items) != 1 || items[0].ID != second.ID || items[0].State != engine.RuntimeItemPending {
+		t.Fatalf("after budget: goal=%+v calls=%d pending=%+v", goal, m.calls.Load(), items)
 	}
 }
 
