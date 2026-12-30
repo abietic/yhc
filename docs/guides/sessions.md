@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-30
 
 > **Ownership:** 在正确的项目识别会话，选择是否发起模型请求，区分上下文、磁盘文件和历史记录。
 
@@ -39,7 +39,9 @@ flowchart TD
 
 如果这轮在执行 Goal，再核对[目标状态和用量](../architecture/runtime/goals.md#先看保存状态)。没有可核对的续跑项时，活动目标会暂停。看到 `usage_limited` 时，说明用量还无法确认，调高预算也不能恢复自动续跑。
 
-看到 `tool execution outcome is uncertain` 时，YHC 已暂停原会话的恢复。即使只看到一个请求 ID，也要核对**同一批里的所有操作**。有些工具可能已经写入文件或调用了外部服务，另一些可能还没开始。旧版本保存的授权也可能缺少判断依据。
+看到 `tool execution outcome is uncertain` 时，先核对**同一批里的所有操作**。有些工具可能已经写入文件或调用了外部服务，另一些可能还没开始。若有未结清的审批，YHC 会暂停原会话的恢复。旧版本保存的授权也可能缺少判断依据。
+
+例如，MCP 工具提交了工单，连接却在返回工单号前断开。即使重连后能看到同名工具，也要先到原服务查工单或操作记录，避免重复提交。服务明确返回的工具错误可以作为结果保存。[断线和工具回执的判定](../architecture/capabilities/mcp.md#工具调用后断线)
 
 若提示 `saved permission decision does not match the active interrupt`，保存的决定无法对应当前请求。下面的核对和分叉步骤也适用。
 

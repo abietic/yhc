@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/internal/identity"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -343,10 +345,17 @@ func (t *MCPToolCallTarget) Generation() uint64 {
 	return t.generation
 }
 
+// ErrToolResultUnknown means that an attempted tools/call produced no
+// verifiable response. A new connection cannot establish its outcome.
+var ErrToolResultUnknown = errors.New("MCP tool result unknown")
+
 // CallTool invokes a tool on the exact SDK session captured by the target.
 func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[string]any) (*ToolResult, error) {
 	if t == nil || t.session == nil {
 		return nil, fmt.Errorf("mcp: tool call target is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	admission, err := t.toolGate.begin(ctx, name)
 	if err != nil {
@@ -371,13 +380,21 @@ func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[
 		if admission != nil {
 			admission.finish(true, false)
 		}
-		return nil, fmt.Errorf("mcp: tools/call failed: %w", err)
+		// The SDK wraps transport failures (including EOF) in a JSON-RPC
+		// error too. Only a request rejection establishes non-execution.
+		if rpc, ok := errors.AsType[*jsonrpc.Error](err); ok {
+			switch rpc.Code {
+			case jsonrpc.CodeParseError, jsonrpc.CodeInvalidRequest, jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidParams:
+				return nil, fmt.Errorf("mcp: tools/call failed: %w", err)
+			}
+		}
+		return nil, fmt.Errorf("%w: %w", ErrToolResultUnknown, err)
 	}
 	if result == nil {
 		if admission != nil {
 			admission.finish(true, false)
 		}
-		return nil, fmt.Errorf("mcp: tools/call returned no result")
+		return nil, ErrToolResultUnknown
 	}
 
 	// Convert SDK result to our ToolResult.

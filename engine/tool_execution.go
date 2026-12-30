@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/abietic/yhc/engine/containment"
 	"github.com/abietic/yhc/engine/execution"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/mcp"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/storage"
 	"github.com/abietic/yhc/engine/transcript"
@@ -29,9 +31,9 @@ type toolExecutionOutcome struct {
 	effectiveInputDigest string
 	// Search feedback uses only successful results, independent of approval receipts.
 	search searchObservation
-	// usageErr retains the typed admission/settlement failure through the
-	// complete tool round. It is control state, never model-visible metadata.
-	usageErr error
+	// Preserve fatal accounting and delivery errors across the complete
+	// tool round without inferring them from model-visible error text.
+	terminalErr error
 	// ContextModifier optionally modifies the ToolUseContext after this tool
 	// completes. Only honored for tools that run serially (not concurrency-safe).
 	// Mirrors ToolResult.contextModifier from the reference.
@@ -483,8 +485,13 @@ func executeToolCall(
 	collectedAttachments := append([]*schema.Message(nil), toolAttachments...)
 	attachmentMu.Unlock()
 	if execErr != nil {
-		if execution.IsProviderUsageTerminalError(execErr) {
-			outcome.usageErr = execErr
+		switch {
+		case errors.Is(execErr, mcp.ErrToolResultUnknown):
+			// Report the missing response without exposing a transport URL.
+			execErr = fmt.Errorf("%w: no MCP response for %q. Verify the effects before retrying", ErrToolExecutionUncertain, toolName)
+			outcome.terminalErr = execErr
+		case execution.IsProviderUsageTerminalError(execErr):
+			outcome.terminalErr = execErr
 		}
 		if hookExecutor != nil {
 			failureResult := hookExecutor.ExecutePostToolFailure(ctx, toolName, toolUseID, cloneInputMap(currentInput), execErr)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -479,6 +480,12 @@ func runProjectGraphQueryToolRound(
 		yield:             runtime.yield,
 	})
 	if err != nil {
+		if runtime.params.RuntimePermissionDecision != nil && errors.Is(err, ErrToolExecutionUncertain) {
+			// No receipt can be committed. Leave the durable approval in
+			// dispatching so neither Close nor a new host can retire it.
+			runtime.terminal = &Terminal{Reason: TerminalPersistenceError, Err: fmt.Errorf("%w: %w", errGraphResultsNotRecorded, err)}
+			return projectGraphToolRound{}, runtime.terminal.Err
+		}
 		return projectGraphToolRound{}, err
 	}
 	runtime.model.toolUseContext = runtime.tool.toolUseContext

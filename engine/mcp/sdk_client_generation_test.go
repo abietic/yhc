@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -71,8 +72,8 @@ func TestMCPToolCallTargetAppliesGateToBoundAndCurrentCalls(t *testing.T) {
 	if err := gate.Transition("resume", epoch); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.CallTool(t.Context(), "wait", nil); err == nil {
-		t.Fatal("bound target bypassed gate after return")
+	if _, err := target.CallTool(t.Context(), "wait", nil); err == nil || errors.Is(err, ErrToolResultUnknown) {
+		t.Fatalf("expected rejection before dispatch, got %v", err)
 	}
 	if _, err := client.CallTool(t.Context(), "wait", nil); err == nil {
 		t.Fatal("current client call bypassed gate after return")
@@ -205,12 +206,20 @@ func TestMCPToolCallTarget_PreservesCallTimeout(t *testing.T) {
 	target := &MCPToolCallTarget{
 		session:    session,
 		generation: 1,
-		timeout:    20 * time.Millisecond,
 	}
 
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := target.CallTool(ctx, "identity", nil); !errors.Is(err, context.Canceled) || errors.Is(err, ErrToolResultUnknown) {
+		t.Fatalf("cancelled before dispatch: %v", err)
+	}
+	if _, err := target.CallTool(t.Context(), "missing", nil); err == nil || errors.Is(err, ErrToolResultUnknown) {
+		t.Fatalf("expected JSON-RPC request rejection, got %v", err)
+	}
+	target.timeout = 20 * time.Millisecond
 	_, err := target.CallTool(t.Context(), "wait", nil)
-	if err == nil {
-		t.Fatal("CallTool() error = nil, want timeout error")
+	if !errors.Is(err, ErrToolResultUnknown) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected unconfirmed timeout, got %v", err)
 	}
 }
 
