@@ -1,7 +1,7 @@
 # MCP 客户端与独立服务
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-30
 
 > **Ownership:** 引擎管理会话内的 MCP 客户端，`server/mcp` 负责独立服务的启动与工具接入。
 
@@ -40,6 +40,18 @@ sequenceDiagram
 ```
 
 例如 A 和 B 都配置了 `fixture`，两者都提供 `mcp__fixture__capture`。恢复 B 后，子代理调用 B 的工具。再对 A 的旧 manager 执行一次关闭，只会按旧注册的所有者清理。[会话连接绑定](../../../engine/mcp_session_setup.go) · [真实 MCP 进程回归](../../../engine/mcp_image_result_test.go)
+
+## 工具调用后断线
+
+出站 `tools/call` 的连接代次决定这次调用发往哪里。重连能重新发现工具，不能证明上一次操作是否生效。
+
+| 调用方收到的证据 | 引擎行为 |
+|---|---|
+| 派发前拒绝、请求格式或参数被拒、方法不存在 | 按拒绝处理，保留原有权限检查 |
+| 工具返回结果，包括 `isError: true` | 记录该结果，允许模型根据结果继续 |
+| 调用后连接中断、等待超时或响应无法确认 | 停止本轮模型续调，提示核对。若批次已进入审批派发阶段，保留派发记录，重开时拒绝自动结算或重派 |
+
+[SDK 调用边界](../../../engine/mcp/sdk_client.go) · [图执行与结算](../../../engine/graph_query_kernel.go) · [服务端计数与跨进程回归](../../../engine/mcp_receipt_recovery_test.go) · [用户核对步骤](../../guides/sessions.md#工具执行到一半时进程退出了)
 
 ## 连接外部服务
 
