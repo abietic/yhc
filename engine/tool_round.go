@@ -244,7 +244,7 @@ func runCanonicalToolRound(
 		)
 	}
 
-	var usageErr error
+	var terminalErr error
 	for index, planned := range schedule.Calls {
 		toolResult := completed[index]
 		if toolResult == nil || toolResult.ToolCallID != planned.CallID {
@@ -265,8 +265,8 @@ func runCanonicalToolRound(
 		if outcome == nil {
 			outcome = canonicalOutcomeFromExecutionResult(toolResult)
 		}
-		if outcome.usageErr != nil {
-			usageErr = errors.Join(usageErr, outcome.usageErr)
+		if outcome.terminalErr != nil {
+			terminalErr = errors.Join(terminalErr, outcome.terminalErr)
 		}
 		// Observe in model order after parallel workers finish. Attach advice
 		// only at the end of the batch, without changing any tool result.
@@ -287,6 +287,11 @@ func runCanonicalToolRound(
 		}
 	}
 	emitTaskLifecycleEvents(yield, input.params.TaskLifecycleDrainer)
+	// An explicit cancellation cannot establish that the remote tool
+	// had no effect. Preserve the dispatch marker ahead of settlement.
+	if errors.Is(terminalErr, ErrToolExecutionUncertain) {
+		return result, terminalErr
+	}
 
 	decision, err := decideAfterToolRound(schedule, result.outcomes)
 	if err != nil {
@@ -318,7 +323,7 @@ func runCanonicalToolRound(
 	// Publish every committed result before terminating so Session checkpoints
 	// remain paired and resumable. A paid tool's accounting failure must not
 	// become an ordinary recoverable error followed by another model request.
-	return result, usageErr
+	return result, terminalErr
 }
 
 func canonicalToolInterruptBehavior(
