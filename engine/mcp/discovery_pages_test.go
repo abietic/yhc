@@ -1,0 +1,76 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func TestMCPDiscoveryReadsAllPages(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "pages", Version: "1"}, &sdkmcp.ServerOptions{PageSize: 1})
+	read := func(context.Context, *sdkmcp.ReadResourceRequest) (*sdkmcp.ReadResourceResult, error) {
+		t.Error("listing must not read resources")
+		return nil, errors.New("unexpected read")
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		server.AddResource(&sdkmcp.Resource{Name: name, URI: "data://local/" + name}, read)
+		server.AddResourceTemplate(&sdkmcp.ResourceTemplate{Name: name, URITemplate: "data://local/" + name + "/{id}"}, read)
+		server.AddPrompt(&sdkmcp.Prompt{Name: name}, func(context.Context, *sdkmcp.GetPromptRequest) (*sdkmcp.GetPromptResult, error) {
+			t.Error("listing must not run prompts")
+			return nil, errors.New("unexpected prompt")
+		})
+	}
+	ct, st := sdkmcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "reader", Version: "1"}, nil)
+	var loop bool
+	var pages int
+	client.AddSendingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			if method == "resources/list" && loop {
+				pages++
+				if pages > 2 {
+					return nil, errors.New("unexpected third page")
+				}
+				return &sdkmcp.ListResourcesResult{NextCursor: "same"}, nil
+			}
+			return next(ctx, method, req)
+		}
+	})
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	c := NewMCPClient(ServerConfig{Name: "pages"})
+	c.session, c.connected = session, true
+	resources, err := c.ListResources(ctx)
+	if err != nil || len(resources) != 2 || resources[0].Name != "alpha" || resources[1].URI != "data://local/beta" || resources[1].ServerName != "pages" {
+		t.Errorf("resources: %+v %v", resources, err)
+	}
+	templates, err := c.ListResourceTemplates(ctx)
+	if err != nil || len(templates) != 2 || templates[0].Name != "alpha" || templates[1].URITemplate != "data://local/beta/{id}" || templates[1].ServerName != "pages" {
+		t.Errorf("templates: %+v %v", templates, err)
+	}
+	prompts, err := c.ListPrompts(ctx)
+	if err != nil || len(prompts) != 2 || prompts[0].Name != "alpha" || prompts[1].Name != "beta" || prompts[1].ServerName != "pages" {
+		t.Errorf("prompts: %+v %v", prompts, err)
+	}
+	loop = true
+	if items, err := c.ListResources(ctx); err == nil || pages != 2 || items != nil {
+		t.Fatalf("cyclic cursor: pages=%d items=%+v err=%v", pages, items, err)
+	}
+	cancel()
+	if items, err := c.ListResources(ctx); !errors.Is(err, context.Canceled) || len(items) != 0 {
+		t.Fatalf("canceled discovery: %+v %v", items, err)
+	}
+}
