@@ -3028,6 +3028,11 @@ privacy:
       rule_id: private-url
       match_sha256: 2fad32e362cbedbdb5792211be9b7a5443591f66499ad01b16d38527f877fa80
       purpose: synthetic-security-fixture
+    - path: engine/worktree/cleanup_concurrency_test.go
+      line: 251
+      rule_id: private-email
+      match_sha256: 973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b
+      purpose: synthetic-security-fixture
     - path: engine/worktree/service_test.go
       line: 1459
       rule_id: private-email
@@ -3039,7 +3044,7 @@ privacy:
       match_sha256: 973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b
       purpose: synthetic-security-fixture
     - path: engine/worktree_lifecycle_test.go
-      line: 24
+      line: 25
       rule_id: private-email
       match_sha256: 973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b
       purpose: synthetic-security-fixture
