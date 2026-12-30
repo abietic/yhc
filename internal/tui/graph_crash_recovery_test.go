@@ -19,6 +19,7 @@ import (
 	"github.com/abietic/yhc/engine"
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/hooks"
+	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -365,11 +366,22 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 			}
 		})
 	}
+	// Completion delivery runs after the terminal and before stream close.
+	// Force those boundaries apart for one real idle recovery.
+	var release graphCrashCompletion
+	if cut == "resume" && finalCase == "denied" {
+		release = make(graphCrashCompletion)
+		cfg.NotifyManager = notify.NewNotificationManager()
+		cfg.NotifyManager.AddHandler(release)
+	}
 	q, err := engine.OpenQueryEngine(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer q.Close()
+	if release != nil {
+		defer close(release)
+	}
 	if cut == "queued-results" || cut == "final-queued" {
 		chat.beforeExit = func() error {
 			_, err := q.EnqueueUserInput(engine.UserTurnInput{Prompt: "queued before crash", Delivery: engine.PromptDeliveryNextTurn})
@@ -430,6 +442,17 @@ func runGraphCrashProcess(t *testing.T, cut string) {
 		return
 	}
 	checkGraphTerminal(t, events, engine.TerminalCompleted)
+}
+
+type graphCrashCompletion chan struct{}
+
+func (graphCrashCompletion) IsSupported() bool { return true }
+
+func (release graphCrashCompletion) Notify(_ context.Context, n *notify.Notification) error {
+	if n.Type == notify.NotificationCompletion {
+		<-release
+	}
+	return nil
 }
 
 func checkGraphTerminal(t *testing.T, events <-chan engine.QueryEvent, want engine.TerminalReason) {
@@ -571,31 +594,43 @@ func resumeGraphCrash(t *testing.T, q *engine.QueryEngine, app *App, cut string,
 	}
 	// No keyboard input. A recovered, unstarted decision must wake and drain
 	// the real Bubble Tea program. A timeout is always a test failure.
-	var terminal *engine.Terminal
-	p := tea.NewProgram(app, tea.WithoutRenderer(), tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutSignals(),
-		tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-			switch ev := msg.(type) {
-			case engineBatchMsg:
-				for _, event := range ev.events {
-					if event.Type == engine.EventTerminal {
-						terminal = event.TerminalInfo
-					}
-				}
-				if ev.done {
-					return tea.Quit()
-				}
-			case engineEventMsg:
-				if ev.event.Type == engine.EventTerminal {
-					terminal = ev.event.TerminalInfo
-				}
-			case eventsDoneMsg:
-				return tea.Quit()
-			}
-			return msg
-		}))
-	if _, err := p.Run(); err != nil || terminal == nil || terminal.Reason != engine.TerminalCompleted {
-		t.Fatalf("idle TUI: %v, terminal=%+v", err, terminal)
+	idle := &graphCrashTUI{App: app}
+	p := tea.NewProgram(idle, tea.WithoutRenderer(), tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutSignals())
+	if _, err := p.Run(); err != nil || idle.terminal == nil || idle.terminal.Reason != engine.TerminalCompleted ||
+		app.running || app.eventChan != nil || len(q.RuntimeItems()) != 0 {
+		t.Fatalf("idle TUI: %v, terminal=%+v, running=%t, subscribed=%t, queued=%d",
+			err, idle.terminal, app.running, app.eventChan != nil, len(q.RuntimeItems()))
 	}
+}
+
+type graphCrashTUI struct {
+	*App
+	terminal *engine.Terminal
+}
+
+// Let the real reducer consume the terminal. It unsubscribes immediately,
+// so a separate stream-close message may never reach the program.
+func (m *graphCrashTUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.App.Update(msg)
+	switch ev := msg.(type) {
+	case engineBatchMsg:
+		for _, event := range ev.events {
+			if event.Type == engine.EventTerminal {
+				m.terminal = event.TerminalInfo
+			}
+		}
+		if ev.done || m.terminal != nil {
+			return m, tea.Quit
+		}
+	case engineEventMsg:
+		if ev.event.Type == engine.EventTerminal {
+			m.terminal = ev.event.TerminalInfo
+			return m, tea.Quit
+		}
+	case eventsDoneMsg:
+		return m, tea.Quit
+	}
+	return m, cmd
 }
 
 // A second reader already has the pending decision in memory when a different
