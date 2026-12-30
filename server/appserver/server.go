@@ -1400,7 +1400,8 @@ func validateCWD(value string) (string, error) {
 		return "", fmt.Errorf("resolve cwd: %w", err)
 	}
 	clean := filepath.Clean(absolute)
-	info, err := os.Stat(clean)
+	// Only inspect metadata. Opening an arbitrary path can block on a FIFO.
+	info, err := fs.Stat(os.DirFS(clean), ".")
 	if err != nil {
 		return "", fmt.Errorf("stat cwd: %w", err)
 	}

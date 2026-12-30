@@ -13,7 +13,7 @@ func prepareShellProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func terminateShellProcessTree(cmd *exec.Cmd, wait <-chan error, grace time.Duration) bool {
+func terminateShellProcessTree(cmd *exec.Cmd, wait <-chan struct{}, grace time.Duration) bool {
 	if cmd == nil || cmd.Process == nil {
 		<-wait
 		return false

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 
 	"github.com/abietic/yhc/engine"
@@ -322,7 +322,7 @@ func p20R3FeedbackCaretVisible(
 	raw string,
 	width, height int,
 ) (bool, string) {
-	emulator := vt.NewEmulator(width, height)
+	emulator := cvt.NewEmulator(width, height)
 	if _, err := emulator.WriteString(raw); err != nil {
 		return false, err.Error()
 	}

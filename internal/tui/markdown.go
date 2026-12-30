@@ -1401,7 +1401,8 @@ func isSafeBoundaryAt(content string, p int) bool {
 // link reference definitions anywhere in prefix (outside fenced blocks).
 func prefixHasOpenHazard(prefix string) bool {
 	inFence := false
-	for line := range splitLines(prefix) {
+	for raw := range strings.Lines(prefix) {
+		line := strings.TrimSuffix(raw, "\n")
 		if isFenceLine(line) {
 			inFence = !inFence
 			continue
@@ -1429,7 +1430,8 @@ func prefixHasOpenHazard(prefix string) bool {
 // countFenceLines counts lines that open or close a fenced code block.
 func countFenceLines(s string) int {
 	n := 0
-	for line := range splitLines(s) {
+	for raw := range strings.Lines(s) {
+		line := strings.TrimSuffix(raw, "\n")
 		if isFenceLine(line) {
 			n++
 		}
@@ -1461,7 +1463,8 @@ func isFenceLine(line string) bool {
 // lastNonBlankLine returns the last non-blank line of s.
 func lastNonBlankLine(s string) string {
 	last := ""
-	for line := range splitLines(s) {
+	for raw := range strings.Lines(s) {
+		line := strings.TrimSuffix(raw, "\n")
 		if strings.TrimSpace(line) != "" {
 			last = line
 		}
@@ -1471,30 +1474,13 @@ func lastNonBlankLine(s string) string {
 
 // firstNonBlankLine returns the first non-blank line of s.
 func firstNonBlankLine(s string) string {
-	for line := range splitLines(s) {
+	for raw := range strings.Lines(s) {
+		line := strings.TrimSuffix(raw, "\n")
 		if strings.TrimSpace(line) != "" {
 			return line
 		}
 	}
 	return ""
-}
-
-// splitLines yields lines of s without terminators.
-func splitLines(s string) func(yield func(string) bool) {
-	return func(yield func(string) bool) {
-		start := 0
-		for i := 0; i < len(s); i++ {
-			if s[i] == '\n' {
-				if !yield(s[start:i]) {
-					return
-				}
-				start = i + 1
-			}
-		}
-		if start <= len(s)-1 {
-			yield(s[start:])
-		}
-	}
 }
 
 // lineOpensConstruct reports whether line keeps a markdown construct open.

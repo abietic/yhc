@@ -71,6 +71,7 @@ func openActionRecorder(factory transcript.RecorderFactory, id, dir string) (*tr
 }
 
 func (s jsonlStorage) Query(query SessionQuery) (*SessionPage, error) { return QuerySessions(query) }
+
 func (s jsonlStorage) Resolve(query SessionQuery, id string) (SessionInfo, error) {
 	return ResolveSession(query, id)
 }

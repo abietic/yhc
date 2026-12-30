@@ -31,7 +31,7 @@ const (
 	g11F2FontFallbackEnv    = "YHC_G11F2_FONT_FALLBACK"
 )
 
-var g11F2ClickPattern = regexp.MustCompile(`C([0-9]+),([0-9]+)`)
+var g11F2ClickPattern = regexp.MustCompile(`^C([0-9]+),([0-9]+)\b`)
 
 type g11F2PTYModel struct {
 	app           *App
@@ -153,7 +153,7 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 	}()
 
 	g11F2WaitPTYAway(t, command, output, 0, initialWidth, 24)
-	clickX, clickY := g11F2ClickCoordinates(t, output.plain())
+	clickX, clickY := g11F2ClickCoordinates(t, output.screenPlain(), initialWidth, 24)
 	mark := output.size()
 	g11F2WritePTYClick(t, terminal, clickX, clickY)
 	waitPTYContainsAfter(
@@ -218,7 +218,7 @@ func runG11F2PTYMatrix(t *testing.T, widths []uint16) {
 			width,
 			currentHeight,
 		)
-		clickX, clickY = g11F2ClickCoordinates(t, output.plainAfter(mark))
+		clickX, clickY = g11F2ClickCoordinates(t, output.screenPlain(), width, currentHeight)
 		mark = output.size()
 		g11F2WritePTYClick(t, terminal, clickX, clickY)
 		waitPTYContainsAfter(
@@ -424,20 +424,26 @@ func runG11F2PTYHelper(t *testing.T) {
 	fmt.Fprint(os.Stdout, "G11F2_TERMINAL_RESTORED")
 }
 
-func g11F2ClickCoordinates(t *testing.T, output string) (int, int) {
+// A differential repaint may leave the C or some digits untouched. Read
+// the rendered status for this size, never an earlier coordinate in the log.
+func g11F2ClickCoordinates(t *testing.T, screen string, width, height uint16) (int, int) {
 	t.Helper()
-	matches := g11F2ClickPattern.FindAllStringSubmatch(output, -1)
-	if len(matches) == 0 {
-		t.Fatalf("G11.F2 status did not publish click coordinates:\n%s", output)
+	status := fmt.Sprintf("F2STATUS:A %dx%d ", width, height)
+	_, tail, found := strings.Cut(screen, status)
+	match := g11F2ClickPattern.FindStringSubmatch(tail)
+	if !found || match == nil {
+		t.Fatalf("G11.F2 status %q did not publish click coordinates:\n%s", status, screen)
 	}
-	last := matches[len(matches)-1]
-	x, err := strconv.Atoi(last[1])
+	x, err := strconv.Atoi(match[1])
 	if err != nil {
 		t.Fatalf("parse G11.F2 click X: %v", err)
 	}
-	y, err := strconv.Atoi(last[2])
+	y, err := strconv.Atoi(match[2])
 	if err != nil {
 		t.Fatalf("parse G11.F2 click Y: %v", err)
+	}
+	if x >= int(width) || y >= int(height) {
+		t.Fatalf("G11.F2 click (%d,%d) outside %dx%d", x, y, width, height)
 	}
 	return x, y
 }

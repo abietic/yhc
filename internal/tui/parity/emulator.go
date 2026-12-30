@@ -5,20 +5,20 @@ package parity
 import (
 	"sync"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 )
 
-// ScreenEmulator wraps charmbracelet/x/vt.Emulator to provide thread-safe
+// ScreenEmulator wraps cvt.Emulator to provide thread-safe
 // screen state access for PTY output interpretation.
 type ScreenEmulator struct {
 	mu  sync.Mutex
-	emu *vt.Emulator
+	emu *cvt.Emulator
 }
 
 // NewScreenEmulator creates a virtual terminal emulator with the given dimensions.
 func NewScreenEmulator(width, height int) *ScreenEmulator {
 	return &ScreenEmulator{
-		emu: vt.NewEmulator(width, height),
+		emu: cvt.NewEmulator(width, height),
 	}
 }
 

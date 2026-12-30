@@ -194,16 +194,16 @@ func g11E2RenderedSurfaceMatrix(
 	taskView := taskApp.renderTaskPanel()
 
 	return map[string]string{
-			"wizard":     wizardView,
-			"background": backgroundView,
-			"teams":      teamsView,
-			"task-panel": taskView,
-		}, map[string]layoutRect{
-			"wizard":     wizard.geometry.outer,
-			"background": background.geometry.outer,
-			"teams":      teams.geometry.outer,
-			"task-panel": taskApp.layout.overlayRect,
-		}
+		"wizard":     wizardView,
+		"background": backgroundView,
+		"teams":      teamsView,
+		"task-panel": taskView,
+	}, map[string]layoutRect{
+		"wizard":     wizard.geometry.outer,
+		"background": background.geometry.outer,
+		"teams":      teams.geometry.outer,
+		"task-panel": taskApp.layout.overlayRect,
+	}
 }
 
 func TestG11E2TransientGeometryResetsWhenModalIsHidden(t *testing.T) {

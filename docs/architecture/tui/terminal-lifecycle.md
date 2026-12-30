@@ -134,10 +134,10 @@ duplicates the output handle, pins the writer to one OS thread, and invokes
 `CancelSynchronousIo` before closing the duplicate. Unsupported build targets
 fail construction instead of claiming an interrupt guarantee they do not have.
 
-The direct Bubble Tea dependency probes remain intentionally red: an unwrapped
-`io.Writer` can still block quit, panic cleanup, and suspend/release, and Bubble
-Tea still ignores returned writer errors. The wrapped production seam has
-typed write, drain, and interrupt timeout diagnostics; it never restores
+On an otherwise clean exit, Bubble Tea 2.4.2 returns the first write error
+from `Program.Run`. A blocked write can still stall quit, panic cleanup, or
+suspend. The production wrapper bounds these waits, reports write, drain,
+and interrupt timeouts separately, and never restores the terminal
 through a writer that has not stopped. Resize and rapid invalidation retain
 Bubble Tea's one replacement frame plus event-loop backpressure. Engine
 runtime terminal and unresolved-interaction snapshots remain lossless because

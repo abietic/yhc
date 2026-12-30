@@ -60,6 +60,7 @@ type sessionActivityBackground struct {
 }
 
 func (s *sessionActivityBackground) Start() error { s.probe.started.Add(1); return s.probe.startErr }
+
 func (s *sessionActivityBackground) Stop() {
 	s.probe.stopped.Add(1)
 	if s.probe.onStop != nil {

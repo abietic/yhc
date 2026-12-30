@@ -6,7 +6,7 @@ YHC 是用 Go 和 [Eino](https://github.com/cloudwego/eino) 构建的编程助�
 
 ## 先跑一次本地检查
 
-在仓库根目录用 [go.mod](go.mod) 指定的 Go 1.27.0 工具链运行。首次构建可能下载 Go 依赖，下面两条命令都不调用模型。
+在仓库根目录用 [go.mod](go.mod) 指定的 Go 1.27.5 工具链运行。首次构建可能下载 Go 依赖，下面两条命令都不调用模型。
 
 ```sh
 go run ./cmd/yhc version --output-format json

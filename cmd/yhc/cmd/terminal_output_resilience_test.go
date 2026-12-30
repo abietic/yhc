@@ -370,7 +370,7 @@ func (p150QuitModel) View() tea.View {
 	return view
 }
 
-func TestP150WriterErrorIsSilentlyIgnored(t *testing.T) {
+func TestP150WriterErrorReachesProgramCaller(t *testing.T) {
 	sinkErr := errors.New("p150 writer failure")
 	writer := &p150FailingWriter{err: sinkErr}
 	program := tea.NewProgram(
@@ -379,8 +379,8 @@ func TestP150WriterErrorIsSilentlyIgnored(t *testing.T) {
 		tea.WithOutput(writer),
 		tea.WithoutSignals(),
 	)
-	if _, err := program.Run(); err != nil {
-		t.Fatalf("Bubble Tea surfaced writer error unexpectedly: %v", err)
+	if _, err := program.Run(); !errors.Is(err, sinkErr) {
+		t.Fatalf("Program.Run() = %v, want original writer error %v", err, sinkErr)
 	}
 	writer.mu.Lock()
 	writes := writer.writes
@@ -388,7 +388,6 @@ func TestP150WriterErrorIsSilentlyIgnored(t *testing.T) {
 	if writes == 0 {
 		t.Fatal("failing writer was never called")
 	}
-	t.Logf("classified silent_writer_error after %d ignored writes: %v", writes, sinkErr)
 }
 
 func TestP150ResizeAndRapidInvalidationBackpressureIsBounded(t *testing.T) {

@@ -1,21 +1,30 @@
 version: 1
 dependencies:
   - module: charm.land/bubbles/v2
-    version: v2.1.1
-    source_url: https://pkg.go.dev/charm.land/bubbles/v2@v2.1.1
+    version: v2.2.2
+    source_url: https://pkg.go.dev/charm.land/bubbles/v2@v2.2.2
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/charm.land/bubbles/v2@v2.1.1?tab=licenses
+        license_url: https://pkg.go.dev/charm.land/bubbles/v2@v2.2.2?tab=licenses
     compatibility: allow
     notice: none
   - module: charm.land/bubbletea/v2
-    version: v2.0.9
-    source_url: https://pkg.go.dev/charm.land/bubbletea/v2@v2.0.9
+    version: v2.4.2
+    source_url: https://pkg.go.dev/charm.land/bubbletea/v2@v2.4.2
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/charm.land/bubbletea/v2@v2.0.9?tab=licenses
+        license_url: https://pkg.go.dev/charm.land/bubbletea/v2@v2.4.2?tab=licenses
+    compatibility: allow
+    notice: none
+  - module: charm.land/cvt
+    version: v1.1.0
+    source_url: https://pkg.go.dev/charm.land/cvt@v1.1.0
+    licenses:
+      - spdx: Apache-2.0
+        license_file: LICENSE
+        license_url: https://pkg.go.dev/charm.land/cvt@v1.1.0?tab=licenses
     compatibility: allow
     notice: none
   - module: charm.land/glamour/v2
@@ -28,12 +37,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: charm.land/lipgloss/v2
-    version: v2.0.5
-    source_url: https://pkg.go.dev/charm.land/lipgloss/v2@v2.0.5
+    version: v2.1.2
+    source_url: https://pkg.go.dev/charm.land/lipgloss/v2@v2.1.2
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/charm.land/lipgloss/v2@v2.0.5?tab=licenses
+        license_url: https://pkg.go.dev/charm.land/lipgloss/v2@v2.1.2?tab=licenses
     compatibility: allow
     notice: none
   - module: cloud.google.com/go
@@ -73,21 +82,21 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/Azure/azure-sdk-for-go/sdk/azcore
-    version: v1.17.0
-    source_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/azcore@v1.17.0
+    version: v1.24.0
+    source_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/azcore@v1.24.0
     licenses:
       - spdx: MIT
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/azcore@v1.17.0?tab=licenses
+        license_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/azcore@v1.24.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/Azure/azure-sdk-for-go/sdk/internal
-    version: v1.10.0
-    source_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/internal@v1.10.0
+    version: v1.13.0
+    source_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/internal@v1.13.0
     licenses:
       - spdx: MIT
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/internal@v1.10.0?tab=licenses
+        license_url: https://pkg.go.dev/github.com/Azure/azure-sdk-for-go/sdk/internal@v1.13.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/alecthomas/chroma/v2
@@ -122,12 +131,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2
-    version: v1.33.0
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2@v1.33.0
+    version: v1.47.8
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2@v1.47.8
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2@v1.33.0?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2@v1.47.8?tab=licenses
     compatibility: allow
     notice: retain
   - module: github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream
@@ -140,111 +149,120 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/config
-    version: v1.29.1
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/config@v1.29.1
+    version: v1.33.17
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/config@v1.33.17
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/config@v1.29.1?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/config@v1.33.17?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/credentials
-    version: v1.17.54
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/credentials@v1.17.54
+    version: v1.20.17
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/credentials@v1.20.17
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/credentials@v1.17.54?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/credentials@v1.20.17?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/feature/ec2/imds
-    version: v1.16.24
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/feature/ec2/imds@v1.16.24
+    version: v1.20.8
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/feature/ec2/imds@v1.20.8
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/feature/ec2/imds@v1.16.24?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/feature/ec2/imds@v1.20.8?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/internal/configsources
-    version: v1.3.28
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/configsources@v1.3.28
+    version: v1.5.11
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/configsources@v1.5.11
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/configsources@v1.3.28?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/configsources@v1.5.11?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/internal/endpoints/v2
-    version: v2.6.28
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2@v2.6.28
+    version: v2.8.11
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2@v2.8.11
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2@v2.6.28?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2@v2.8.11?tab=licenses
     compatibility: allow
     notice: none
-  - module: github.com/aws/aws-sdk-go-v2/internal/ini
-    version: v1.8.1
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/ini@v1.8.1
+  - module: github.com/aws/aws-sdk-go-v2/internal/v4a
+    version: v1.5.11
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/v4a@v1.5.11
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/ini@v1.8.1?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/internal/v4a@v1.5.11?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding
-    version: v1.12.1
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding@v1.12.1
+    version: v1.13.24
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding@v1.13.24
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding@v1.12.1?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding@v1.13.24?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/service/internal/presigned-url
-    version: v1.12.9
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url@v1.12.9
+    version: v1.14.11
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url@v1.14.11
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url@v1.12.9?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url@v1.14.11?tab=licenses
+    compatibility: allow
+    notice: none
+  - module: github.com/aws/aws-sdk-go-v2/service/signin
+    version: v1.13.0
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/signin@v1.13.0
+    licenses:
+      - spdx: Apache-2.0
+        license_file: LICENSE.txt
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/signin@v1.13.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/service/sso
-    version: v1.24.11
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sso@v1.24.11
+    version: v1.39.4
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sso@v1.39.4
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sso@v1.24.11?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sso@v1.39.4?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/service/ssooidc
-    version: v1.28.10
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/ssooidc@v1.28.10
+    version: v1.44.4
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/ssooidc@v1.44.4
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/ssooidc@v1.28.10?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/ssooidc@v1.44.4?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/aws-sdk-go-v2/service/sts
-    version: v1.33.9
-    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sts@v1.33.9
+    version: v1.51.9
+    source_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sts@v1.51.9
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sts@v1.33.9?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/sts@v1.51.9?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/aws/smithy-go
-    version: v1.24.2
-    source_url: https://pkg.go.dev/github.com/aws/smithy-go@v1.24.2
+    version: v1.28.8
+    source_url: https://pkg.go.dev/github.com/aws/smithy-go@v1.28.8
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/aws/smithy-go@v1.24.2?tab=licenses
+        license_url: https://pkg.go.dev/github.com/aws/smithy-go@v1.28.8?tab=licenses
     compatibility: allow
     notice: retain
   - module: github.com/aymanbagabas/go-osc52/v2
@@ -257,14 +275,18 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/aymanbagabas/go-udiff
-    version: v0.4.1
-    source_url: https://pkg.go.dev/github.com/aymanbagabas/go-udiff@v0.4.1
+    version: v0.4.2
+    source_url: https://pkg.go.dev/github.com/aymanbagabas/go-udiff@v0.4.2
     licenses:
       - spdx: MIT
-        license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/aymanbagabas/go-udiff@v0.4.1?tab=licenses
+        license_file: LICENSE-MIT
+        license_url: https://pkg.go.dev/github.com/aymanbagabas/go-udiff@v0.4.2?tab=licenses
+      - spdx: BSD-3-Clause
+        license_file: LICENSE-BSD
+        license_url: https://pkg.go.dev/github.com/aymanbagabas/go-udiff@v0.4.2?tab=licenses
     compatibility: allow
     notice: none
+    detector_override: mixed-license-scope-reviewed
   - module: github.com/aymerick/douceur
     version: v0.2.0
     source_url: https://pkg.go.dev/github.com/aymerick/douceur@v0.2.0
@@ -281,6 +303,15 @@ dependencies:
       - spdx: BSD-3-Clause
         license_file: LICENSE
         license_url: https://pkg.go.dev/github.com/bahlo/generic-list-go@v0.2.0?tab=licenses
+    compatibility: allow
+    notice: none
+  - module: github.com/bits-and-blooms/bitset
+    version: v1.30.1
+    source_url: https://pkg.go.dev/github.com/bits-and-blooms/bitset@v1.30.1
+    licenses:
+      - spdx: BSD-3-Clause
+        license_file: LICENSE
+        license_url: https://pkg.go.dev/github.com/bits-and-blooms/bitset@v1.30.1?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/buger/jsonparser
@@ -338,21 +369,21 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/charmbracelet/ultraviolet
-    version: v0.0.0-20260703014108-f5a850f9c2b7
-    source_url: https://pkg.go.dev/github.com/charmbracelet/ultraviolet@v0.0.0-20260703014108-f5a850f9c2b7
+    version: v0.0.0-20261229074204-f495e02b24d4
+    source_url: https://pkg.go.dev/github.com/charmbracelet/ultraviolet@v0.0.0-20261229074204-f495e02b24d4
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/charmbracelet/ultraviolet@v0.0.0-20260703014108-f5a850f9c2b7?tab=licenses
+        license_url: https://pkg.go.dev/github.com/charmbracelet/ultraviolet@v0.0.0-20261229074204-f495e02b24d4?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/charmbracelet/x/ansi
-    version: v0.11.7
-    source_url: https://pkg.go.dev/github.com/charmbracelet/x/ansi@v0.11.7
+    version: v0.12.4
+    source_url: https://pkg.go.dev/github.com/charmbracelet/x/ansi@v0.12.4
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/charmbracelet/x/ansi@v0.11.7?tab=licenses
+        license_url: https://pkg.go.dev/github.com/charmbracelet/x/ansi@v0.12.4?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/charmbracelet/x/editor
@@ -400,15 +431,6 @@ dependencies:
         license_url: https://pkg.go.dev/github.com/charmbracelet/x/termios@v0.1.1?tab=licenses
     compatibility: allow
     notice: none
-  - module: github.com/charmbracelet/x/vt
-    version: v0.0.0-20260622091842-6f92603824fb
-    source_url: https://pkg.go.dev/github.com/charmbracelet/x/vt@v0.0.0-20260622091842-6f92603824fb
-    licenses:
-      - spdx: MIT
-        license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/charmbracelet/x/vt@v0.0.0-20260622091842-6f92603824fb?tab=licenses
-    compatibility: allow
-    notice: none
   - module: github.com/charmbracelet/x/windows
     version: v0.2.2
     source_url: https://pkg.go.dev/github.com/charmbracelet/x/windows@v0.2.2
@@ -446,60 +468,59 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/cloudwego/eino
-    version: v0.9.21
-    source_url: https://pkg.go.dev/github.com/cloudwego/eino@v0.9.21
+    version: v0.9.24
+    source_url: https://pkg.go.dev/github.com/cloudwego/eino@v0.9.24
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE-APACHE
-        license_url: https://pkg.go.dev/github.com/cloudwego/eino@v0.9.21?tab=licenses
+        license_url: https://pkg.go.dev/github.com/cloudwego/eino@v0.9.24?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/cloudwego/eino-ext/components/model/agenticark
-    version: v0.2.4
-    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticark@v0.2.4
+    version: v0.2.7
+    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticark@v0.2.7
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticark@v0.2.4?tab=licenses
+        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticark@v0.2.7?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/cloudwego/eino-ext/components/model/agenticclaude
-    version: v0.1.4
-    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticclaude@v0.1.4
+    version: v0.1.7
+    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticclaude@v0.1.7
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticclaude@v0.1.4?tab=licenses
+        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticclaude@v0.1.7?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/cloudwego/eino-ext/components/model/agenticgemini
-    version: v0.2.2
-    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticgemini@v0.2.2
+    version: v0.2.5
+    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticgemini@v0.2.5
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticgemini@v0.2.2?tab=licenses
+        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticgemini@v0.2.5?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/cloudwego/eino-ext/components/model/agenticopenai
-    version: v0.2.4
-    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticopenai@v0.2.4
+    version: v0.2.5
+    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticopenai@v0.2.5
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticopenai@v0.2.4?tab=licenses
+        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticopenai@v0.2.5?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/cloudwego/eino-ext/components/model/agenticqwen
-    version: v0.1.0
-    source_url: https://github.com/cloudwego/eino-ext/tree/95019b303cc63a4149352c48923ad2becee1885d
+    version: v0.1.2
+    source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticqwen@v0.1.2
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://github.com/cloudwego/eino-ext/blob/95019b303cc63a4149352c48923ad2becee1885d/LICENSE
+        license_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/components/model/agenticqwen@v0.1.2?tab=licenses
     compatibility: allow
     notice: none
-    detector_override: upstream-module-archive-omits-license
   - module: github.com/cloudwego/eino-ext/libs/acl/openai
     version: v0.1.18-0.20260924031408-10df7cac3f6d
     source_url: https://pkg.go.dev/github.com/cloudwego/eino-ext/libs/acl/openai@v0.1.18-0.20260924031408-10df7cac3f6d
@@ -528,21 +549,21 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/dlclark/regexp2/v2
-    version: v2.2.1
-    source_url: https://pkg.go.dev/github.com/dlclark/regexp2/v2@v2.2.1
+    version: v2.10.1
+    source_url: https://pkg.go.dev/github.com/dlclark/regexp2/v2@v2.10.1
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/dlclark/regexp2/v2@v2.2.1?tab=licenses
+        license_url: https://pkg.go.dev/github.com/dlclark/regexp2/v2@v2.10.1?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/dustin/go-humanize
-    version: v1.0.1
-    source_url: https://pkg.go.dev/github.com/dustin/go-humanize@v1.0.1
+    version: v1.1.0
+    source_url: https://pkg.go.dev/github.com/dustin/go-humanize@v1.1.0
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/dustin/go-humanize@v1.0.1?tab=licenses
+        license_url: https://pkg.go.dev/github.com/dustin/go-humanize@v1.1.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/eino-contrib/jsonschema
@@ -573,12 +594,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/go-logr/logr
-    version: v1.4.3
-    source_url: https://pkg.go.dev/github.com/go-logr/logr@v1.4.3
+    version: v1.4.4
+    source_url: https://pkg.go.dev/github.com/go-logr/logr@v1.4.4
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/go-logr/logr@v1.4.3?tab=licenses
+        license_url: https://pkg.go.dev/github.com/go-logr/logr@v1.4.4?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/go-logr/stdr
@@ -716,6 +737,22 @@ dependencies:
         license_url: https://pkg.go.dev/github.com/json-iterator/go@v1.1.12?tab=licenses
     compatibility: allow
     notice: none
+  - module: github.com/klauspost/compress
+    version: v1.21.0
+    source_url: https://pkg.go.dev/github.com/klauspost/compress@v1.21.0
+    licenses:
+      - spdx: BSD-3-Clause
+        license_file: LICENSE
+        license_url: https://pkg.go.dev/github.com/klauspost/compress@v1.21.0?tab=licenses
+      - spdx: Apache-2.0
+        license_file: LICENSE
+        license_url: https://pkg.go.dev/github.com/klauspost/compress@v1.21.0?tab=licenses
+      - spdx: MIT
+        license_file: LICENSE
+        license_url: https://pkg.go.dev/github.com/klauspost/compress@v1.21.0?tab=licenses
+    compatibility: allow
+    notice: none
+    detector_override: mixed-license-scope-reviewed
   - module: github.com/klauspost/cpuid/v2
     version: v2.2.9
     source_url: https://pkg.go.dev/github.com/klauspost/cpuid/v2@v2.2.9
@@ -726,12 +763,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/lucasb-eyer/go-colorful
-    version: v1.4.0
-    source_url: https://pkg.go.dev/github.com/lucasb-eyer/go-colorful@v1.4.0
+    version: v1.5.0
+    source_url: https://pkg.go.dev/github.com/lucasb-eyer/go-colorful@v1.5.0
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/lucasb-eyer/go-colorful@v1.4.0?tab=licenses
+        license_url: https://pkg.go.dev/github.com/lucasb-eyer/go-colorful@v1.5.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/mailru/easyjson
@@ -753,12 +790,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/mattn/go-runewidth
-    version: v0.0.24
-    source_url: https://pkg.go.dev/github.com/mattn/go-runewidth@v0.0.24
+    version: v0.0.34
+    source_url: https://pkg.go.dev/github.com/mattn/go-runewidth@v0.0.34
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/mattn/go-runewidth@v0.0.24?tab=licenses
+        license_url: https://pkg.go.dev/github.com/mattn/go-runewidth@v0.0.34?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/meguminnnnnnnnn/go-openai
@@ -874,12 +911,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/rivo/uniseg
-    version: v0.4.7
-    source_url: https://pkg.go.dev/github.com/rivo/uniseg@v0.4.7
+    version: v0.4.8-0.20261110175422-3a370411ca06
+    source_url: https://pkg.go.dev/github.com/rivo/uniseg@v0.4.8-0.20261110175422-3a370411ca06
     licenses:
       - spdx: MIT
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/rivo/uniseg@v0.4.7?tab=licenses
+        license_url: https://pkg.go.dev/github.com/rivo/uniseg@v0.4.8-0.20261110175422-3a370411ca06?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/segmentio/asm
@@ -928,12 +965,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/spf13/pflag
-    version: v1.0.9
-    source_url: https://pkg.go.dev/github.com/spf13/pflag@v1.0.9
+    version: v1.1.0
+    source_url: https://pkg.go.dev/github.com/spf13/pflag@v1.1.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/spf13/pflag@v1.0.9?tab=licenses
+        license_url: https://pkg.go.dev/github.com/spf13/pflag@v1.1.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/standard-webhooks/standard-webhooks/libraries
@@ -946,12 +983,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/tidwall/gjson
-    version: v1.18.0
-    source_url: https://pkg.go.dev/github.com/tidwall/gjson@v1.18.0
+    version: v1.20.6
+    source_url: https://pkg.go.dev/github.com/tidwall/gjson@v1.20.6
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/tidwall/gjson@v1.18.0?tab=licenses
+        license_url: https://pkg.go.dev/github.com/tidwall/gjson@v1.20.6?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/tidwall/match
@@ -964,12 +1001,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/tidwall/pretty
-    version: v1.2.1
-    source_url: https://pkg.go.dev/github.com/tidwall/pretty@v1.2.1
+    version: v1.3.0
+    source_url: https://pkg.go.dev/github.com/tidwall/pretty@v1.3.0
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/tidwall/pretty@v1.2.1?tab=licenses
+        license_url: https://pkg.go.dev/github.com/tidwall/pretty@v1.3.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/tidwall/sjson
@@ -1001,12 +1038,12 @@ dependencies:
     notice: none
     detector_override: upstream-module-archive-omits-license
   - module: github.com/volcengine/volcengine-go-sdk
-    version: v1.2.34
-    source_url: https://pkg.go.dev/github.com/volcengine/volcengine-go-sdk@v1.2.34
+    version: v1.2.80
+    source_url: https://pkg.go.dev/github.com/volcengine/volcengine-go-sdk@v1.2.80
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE.txt
-        license_url: https://pkg.go.dev/github.com/volcengine/volcengine-go-sdk@v1.2.34?tab=licenses
+        license_url: https://pkg.go.dev/github.com/volcengine/volcengine-go-sdk@v1.2.80?tab=licenses
     compatibility: allow
     notice: retain
   - module: github.com/wk8/go-ordered-map/v2
@@ -1019,12 +1056,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/xo/terminfo
-    version: v0.0.0-20220910002029-abceb7e1c41e
-    source_url: https://pkg.go.dev/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e
+    version: v1.0.0
+    source_url: https://pkg.go.dev/github.com/xo/terminfo@v1.0.0
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/xo/terminfo@v0.0.0-20220910002029-abceb7e1c41e?tab=licenses
+        license_url: https://pkg.go.dev/github.com/xo/terminfo@v1.0.0?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/yargevad/filepathx
@@ -1046,12 +1083,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: github.com/yuin/goldmark
-    version: v1.7.17
-    source_url: https://pkg.go.dev/github.com/yuin/goldmark@v1.7.17
+    version: v1.8.8
+    source_url: https://pkg.go.dev/github.com/yuin/goldmark@v1.8.8
     licenses:
       - spdx: MIT
         license_file: LICENSE
-        license_url: https://pkg.go.dev/github.com/yuin/goldmark@v1.7.17?tab=licenses
+        license_url: https://pkg.go.dev/github.com/yuin/goldmark@v1.8.8?tab=licenses
     compatibility: allow
     notice: none
   - module: github.com/yuin/goldmark-emoji
@@ -1064,12 +1101,12 @@ dependencies:
     compatibility: allow
     notice: none
   - module: go.opentelemetry.io/auto/sdk
-    version: v1.2.1
-    source_url: https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.1
+    version: v1.2.2
+    source_url: https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.2
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.1?tab=licenses
+        license_url: https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.2?tab=licenses
     compatibility: allow
     notice: none
   - module: go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc
@@ -1091,30 +1128,39 @@ dependencies:
     compatibility: allow
     notice: none
   - module: go.opentelemetry.io/otel
-    version: v1.44.0
-    source_url: https://pkg.go.dev/go.opentelemetry.io/otel@v1.44.0
+    version: v1.48.0
+    source_url: https://pkg.go.dev/go.opentelemetry.io/otel@v1.48.0
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/go.opentelemetry.io/otel@v1.44.0?tab=licenses
+        license_url: https://pkg.go.dev/go.opentelemetry.io/otel@v1.48.0?tab=licenses
+    compatibility: allow
+    notice: none
+  - module: go.opentelemetry.io/otel/log
+    version: v1.48.0
+    source_url: https://pkg.go.dev/go.opentelemetry.io/otel/log@v1.48.0
+    licenses:
+      - spdx: Apache-2.0
+        license_file: LICENSE
+        license_url: https://pkg.go.dev/go.opentelemetry.io/otel/log@v1.48.0?tab=licenses
     compatibility: allow
     notice: none
   - module: go.opentelemetry.io/otel/metric
-    version: v1.44.0
-    source_url: https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.44.0
+    version: v1.48.0
+    source_url: https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.48.0
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.44.0?tab=licenses
+        license_url: https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.48.0?tab=licenses
     compatibility: allow
     notice: none
   - module: go.opentelemetry.io/otel/trace
-    version: v1.44.0
-    source_url: https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.44.0
+    version: v1.48.0
+    source_url: https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.48.0
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.44.0?tab=licenses
+        license_url: https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.48.0?tab=licenses
     compatibility: allow
     notice: none
   - module: go.yaml.in/yaml/v4
@@ -1137,12 +1183,12 @@ dependencies:
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/crypto
-    version: v0.55.0
-    source_url: https://pkg.go.dev/golang.org/x/crypto@v0.55.0
+    version: v0.62.0
+    source_url: https://pkg.go.dev/golang.org/x/crypto@v0.62.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/crypto@v0.55.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/crypto@v0.62.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
@@ -1157,22 +1203,22 @@ dependencies:
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/image
-    version: v0.43.0
-    source_url: https://pkg.go.dev/golang.org/x/image@v0.43.0
+    version: v0.49.0
+    source_url: https://pkg.go.dev/golang.org/x/image@v0.49.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/image@v0.43.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/image@v0.49.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/net
-    version: v0.58.0
-    source_url: https://pkg.go.dev/golang.org/x/net@v0.58.0
+    version: v0.65.0
+    source_url: https://pkg.go.dev/golang.org/x/net@v0.65.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/net@v0.58.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/net@v0.65.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
@@ -1187,52 +1233,52 @@ dependencies:
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/sync
-    version: v0.22.0
-    source_url: https://pkg.go.dev/golang.org/x/sync@v0.22.0
+    version: v0.25.0
+    source_url: https://pkg.go.dev/golang.org/x/sync@v0.25.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/sync@v0.22.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/sync@v0.25.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/sys
-    version: v0.47.0
-    source_url: https://pkg.go.dev/golang.org/x/sys@v0.47.0
+    version: v0.51.0
+    source_url: https://pkg.go.dev/golang.org/x/sys@v0.51.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/sys@v0.47.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/sys@v0.51.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/term
-    version: v0.45.0
-    source_url: https://pkg.go.dev/golang.org/x/term@v0.45.0
+    version: v0.49.0
+    source_url: https://pkg.go.dev/golang.org/x/term@v0.49.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/term@v0.45.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/term@v0.49.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/text
-    version: v0.41.0
-    source_url: https://pkg.go.dev/golang.org/x/text@v0.41.0
+    version: v0.45.0
+    source_url: https://pkg.go.dev/golang.org/x/text@v0.45.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/text@v0.41.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/text@v0.45.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
   - module: golang.org/x/time
-    version: v0.14.0
-    source_url: https://pkg.go.dev/golang.org/x/time@v0.14.0
+    version: v0.15.0
+    source_url: https://pkg.go.dev/golang.org/x/time@v0.15.0
     licenses:
       - spdx: BSD-3-Clause
         license_file: LICENSE
-        license_url: https://pkg.go.dev/golang.org/x/time@v0.14.0?tab=licenses
+        license_url: https://pkg.go.dev/golang.org/x/time@v0.15.0?tab=licenses
     compatibility: allow
     notice: retain
     detector_override: detector-spdx-classification-reviewed
@@ -1246,12 +1292,12 @@ dependencies:
     compatibility: allow
     notice: retain
   - module: google.golang.org/genai
-    version: v1.36.0
-    source_url: https://pkg.go.dev/google.golang.org/genai@v1.36.0
+    version: v1.85.0
+    source_url: https://pkg.go.dev/google.golang.org/genai@v1.85.0
     licenses:
       - spdx: Apache-2.0
         license_file: LICENSE
-        license_url: https://pkg.go.dev/google.golang.org/genai@v1.36.0?tab=licenses
+        license_url: https://pkg.go.dev/google.golang.org/genai@v1.85.0?tab=licenses
     compatibility: allow
     notice: none
   - module: google.golang.org/genproto/googleapis/rpc

@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 	"github.com/creack/pty"
 	"golang.org/x/term"
 )
@@ -216,11 +216,11 @@ func TestTUITerminalShutdownRestoresTermiosAndKillsOwnedShellTreePTY(t *testing.
 type terminalShutdownPTYOutput struct {
 	mu       sync.Mutex
 	b        []byte
-	emulator *vt.SafeEmulator
+	emulator *cvt.SafeEmulator
 }
 
 func newTerminalShutdownPTYOutput(width, height int) *terminalShutdownPTYOutput {
-	return &terminalShutdownPTYOutput{emulator: vt.NewSafeEmulator(width, height)}
+	return &terminalShutdownPTYOutput{emulator: cvt.NewSafeEmulator(width, height)}
 }
 
 func (o *terminalShutdownPTYOutput) append(value []byte) {
