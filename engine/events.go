@@ -80,6 +80,10 @@ type QueryEvent struct {
 	// For permission requests requiring interactive user input
 	PermissionRequest *PermissionRequestEvent
 
+	// Only the runtime reducer needs the identity of a durable approval.
+	// Provider tool-call IDs alone can recur in a different interrupt.
+	graphDecisionID string
+
 	// For permission decisions that resolve a prior interactive request
 	PermissionResolved *PermissionResolvedEvent
 

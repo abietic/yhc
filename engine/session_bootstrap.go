@@ -259,7 +259,7 @@ func (e *QueryEngine) publishBootstrapTurn(c *RuntimeInputCoordinator) {
 	e.mu.Unlock()
 	identity, _ := e.runtimeIdentitySnapshot()
 	request, waiting := e.projectGraphCheckpoint.ActiveInterrupt()
-	changed, err := e.runtimeState.projectRestoredTurn(identity, pending.restoredTurn, pending.updatedAt, request.RequestID)
+	changed, err := e.runtimeState.projectRestoredTurn(identity, pending.restoredTurn, pending.updatedAt, &request)
 	if err != nil {
 		e.recordRuntimeStateError(err)
 	} else if changed && waiting {

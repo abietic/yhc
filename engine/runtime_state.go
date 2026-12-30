@@ -376,8 +376,9 @@ func (s RuntimeThreadTimingSnapshot) Elapsed(now time.Time) time.Duration {
 
 type runtimeThreadState struct {
 	RuntimeThreadSnapshot
-	liveText      *runtimeLiveText
-	commandTurnID string
+	liveText        *runtimeLiveText
+	commandTurnID   string
+	graphDecisionID string
 }
 
 // The reconnecting workbench needs the full current answer in addition to
@@ -1192,13 +1193,13 @@ func (s *RuntimeStateStore) restoredThreadLocked(identity RuntimeEventEnvelope, 
 // An explicit activation replaces stale graph requests. Live callbacks and
 // in-flight execution remain owned by the process that admitted them.
 func (s *RuntimeStateStore) restoreTurnSnapshot(identity RuntimeEventEnvelope, turn restoredTurn, updatedAt time.Time) error {
-	_, err := s.projectRestoredTurn(identity, turn, updatedAt, "")
+	_, err := s.projectRestoredTurn(identity, turn, updatedAt, nil)
 	return err
 }
 
 // A bootstrap reader can reuse a verified request already in the shared
 // projection. Only emit the request when the projection was replaced.
-func (s *RuntimeStateStore) projectRestoredTurn(identity RuntimeEventEnvelope, turn restoredTurn, updatedAt time.Time, reuseRequestID string) (bool, error) {
+func (s *RuntimeStateStore) projectRestoredTurn(identity RuntimeEventEnvelope, turn restoredTurn, updatedAt time.Time, reuse *projectGraphHITLRequest) (bool, error) {
 	if s == nil || turn.threadStatus == "" {
 		return false, nil
 	}
@@ -1211,13 +1212,15 @@ func (s *RuntimeStateStore) projectRestoredTurn(identity RuntimeEventEnvelope, t
 	if thread.ActiveTurnID != "" && !isRuntimeTerminalStatus(thread.Status) && thread.Status != RuntimeThreadWaitingInput {
 		return false, nil
 	}
-	if reuseRequestID != "" && thread.Status == RuntimeThreadWaitingInput &&
-		thread.PendingInteractions[reuseRequestID].Source == "project_graph" {
+	if reuse != nil && reuse.RequestID != "" && thread.Status == RuntimeThreadWaitingInput &&
+		thread.PendingInteractions[reuse.RequestID].Source == "project_graph" &&
+		thread.graphDecisionID == projectGraphPermissionDecisionItemID(*reuse) {
 		return false, nil
 	}
 	for id, request := range thread.PendingInteractions {
 		if request.Source == "project_graph" {
 			// Activation will reproject only the verified interrupt, if any.
+			thread.graphDecisionID = ""
 			delete(thread.PendingInteractions, id)
 		}
 	}
@@ -2288,6 +2291,9 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 				evt.PermissionRequest.PlanApproval.ReturnMode,
 			)
 		}
+		if evt.PermissionRequest.Source == "project_graph" {
+			thread.graphDecisionID = evt.graphDecisionID
+		}
 		thread.PendingInteractions[evt.PermissionRequest.ToolUseID] = RuntimeInteractionSnapshot{
 			ID:                 evt.PermissionRequest.ToolUseID,
 			Kind:               kind,
@@ -2309,6 +2315,9 @@ func (s *RuntimeStateStore) reduceInteractionLocked(thread *runtimeThreadState, 
 		}
 		thread.Status = RuntimeThreadWaitingInput
 	case EventPermissionResolved:
+		if thread.PendingInteractions[evt.PermissionResolved.ToolUseID].Source == "project_graph" {
+			thread.graphDecisionID = ""
+		}
 		delete(thread.PendingInteractions, evt.PermissionResolved.ToolUseID)
 		if len(thread.PendingInteractions) == 0 &&
 			(!isRuntimeTerminalStatus(thread.Status) ||

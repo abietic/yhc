@@ -123,7 +123,10 @@ func checkAfterPromptRejection(t *testing.T, cfg QueryEngineConfig) {
 
 func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason, want RuntimeThreadStatus, stage string) {
 	if stage == "write" {
-		submitTestTurn(t, dir, backend, reason, time.Now())
+		eng, _, _ := submitTestTurn(t, dir, backend, reason, time.Now())
+		if reason == TerminalWaitingInput {
+			checkSharedGraphRequest(t, turnEndConfig(t, dir, backend, &canonicalScriptModel{}), eng)
+		}
 		return
 	}
 	model := &canonicalScriptModel{}
@@ -207,13 +210,8 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 	}
 	waiting := reason == TerminalWaitingInput
 	if stage == "history" && waiting {
-		cfg.RuntimeState = eng.runtimeState
-		reader := NewQueryEngine(cfg)
-		defer reader.Close()
-		shared := reader.RuntimeSnapshot().Threads[reader.ThreadID()]
-		if shared.LastSequence != thread.LastSequence || len(shared.PendingInteractions) != 1 || reader.RuntimeStateError() != nil {
-			t.Error("second reader duplicated or replaced the shared approval")
-		}
+		checkReusedGraphToolID(t, cfg, eng)
+		checkSharedGraphRequest(t, cfg, eng)
 	}
 	if stage == "history" && !waiting {
 		if thread.LastSequence != 0 || len(thread.Events) != 0 || thread.ActiveTurnID != "" {
@@ -277,6 +275,58 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 		if thread.Status != RuntimeThreadCompleted || len(thread.PendingInteractions) != 0 || thread.LastTerminal != nil ||
 			meta == nil || meta.Status != "completed" || len(meta.PendingRequestIDs) != 0 || model.callCount != 0 {
 			t.Errorf("after external resolution: thread=%s pending=%d last=%+v session=%s calls=%d", thread.Status, len(thread.PendingInteractions), thread.LastTerminal, eng.sessionStatus, model.callCount)
+		}
+	}
+}
+
+func checkSharedGraphRequest(t *testing.T, cfg QueryEngineConfig, eng *QueryEngine) {
+	t.Helper()
+	before := eng.RuntimeSnapshot().Threads[eng.ThreadID()]
+	cfg.RuntimeState = eng.runtimeState
+	reader := NewQueryEngine(cfg)
+	defer reader.Close()
+	shared := reader.RuntimeSnapshot().Threads[reader.ThreadID()]
+	if shared.LastSequence != before.LastSequence || len(shared.PendingInteractions) != 1 || reader.RuntimeStateError() != nil {
+		t.Error("second reader duplicated or replaced the shared approval")
+	}
+}
+
+// A different graph interrupt can reuse a provider's tool-call ID. The
+// retained attention list must describe the checkpoint that will be answered.
+func checkReusedGraphToolID(t *testing.T, cfg QueryEngineConfig, eng *QueryEngine) {
+	t.Helper()
+	current, ok := eng.projectGraphCheckpoint.ActiveInterrupt()
+	if !ok {
+		t.Fatal("missing graph interrupt")
+	}
+	for _, changed := range []string{"invocation", "interrupt", "policy"} {
+		old := current
+		switch changed {
+		case "invocation":
+			old.InvocationDigest = "previous-invocation"
+			old.Input = map[string]any{"target": "previous"}
+		case "interrupt":
+			old.InterruptID = "previous-interrupt"
+		case "policy":
+			old.PolicyRevision = "previous-policy"
+		}
+		previous := NewQueryEngine(turnEndConfig(t, t.TempDir(), "jsonl", &canonicalScriptModel{}))
+		defer previous.Close()
+		previous.reprojectProjectGraphInterrupt(old)
+		before := previous.ThreadAttentionSnapshots()
+		if len(before) != 1 || len(before[0].Requests) != 1 || before[0].Requests[0].Input["target"] != old.Input["target"] {
+			t.Fatal("previous request was not projected")
+		}
+
+		cfg.RuntimeState = previous.runtimeState
+		reader := NewQueryEngine(cfg)
+		defer reader.Close()
+		active, ok := reader.PendingProjectGraphPermissionRequest()
+		pending := reader.ThreadAttentionSnapshots()
+		if !ok || active.ToolUseID != old.RequestID || len(pending) != 1 || len(pending[0].Requests) != 1 ||
+			pending[0].Requests[0].Sequence <= before[0].Requests[0].Sequence ||
+			pending[0].Requests[0].Input["target"] != active.Input["target"] || reader.RuntimeStateError() != nil {
+			t.Errorf("reused a stale approval after %s changed", changed)
 		}
 	}
 }
