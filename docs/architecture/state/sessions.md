@@ -1,7 +1,7 @@
 # 会话发现、导出与恢复
 
 **Status:** current
-**Last verified:** 2026-12-29
+**Last verified:** 2026-12-30
 
 > **Ownership:** 说明只读历史、可继续的会话、分支和清理操作各自需要的证据。
 
@@ -63,7 +63,9 @@ flowchart TD
 
 [恢复后的线程](../../../engine/turn_end_restore_test.go)按持久记录区分完成、失败和取消。已核实的图中断优先恢复为 `waiting_input`。旧进程留下的 `running` 或 `waiting_input` 如果没有可处理的中断或回调，会话记为 `interrupted`，线程显示 `failed`。仅凭状态无法还原原回合的事件序号和完成时间。若审批已在另一进程处理，重新激活会话会移除旧的图请求。
 
-[按会话 ID 启动](../../../engine/session_bootstrap.go)和 `ResumeSession` 都会核对待审批记录与图检查点。缺少任一方或请求身份不符时，引擎拒绝继续执行。暂存恢复要等 `CommitRestoreStaging` 成功后才能展示、答复或领取审批。已经明确撤销的审批和已提交的工具结果按[输入账本的恢复规则](../runtime/input-queue.md)处理。
+[按会话 ID 启动](../../../engine/session_bootstrap.go)时，线程目录也会显示已保存的回合结果，分叉会话保留父线程信息。单独修改权限模式会保留这次结果。若另一进程还持有写锁，读者不会把尚未回答的提示显示为中断。[原进程退出后](../../../engine/session_writer_recovery_test.go)，读者只有取得写锁并确认历史和控制状态仍一致，才能在保存权限时把该回合记为 `interrupted`。
+
+按 ID 启动和 `ResumeSession` 都会核对待审批记录与图检查点。缺少任一方或请求身份不符时，引擎拒绝继续执行。暂存恢复要等 `CommitRestoreStaging` 成功后才能展示、答复或领取审批。已经明确撤销的审批和已提交的工具结果按[输入账本的恢复规则](../runtime/input-queue.md)处理。
 
 等待审批时，最后一条工具调用仍在等决定。重启不会为它补写错误结果或续跑提示。工具执行后若回合已取消或失败，且保存的消息数与转录一致，[历史修复](../../../engine/reload_pairing.go)也不会仅凭末尾的工具结果要求模型继续。
 

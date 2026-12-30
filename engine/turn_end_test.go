@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/abietic/yhc/engine/hooks"
 	"github.com/abietic/yhc/engine/notify"
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
@@ -133,6 +134,11 @@ func submitTestTurn(t *testing.T, dir, backend string, reason TerminalReason, no
 	cfg.NotifyManager.AddHandler(n)
 	var barrier *queuedFollowUpBarrierModel
 	switch reason {
+	case TerminalHookStopped:
+		cfg.HookExecutor = hooks.NewExecutor()
+		cfg.HookExecutor.RegisterUserPromptSubmit(func(context.Context, string) *hooks.UserPromptSubmitHookResult {
+			return &hooks.UserPromptSubmitHookResult{Reject: true, RejectReason: "blocked by policy"}
+		})
 	case TerminalModelError:
 		model.responses = []canonicalModelResponse{{err: errors.New("model refused request")}}
 	case TerminalWaitingInput:
@@ -180,6 +186,7 @@ var submittedTurnCases = []struct {
 }{
 	{TerminalCompleted, RuntimeThreadCompleted, 1},
 	{TerminalModelError, RuntimeThreadFailed, 0},
+	{TerminalHookStopped, RuntimeThreadFailed, 0},
 	{TerminalAbortedStreaming, RuntimeThreadAborted, 0},
 	{TerminalWaitingInput, RuntimeThreadWaitingInput, 0},
 }
@@ -207,6 +214,12 @@ func TestSubmittedTurnEnd(t *testing.T) {
 			}
 			loaded := sessionWriterProjection(t, eng.GetTranscript())
 			meta := session.ReadSessionMetadataFull(loaded)
+			if tc.reason == TerminalHookStopped {
+				messages := eng.GetMessages()
+				if len(messages) != 1 || messages[0].Content != "blocked by policy" || len(loaded.Messages) != 1 || loaded.Messages[0].Content != messages[0].Content {
+					t.Errorf("expected only the hook rejection: memory=%d transcript=%d", len(messages), len(loaded.Messages))
+				}
+			}
 			if meta == nil || meta.Status != string(tc.reason) || meta.MessageCount != len(loaded.Messages) {
 				t.Fatalf("checkpoint does not match terminal %s", tc.reason)
 			}

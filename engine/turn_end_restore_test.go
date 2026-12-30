@@ -6,9 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/session"
 )
@@ -31,11 +36,15 @@ func TestRestoredTurnOutcome(t *testing.T) {
 						return
 					}
 					dir := t.TempDir()
-					stages := []string{"write", "staged", "direct", "command"}
+					stages := []string{"write", "staged", "direct", "command", "history"}
 					if reason == TerminalWaitingInput {
 						stages = append(stages, "binding-retry", "bootstrap")
 					}
-					for _, stage := range append(stages, "reopen") {
+					stages = append(stages, "reopen")
+					if reason == TerminalHookStopped {
+						stages = append(stages, "follow-up")
+					}
+					for _, stage := range stages {
 						if backend == "sqlite" && stage != "write" {
 							if err := os.Remove(filepath.Join(dir, ".yhc-storage", "sqlite-session", goalGraphSession+".jsonl")); err != nil {
 								t.Fatal(err)
@@ -54,6 +63,64 @@ func TestRestoredTurnOutcome(t *testing.T) {
 	}
 }
 
+func TestBootstrapForkIdentity(t *testing.T) {
+	dir := t.TempDir()
+	rec := writeEngineSelectedSession(t, dir, "saved", "old")
+	writeProjectGraphRootTestMetadata(t, rec, &session.SessionMetadataFull{
+		SessionID: "saved", ThreadID: "saved", ParentSessionID: "parent", ParentThreadID: "parent-thread",
+		Status: "completed", MessageCount: 2, CWD: dir,
+	})
+	if err := rec.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	eng := NewQueryEngine(QueryEngineConfig{SessionID: "saved", CWD: dir, TranscriptDir: dir, ChatModel: &canonicalScriptModel{}})
+	defer eng.Close()
+	if thread := eng.RuntimeSnapshot().Threads["saved"]; thread.ParentSessionID != "parent" || thread.ParentThreadID != "parent-thread" {
+		t.Fatal("bootstrap lost fork lineage")
+	}
+	if _, err := eng.ResumeSession(t.Context(), "saved"); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := eng.SubmitMessage(t.Context(), "more")
+	end := drainQueuedFollowUpTerminal(t, events)
+	thread := eng.RuntimeSnapshot().Threads[eng.ThreadID()]
+	if end.Reason != TerminalCompleted || eng.RuntimeStateError() != nil || thread.LastTerminal == nil ||
+		thread.ParentSessionID != "parent" || thread.ParentThreadID != "parent-thread" {
+		t.Errorf("parent=%s/%s terminal=%+v reduction=%v", thread.ParentSessionID, thread.ParentThreadID, end, eng.RuntimeStateError())
+	}
+}
+
+func checkAfterPromptRejection(t *testing.T, cfg QueryEngineConfig) {
+	t.Helper()
+	var requests []string
+	cfg.Model = "test-model"
+	cfg.ChatModel = &funcModel{fn: func(_ context.Context, messages []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+		var buf strings.Builder
+		for _, msg := range messages {
+			buf.WriteString(msg.Content)
+		}
+		requests = append(requests, buf.String())
+		return schema.AssistantMessage("done", nil), nil
+	}}
+	eng := NewQueryEngine(cfg)
+	if len(eng.GetMessages()) != 1 || len(backgroundMessageStrings(eng.GetMessages())) != 0 {
+		t.Error("rejection must stay in history but out of background prompts")
+	}
+	events, _ := eng.SubmitMessage(t.Context(), "allowed follow-up")
+	if end := drainQueuedFollowUpTerminal(t, events); end.Reason != TerminalCompleted || len(requests) != 1 {
+		t.Fatalf("after rejection: %+v requests=%d", end, len(requests))
+	}
+	assertSingleCommandResultThenTerminal(t, drainRuntimeEvents(t, eng, "/compact"), CommandResultSucceeded)
+	if len(requests) != 2 {
+		t.Fatalf("expected follow-up and compact, got %d model requests", len(requests))
+	}
+	for i, request := range requests {
+		if !strings.Contains(request, "allowed follow-up") || strings.Contains(request, "blocked by policy") {
+			t.Errorf("incorrect model context on request %d", i)
+		}
+	}
+}
+
 func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason, want RuntimeThreadStatus, stage string) {
 	if stage == "write" {
 		submitTestTurn(t, dir, backend, reason, time.Now())
@@ -61,7 +128,19 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 	}
 	model := &canonicalScriptModel{}
 	cfg := turnEndConfig(t, dir, backend, model)
-	if stage != "bootstrap" {
+	if stage == "follow-up" {
+		checkAfterPromptRejection(t, cfg)
+		return
+	}
+	if stage == "resolve" {
+		// A retained store still describes the outcome before another host
+		// started this approval. Opening by ID must make it answerable.
+		cfg.RuntimeState = NewRuntimeStateStore()
+		identity := RuntimeEventEnvelope{SessionID: goalGraphSession, ThreadID: goalGraphSession}
+		if err := cfg.RuntimeState.restoreTurnSnapshot(identity, decideRestoredTurn("completed", false, false), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	} else if stage != "bootstrap" && stage != "history" {
 		cfg.SessionID = "restore-host"
 	}
 	if stage == "binding-retry" {
@@ -92,7 +171,7 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 		if last := events[2]; last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalCompleted {
 			t.Fatalf("command terminal=%+v on %s", last.TerminalInfo, last.SessionID)
 		}
-	} else {
+	} else if stage != "history" && stage != "resolve" {
 		if _, err := eng.ResumeSession(t.Context(), goalGraphSession); err != nil {
 			t.Fatal(err)
 		}
@@ -127,6 +206,29 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 		t.Errorf("thread=%s catalog=%s want %s", thread.Status, catalogStatus, want)
 	}
 	waiting := reason == TerminalWaitingInput
+	if stage == "history" && waiting {
+		cfg.RuntimeState = eng.runtimeState
+		reader := NewQueryEngine(cfg)
+		defer reader.Close()
+		shared := reader.RuntimeSnapshot().Threads[reader.ThreadID()]
+		if shared.LastSequence != thread.LastSequence || len(shared.PendingInteractions) != 1 || reader.RuntimeStateError() != nil {
+			t.Error("second reader duplicated or replaced the shared approval")
+		}
+	}
+	if stage == "history" && !waiting {
+		if thread.LastSequence != 0 || len(thread.Events) != 0 || thread.ActiveTurnID != "" {
+			t.Error("history-only open synthesized a turn")
+		}
+		// A standalone control write must not turn the saved outcome into
+		// the constructor's default. Later readers check the new revision.
+		if err := eng.SetPermissionMode(permission.ModeAcceptEdits); err != nil {
+			t.Fatal(err)
+		}
+		saved := session.ReadSessionMetadataFull(sessionWriterProjection(t, eng.GetTranscript()))
+		if saved == nil || saved.Status != string(reason) || saved.PermissionMode != string(permission.ModeAcceptEdits) {
+			t.Error("permission change did not preserve the saved outcome")
+		}
+	}
 	if waiting && stage == "staged" {
 		if request, ok := eng.PendingProjectGraphPermissionRequest(); !ok || request.ToolUseID != "wait" {
 			t.Fatal("verified approval unavailable after staging commit")
@@ -140,8 +242,17 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 			t.Fatal("could not deny the pending request")
 		}
 		events, _ := eng.SubmitRuntimeItem(t.Context(), mustClaimGraphDecision(t, eng))
-		if terminal := drainQueuedFollowUpTerminal(t, events); terminal.Reason != TerminalCompleted {
-			t.Fatal(terminal)
+		var resolved, completed int
+		for event := range events {
+			if event.Type == EventPermissionResolved {
+				resolved++
+			}
+			if event.Type == EventTerminal && event.TerminalInfo.Reason == TerminalCompleted {
+				completed++
+			}
+		}
+		if resolved != 1 || completed != 1 || eng.RuntimeStateError() != nil {
+			t.Errorf("resolved=%d completed=%d reduction=%v", resolved, completed, eng.RuntimeStateError())
 		}
 	}
 	if waiting && stage == "reopen" {
@@ -151,6 +262,12 @@ func checkRestoredTurn(t *testing.T, dir, backend string, reason TerminalReason,
 		out, err := sessionWriterChild(ctx, t.Name(), dir, backend, string(reason), "resolve").CombinedOutput()
 		if err != nil {
 			t.Fatalf("resolve: %v\n%s", err, out)
+		}
+		cfg.SessionID, cfg.RuntimeState = goalGraphSession, eng.runtimeState
+		reader := NewQueryEngine(cfg)
+		defer reader.Close()
+		if shared := reader.RuntimeSnapshot().Threads[goalGraphSession]; shared.Status != RuntimeThreadCompleted || len(shared.PendingInteractions) != 0 {
+			t.Error("shared store retained externally resolved approval")
 		}
 		if _, err := eng.ResumeSession(t.Context(), goalGraphSession); err != nil {
 			t.Fatal(err)

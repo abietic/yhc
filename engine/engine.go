@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1212,7 +1213,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				rejectionExtra = make(map[string]any)
 			}
 			rejectionExtra["is_meta"] = true
-			rejectionExtra["attachment_kind"] = "user_prompt_hook_rejection"
+			rejectionExtra["attachment_kind"] = promptRejectionKind
 			rejection := &schema.Message{
 				Role: schema.User, Content: reason, Extra: rejectionExtra,
 			}
@@ -1232,6 +1233,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				})
 				return
 			}
+			// The transcript contains the notice, never the rejected prompt.
+			// The terminal checkpoint and any subsequent write use this history.
+			e.mu.Lock()
+			e.messages = append(e.messages, rejection)
+			e.mu.Unlock()
 			if initialRuntimeItemID != "" {
 				emitter.Emit(QueryEvent{
 					Type: EventCommandLifecycle,
@@ -1321,6 +1327,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			Content: basePrompt,
 		}
 
+		modelMessages := withoutPromptRejections(baseMessages)
 		toolCtx := &ToolUseContext{
 			AgentID:   e.config.AgentID,
 			SessionID: e.config.SessionID,
@@ -1343,7 +1350,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			},
 			AbortController:         turnAbortController,
 			ReadFileState:           e.fileStateCache,
-			Messages:                baseMessages,
+			Messages:                modelMessages,
 			ContentReplacementState: e.contentReplacementState,
 		}
 
@@ -1514,7 +1521,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		params := QueryParams{
 			RuntimeProfile:          e.config.RuntimeProfile,
 			RunUsage:                e.config.RunUsage,
-			Messages:                baseMessages,
+			Messages:                modelMessages,
 			SystemPrompt:            systemPrompt,
 			SessionID:               e.config.SessionID,
 			UserContext:             userContext,
@@ -1926,7 +1933,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			// Mirrors reference query.ts post-terminal stop hook phase.
 			stopHookCtx := &hooks.StopHookContext{
 				Reason:    mapTerminalToStopReason(end.terminal.Reason),
-				Messages:  finalMessages,
+				Messages:  withoutPromptRejections(finalMessages),
 				TurnCount: end.terminal.TurnCount,
 				ModelName: e.config.Model,
 				SessionID: e.config.SessionID,
@@ -2418,7 +2425,22 @@ func lastAssistantContent(msgs []*schema.Message) string {
 	return ""
 }
 
+const promptRejectionKind = "user_prompt_hook_rejection"
+
+// Rejections count toward durable history. Exclude them before compaction,
+// tool review and model calls without changing transcript indexes.
+func withoutPromptRejections(messages []*schema.Message) []*schema.Message {
+	rejected := func(msg *schema.Message) bool {
+		return msg != nil && msg.Role == schema.User && msg.Extra["attachment_kind"] == promptRejectionKind
+	}
+	if !slices.ContainsFunc(messages, rejected) {
+		return messages
+	}
+	return slices.DeleteFunc(slices.Clone(messages), rejected)
+}
+
 func backgroundMessageStrings(messages []*schema.Message) []string {
+	messages = withoutPromptRejections(messages)
 	const maxMessages = 80
 	if len(messages) > maxMessages {
 		messages = messages[len(messages)-maxMessages:]
@@ -2726,9 +2748,7 @@ func (e *QueryEngine) GeneratePermissionExplanation(
 	toolInput map[string]any,
 	toolDescription string,
 ) (*permission.Explanation, error) {
-	e.mu.Lock()
-	messages := append([]*schema.Message(nil), e.messages...)
-	e.mu.Unlock()
+	messages := withoutPromptRejections(e.GetMessages())
 	providerUsage, err := e.providerUsageForPotentialGoalCall()
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -3165,7 +3185,7 @@ func (e *QueryEngine) evaluateInvocationPolicy(
 		decision, classifyErr := permission.ClassifyToolUse(ctx, &permission.ClassifierConfig{
 			ChatModel:     e.config.ChatModel,
 			ProviderUsage: providerUsage,
-		}, canonicalToolName, input, e.GetMessages())
+		}, canonicalToolName, input, withoutPromptRejections(e.GetMessages()))
 		if classifyErr != nil || decision == permission.ClassifierAsk {
 			ReportClassifierStatusCleared(ctx, toolName)
 		} else {

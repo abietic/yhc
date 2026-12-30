@@ -186,6 +186,7 @@ func (e *QueryEngine) guardSessionWriterLocked(c *RuntimeInputCoordinator) (func
 		}
 		return nil, err
 	}
+	e.publishBootstrapTurn(c)
 	return release, nil
 }
 

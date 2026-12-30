@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,7 +93,7 @@ func TestSessionWriterRecovery(t *testing.T) {
 					dir := t.TempDir()
 					stages := []string{"stale", "open", "reopen"}
 					if cut == "crash" {
-						stages = []string{"stale", "staged", "open", "reopen"}
+						stages = []string{"stale", "history", "staged", "open", "reopen"}
 					}
 					for _, stage := range stages {
 						if backend == "sqlite" && stage != "stale" {
@@ -111,6 +112,64 @@ func TestSessionWriterRecovery(t *testing.T) {
 						}
 					}
 				})
+			}
+		})
+	}
+}
+
+// The reader opens during the model call, then acquires the same revision
+// after the writer dies. A control edit must not erase the interrupted turn.
+func TestSessionWriterTakeover(t *testing.T) {
+	for _, backend := range []string{"jsonl", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			if backend == "sqlite" {
+				if _, err := exec.LookPath("python3"); err != nil {
+					t.Skip("bundled SQLite provider requires Python 3")
+				}
+			}
+			dir := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			cmd := sessionWriterChild(ctx, "TestSessionWriterRecovery", dir, backend, "takeover", "stale")
+			cmd.Stderr = os.Stderr
+			start, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stop, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			var signal [1]byte
+			if _, err := io.ReadFull(start, signal[:]); err != nil || signal[0] != '!' {
+				stop.Close()
+				t.Fatalf("writer failed to start: %v, %v", err, cmd.Wait())
+			}
+			cfg := turnEndConfig(t, dir, backend, &canonicalScriptModel{})
+			reader := NewQueryEngine(cfg)
+			defer reader.Close()
+			if thread := reader.RuntimeSnapshot().Threads[reader.ThreadID()]; isRuntimeTerminalStatus(thread.Status) {
+				t.Errorf("announced %s while writer is live", thread.Status)
+			}
+			stop.Close()
+			if exit, ok := errors.AsType[*exec.ExitError](cmd.Wait()); !ok || exit.ExitCode() != goalGraphExit {
+				t.Fatal("writer missed interruption")
+			}
+			if err := reader.SetPermissionMode(permission.ModeAcceptEdits); err != nil {
+				t.Fatal(err)
+			}
+			if thread := reader.RuntimeSnapshot().Threads[reader.ThreadID()]; thread.Status != RuntimeThreadFailed || thread.LastTerminal != nil {
+				t.Errorf("reader after takeover: status=%s terminal=%+v", thread.Status, thread.LastTerminal)
+			}
+			next := NewQueryEngine(cfg)
+			defer next.Close()
+			meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, next.GetTranscript()))
+			if meta == nil || meta.Status != "interrupted" || meta.PermissionMode != string(permission.ModeAcceptEdits) ||
+				next.RuntimeSnapshot().Threads[next.ThreadID()].Status != RuntimeThreadFailed {
+				t.Errorf("control edit lost interrupted outcome: %s", next.sessionStatus)
 			}
 		})
 	}
@@ -160,6 +219,22 @@ func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
 		verifyCompetingSessionWriter(t, config)
 		return
 	}
+	if stage == "history" {
+		eng := NewQueryEngine(config)
+		rec := eng.GetTranscript()
+		before := sessionWriterProjection(t, rec)
+		thread := eng.RuntimeSnapshot().Threads[eng.ThreadID()]
+		if eng.sessionStatus != "interrupted" || thread.Status != RuntimeThreadFailed || thread.LastTerminal != nil || model.callCount != 0 {
+			t.Errorf("unanswered prompt: session=%s thread=%s terminal=%+v calls=%d", eng.sessionStatus, thread.Status, thread.LastTerminal, model.callCount)
+		}
+		eng.Close()
+		next := NewQueryEngine(config)
+		defer next.Close()
+		if after := sessionWriterProjection(t, next.GetTranscript()); after.Revision != before.Revision {
+			t.Error("passive open rewrote the interrupted session")
+		}
+		return
+	}
 	if stage == "stale" {
 		eng := NewQueryEngine(config)
 		defer eng.Close()
@@ -167,7 +242,7 @@ func runSessionWriter(t *testing.T, dir, backend, cut, stage string) {
 		if terminal := drainQueuedFollowUpTerminal(t, events); terminal.Reason != TerminalCompleted {
 			t.Fatal(terminal)
 		}
-		if cut == "busy" || cut == "crash" || cut == "legacy" {
+		if cut == "busy" || cut == "crash" || cut == "takeover" || cut == "legacy" {
 			testBusySessionWriter(t, dir, backend, cut, config)
 			return
 		}
@@ -498,6 +573,11 @@ func testBusySessionWriter(t *testing.T, dir, backend, cut string, config QueryE
 		close(model.firstRelease)
 		t.Fatal("owner did not reach the model")
 	}
+	if cut == "takeover" {
+		_, _ = os.Stdout.WriteString("!")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(goalGraphExit)
+	}
 	if cut == "crash" {
 		os.Exit(goalGraphExit)
 	}
@@ -602,6 +682,11 @@ func TestSessionWriterRestoreWhileForkWaitsForPlan(t *testing.T) {
 
 func verifyCompetingSessionWriter(t *testing.T, config QueryEngineConfig) {
 	t.Helper()
+	reader := NewQueryEngine(config)
+	if thread := reader.RuntimeSnapshot().Threads[reader.ThreadID()]; isRuntimeTerminalStatus(thread.Status) {
+		t.Errorf("passive reader announced %s while writer is live", thread.Status)
+	}
+	reader.Close()
 	config.SessionID = "competitor"
 	other := NewQueryEngine(config)
 	defer other.Close()

@@ -1192,17 +1192,28 @@ func (s *RuntimeStateStore) restoredThreadLocked(identity RuntimeEventEnvelope, 
 // An explicit activation replaces stale graph requests. Live callbacks and
 // in-flight execution remain owned by the process that admitted them.
 func (s *RuntimeStateStore) restoreTurnSnapshot(identity RuntimeEventEnvelope, turn restoredTurn, updatedAt time.Time) error {
+	_, err := s.projectRestoredTurn(identity, turn, updatedAt, "")
+	return err
+}
+
+// A bootstrap reader can reuse a verified request already in the shared
+// projection. Only emit the request when the projection was replaced.
+func (s *RuntimeStateStore) projectRestoredTurn(identity RuntimeEventEnvelope, turn restoredTurn, updatedAt time.Time, reuseRequestID string) (bool, error) {
 	if s == nil || turn.threadStatus == "" {
-		return nil
+		return false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	thread, err := s.restoredThreadLocked(identity, updatedAt)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if thread.ActiveTurnID != "" && !isRuntimeTerminalStatus(thread.Status) && thread.Status != RuntimeThreadWaitingInput {
-		return nil
+		return false, nil
+	}
+	if reuseRequestID != "" && thread.Status == RuntimeThreadWaitingInput &&
+		thread.PendingInteractions[reuseRequestID].Source == "project_graph" {
+		return false, nil
 	}
 	for id, request := range thread.PendingInteractions {
 		if request.Source == "project_graph" {
@@ -1223,7 +1234,7 @@ func (s *RuntimeStateStore) restoreTurnSnapshot(identity RuntimeEventEnvelope, t
 	}
 	thread.Revision++
 	s.revision++
-	return nil
+	return true, nil
 }
 
 // RestorePlanSnapshot installs the durable Plan read model without replaying a
