@@ -56,6 +56,12 @@ func (e *QueryEngine) bindSessionWorktree(projectRoot, sourceDir, ownerSessionID
 			ProjectRoot:    projectRoot,
 			Clock:          e.config.Clock,
 			TransitionSink: e.reduceWorktreeLifecycleTransition,
+			RestoreSnapshot: func(record worktree.RecoveryRecord) error {
+				e.mu.Lock()
+				state := e.runtimeState
+				e.mu.Unlock()
+				return state.RestoreWorktreeSnapshots([]worktree.RecoveryRecord{record})
+			},
 		}),
 		sourceDir:      sourceDir,
 		ownerSessionID: ownerSessionID,

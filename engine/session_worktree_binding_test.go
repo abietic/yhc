@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/worktree"
@@ -65,6 +67,86 @@ func TestSessionWorktreeBindingPublishesTargetOnlyAfterRestoreCommit(t *testing.
 			t.Fatal("aborting staging published target memory or worktrees")
 		}
 	})
+}
+
+func TestAgentWorktreeCleanupCannotRaceExecution(t *testing.T) {
+	project := newEngineWorktreeProject(t)
+	runner := tools.NewAgentRunner(1)
+	runner.SetOutputDir(filepath.Join(t.TempDir(), "agent-output"))
+	var engine *QueryEngine
+	const id = "active-agent"
+	model := &funcModel{fn: func(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+		agent, found := runner.GetAgentSnapshot(id)
+		if !found || agent.Worktree == nil {
+			return nil, os.ErrNotExist
+		}
+		wait, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		if _, err := engine.RetryAgentWorktreeCleanup(wait, id); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("cleanup did not wait for executor: %v", err)
+		}
+		record, found, err := engine.WorktreeLifecycleService().Get(ctx, agent.Worktree.RecordID)
+		if err != nil || !found || record.State != worktree.StateReady {
+			t.Errorf("active record changed: %s, %v", record.State, err)
+		}
+		if _, err := os.Stat(filepath.Join(agent.Worktree.Path, "tracked.txt")); err != nil {
+			return nil, err
+		}
+		return &schema.Message{Role: schema.Assistant, Content: "done"}, nil
+	}}
+	engine = NewQueryEngine(QueryEngineConfig{
+		SessionID: "parent", ThreadID: "parent", CWD: project, TranscriptDir: t.TempDir(),
+		ChatModel: model, ToolRegistry: tools.NewBuiltinRegistry(), AgentRunner: runner,
+	})
+	t.Cleanup(engine.Close)
+	ctx := tools.WithAgentExecutor(tools.WithAgentRunner(t.Context(), runner), engine.currentSubagentExecutor())
+	result, err := tools.RunAgent(ctx, runner, tools.AgentExecOptions{
+		AgentID: id, ParentSessionID: "parent", ParentThreadID: "parent",
+		Task: "use the worktree", Isolation: "worktree",
+	})
+	if err != nil || result.Worktree == nil || result.Worktree.State != worktree.StateRemoved {
+		t.Fatalf("agent finalization: %+v, %v", result, err)
+	}
+}
+
+type rejectWorktreeLaunch struct {
+	*SubAgentExecutor
+	recordID string
+}
+
+func (e *rejectWorktreeLaunch) RecordAgentLaunch(_ context.Context, launch tools.AgentLaunchSnapshot) error {
+	e.recordID = launch.Worktree.RecordID
+	return errors.New("reject prepared worktree launch")
+}
+
+func TestAgentWorktreeRejectedLaunchReleasesExecution(t *testing.T) {
+	project := newEngineWorktreeProject(t)
+	runner := tools.NewAgentRunner(1)
+	runner.SetOutputDir(t.TempDir())
+	engine := NewQueryEngine(QueryEngineConfig{
+		SessionID: "parent", ThreadID: "parent", CWD: project, TranscriptDir: t.TempDir(),
+		ChatModel: &fixedResponseModel{response: "unused"}, ToolRegistry: tools.NewBuiltinRegistry(), AgentRunner: runner,
+	})
+	t.Cleanup(engine.Close)
+	executor := &rejectWorktreeLaunch{SubAgentExecutor: engine.currentSubagentExecutor()}
+	ctx := tools.WithAgentExecutor(tools.WithAgentRunner(t.Context(), runner), executor)
+	_, err := tools.RunAgent(ctx, runner, tools.AgentExecOptions{
+		AgentID: "rejected", ParentSessionID: "parent", ParentThreadID: "parent",
+		Task: "reject launch", Isolation: "worktree",
+	})
+	if err == nil || !strings.Contains(err.Error(), "reject prepared worktree launch") {
+		t.Fatalf("launch: %v", err)
+	}
+	service := engine.WorktreeLifecycleService()
+	record, found, err := service.Get(ctx, executor.recordID)
+	if err != nil || !found || record.State != worktree.StateRemoved {
+		t.Fatalf("abandoned checkout: %s, %v", record.State, err)
+	}
+	check, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if _, err := service.RetryCleanup(check, record.ID, record.Owner); err != nil {
+		t.Fatalf("rejected launch still holds the checkout: %v", err)
+	}
 }
 
 func TestSessionWorktreeBindingForkPreservesSourceAgentWorktree(t *testing.T) {

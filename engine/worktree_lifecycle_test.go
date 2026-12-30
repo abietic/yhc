@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -89,6 +90,76 @@ func TestQueryEngineWorktreeLifecycleReducesCommittedRecords(t *testing.T) {
 		projected.RecordRevision != removed.Revision ||
 		projected.Sequence != 5 {
 		t.Fatalf("removed projection = %#v", projected)
+	}
+}
+
+// A running engine can miss another process's transitions. Its next local
+// event must still start at the durable predecessor, without replay events.
+func TestWorktreeCleanupRefreshesOpenEngineAcrossProcesses(t *testing.T) {
+	owner := testRuntimeWorktreeOwner()
+	if id := os.Getenv("YHC_TEST_WORKTREE_CLEANUP_ID"); id != "" {
+		root, err := os.Getwd()
+		if err != nil || root != os.Getenv("YHC_TEST_WORKTREE_PROJECT") {
+			t.Fatal("expected isolated child repository")
+		}
+		stop := os.Getenv("YHC_TEST_WORKTREE_STOP") == "removing"
+		interrupted := errors.New("stop after durable Removing")
+		other := worktree.NewService(worktree.ServiceConfig{
+			ProjectRoot: root,
+			TransitionSink: func(_ context.Context, transition worktree.Transition) error {
+				if stop && transition.Record.State == worktree.StateRemoving {
+					return interrupted
+				}
+				return nil
+			},
+		})
+		_, err = other.Remove(t.Context(), id, owner)
+		if stop && !errors.Is(err, interrupted) || !stop && err != nil {
+			t.Fatalf("child cleanup: %v", err)
+		}
+		return
+	}
+	for _, cut := range []string{"removing", "removed"} {
+		t.Run(cut, func(t *testing.T) {
+			root := newEngineWorktreeProject(t)
+			engine := NewQueryEngine(QueryEngineConfig{
+				SessionID: owner.ParentSessionID, ThreadID: owner.ParentThreadID, CWD: root, MemoryProjectRoot: root,
+			})
+			t.Cleanup(engine.Close)
+			service := engine.WorktreeLifecycleService()
+			record, err := service.Create(t.Context(), worktree.CreateRequest{Owner: owner})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorktreeCleanupRefreshesOpenEngineAcrossProcesses$")
+			cmd.Dir = record.RepoRoot
+			home := t.TempDir()
+			cmd.Env = []string{
+				"YHC_TEST_WORKTREE_CLEANUP_ID=" + record.ID, "YHC_TEST_WORKTREE_STOP=" + cut,
+				"YHC_TEST_WORKTREE_PROJECT=" + record.RepoRoot, "GIT_CONFIG_NOSYSTEM=1",
+				"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + home, "TMP=" + home, "TEMP=" + home,
+				"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("child cleanup: %v %s", err, out)
+			}
+			before := engine.RuntimeSnapshot()
+			if before.Worktrees[record.ID].State != worktree.StateReady {
+				t.Fatal("expected stale Ready snapshot")
+			}
+			result, err := service.RetryCleanup(ctx, record.ID, owner)
+			after := engine.RuntimeSnapshot()
+			projected := after.Worktrees[record.ID]
+			if err != nil || result.State != worktree.StateRemoved || projected.State != result.State ||
+				projected.RecordRevision != result.Revision {
+				t.Fatalf("cleanup state=%s revision=%d projected=%+v err=%v", result.State, result.Revision, projected, err)
+			}
+			if cut == "removed" && after.Threads[owner.ThreadID].LastSequence != before.Threads[owner.ThreadID].LastSequence {
+				t.Fatal("already completed cleanup emitted a synthetic event")
+			}
+		})
 	}
 }
 
