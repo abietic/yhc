@@ -1062,20 +1062,10 @@ func projectGraphPresentationToolName(request projectGraphHITLRequest) string {
 	return strings.TrimSpace(request.CanonicalToolName)
 }
 
-func (e *QueryEngine) reprojectProjectGraphInterrupt(
-	request projectGraphHITLRequest,
-) {
-	if e == nil {
-		return
-	}
-	turnID := "restored-project-graph-" + request.RequestID
-	request.Presentation = normalizedPermissionPresentation(
-		request.Kind,
-		projectGraphPresentationToolName(request),
-		request.Presentation,
-	)
-	e.decorateRuntimeEvent(turnID, QueryEvent{
-		Type: EventPermissionRequest,
+func graphPermissionRequestEvent(request projectGraphHITLRequest) QueryEvent {
+	return QueryEvent{
+		Type:            EventPermissionRequest,
+		graphDecisionID: projectGraphPermissionDecisionItemID(request),
 		PermissionRequest: &PermissionRequestEvent{
 			ToolName:           request.ToolName,
 			CanonicalToolName:  request.CanonicalToolName,
@@ -1089,7 +1079,22 @@ func (e *QueryEngine) reprojectProjectGraphInterrupt(
 			Presentation:       clonePermissionPresentation(request.Presentation),
 			DecisionConstraint: request.DecisionConstraint,
 		},
-	})
+	}
+}
+
+func (e *QueryEngine) reprojectProjectGraphInterrupt(
+	request projectGraphHITLRequest,
+) {
+	if e == nil {
+		return
+	}
+	turnID := "restored-project-graph-" + request.RequestID
+	request.Presentation = normalizedPermissionPresentation(
+		request.Kind,
+		projectGraphPresentationToolName(request),
+		request.Presentation,
+	)
+	e.decorateRuntimeEvent(turnID, graphPermissionRequestEvent(request))
 	terminal := Terminal{Reason: TerminalWaitingInput}
 	e.decorateRuntimeEvent(turnID, QueryEvent{
 		Type:         EventTerminal,

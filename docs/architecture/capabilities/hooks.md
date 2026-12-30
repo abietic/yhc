@@ -1,7 +1,7 @@
 # Hook 的触发、阻断与清理
 
 **Status:** current
-**Last verified:** 2026-12-24
+**Last verified:** 2026-12-30
 
 > **Ownership:** `engine/hooks.Executor` 执行 Hook，`QueryEngine` 和 ProjectGraph 把结果纳入当前回合。
 
@@ -50,9 +50,7 @@ spawn; asynchronous hooks retain the snapshot captured at dispatch even after
 the launching turn ends. The current adapter is explicitly `disabled` and
 preserves ambient host authority, so this binding is not OS containment.
 
-User-prompt hooks run before normal turn submission. A rejected prompt does not
-enter ProjectGraph; an updated prompt and additional context become the
-submitted input.
+`UserPromptSubmit` 在回合提交前运行。Hook 改写的提示和补充的上下文会进入 ProjectGraph。若 Hook 拒绝提交，[引擎](../../../engine/engine.go)只把拒绝说明写入会话历史，并把它计入检查点的消息数，原提示不会提交给模型。[重启后](../../../engine/turn_end_restore_test.go)仍可回看说明，后续提问、后台请求和 `/compact` 生成摘要时都会排除它。
 
 Registration deep-clones the shell-hook configuration under the executor lock.
 Tool and prompt execution, plus read-only `/hooks` inspection, each consume a
