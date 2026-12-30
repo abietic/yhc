@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-24
+**Last verified:** 2026-12-31
 
 > **Ownership:** 说明哪些检查随差异变化，怎样验证即将推送的提交，以及检查失败后从哪里继续。
 
@@ -172,6 +172,18 @@ scripts/go-cache make verify-focused
 ```
 
 只想重新执行测试时用 `-count=1`，仍能复用编译结果。专门测冷构建时，每轮单独运行 `scripts/go-cache --isolated go test -count=1 ./internal/buildinfo`。它创建空缓存，中断或终止时停止任务，退出时清理目录。报告留在外面，模块下载另算。强制杀进程或主机崩溃可能留下目录。已有评测器沿用自身隔离方式。
+
+## 只读预览 Go 改写建议
+
+在仓库根目录运行 `scripts/go-cache make go-fix-preview`。默认查看 `./...` 的 `stringsseq`、`mapsloop`、`newexpr` 和 `errorsastype`。可以缩小范围，多个规则或包用空格隔开。
+
+```sh
+scripts/go-cache make go-fix-preview GO_FIX_RULES="stringsseq stringscut" GO_FIX_PACKAGES="./tools ./engine/commands"
+```
+
+[预览目标](../../Makefile)用 `go vet` 调用当前工具链的 `fix` 分析器，关闭写入并输出 JSON 诊断。仅有改写建议时命令成功。包加载、类型检查或工具执行失败时，命令返回非零。即使退出码为 0，也要查看 JSON 中的 `error` 字段，分析器自身的错误可能只在那里报告。它不加入 CI 或提交门禁。规则限于目标列出的名称，包参数使用 `.` 或 `./` 开头的本地路径。
+
+要看补丁文本，可单独执行 `scripts/go-cache go fix -diff -stringsseq ./tools`。该命令有差异也返回非零，需同时看标准错误。采纳前核对边界行为，例如末尾空行、映射覆盖顺序和指针零值。实际修改后重新运行 [提交验证](#从改动到推送)。若改动涉及发布策略中的行号，再运行 `make publication-check-policy publication-scan-expression PUBLICATION_ROOT=.`。
 
 ## 其他维护工具
 
