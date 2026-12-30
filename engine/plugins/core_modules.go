@@ -471,6 +471,7 @@ func (p *RuntimeProfile) DesktopRenderer() string {
 }
 func (p *RuntimeProfile) CoreSelection() CoreSelection         { return p.compiled().core }
 func (p *RuntimeProfile) TraversalProvider() TraversalProvider { return p.compiled().providers.query }
+
 func (p *RuntimeProfile) PermissionProvider() PermissionProvider {
 	return p.compiled().providers.permission
 }

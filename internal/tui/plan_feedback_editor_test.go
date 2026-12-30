@@ -9,10 +9,10 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/abietic/yhc/engine/permission"
 	"github.com/abietic/yhc/internal/tui/keybindings"
@@ -877,7 +877,7 @@ func p20R2RenderedBackground(
 	rendered := lipgloss.NewStyle().
 		Background(terminalColor).
 		Render("X")
-	emulator := vt.NewEmulator(2, 1)
+	emulator := cvt.NewEmulator(2, 1)
 	if _, err := emulator.WriteString(rendered); err != nil {
 		t.Fatalf("decode expected terminal color: %v", err)
 	}
@@ -903,7 +903,7 @@ func p20R2CellsWithBackground(
 	endX := min(width, rect.X+rect.Width)
 	var matched []p20R2TerminalCell
 	for y := startY; y < endY; y++ {
-		emulator := vt.NewEmulator(width, 1)
+		emulator := cvt.NewEmulator(width, 1)
 		if _, err := emulator.WriteString(lines[y]); err != nil {
 			t.Fatalf("decode terminal row %d: %v", y, err)
 		}

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 
 	"github.com/abietic/yhc/engine"
@@ -607,11 +607,11 @@ func taskExplorerExecutionByAgent(snapshot engine.TaskExplorerSnapshot, agentID 
 type lockedPTYOutput struct {
 	mu       sync.Mutex
 	buffer   bytes.Buffer
-	emulator *vt.Emulator
+	emulator *cvt.Emulator
 }
 
 func newLockedPTYOutput(width, height int) *lockedPTYOutput {
-	emulator := vt.NewEmulator(width, height)
+	emulator := cvt.NewEmulator(width, height)
 	go func() {
 		_, _ = io.Copy(io.Discard, emulator)
 	}()

@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
 
@@ -414,7 +414,7 @@ func stubCLIContextClipboard(t *testing.T, root string) {
 type cliContextPTYOutput struct {
 	mu       sync.Mutex
 	buffer   bytes.Buffer
-	emulator *vt.Emulator
+	emulator *cvt.Emulator
 	input    io.Closer
 	drained  chan struct{}
 	closed   bool
@@ -453,21 +453,7 @@ func TestCLIContextPTYBoundsScrollingMarginsAfterResize(t *testing.T) {
 }
 
 func newCLIContextPTYOutput(width, height int) *cliContextPTYOutput {
-	emulator := vt.NewEmulator(width, height)
-	// The pinned decoder accepts margins beyond its resized page, then panics
-	// on the next scroll. Reject only that invalid DECSTBM; valid regions use
-	// the original decoder, and append still retains every raw PTY byte.
-	emulator.RegisterCsiHandler('r', func(params ansi.Params) bool {
-		top, _, _ := params.Param(0, 1)
-		bottom, _, _ := params.Param(1, emulator.Height())
-		if top < 1 {
-			top = 1
-		}
-		if bottom < 1 {
-			bottom = emulator.Height()
-		}
-		return top >= bottom || top > emulator.Height() || bottom > emulator.Height()
-	})
+	emulator := cvt.NewEmulator(width, height)
 	input, ok := emulator.InputPipe().(io.Closer)
 	if !ok {
 		panic("test terminal input pipe is not closeable")

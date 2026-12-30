@@ -447,14 +447,15 @@ func ExecuteShellHook(ctx context.Context, hook *ShellHook, env map[string]strin
 		return nil, fmt.Errorf("start hook command: %w", err)
 	}
 
-	wait := make(chan error, 1)
+	var runErr error
+	wait := make(chan struct{})
 	go func() {
-		wait <- cmd.Wait()
+		runErr = cmd.Wait()
+		close(wait)
 	}()
 
-	var runErr error
 	select {
-	case runErr = <-wait:
+	case <-wait:
 	case <-ctx.Done():
 		escalated := terminateShellProcessTree(cmd, wait, shellHookTerminationGracePeriod)
 		result.Stdout = stdout.String()

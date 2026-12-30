@@ -248,20 +248,20 @@ func g11E1RenderedModalMatrix(
 	questionView := question.Overlay(base, width, height)
 
 	return map[string]string{
-			"plan":         planView,
-			"permission":   permissionView,
-			"mcp-approval": approvalView,
-			"mcp-settings": settingsView,
-			"resume":       resumeView,
-			"question":     questionView,
-		}, map[string]layoutRect{
-			"plan":         plan.geometry.outer,
-			"permission":   permissionDialog.geometry.outer,
-			"mcp-approval": approval.geometry.outer,
-			"mcp-settings": settings.geometry.outer,
-			"resume":       resume.geometry.outer,
-			"question":     question.geometry.outer,
-		}
+		"plan":         planView,
+		"permission":   permissionView,
+		"mcp-approval": approvalView,
+		"mcp-settings": settingsView,
+		"resume":       resumeView,
+		"question":     questionView,
+	}, map[string]layoutRect{
+		"plan":         plan.geometry.outer,
+		"permission":   permissionDialog.geometry.outer,
+		"mcp-approval": approval.geometry.outer,
+		"mcp-settings": settings.geometry.outer,
+		"resume":       resume.geometry.outer,
+		"question":     question.geometry.outer,
+	}
 }
 
 func assertG11E1Frame(

@@ -391,6 +391,32 @@ func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[
 	return toolResult, nil
 }
 
+// A single timeout covers the entire discovery. SDK iterators follow opaque
+// cursors without checking for loops, including pages with no entries.
+func (c *MCPClient) walkCatalog(ctx context.Context, visit func(context.Context, string) (string, error)) error {
+	timeout := c.config.Timeout
+	if timeout <= 0 {
+		timeout = getToolTimeout()
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	seen := make(map[string]bool)
+	for cursor := ""; ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		next, err := visit(ctx, cursor)
+		if err != nil || next == "" {
+			return err
+		}
+		if seen[next] {
+			return fmt.Errorf("repeated discovery cursor")
+		}
+		seen[next] = true
+		cursor = next
+	}
+}
+
 // ListResources sends a resources/list request and returns available resources.
 func (c *MCPClient) ListResources(ctx context.Context) ([]MCPResource, error) {
 	c.mu.Lock()
@@ -401,21 +427,27 @@ func (c *MCPClient) ListResources(ctx context.Context) ([]MCPResource, error) {
 	session := c.session
 	c.mu.Unlock()
 
-	result, err := session.ListResources(ctx, &sdkmcp.ListResourcesParams{})
+	var resources []MCPResource
+	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+		result, err := session.ListResources(ctx, &sdkmcp.ListResourcesParams{Cursor: cursor})
+		if err != nil {
+			return "", err
+		}
+		for _, r := range result.Resources {
+			resources = append(resources, MCPResource{
+				URI:         r.URI,
+				Name:        r.Name,
+				MimeType:    r.MIMEType,
+				Description: r.Description,
+				ServerName:  c.config.Name,
+			})
+		}
+		return result.NextCursor, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mcp: resources/list failed: %w", err)
 	}
 
-	var resources []MCPResource
-	for _, r := range result.Resources {
-		resources = append(resources, MCPResource{
-			URI:         r.URI,
-			Name:        r.Name,
-			MimeType:    r.MIMEType,
-			Description: r.Description,
-			ServerName:  c.config.Name,
-		})
-	}
 	return resources, nil
 }
 
@@ -502,21 +534,27 @@ func (c *MCPClient) ListResourceTemplates(ctx context.Context) ([]MCPResourceTem
 	session := c.session
 	c.mu.Unlock()
 
-	result, err := session.ListResourceTemplates(ctx, &sdkmcp.ListResourceTemplatesParams{})
+	var templates []MCPResourceTemplate
+	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+		result, err := session.ListResourceTemplates(ctx, &sdkmcp.ListResourceTemplatesParams{Cursor: cursor})
+		if err != nil {
+			return "", err
+		}
+		for _, t := range result.ResourceTemplates {
+			templates = append(templates, MCPResourceTemplate{
+				URITemplate: t.URITemplate,
+				Name:        t.Name,
+				Description: t.Description,
+				MimeType:    t.MIMEType,
+				ServerName:  c.config.Name,
+			})
+		}
+		return result.NextCursor, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mcp: resources/templates/list failed: %w", err)
 	}
 
-	var templates []MCPResourceTemplate
-	for _, t := range result.ResourceTemplates {
-		templates = append(templates, MCPResourceTemplate{
-			URITemplate: t.URITemplate,
-			Name:        t.Name,
-			Description: t.Description,
-			MimeType:    t.MIMEType,
-			ServerName:  c.config.Name,
-		})
-	}
 	return templates, nil
 }
 
@@ -530,27 +568,33 @@ func (c *MCPClient) ListPrompts(ctx context.Context) ([]MCPPrompt, error) {
 	session := c.session
 	c.mu.Unlock()
 
-	result, err := session.ListPrompts(ctx, &sdkmcp.ListPromptsParams{})
+	var prompts []MCPPrompt
+	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+		result, err := session.ListPrompts(ctx, &sdkmcp.ListPromptsParams{Cursor: cursor})
+		if err != nil {
+			return "", err
+		}
+		for _, p := range result.Prompts {
+			prompt := MCPPrompt{
+				Name:        p.Name,
+				Description: p.Description,
+				ServerName:  c.config.Name,
+			}
+			for _, arg := range p.Arguments {
+				prompt.Arguments = append(prompt.Arguments, MCPPromptArgument{
+					Name:        arg.Name,
+					Description: arg.Description,
+					Required:    arg.Required,
+				})
+			}
+			prompts = append(prompts, prompt)
+		}
+		return result.NextCursor, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mcp: prompts/list failed: %w", err)
 	}
 
-	var prompts []MCPPrompt
-	for _, p := range result.Prompts {
-		prompt := MCPPrompt{
-			Name:        p.Name,
-			Description: p.Description,
-			ServerName:  c.config.Name,
-		}
-		for _, arg := range p.Arguments {
-			prompt.Arguments = append(prompt.Arguments, MCPPromptArgument{
-				Name:        arg.Name,
-				Description: arg.Description,
-				Required:    arg.Required,
-			})
-		}
-		prompts = append(prompts, prompt)
-	}
 	return prompts, nil
 }
 

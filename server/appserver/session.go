@@ -160,7 +160,12 @@ func newSession(
 	if input.Resume && strings.TrimSpace(input.SessionID) == "" {
 		return nil, fmt.Errorf("resume requires session_id")
 	}
-	lease, err := acquireSessionLease(transcriptDir, sessionID, serverID)
+	var lease *sessionLease
+	if admitted == nil {
+		lease, err = createProjectSessionLease(cwd, transcriptDir, sessionID, serverID)
+	} else {
+		lease, err = acquireSessionLease(transcriptDir, sessionID, serverID)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -6,7 +6,7 @@ SHELL := /bin/bash
 BUILD_DIR := build
 GO ?= go
 NODE ?= node
-GOFM := $(shell $(GO) env GOPATH)/bin/gofumpt
+GOFM := $(abspath $(BUILD_DIR)/tools/gofumpt)
 # Formatting owns source directories, not ignored historical build evidence.
 # Keep both formatting targets on this boundary; never pass the repository root.
 GO_FORMAT_DIRS := cmd engine internal scripts server tools third_party
@@ -27,11 +27,11 @@ EVAL_SCENARIO ?= localized-write-fix/v1
 E2E_OUTPUT_DIR ?= $(BUILD_DIR)/e2e
 E2E_BINARY ?= $(E2E_OUTPUT_DIR)/yhc$(if $(filter windows,$(shell $(GO) env GOHOSTOS)),.exe,)
 
-GOFUMPT_VERSION ?= v0.7.0
+GOFUMPT_VERSION ?= v0.12.0
 GOLANGCI_LINT_VERSION ?= v1.64.8
-GOLANGCI_LINT_V2_VERSION ?= 2.13.2
+GOLANGCI_LINT_V2_VERSION ?= 2.16.0
 GOTESTSUM_VERSION ?= v1.13.0
-GOVULNCHECK_VERSION := v1.6.0
+GOVULNCHECK_VERSION := v1.11.0
 # v8.30.1 is intentionally not used: its directory scanner can silently miss
 # findings. Keep this pin coupled to the canary in secret-check.
 GITLEAKS_VERSION := v8.29.1
@@ -612,7 +612,13 @@ setup-git-hooks:
 
 # ── Prepare tools ──────────────────────────────────────
 prepare-gofumpt:
-	@command -v $(GOFM) >/dev/null 2>&1 || $(GO) install mvdan.cc/gofumpt@$(GOFUMPT_VERSION)
+ifeq ($(origin GOFM),command line)
+	@command -v "$(GOFM)" >/dev/null
+else
+	@if ! $(GO) version -m $(GOFM) 2>/dev/null | awk '$$1 == "mod" && $$2 == "mvdan.cc/gofumpt" && $$3 == "$(GOFUMPT_VERSION)" { found = 1 } END { exit !found }'; then \
+		GOBIN=$(dir $(GOFM)) $(GO) install mvdan.cc/gofumpt@$(GOFUMPT_VERSION); \
+	fi
+endif
 
 prepare-golangci-lint:
 	@$(GOLINT) version 2>/dev/null | grep -q "version $(GOLANGCI_LINT_VERSION) built with $(GO_TOOLCHAIN_VERSION)" || GOTOOLCHAIN=auto $(GO) install github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)

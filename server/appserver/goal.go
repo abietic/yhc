@@ -188,7 +188,8 @@ func (s *session) goalState(controller sessionGoalController) goalResponse {
 	return result
 }
 
-func (s *Server) handleGetGoal(w http.ResponseWriter, r *http.Request)     { s.handleGoal(w, r, false) }
+func (s *Server) handleGetGoal(w http.ResponseWriter, r *http.Request) { s.handleGoal(w, r, false) }
+
 func (s *Server) handleControlGoal(w http.ResponseWriter, r *http.Request) { s.handleGoal(w, r, true) }
 
 func (s *Server) handleGoal(w http.ResponseWriter, r *http.Request, control bool) {

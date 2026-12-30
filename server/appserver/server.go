@@ -31,6 +31,7 @@ import (
 	enginesession "github.com/abietic/yhc/engine/session"
 	"github.com/abietic/yhc/engine/transcript"
 	"github.com/abietic/yhc/internal/buildinfo"
+	"github.com/abietic/yhc/internal/statepath"
 )
 
 var bootstrapBuildVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63}$`)
@@ -1395,23 +1396,13 @@ func validateCWD(value string) (string, error) {
 	if !filepath.IsAbs(trimmed) {
 		return "", fmt.Errorf("cwd must be an absolute path")
 	}
-	absolute, err := filepath.Abs(trimmed)
+	// Use the same canonical project directory as session storage. Only
+	// existing directories are admissible, never a missing state path.
+	cwd, err := statepath.ExistingProjectDirectory(trimmed)
 	if err != nil {
 		return "", fmt.Errorf("resolve cwd: %w", err)
 	}
-	clean := filepath.Clean(absolute)
-	info, err := os.Stat(clean)
-	if err != nil {
-		return "", fmt.Errorf("stat cwd: %w", err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("cwd is not a directory")
-	}
-	resolved, err := filepath.EvalSymlinks(clean)
-	if err != nil {
-		return "", fmt.Errorf("resolve cwd symlinks: %w", err)
-	}
-	return filepath.Clean(resolved), nil
+	return cwd, nil
 }
 
 func baseName(path string) string {

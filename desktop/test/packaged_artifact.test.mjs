@@ -234,13 +234,19 @@ test('older launcher uses an existing build toolchain and missing caches cannot 
   }
   if (!older) return t.skip('no older Go launcher is installed; explicit real-launcher evidence is environment-specific');
   await withArtifact('darwin', ({ context, root }) => {
+    // Ask the older launcher for the compiler that built this test binary.
+    // The notice fixture's minimum Go version can have a different patch level.
+    const repository = path.resolve(context.packager.projectDir, '..');
+    execFileSync('go', ['mod', 'edit', `-go=${info.GOVERSION.slice(2)}`], {
+      cwd: repository, env: { ...process.env, GOWORK: 'off', GOTOOLCHAIN: 'local', GOPROXY: 'off' }, timeout: 10000,
+    });
     const aliases = path.join(root, 'launchers');
     fs.mkdirSync(aliases);
     fs.symlinkSync(older, path.join(aliases, 'go'));
     fs.symlinkSync(path.join(info.GOROOT, 'bin/go'), path.join(aliases, info.GOVERSION));
     const env = { ...process.env, PATH: aliases, GOTOOLCHAIN: 'auto', GOPROXY: 'off', GOWORK: 'off' };
     const selected = execFileSync('go', ['env', 'GOVERSION'], {
-      cwd: path.resolve(context.packager.projectDir, '..'), env, encoding: 'utf8', timeout: 10000,
+      cwd: repository, env, encoding: 'utf8', timeout: 10000,
     }).trim();
     assert.equal(selected, info.GOVERSION, 'normal automatic selection must use the cached build compiler');
     const script = `const v=require(process.argv[1]);try{v.verifyPackagedArtifact(JSON.parse(process.argv[2]));process.stdout.write('accepted')}catch(e){process.stderr.write(String(e));process.exitCode=1}`;

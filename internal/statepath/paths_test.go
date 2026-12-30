@@ -10,6 +10,26 @@ import (
 	"github.com/abietic/yhc/internal/identity"
 )
 
+func TestExistingProjectDirectoryRequiresAnExistingAbsoluteDirectory(t *testing.T) {
+	project := t.TempDir()
+	file := filepath.Join(project, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(project, "missing")
+	if _, err := ProjectRoots(missing); err != nil {
+		t.Fatalf("planning a future state root: %v", err)
+	}
+	for _, input := range []string{"", ".", file, missing, project + "\x00"} {
+		if _, err := ExistingProjectDirectory(input); err == nil {
+			t.Fatalf("accepted %q as an existing project", input)
+		}
+	}
+	if got, err := ExistingProjectDirectory(project); err != nil || got != canonicalTestPath(t, project) {
+		t.Fatalf("existing project = %q, %v", got, err)
+	}
+}
+
 func TestProjectAndUserRootsUseYHCAndPreserveLegacy(t *testing.T) {
 	realParent := t.TempDir()
 	linkParent := filepath.Join(t.TempDir(), "linked-parent")
@@ -20,6 +40,9 @@ func TestProjectAndUserRootsUseYHCAndPreserveLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if got, err := ExistingProjectDirectory(linkParent); err != nil || got != canonicalTestPath(t, realParent) {
+		t.Fatalf("linked project = %q, %v", got, err)
+	}
 	missingProject := filepath.Join(linkParent, "missing", "project")
 	projectRoots, err := ProjectRoots(missingProject)
 	if err != nil {
@@ -51,6 +74,9 @@ func TestProjectAndUserRootsUseYHCAndPreserveLegacy(t *testing.T) {
 	dangling := filepath.Join(t.TempDir(), "dangling-root")
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing-target"), dangling); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := ExistingProjectDirectory(dangling); err == nil {
+		t.Fatal("dangling project was accepted")
 	}
 	for _, resolve := range []func(string) (Roots, error){ProjectRoots, UserRoots} {
 		if _, err := resolve(dangling); err == nil {

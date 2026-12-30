@@ -51,3 +51,42 @@ func TestSessionLeaseRejectsDotPathSessionIdentifiers(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionLeaseRejectsSymlinkTargets(t *testing.T) {
+	for _, part := range []string{"session", "lock", "dangling"} {
+		t.Run(part, func(t *testing.T) {
+			root := t.TempDir()
+			sibling := filepath.Join(root, "other")
+			if err := os.Mkdir(sibling, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(sibling, ".app-server.lock")
+			if err := os.WriteFile(target, []byte("unchanged"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link, dest := filepath.Join(root, "session"), "other"
+			if part != "session" {
+				if err := os.Mkdir(link, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				link, dest = filepath.Join(link, ".app-server.lock"), filepath.Join("..", "other", ".app-server.lock")
+			}
+			if part == "dangling" {
+				dest = "not-created"
+			}
+			if err := os.Symlink(dest, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			if lease, err := acquireSessionLease(root, "session", "server"); err == nil {
+				_ = lease.close()
+				t.Fatal("lease followed a symbolic link")
+			}
+			if _, err := os.Lstat(filepath.Join(root, "session", "not-created")); !os.IsNotExist(err) {
+				t.Fatalf("lease created the dangling link target: %v", err)
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != "unchanged" {
+				t.Fatalf("sibling lease changed: %q %v", got, err)
+			}
+		})
+	}
+}

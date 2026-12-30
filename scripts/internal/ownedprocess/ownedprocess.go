@@ -65,10 +65,14 @@ func Run(ctx context.Context, command *exec.Cmd) error {
 		_ = command.Wait()
 		return fail(codeTreeUnavailable, err)
 	}
-	waited := make(chan error, 1)
-	go func() { waited <- command.Wait() }()
+	var waitErr error
+	waited := make(chan struct{})
+	go func() {
+		waitErr = command.Wait()
+		close(waited)
+	}()
 	select {
-	case waitErr := <-waited:
+	case <-waited:
 		closeErr := tree.close()
 		if waitErr != nil {
 			return fail(codeProcessFailed, waitErr)

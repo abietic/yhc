@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -23,13 +24,13 @@ func (m *digestMessage) MarshalJSON() ([]byte, error) {
 		message.ResponseMeta.Usage.PromptTokenDetails.CacheWriteTokens != 0 {
 		return raw, err
 	}
-	return normalizeDigestCacheWrite(raw, []string{"response_meta", "usage", "prompt_token_details"})
+	return normalizeDigestCacheWrite(raw, "response_meta.usage.prompt_token_details")
 }
 
 // Preserve object order outside the usage details: legacy entry digests hash
 // the original struct encoding, while origin bindings sort the complete JSON.
-func normalizeDigestCacheWrite(raw []byte, path []string) ([]byte, error) {
-	if len(path) == 0 {
+func normalizeDigestCacheWrite(raw []byte, path string) ([]byte, error) {
+	if path == "" {
 		var details map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &details); err != nil {
 			return nil, err
@@ -37,9 +38,10 @@ func normalizeDigestCacheWrite(raw []byte, path []string) ([]byte, error) {
 		delete(details, "cache_write_tokens")
 		return json.Marshal(details)
 	}
+	field, rest, _ := strings.Cut(path, ".")
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return nil, fmt.Errorf("message digest expected an object at %s", path[0])
+		return nil, fmt.Errorf("message digest expected an object at %s", field)
 	}
 	for decoder.More() {
 		key, err := decoder.Token()
@@ -50,10 +52,10 @@ func normalizeDigestCacheWrite(raw []byte, path []string) ([]byte, error) {
 		if err := decoder.Decode(&child); err != nil {
 			return nil, err
 		}
-		if key != path[0] {
+		if key != field {
 			continue
 		}
-		replacement, err := normalizeDigestCacheWrite(child, path[1:])
+		replacement, err := normalizeDigestCacheWrite(child, rest)
 		if err != nil {
 			return nil, err
 		}
