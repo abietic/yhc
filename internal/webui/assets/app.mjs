@@ -2235,7 +2235,12 @@ async function send(event) {
       throw new Error('Attach turn returned a mismatched response.');
     }
     attachAttempts.delete(current.id);
-    await synchronizeSession(response.session, attached.draft, true);
+    if (response.status === 'interaction_required') {
+      // The reducer has already prepared the session without stale controls.
+      await hydratePreparedSession(response.session, { requireSnapshot: true });
+    } else {
+      await synchronizeSession(response.session, attached.draft, true);
+    }
   } catch (error) {
     dispatch({ type: 'ATTACH_FAILED', id: current.id, error: error.message });
     throw sessionScopedError(error, current.id);
@@ -2532,7 +2537,7 @@ function prepareSessionHydration(summary, draft = '', durable = true) {
   });
 }
 
-async function hydratePreparedSession(summary) {
+async function hydratePreparedSession(summary, { requireSnapshot = false } = {}) {
   // Reserve the stream before the first read. Closing or reattaching this
   // session invalidates all pending reads, even when its ID is reused.
   const stream = registerStream(summary.id);
@@ -2546,6 +2551,9 @@ async function hydratePreparedSession(summary) {
   try {
     await reloadInteractionSnapshot(summary.id);
   } catch (error) {
+    // Replaying from zero could briefly re-enable an already settled approval.
+    // Retry the read through the existing reconnect loop, never the decision.
+    stream.needsSnapshot = requireSnapshot;
     failure = error;
   }
   if (!isCurrentStream(summary.id, stream)) return;
@@ -2554,14 +2562,14 @@ async function hydratePreparedSession(summary) {
     dispatch({
       type: 'SESSION_NOTICE',
       id: summary.id,
-      status: current?.status === 'restoring'
+      status: !stream.needsSnapshot && current?.status === 'restoring'
         ? (summary.status || 'idle')
         : '',
       notice: `Session restored without complete history: ${failure.message}`,
     });
   }
   void openStream(summary.id, stream);
-  await loadExecutionSettings(summary.id);
+  if (!stream.needsSnapshot) await loadExecutionSettings(summary.id);
 }
 
 async function synchronizeSession(summary, draft = '', durable = true) {
@@ -2606,17 +2614,15 @@ async function restore() {
     descriptorsByID.set(session.id, descriptor);
     dispatch({
       type: 'SESSION_UPSERT',
-      session: { ...descriptor, ...session, status: 'restoring', live: true },
+      session: { ...descriptor, active_turn_id: '', status: 'restoring' },
     });
   }
   const restored = [...descriptorsByID.values()];
   if (backendAvailable(state)) {
     await Promise.all(restored
       .filter((descriptor) => liveByID.has(descriptor.id))
-      .map((descriptor) => synchronizeSession(
-        liveByID.get(descriptor.id),
-        descriptor.draft,
-        Boolean(descriptor.durable || descriptor.resumable),
+      .map((descriptor) => hydratePreparedSession(
+        liveByID.get(descriptor.id), { requireSnapshot: true },
       )));
   }
   const catalogReady = backendAvailable(state)
@@ -2675,6 +2681,14 @@ async function openStream(sessionID, stream) {
   if (!isCurrentStream(sessionID, stream) || stream.opening) return;
   stream.opening = true;
   try {
+    if (stream.needsSnapshot) {
+      await reloadInteractionSnapshot(sessionID);
+      if (!isCurrentStream(sessionID, stream)) return;
+      stream.needsSnapshot = false;
+      // Hydration deferred settings until a snapshot could leave restoring.
+      // Block dispatch while loading without delaying the event subscription.
+      void loadExecutionSettings(sessionID);
+    }
     const after = state.sessions[sessionID].cursor;
     const result = await transport.startEvents(sessionID, after);
     if (!isCurrentStream(sessionID, stream)) return;

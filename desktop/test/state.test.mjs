@@ -1545,9 +1545,24 @@ test('attach interaction and failure preserve draft history and explicit retry a
   });
   assert.equal(state.sessions.s1.live, true);
   assert.equal(state.sessions.s1.activation, 'interaction_required');
+  // The attach receipt can be a replay after another client already decided.
+  const attaching = state.sessions.s1;
+  assert.equal(activeInteraction(attaching), null);
+  assert.equal(attaching.attention, false);
+  assert.equal(attaching.active_turn_id, '');
+  assert.equal(canSubmitTurn(attaching) || canQueuePrompt(attaching), false);
+  assert.equal(attaching.draft, 'keep me');
+  state = reducer(state, {
+    type: 'SESSION_SNAPSHOT', id: 's1', snapshot: {
+      event_cursor: 1,
+      session: { id: 's1', status: 'waiting', active_turn_id: 'restored-turn' },
+      interactions: [{ request_id: 'recover-1', turn_id: 'restored-turn', kind: 'permission' }],
+      messages: [{ id: 'history', content: 'saved', completed: true }],
+    },
+  });
   assert.equal(state.sessions.s1.active_turn_id, 'restored-turn');
   assert.equal(state.sessions.s1.draft, 'keep me');
-  assert.equal(state.sessions.s1.messages, messages);
+  assert.equal(attaching.messages, messages);
   assert.equal(activeInteraction(state.sessions.s1).request_id, 'recover-1');
   assert.equal(canEditDraft(state.sessions.s1), true);
   assert.equal(canSubmitTurn(state.sessions.s1), false);
@@ -1563,6 +1578,27 @@ test('attach interaction and failure preserve draft history and explicit retry a
   assert.equal(state.sessions.retry.messages, messages);
   assert.equal(canEditDraft(state.sessions.retry), true);
   assert.equal(canSubmitTurn(state.sessions.retry), true);
+});
+
+test('idle snapshot without an active turn releases the recovered draft for explicit send', () => {
+  const waiting = reducer(initialState(), {
+    type: 'SESSION_UPSERT',
+    session: {
+      id: 's1', live: true, status: 'waiting', activation: 'interaction_required',
+      active_turn_id: 'restored-turn', draft: '  edited locally  ',
+      interactions: [{ request_id: 'permission', turn_id: 'restored-turn', kind: 'permission' }],
+    },
+  });
+  const snapshot = { session: { id: 's1', status: 'idle' }, event_cursor: 5 };
+  const settled = reducer(waiting, { type: 'SESSION_SNAPSHOT', id: 's1', snapshot });
+  const current = settled.sessions.s1;
+  assert.equal(activeInteraction(current), null);
+  assert.equal(current.active_turn_id, '');
+  assert.equal(canQueuePrompt(current), false);
+  assert.equal(canSubmitTurn(current), true);
+  assert.equal(current.draft, '  edited locally  ');
+  const stale = { session: waiting.sessions.s1, event_cursor: 4, interactions: waiting.sessions.s1.interactions };
+  assert.equal(reducer(settled, { type: 'SESSION_SNAPSHOT', id: 's1', snapshot: stale }), settled);
 });
 
 test('review responses ignore stale request generations', () => {
