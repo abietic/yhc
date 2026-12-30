@@ -31,16 +31,25 @@ function sessionReads(api, loadTranscript = async () => {}) {
   const state = { sessions: { s: { id: 's', live: true, status: 'restoring' } } };
   const read = new Function('api', 'state', 'streams', 'dispatch', 'loadTranscript', `
     const backendAvailable = () => true;
-    const openStream = () => dispatch({ type: 'open' });
+    const scheduleReconnect = () => dispatch({ type: 'reconnect' });
     const loadExecutionSettings = async () => dispatch({ type: 'settings' });
-    const transport = { stopEvents: async () => {} };
+    const transport = {
+      stopEvents: async () => {},
+      startEvents: async (id, after) => {
+        dispatch({ type: 'open', after });
+        return { status: 'open' };
+      },
+    };
     ${productionBetween('async function reloadInteractionSnapshot(', 'async function loadInteractionPlan(')}
     ${productionBetween('async function hydratePreparedSession(', 'async function synchronizeSession(')}
-    ${productionBetween('function registerStream(', 'async function openStream(')}
+    ${productionBetween('function registerStream(', 'function scheduleReconnect(')}
     ${productionBetween('function stopStream(', 'async function recoverReplayGap(')}
-    return { reloadInteractionSnapshot, hydratePreparedSession, stopStream, registerStream };
-  `)(api, state, streams, action => actions.push(action), loadTranscript);
-  return { ...read, actions };
+    return { reloadInteractionSnapshot, hydratePreparedSession, stopStream, registerStream, retry: () => openStream('s', streams.get('s')) };
+  `)(api, state, streams, action => {
+    if (action.type === 'SESSION_SNAPSHOT') state.sessions.s.cursor = action.snapshot.event_cursor;
+    actions.push(action);
+  }, loadTranscript);
+  return { ...read, actions, state };
 }
 
 test('manual interaction refresh works before subscription and ignores a superseded request', async () => {
@@ -63,6 +72,27 @@ test('a failed history page still loads the snapshot before subscribing to live 
   assert.deepEqual(view.actions.map(action => action.type), ['SESSION_SNAPSHOT', 'SESSION_NOTICE', 'open', 'settings']);
   assert.equal(view.actions[0].snapshot.event_cursor, 12);
 });
+
+for (const status of ['waiting', 'idle']) {
+  test(`restoring a ${status} session needs a current snapshot before replay after a failed retry`, async () => {
+    let attempts = 0;
+    const view = sessionReads(async op => {
+      assert.equal(op, 'snapshot');
+      if (++attempts <= 2) throw new Error('snapshot offline');
+      return { session: { id: 's', status: 'idle' }, event_cursor: 8 };
+    });
+    view.state.sessions.s.cursor = 0;
+    await view.hydratePreparedSession({ id: 's', status }, { requireSnapshot: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.actions.some(action => action.type === 'open'), false);
+    assert.equal(view.actions.filter(action => action.type === 'reconnect').length, 1);
+    assert.equal(view.actions.some(action => action.status === 'waiting'), false);
+    await view.retry();
+    assert.equal(attempts, 3);
+    assert.deepEqual(view.actions.slice(-2).map(action => action.type), ['SESSION_SNAPSHOT', 'open']);
+    assert.equal(view.actions.at(-1).after, 8);
+  });
+}
 
 function fixture({ existing = false, hydrate = async () => {} } = {}) {
   const nodes = {

@@ -26,6 +26,9 @@ const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmit
   ${productionBetween('async function send(event)', 'async function cancel()')}
   ${productionBetween('function sessionScopedError(error, sessionID)', 'function handleBackendExit()')}
   ${productionBetween('function prepareSessionHydration(', 'async function hydratePreparedSession(')}
+  async function hydratePreparedSession(summary) {
+    if (firstSnapshot) dispatch({ type: 'SESSION_SNAPSHOT', id: summary.id, snapshot: firstSnapshot });
+  }
   async function synchronizeSession(summary, draft, durable) {
     prepareSessionHydration(summary, draft, durable);
     if (firstSnapshot) settleSnapshotDraft(firstSnapshot);
@@ -307,7 +310,9 @@ test('saved first send respects edits, explicit erasure and failures after dispa
 });
 
 test('an attach failure or a recovered interaction never submits the draft to the old turn', async () => {
-  const current = fixture({ saved: true });
+  const current = fixture({ saved: true, firstSnapshot: {
+    session: { id: 'first', status: 'idle' }, event_cursor: 5,
+  } });
   current.edit('keep me');
   const failed = current.send();
   current.requests[0].reject(new Error('busy'));
@@ -321,6 +326,9 @@ test('an attach failure or a recovered interaction never submits the draft to th
     interaction: { request_id: 'permission', turn_id: 'prior', kind: 'permission' },
   });
   await retry;
-  assert.equal(current.app.state().sessions.first.draft, 'keep me');
+  const recovered = current.app.state().sessions.first;
+  assert.equal(recovered.draft, 'keep me');
+  assert.equal(recovered.interactions.length, 0);
+  assert.equal(canSubmitTurn(recovered), true);
   assert.equal(current.calls.length, 2);
 });

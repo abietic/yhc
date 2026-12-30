@@ -484,15 +484,16 @@ function settleAttach(state, action, outcome) {
         notice: 'Agent is working.',
       };
     }
-    const interactions = mergeInteractions(session.interactions, response.interaction);
+    // Attach receipts are idempotent. Another client may already have answered
+    // this request, so only the live snapshot can expose a decision or cancel.
     return {
       ...attached,
-      status: 'waiting',
-      active_turn_id: response.interaction.turn_id,
-      interactions,
-      interactionForms: pruneInteractionForms(session.interactionForms, interactions),
-      attention: interactions.length > 0,
-      notice: 'A decision is required.',
+      status: 'restoring',
+      active_turn_id: '',
+      interactions: [],
+      interactionForms: {},
+      attention: false,
+      notice: 'Checking pending decisions…',
     };
   });
 }
@@ -846,6 +847,8 @@ function applySnapshot(state, id, snapshot, gap) {
       [id]: sessionDefaults({
         ...current,
         ...snapshot.session,
+        // SessionSummary omits active_turn_id once the host turn has ended.
+        active_turn_id: activeTurnID,
         tasks: tasksDefaults({ ...current.tasks, stale: Boolean(current.tasks.snapshot) || current.tasks.status === 'loading' }),
         cursor,
         snapshotStream,
