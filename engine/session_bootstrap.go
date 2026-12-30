@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"time"
 
 	modelcaps "github.com/abietic/yhc/engine/model"
 	"github.com/abietic/yhc/engine/permission"
@@ -68,10 +69,14 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 		// constructor defaults on a passive Close or bypass a saved Plan
 		// or Goal before ResumeSession validates its approval and cursor.
 		e.inputCoordinator.historyOnly = loaded != nil && loaded.Revision != ""
-		if err := e.validateBootstrapControls(session.ReadSessionMetadataFull(loaded), construction); err != nil {
+		meta := session.ReadSessionMetadataFull(loaded)
+		if err := e.validateBootstrapControls(meta, construction); err != nil {
 			e.inputCoordinatorErr = err
 			e.inputCoordinator = nil
 			return
+		}
+		if meta != nil && !construction.administration && construction.admittedChild == nil {
+			e.restoreForkLineage(meta)
 		}
 		recoveringResults := e.inputCoordinator.graphRecovery != nil
 		if e.inputCoordinator.recoveryPending {
@@ -87,7 +92,6 @@ func (e *QueryEngine) initializeSessionInputs(loaded *transcript.LoadResult, con
 			// paired and must not acquire a synthetic continuation prompt.
 			e.messages = append([]*schema.Message(nil), loaded.Messages...)
 			e.bindSessionPreviewHistory(e.messages, loaded)
-			e.sessionStatus = "interrupted"
 		}
 	}
 	if e.inputCoordinatorErr != nil {
@@ -183,13 +187,82 @@ func (e *QueryEngine) selectInitialQueryKernel(loaded *transcript.LoadResult, co
 		e.config.PermissionPrompt,
 		e.queryKernelSelection,
 	)
-	// A host opened by ID may submit commands before explicit Resume.
-	// Only project an interrupt backed by both the checkpoint and history.
-	if !construction.administration && !construction.restoreStaging && e.queryKernelSelection.err == nil &&
-		e.inputCoordinatorErr == nil && e.inputCoordinator != nil && e.inputCoordinator.controls.interrupt != nil {
-		if request, ok := e.projectGraphCheckpoint.ActiveInterrupt(); ok {
-			e.sessionStatus = string(TerminalWaitingInput)
-			e.reprojectProjectGraphInterrupt(request)
+	if !construction.administration && !construction.restoreStaging && construction.admittedChild == nil &&
+		e.queryKernelSelection.err == nil && e.inputCoordinatorErr == nil && e.inputCoordinator != nil {
+		e.restoreBootstrapTurn(loaded)
+	}
+}
+
+// A fork is a new root. Preserve its lineage before the first event fixes
+// the thread identity, without adopting a child agent's identity.
+func (e *QueryEngine) restoreForkLineage(meta *session.SessionMetadataFull) {
+	cfg := &e.config
+	if meta.SessionID == cfg.SessionID && meta.ThreadID == cfg.ThreadID && meta.ParentSessionID != "" &&
+		meta.AgentID == "" && meta.AgentGeneration == 0 && meta.ParentToolUseID == "" &&
+		cfg.AgentID == "" && cfg.AgentGeneration == 0 && cfg.ParentToolUseID == "" &&
+		cfg.ParentSessionID == "" && cfg.ParentThreadID == "" && cfg.ParentAgentID == "" {
+		cfg.ParentSessionID, cfg.ParentThreadID, cfg.ParentAgentID = meta.ParentSessionID, meta.ParentThreadID, meta.ParentAgentID
+	}
+}
+
+type bootstrapTurn struct {
+	restoredTurn
+	updatedAt time.Time
+}
+
+// Opening by ID can precede a standalone control write. Restore the outcome
+// without changing the writer's comparison state or checkpointing the read.
+func (e *QueryEngine) restoreBootstrapTurn(loaded *transcript.LoadResult) {
+	c := e.inputCoordinator
+	status := c.controls.status
+	if c.controls.interrupt == nil && session.UnansweredPromptAfterCheckpoint(loaded) {
+		status = "running"
+	}
+	_, waiting := e.projectGraphCheckpoint.ActiveInterrupt()
+	turn := decideRestoredTurn(status, waiting, false)
+	if turn.threadStatus == "" {
+		return
+	}
+	pending := &bootstrapTurn{restoredTurn: turn}
+	if meta := session.ReadSessionMetadataFull(loaded); meta != nil {
+		// Only explicit activation can adopt another agent or generation.
+		if meta.AgentID != e.config.AgentID || meta.AgentGeneration != e.config.AgentGeneration ||
+			meta.ParentToolUseID != e.config.ParentToolUseID {
+			return
 		}
+		pending.updatedAt = meta.UpdatedAt
+	}
+	c.bootstrap = pending
+	if turn.interrupted || e.config.RuntimeState != nil {
+		// A live writer may still be awaiting its model, or may already have
+		// replaced the shared view. Defer to the first verified takeover.
+		release, err := c.holdSessionLease(e.transcript)
+		if err != nil {
+			return
+		}
+		defer release()
+		if c.verifySessionWriter(e.transcript, nil) != nil {
+			return
+		}
+	}
+	e.publishBootstrapTurn(c)
+}
+
+func (e *QueryEngine) publishBootstrapTurn(c *RuntimeInputCoordinator) {
+	pending := c.bootstrap
+	if pending == nil {
+		return
+	}
+	c.bootstrap = nil
+	e.mu.Lock()
+	e.sessionStatus = pending.sessionStatus
+	e.mu.Unlock()
+	identity, _ := e.runtimeIdentitySnapshot()
+	request, waiting := e.projectGraphCheckpoint.ActiveInterrupt()
+	changed, err := e.runtimeState.projectRestoredTurn(identity, pending.restoredTurn, pending.updatedAt, &request)
+	if err != nil {
+		e.recordRuntimeStateError(err)
+	} else if changed && waiting {
+		e.reprojectProjectGraphInterrupt(request)
 	}
 }

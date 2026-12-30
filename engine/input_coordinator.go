@@ -299,6 +299,7 @@ type RuntimeInputCoordinator struct {
 	localHead         string
 	controls          savedSessionControls
 	historyOnly       bool
+	bootstrap         *bootstrapTurn // published only after verifying a contested writer lease
 	scope             RuntimeInputScope
 	path              string
 	clock             func() time.Time

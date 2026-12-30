@@ -221,9 +221,7 @@ func (e *QueryEngine) applyCommandAction(
 		if err := e.checkModelCompaction(e.GetModelName()); err != nil {
 			return nil, "", err
 		}
-		e.mu.Lock()
-		messages := append([]*schema.Message(nil), e.messages...)
-		e.mu.Unlock()
+		messages := withoutPromptRejections(e.GetMessages())
 		if len(messages) == 0 {
 			result.Output = "Nothing to compact."
 			return nil, "", nil

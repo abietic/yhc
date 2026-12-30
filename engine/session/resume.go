@@ -187,7 +187,7 @@ func resumeSessionWithFactory(
 	metadata := rebuildMetadata(messages, loadResult, transcriptPath, opts.ProjectDir)
 	// A turn can stop after storing its prompt but before the first model
 	// response. The previous turn's terminal does not cover that prompt.
-	if metadata.GraphInterrupt == nil && unansweredPromptAfterCheckpoint(loadResult) {
+	if metadata.GraphInterrupt == nil && UnansweredPromptAfterCheckpoint(loadResult) {
 		metadata.Status = "interrupted"
 	}
 
@@ -215,7 +215,12 @@ func resumeSessionWithFactory(
 	}, nil
 }
 
-func unansweredPromptAfterCheckpoint(loaded *transcript.LoadResult) bool {
+// UnansweredPromptAfterCheckpoint reports a user message that the last
+// checkpoint does not cover. It does not tell whether a writer is still live.
+func UnansweredPromptAfterCheckpoint(loaded *transcript.LoadResult) bool {
+	if loaded == nil {
+		return false
+	}
 	for i := len(loaded.Entries) - 1; i >= 0; i-- {
 		entry := &loaded.Entries[i]
 		if entry.Kind == "metadata" && entry.MetaKey == "session_metadata_full" {
