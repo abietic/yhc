@@ -1,7 +1,7 @@
 # 工具注册与模型可见性
 
 **Status:** current
-**Last verified:** 2026-12-23
+**Last verified:** 2026-12-31
 
 > **Ownership:** `tools.Registry` 负责派发，`QueryEngine` 与 `AssembleToolPool` 决定模型能看到哪些工具。
 
@@ -318,6 +318,10 @@ requires a complete terminal record from the shell.
 These are presentation limits: a preview cannot recover bytes already dropped
 by the shell's containment output cap, and it does not change execution,
 permissions, background-shell monitoring, or tool-error classification.
+
+[`LSP`](../../../tools/lsp.go) 用 ripgrep 搜索工作区文本，最多展示 50 个候选位置，并标明结果截断。它不能区分同名接收者、作用域或构建条件。`hover` 仅在找到单个候选时展示该处上下文，多个候选时列出位置和匹配行，未命中时标明展示的是查询处源码。搜索或文件读取失败会返回错误。取消会终止正在运行的搜索。
+
+`definition`、`references` 和 `hover` 的 `line` 从 1 开始，`character` 从 0 开始，按 Unicode 码点计数。例如在 `变量.Quote` 中，`Q` 位于第 3 列（`character=3`）。位置必须落在标识符上。`symbols` 接受单行名称前缀。导航结果不授予 `Edit` 所要求的完整读取资格。
 
 Non-empty text `Read` windows retain their numbered content and append a bounded
 `Partial Read` notice when the selected window omits lines. The notice gives
