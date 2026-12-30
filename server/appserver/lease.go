@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/abietic/yhc/internal/identity"
+	"github.com/abietic/yhc/internal/statepath"
 )
 
 type sessionLease struct {
@@ -23,6 +27,10 @@ func createProjectSessionLease(cwd, transcriptDir, sessionID, serverID string) (
 		return nil, fmt.Errorf("invalid project transcript directory")
 	}
 	project, err := os.OpenRoot(cwd)
+	if errors.Is(err, fs.ErrPermission) && rel == filepath.Join(identity.ProjectDirName, "transcripts") {
+		project, err = openStateInSearchOnlyProject(cwd)
+		rel = "transcripts"
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open session project: %w", err)
 	}
@@ -36,6 +44,42 @@ func createProjectSessionLease(cwd, transcriptDir, sessionID, serverID string) (
 	}
 	defer root.Close()
 	return lockSessionAt(root, transcriptDir, sessionID, serverID)
+}
+
+// OpenRoot needs read access on Unix, even when the workspace only needs
+// to be searchable. Bind the fixed state child before any nested writes.
+// Mkdir operates on a single component and never follows an existing link.
+func openStateInSearchOnlyProject(cwd string) (*os.Root, error) {
+	const name = identity.ProjectDirName
+	roots, err := statepath.ProjectRoots(cwd)
+	if err != nil || roots.Canonical != filepath.Join(cwd, name) {
+		return nil, fmt.Errorf("project state path changed")
+	}
+	parent := os.DirFS(cwd)
+	info, err := fs.Lstat(parent, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.Mkdir(roots.Canonical, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		info, err = fs.Lstat(parent, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("invalid project state directory")
+	}
+	root, err := os.OpenRoot(roots.Canonical)
+	if err != nil {
+		return nil, err
+	}
+	opened, statErr := root.Stat(".")
+	current, err := fs.Lstat(parent, name)
+	if statErr != nil || err != nil || !os.SameFile(info, opened) || !os.SameFile(current, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("project state directory changed")
+	}
+	return root, nil
 }
 
 // A resume must use its admitted catalog directory, never derive it from CWD.
