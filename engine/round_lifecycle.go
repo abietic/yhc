@@ -1183,6 +1183,14 @@ func collectRuntimeItemsAtSafePoint(
 	if params.InputCoordinator == nil {
 		return nil, nil
 	}
+	// A restored permission decision may finish its tool batch while its
+	// Goal is paused. No model request can use new input in that state. Keep
+	// it pending and let the normal provider guard report the failure.
+	if params.Deps != nil {
+		if _, blocked := params.Deps.ProviderUsage.(unavailableGoalUsageAdmitter); blocked {
+			return nil, nil
+		}
+	}
 	items, err := params.InputCoordinator.ClaimSafePoint(
 		runtimeInputScopeForQuery(params, toolUseContext),
 		includeUser,

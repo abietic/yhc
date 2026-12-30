@@ -350,6 +350,11 @@ func (s *session) startNextRuntimeItemLocked() {
 	if !claimed {
 		return
 	}
+	s.startClaimedRuntimeItemLocked(parent, item)
+}
+
+// The caller holds turnAdmissionMu from the mount check through publication.
+func (s *session) startClaimedRuntimeItemLocked(parent context.Context, item engine.RuntimeItem) StartTurnResponse {
 	turnID := uuid.NewString()
 	turnCtx, cancel := context.WithCancel(parent)
 	display := ""
@@ -387,6 +392,7 @@ func (s *session) startNextRuntimeItemLocked() {
 		"queued_item_id": item.ID,
 	})
 	go s.runRuntimeItem(turnCtx, turnID, item)
+	return StartTurnResponse{SessionID: s.id, TurnID: turnID, Accepted: true}
 }
 
 func (s *session) runRuntimeItem(

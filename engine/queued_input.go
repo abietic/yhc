@@ -551,7 +551,8 @@ func (e *QueryEngine) ClaimNextRuntimeItem() (RuntimeItem, bool, error) {
 			return RuntimeItem{}, false, nil
 		}
 	}
-	item, ok, err := coordinator.ClaimNextIdle(scope)
+	goal := e.goalService.snapshot()
+	item, ok, err := coordinator.claimNextIdle(scope, goal != nil && goal.Status == goalStatusPaused)
 	if err != nil || !ok {
 		return item, ok, err
 	}
