@@ -4,7 +4,8 @@ import test from 'node:test';
 
 import { createPendingWorkspaceRetry } from '../../internal/webui/assets/provider_setup.mjs';
 import { activateCreatedSession, createSessionCreationGate } from '../../internal/webui/assets/session_creation.mjs';
-import { canSubmitTurn, initialState, reducer } from '../../internal/webui/assets/state.mjs';
+import { synchronizeReplayGap } from '../../internal/webui/assets/replay.mjs';
+import { canEditDraft, canSubmitTurn, initialState, isReopenedLog, reducer } from '../../internal/webui/assets/state.mjs';
 
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 function productionBetween(start, end) {
@@ -32,7 +33,7 @@ function sessionReads(api, loadTranscript = async () => {}) {
   const state = reducer(initialState(), {
     type: 'SESSION_UPSERT', session: { id: 's', live: true, status: 'restoring', draft: 'keep' },
   });
-  const read = new Function('api', 'state', 'streams', 'dispatch', 'loadTranscript', `
+  const read = new Function('api', 'state', 'streams', 'dispatch', 'loadTranscript', 'synchronizeReplayGap', 'isReopenedLog', `
     const backendAvailable = () => true;
     const scheduleReconnect = () => dispatch({ type: 'reconnect' });
     let executionRequestID = 0;
@@ -47,14 +48,116 @@ function sessionReads(api, loadTranscript = async () => {}) {
     ${productionBetween('async function reloadInteractionSnapshot(', 'async function loadInteractionPlan(')}
     ${productionBetween('async function hydratePreparedSession(', 'async function synchronizeSession(')}
     ${productionBetween('function registerStream(', 'function scheduleReconnect(')}
-    ${productionBetween('function stopStream(', 'async function recoverReplayGap(')}
-    return { reloadInteractionSnapshot, hydratePreparedSession, stopStream, registerStream, retry: () => openStream('s', streams.get('s')) };
+    ${productionBetween('function stopStream(', 'function handleEventStream(')}
+    return { recoverReplayGap, loadExecutionSettings, reloadInteractionSnapshot, hydratePreparedSession, stopStream, registerStream, retry: () => openStream('s', streams.get('s')) };
   `)(api, state, streams, action => {
     Object.assign(state, reducer(state, action));
     actions.push(action);
-  }, loadTranscript);
+  }, loadTranscript, synchronizeReplayGap, isReopenedLog);
   return { ...read, actions, state };
 }
+
+test('a lost first settings read keeps the draft editable and requires a read before Send', async () => {
+  const calls = [];
+  const view = sessionReads(async op => {
+    calls.push(op);
+    if (op === 'snapshot') return { session: { id: 's', status: 'idle' }, event_cursor: 8 };
+    if (calls.length <= 3) throw new TypeError('offline');
+    return { model: 'current', permission_mode: 'plan' };
+  });
+  await view.hydratePreparedSession({ id: 's' }, { requireSnapshot: true });
+  const current = () => view.state.sessions.s;
+  assert.equal(canSubmitTurn(current()), false);
+  assert.equal(canEditDraft(current()), true);
+  assert.equal(current().execution.status, 'unverified');
+  await view.loadExecutionSettings('s');
+  assert.equal(canSubmitTurn(current()), false);
+  const reading = view.loadExecutionSettings('s');
+  assert.equal(canSubmitTurn(current()), false);
+  await reading;
+  assert.equal(canSubmitTurn(current()), true);
+  assert.equal(current().draft, 'keep');
+  assert.equal(current().execution.permissionMode, 'plan');
+  assert.equal(current().execution.model, 'current');
+  assert.deepEqual(calls, ['snapshot', ...Array(3).fill('getExecutionSettings')]);
+});
+
+test('only an explicit unsupported controller permits Send without execution settings', async () => {
+  for (const [status, code, allowed] of [
+    [501, 'execution_settings_unavailable', true],
+    [501, 'unknown', false],
+    [503, 'execution_settings_unavailable', false],
+  ]) {
+    const view = sessionReads(async op => {
+      if (op === 'snapshot') return { session: { id: 's', status: 'idle' }, event_cursor: 8 };
+      throw Object.assign(new Error('unavailable'), { status, code });
+    });
+    await view.hydratePreparedSession({ id: 's' }, { requireSnapshot: true });
+    assert.equal(canSubmitTurn(view.state.sessions.s), allowed, code);
+  }
+});
+
+test('a shorter replacement event log invalidates an old read and requires fresh settings', async () => {
+  let reply, secondSnapshot;
+  let reads = 0, snapshots = 0;
+  const view = sessionReads(async op => {
+    if (op === 'snapshot') {
+      if (++snapshots === 1) return { session: { id: 's', status: 'idle' }, event_cursor: 81 };
+      return new Promise(resolve => { secondSnapshot = resolve; });
+    }
+    assert.equal(op, 'getExecutionSettings');
+    if (++reads === 1) return { model: 'old' };
+    if (reads === 2) return new Promise(resolve => { reply = resolve; });
+    throw new Error('new settings unavailable');
+  });
+  await view.hydratePreparedSession({ id: 's' }, { requireSnapshot: true });
+  const oldRead = view.loadExecutionSettings('s');
+  const recovering = view.recoverReplayGap('s', view.registerStream('s'), { after: 81, latest: 4 });
+  await new Promise(resolve => setImmediate(resolve));
+  reply({ model: 'late' });
+  await oldRead;
+  assert.equal(canSubmitTurn(view.state.sessions.s), false);
+  secondSnapshot({ session: { id: 's', status: 'idle' }, event_cursor: 4 });
+  assert.equal(await recovering, true);
+  assert.equal(reads, 3);
+  const current = view.state.sessions.s;
+  assert.equal(current.cursor, 4);
+  assert.equal(current.execution.model, '');
+  assert.equal(current.execution.status, 'unverified');
+  assert.equal(canSubmitTurn(current), false);
+  assert.equal(current.draft, 'keep');
+});
+
+test('a failed reopen snapshot is retried before resubscribing even if the new log catches up', async () => {
+  let snapshots = 0;
+  const view = sessionReads(async op => {
+    if (op !== 'snapshot') return { model: snapshots === 1 ? 'old' : 'new' };
+    if (++snapshots === 2) throw new Error('interrupted');
+    return { session: { id: 's', status: 'idle' }, event_cursor: snapshots === 1 ? 81 : 85 };
+  });
+  await view.hydratePreparedSession({ id: 's' }, { requireSnapshot: true });
+  const stream = view.registerStream('s');
+  assert.equal(await view.recoverReplayGap('s', stream, { after: 81, latest: 4 }), false);
+  assert.equal(canSubmitTurn(view.state.sessions.s), false);
+  await view.retry();
+  assert.equal(view.state.sessions.s.execution.model, 'new');
+  assert.equal(canSubmitTurn(view.state.sessions.s), true);
+  assert.deepEqual(view.actions.filter(a => a.type === 'open').map(a => a.after), [81, 85]);
+});
+
+test('ordinary replay loss retains the current binding and its dispatch block', async () => {
+  let reads = 0;
+  const view = sessionReads(async op => {
+    if (op === 'snapshot') return { session: { id: 's', status: 'idle' }, event_cursor: reads ? 100 : 4 };
+    reads++;
+    return { model: 'known', dispatch_block: { context_only: false } };
+  });
+  await view.hydratePreparedSession({ id: 's' }, { requireSnapshot: true });
+  assert.equal(await view.recoverReplayGap('s', view.registerStream('s'), { after: 4, latest: 100 }), true);
+  assert.equal(reads, 1);
+  assert.equal(view.state.sessions.s.execution.model, 'known');
+  assert.equal(canSubmitTurn(view.state.sessions.s), false);
+});
 
 test('manual interaction refresh works before subscription and ignores a superseded request', async () => {
   const snapshot = { session: { id: 's' }, event_cursor: 5 };

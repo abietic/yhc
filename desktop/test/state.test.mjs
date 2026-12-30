@@ -1641,6 +1641,33 @@ test('review responses ignore stale request generations', () => {
   assert.equal(state.sessions.s1.review.sources[0].id, 'worktree');
 });
 
+test('failed refresh or mutation keeps the last confirmed controls for this binding only', () => {
+  for (const block of [null, { context_only: true }, { context_only: false }]) {
+    let state = reducer(initialState(), {
+      type: 'SESSION_UPSERT', session: { id: 's1', live: true, durable: true, resumable: true },
+    });
+    const apply = action => { state = reducer(state, { id: 's1', ...action }); };
+    apply({ type: 'EXECUTION_SETTINGS_LOADING', requestID: 1 });
+    apply({ type: 'EXECUTION_SETTINGS_SUCCESS', requestID: 1,
+      response: { model: 'known', permission_mode: 'plan', dispatch_block: block } });
+    for (const requestID of [2, 3]) {
+      apply({ type: 'EXECUTION_SETTINGS_LOADING', requestID, mutation: requestID === 3 });
+      apply({ type: 'EXECUTION_SETTINGS_FAILED', requestID, error: 'offline' });
+      assert.equal(state.sessions.s1.execution.model, 'known');
+      assert.equal(canSubmitTurn(state.sessions.s1), !block || block.context_only);
+    }
+    apply({ type: 'EXECUTION_SETTINGS_LOADING', requestID: 4 });
+    apply({ type: 'SESSION_UPSERT', session: retainedClosedDescriptor(state.sessions.s1) });
+    apply({ type: 'SESSION_UPSERT', session: { id: 's1', live: true, status: 'idle' } });
+    apply({ type: 'EXECUTION_SETTINGS_SUCCESS', requestID: 4, response: { model: 'stale' } });
+    assert.equal(state.sessions.s1.execution.model, '');
+    apply({ type: 'EXECUTION_SETTINGS_LOADING', requestID: 5 });
+    apply({ type: 'EXECUTION_SETTINGS_FAILED', requestID: 5, error: 'offline' });
+    assert.equal(canSubmitTurn(state.sessions.s1), false);
+    assert.equal(canQueuePrompt({ ...state.sessions.s1, status: 'running', active_turn_id: 't' }), true);
+  }
+});
+
 test('execution settings ignore stale request generations', () => {
   let state = reducer(initialState(), {
     type: 'SESSION_UPSERT', session: { id: 's1', workspace_label: '/tmp/project' },

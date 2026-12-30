@@ -13,6 +13,7 @@ export const initialState = () => ({
 export const backendAvailable = (state) => state?.backendAvailable !== false;
 
 const executionDefaults = (execution = {}) => ({
+  confirmed: false,
   status: 'idle',
   requestID: 0,
   model: '',
@@ -75,6 +76,8 @@ export function reducer(state, action) {
       return updateSession(state, action.id, (session) => ({
         ...session,
         replaying: true,
+        execution: isReopenedLog(session.cursor, action.gap)
+          ? executionDefaults({ status: 'loading' }) : session.execution,
         notice: 'Event history expired; rebuilding from the runtime snapshot.',
       }));
     case 'SESSION_SNAPSHOT':
@@ -341,7 +344,10 @@ function settleExecutionSettings(state, action, failed) {
       ...session,
       execution: executionDefaults({
         ...session.execution,
-        status: 'error',
+        // A failed refresh or PATCH retains the last confirmed settings.
+        // Some embedded hosts explicitly lack this optional controller.
+        status: session.execution.status === 'loading' && !session.execution.confirmed && !action.unsupported
+          ? 'unverified' : 'error',
         error: String(action.error || 'Execution settings failed.'),
       }),
     }));
@@ -352,6 +358,7 @@ function settleExecutionSettings(state, action, failed) {
     execution: executionDefaults({
       ...session.execution,
       status: 'ready',
+      confirmed: true,
       model: typeof response.model === 'string' ? response.model : '',
       models: Array.isArray(response.models) ? response.models : [],
       reasoningEffort: typeof response.reasoning_effort === 'string'
@@ -433,6 +440,13 @@ function beginAttach(state, action) {
   }));
 }
 
+// Only a 409 for the current cursor proves that the same session ID
+// now refers to a shorter event log. Invalidate outstanding reads at once.
+export function isReopenedLog(cursor, gap) {
+  return gap?.after === cursor && Number.isSafeInteger(gap?.latest) &&
+    gap.latest >= 0 && gap.latest < cursor;
+}
+
 function resetEventLog(session) {
   return {
     ...session,
@@ -472,6 +486,7 @@ function settleAttach(state, action, outcome) {
     const attached = {
       ...resetEventLog(session),
       ...response.session,
+      execution: executionDefaults(),
       live: true,
       activation: outcome === 'turn_accepted' ? 'live' : 'interaction_required',
     };
@@ -588,6 +603,7 @@ function upsertSession(state, incoming) {
       ...(incoming.review || {}),
     },
   });
+  if (current?.live && !session.live) session.execution = executionDefaults();
   return {
     ...state,
     activeID: state.activeID ?? session.id,
@@ -796,10 +812,7 @@ function capturedStream(snapshot) {
 function applySnapshot(state, id, snapshot, gap) {
   if (!snapshot?.session || snapshot.session.id !== id) return state;
   let current = sessionDefaults(state.sessions[id] || { id });
-  // Only a 409 for the still-current cursor can prove that the server
-  // reopened the same session with a new, shorter event log.
-  if (gap?.after === current.cursor && Number.isSafeInteger(gap.latest) &&
-      gap.latest >= 0 && gap.latest < current.cursor) current = resetEventLog(current);
+  if (isReopenedLog(current.cursor, gap)) current = resetEventLog(current);
   const cursor = Number(snapshot.event_cursor || 0);
   if (!Number.isSafeInteger(cursor) || cursor < current.cursor) return state;
   const snapshotStream = capturedStream(snapshot);
@@ -1162,6 +1175,7 @@ function applyEvent(state, event) {
       next.active_turn_id = '';
       next.live = false;
       next.activation = 'detached';
+      next.execution = executionDefaults();
       next.queuedPrompts = [];
       next.queuedPromptRevision = 0;
       next.tasks = tasksDefaults();
@@ -1561,7 +1575,7 @@ export function canSubmitTurn(session) {
     return false;
   }
   const execution = executionDefaults(session.execution);
-  if (['loading', 'updating'].includes(execution.status)) return false;
+  if (['loading', 'updating', 'unverified'].includes(execution.status)) return false;
   return Boolean(execution.dispatchBlock?.context_only) || !execution.dispatchBlock;
 }
 
