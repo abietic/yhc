@@ -268,7 +268,7 @@ func (s *Server) goalResult(ctx context.Context, owned *session, control bool, i
 	response := goalControlResponse{State: owned.goalState(controller), Saved: input.Operation != engine.GoalControlContinue}
 	owned.publishSynthetic("goal.updated", "", response.State)
 	if transition.RequiresPrompt {
-		turn, err := owned.startTurnLocked(StartTurnRequest{Prompt: engine.GoalInitialPrompt})
+		turn, err := owned.startGoalPromptLocked()
 		if err != nil {
 			response.StartError = &APIError{Code: "goal_start_failed", Message: "Goal is saved but execution did not start; reload before explicitly continuing."}
 		} else {
@@ -277,4 +277,32 @@ func (s *Server) goalResult(ctx context.Context, owned *session, control bool, i
 		}
 	}
 	return response, nil
+}
+
+// Explicit Goal controls hold both the session lease and turnAdmissionMu.
+// Use the pending input as the first turn instead of injecting a synthetic
+// prompt ahead of it. A failed claim must never fall through to Goal work.
+func (s *session) startGoalPromptLocked() (StartTurnResponse, error) {
+	if queue, ok := s.runtimeQueueController(); ok {
+		state, err := queue.QueuedPromptState()
+		if err != nil {
+			return StartTurnResponse{}, err
+		}
+		if len(state.Items) > 0 {
+			parent, ready := s.turnParentLocked()
+			if !ready {
+				return StartTurnResponse{}, errSessionBusy
+			}
+			item, claimed, err := s.engine.ClaimNextRuntimeItem()
+			if err != nil {
+				return StartTurnResponse{}, err
+			}
+			if !claimed {
+				return StartTurnResponse{}, errSessionBusy
+			}
+			s.unblockRuntimeDrain()
+			return s.startClaimedRuntimeItemLocked(parent, item), nil
+		}
+	}
+	return s.startTurnLocked(StartTurnRequest{Prompt: engine.GoalInitialPrompt})
 }

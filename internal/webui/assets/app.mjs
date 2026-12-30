@@ -15,6 +15,7 @@ import {
   descriptors,
   initialState,
   interactionDraft,
+  isReopenedLog,
   liveDescriptor,
   modelRebindSelector,
   reducer,
@@ -659,13 +660,16 @@ function renderExecutionControls(session) {
   const remediation = $('model-remediation');
   const rebind = $('model-rebind');
   const execution = executionForDisplay(session);
-  $('execution-controls').hidden = !session;
+  const unverified = execution?.status === 'unverified';
+  $('execution-controls').hidden = !session || unverified ||
+    (execution?.status === 'loading' && !execution.confirmed);
+  $('execution-retry').hidden = !unverified;
   const scopeHint = $('execution-scope');
   scopeHint.hidden = !session?.active_turn_id;
   scopeHint.textContent = session?.active_turn_id
     ? 'Session controls unlock when the agent finishes. You can queue your next message now.'
     : '';
-  const controlled = backendAvailable(state) && Boolean(session?.live) &&
+  const controlled = backendAvailable(state) && !unverified && Boolean(session?.live) &&
     !session.active_turn_id &&
     !['running', 'stopping', 'offline', 'restoring', 'saved'].includes(session.status) &&
     !['loading', 'updating'].includes(execution?.status);
@@ -691,7 +695,9 @@ function renderExecutionControls(session) {
     ));
   }
   permission.replaceChildren(...permissionOptions);
-  const remediationCopy = execution?.dispatchBlock?.remediation || execution?.error || '';
+  const remediationCopy = unverified
+    ? 'Could not load the model and permissions. Retry before sending.'
+    : execution?.dispatchBlock?.remediation || execution?.error || '';
   const rebindSelector = modelRebindSelector(session);
   block.textContent = remediationCopy;
   block.hidden = !remediationCopy;
@@ -2006,6 +2012,7 @@ async function loadExecutionSettings(sessionID, mutation = null) {
   } catch (error) {
     dispatch({
       type: 'EXECUTION_SETTINGS_FAILED',
+      unsupported: error.status === 501 && error.code === 'execution_settings_unavailable',
       id: sessionID,
       requestID,
       error: error.message,
@@ -2681,6 +2688,13 @@ async function openStream(sessionID, stream) {
   if (!isCurrentStream(sessionID, stream) || stream.opening) return;
   stream.opening = true;
   try {
+    if (stream.reopenGap) {
+      // The new log can catch up to the old cursor before the next attempt.
+      if (!await recoverReplayGap(sessionID, stream, stream.reopenGap)) {
+        throw new Error('event replay recovery failed');
+      }
+      if (!isCurrentStream(sessionID, stream)) return;
+    }
     if (stream.needsSnapshot) {
       await reloadInteractionSnapshot(sessionID);
       if (!isCurrentStream(sessionID, stream)) return;
@@ -2736,7 +2750,8 @@ function stopStream(sessionID) {
 }
 
 async function recoverReplayGap(sessionID, stream, gap) {
-  dispatch({ type: 'SESSION_REPLAY_GAP', id: sessionID });
+  if (isReopenedLog(state.sessions[sessionID].cursor, gap)) stream.reopenGap = gap;
+  dispatch({ type: 'SESSION_REPLAY_GAP', id: sessionID, gap });
   try {
     await synchronizeReplayGap({
       isCurrent: () => isCurrentStream(sessionID, stream),
@@ -2746,12 +2761,15 @@ async function recoverReplayGap(sessionID, stream, gap) {
         Number(snapshot.event_cursor || 0),
       ),
       loadSnapshot: () => api('snapshot', { sessionID }),
-      applySnapshot: (snapshot) => dispatch({
-        type: 'SESSION_SNAPSHOT',
-        id: sessionID,
-        snapshot,
-        gap,
-      }),
+      applySnapshot: (snapshot) => {
+        const before = state.sessions[sessionID];
+        dispatch({ type: 'SESSION_SNAPSHOT', id: sessionID, snapshot, gap });
+        if (stream.reopenGap) {
+          if (state.sessions[sessionID] === before) throw new Error('reopened session snapshot rejected');
+          stream.reopenGap = null;
+          void loadExecutionSettings(sessionID);
+        }
+      },
       reportTranscriptFailure: (error) => dispatch({
         type: 'SESSION_NOTICE',
         id: sessionID,
@@ -3126,6 +3144,12 @@ $('model-select').onchange = () => {
     void loadExecutionSettings(current.id, {
       field: 'model', value: $('model-select').value,
     });
+  }
+};
+$('execution-retry').onclick = () => {
+  const current = activeSession(state);
+  if (current?.live && current.execution.status === 'unverified') {
+    void loadExecutionSettings(current.id);
   }
 };
 $('model-rebind').onclick = () => {

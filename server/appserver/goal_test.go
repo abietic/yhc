@@ -61,7 +61,8 @@ func (m *desktopGoalModel) Stream(ctx context.Context, messages []*schema.Messag
 	return schema.StreamReaderFromArray([]*schema.Message{message}), nil
 }
 
-func TestDesktopGoalProductionPumpPrioritizesUserAndStopsAtBudget(t *testing.T) {
+func newDesktopGoalPump(t *testing.T) (*Server, *session, *engine.QueryEngine, *desktopGoalModel, string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	m := &desktopGoalModel{inputs: make(chan string, 8), release: make(chan struct{})}
 	var e *engine.QueryEngine
@@ -81,12 +82,17 @@ func TestDesktopGoalProductionPumpPrioritizesUserAndStopsAtBudget(t *testing.T) 
 	decodeResponse(t, r, &summary)
 	endpoint := hs.URL + "/v1/sessions/" + summary.ID
 	owned, _ := s.getSession(summary.ID)
+	return s, owned, e, m, endpoint
+}
+
+func TestDesktopGoalProductionPumpPrioritizesUserAndStopsAtBudget(t *testing.T) {
+	_, owned, e, m, endpoint := newDesktopGoalPump(t)
 	_, wake, unsubscribe, _, err := owned.events.subscribe(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unsubscribe()
-	r = doJSON(t, endpoint+"/goal/control", "test-token", http.MethodPost, map[string]any{"operation": "create", "expected_goal_id": "", "expected_revision": "0", "objective": "perform three bounded steps", "token_budget": "30"})
+	r := doJSON(t, endpoint+"/goal/control", "test-token", http.MethodPost, map[string]any{"operation": "create", "expected_goal_id": "", "expected_revision": "0", "objective": "perform three bounded steps", "token_budget": "30"})
 	if r.StatusCode != 200 {
 		t.Fatalf("create=%d %s", r.StatusCode, readBody(t, r))
 	}
@@ -332,5 +338,88 @@ func TestDesktopGoalOwnershipLeaseRewakesFastAttachQueue(t *testing.T) {
 		}
 	case <-deadline:
 		t.Fatal("published fast attach lost recovered queue wake")
+	}
+}
+
+func TestDesktopGoalResumeHonorsWaitingUser(t *testing.T) {
+	s, owned, e, m, _ := newDesktopGoalPump(t)
+	budget := uint64(10)
+	created, err := e.ApplyGoalControl(engine.GoalControlRequest{Operation: engine.GoalControlCreate, Objective: "bounded recovery", TokenBudget: &budget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused, err := e.ApplyGoalControl(engine.GoalControlRequest{Operation: engine.GoalControlPause, ExpectedGoalID: created.Goal.GoalID, ExpectedRevision: created.Goal.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned.mu.Lock()
+	owned.status = "error"
+	owned.mu.Unlock()
+	if _, err = e.EnqueueUserInput(engine.UserTurnInput{Prompt: "check before continuing"}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.EnqueueUserInput(engine.UserTurnInput{Prompt: "wait for the next budget"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wake, unsubscribe, _, err := owned.events.subscribe(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubscribe()
+	result, err := s.goalResult(t.Context(), owned, true, engine.GoalControlRequest{Operation: engine.GoalControlResume, ExpectedGoalID: paused.Goal.GoalID, ExpectedRevision: paused.Goal.Revision})
+	if err != nil || !result.(goalControlResponse).Started {
+		t.Fatalf("resume: %+v %v", result, err)
+	}
+	close(m.release)
+	select {
+	case first := <-m.inputs:
+		if first != "check before continuing" {
+			t.Fatalf("Goal bypassed pending work: %q", first)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing queued input")
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		owned.turnAdmissionMu.Lock()
+		summary := owned.summary()
+		owned.turnAdmissionMu.Unlock()
+		if summary.ActiveTurnID == "" {
+			break
+		}
+		select {
+		case <-wake:
+		case <-deadline:
+			t.Fatal("queue did not settle")
+		}
+	}
+	goal, _ := e.GoalSnapshot()
+	items := e.QueuedUserInputs()
+	if goal == nil || goal.Status != "budget_limited" || goal.TokensUsed != budget || m.calls.Load() != 1 ||
+		len(items) != 1 || items[0].ID != second.ID || items[0].State != engine.RuntimeItemPending {
+		t.Fatalf("after budget: goal=%+v calls=%d pending=%+v", goal, m.calls.Load(), items)
+	}
+}
+
+func TestGoalPromptDoesNotBypassBlockedQueue(t *testing.T) {
+	s, e := newMountTurn(t, "queue")
+	s.turnAdmissionMu.Lock()
+	defer s.turnAdmissionMu.Unlock()
+	mount := &capabilityMount{done: make(chan struct{}), control: &controlDirectory{released: true}}
+	s.browserUse = mount
+	_, err := s.startGoalPromptLocked()
+	close(mount.done)
+	if !errors.Is(err, errSessionBusy) {
+		t.Fatalf("connecting: %v", err)
+	}
+	failure := errors.New("claim failed")
+	e.claimErr = failure
+	if _, err = s.startGoalPromptLocked(); !errors.Is(err, failure) {
+		t.Fatalf("claim: %v", err)
+	}
+	state, err := e.QueuedPromptState()
+	if err != nil || len(state.Items) != 1 || s.summary().ActiveTurnID != "" {
+		t.Fatalf("unexpected dispatch: %+v %v", state, err)
 	}
 }

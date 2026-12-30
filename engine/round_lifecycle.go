@@ -1183,6 +1183,12 @@ func collectRuntimeItemsAtSafePoint(
 	if params.InputCoordinator == nil {
 		return nil, nil
 	}
+	// A restored decision can run while paused, and the previous model
+	// response may have exhausted the budget during this very round.
+	// Check live state before claiming, leaving provider admission intact.
+	if params.goalBlocksQueuedInput != nil && params.goalBlocksQueuedInput() {
+		return nil, nil
+	}
 	items, err := params.InputCoordinator.ClaimSafePoint(
 		runtimeInputScopeForQuery(params, toolUseContext),
 		includeUser,

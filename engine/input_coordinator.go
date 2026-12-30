@@ -956,6 +956,10 @@ func (c *RuntimeInputCoordinator) ClaimSafePoint(
 
 // ClaimNextIdle claims one item for a fresh runtime invocation.
 func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (RuntimeItem, bool, error) {
+	return c.claimNextIdle(scope, false)
+}
+
+func (c *RuntimeInputCoordinator) claimNextIdle(scope RuntimeInputScope, blockPrompt bool) (RuntimeItem, bool, error) {
 	if c == nil {
 		return RuntimeItem{}, false, nil
 	}
@@ -977,6 +981,11 @@ func (c *RuntimeInputCoordinator) ClaimNextIdle(scope RuntimeInputScope) (Runtim
 	}
 	if best < 0 {
 		return RuntimeItem{}, false, nil
+	}
+	// Don't claim and then release a blocked prompt. Release would wake the
+	// idle consumer again and increment the ledger revision on every attempt.
+	if blockPrompt && c.items[best].Kind == RuntimeItemUserPrompt {
+		return RuntimeItem{}, false, errGoalUsageCapabilityUnavailable
 	}
 	candidate := cloneRuntimeItems(c.items)
 	candidate[best].State = RuntimeItemProcessing
