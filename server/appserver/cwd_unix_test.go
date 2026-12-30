@@ -87,7 +87,10 @@ func TestProjectSessionLeaseDoesNotRequireListingWorkspace(t *testing.T) {
 func TestProjectSessionLeaseRejectsRedirectedState(t *testing.T) {
 	for _, name := range []string{".yhc", "transcripts"} {
 		t.Run(name, func(t *testing.T) {
-			cwd := t.TempDir()
+			cwd, err := validateCWD(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			outside := t.TempDir()
 			dir := filepath.Join(cwd, ".yhc", "transcripts")
 			link := filepath.Dir(dir)

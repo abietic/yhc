@@ -55,13 +55,12 @@ func openStateInSearchOnlyProject(cwd string) (*os.Root, error) {
 	if err != nil || roots.Canonical != filepath.Join(cwd, name) {
 		return nil, fmt.Errorf("project state path changed")
 	}
-	parent := os.DirFS(cwd)
-	info, err := fs.Lstat(parent, name)
+	info, err := os.Lstat(roots.Canonical)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := os.Mkdir(roots.Canonical, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
-		info, err = fs.Lstat(parent, name)
+		info, err = os.Lstat(roots.Canonical)
 	}
 	if err != nil {
 		return nil, err
@@ -74,7 +73,7 @@ func openStateInSearchOnlyProject(cwd string) (*os.Root, error) {
 		return nil, err
 	}
 	opened, statErr := root.Stat(".")
-	current, err := fs.Lstat(parent, name)
+	current, err := os.Lstat(roots.Canonical)
 	if statErr != nil || err != nil || !os.SameFile(info, opened) || !os.SameFile(current, opened) {
 		_ = root.Close()
 		return nil, fmt.Errorf("project state directory changed")

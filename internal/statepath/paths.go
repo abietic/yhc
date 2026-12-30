@@ -39,6 +39,15 @@ func ProjectRoots(projectRoot string) (Roots, error) {
 	return rootsFor(projectRoot)
 }
 
+// ExistingProjectDirectory resolves the selected project itself, without
+// opening it or allowing missing path components as ProjectRoots does.
+func ExistingProjectDirectory(base string) (string, error) {
+	if !filepath.IsAbs(base) {
+		return "", errors.New("project directory must be absolute")
+	}
+	return canonicalizeInput(base, false)
+}
+
 // UserRoots resolves the canonical and legacy roots for one user home.
 func UserRoots(userHome string) (Roots, error) {
 	return rootsFor(userHome)
@@ -81,7 +90,7 @@ func ResolveOverride(pair identity.EnvPair, defaults Roots) (Selection, error) {
 }
 
 func rootsFor(base string) (Roots, error) {
-	canonical, err := canonicalizeInput(base)
+	canonical, err := canonicalizeInput(base, true)
 	if err != nil {
 		return Roots{}, err
 	}
@@ -91,7 +100,7 @@ func rootsFor(base string) (Roots, error) {
 	}, nil
 }
 
-func canonicalizeInput(value string) (string, error) {
+func canonicalizeInput(value string, allowMissing bool) (string, error) {
 	if strings.TrimSpace(value) == "" || strings.ContainsRune(value, '\x00') {
 		return "", errors.New("state root input is invalid")
 	}
@@ -119,7 +128,7 @@ func canonicalizeInput(value string) (string, error) {
 			}
 			return resolved, nil
 		}
-		if !errors.Is(statErr, os.ErrNotExist) {
+		if !allowMissing || !errors.Is(statErr, os.ErrNotExist) {
 			return "", errors.New("state root input is invalid")
 		}
 		parent := filepath.Dir(current)
