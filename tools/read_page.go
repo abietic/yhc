@@ -94,7 +94,7 @@ func recordFileReadPage(ctx context.Context, path string, data []byte, observed 
 	spans := observed
 	if previous != nil {
 		if !previous.IsPartial {
-			if (!previous.paged && !guards.restored) ||
+			if (previous.sha256 == "" && !guards.restored) ||
 				(previous.sha256 == digest && (!previous.paged || previous.pageOwner == owner)) {
 				return false
 			}

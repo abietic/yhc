@@ -11,6 +11,7 @@ type ReadFileEntry struct {
 	IsPartial bool  // true until the read observation covers the file
 	sha256    string
 	size      int64
+	legacy    bool // Explicit RecordFileRead marker, never set by the file tools.
 	paged     bool
 	pageOwner readPageOwner
 	pages     *readPageCoverage
@@ -34,7 +35,7 @@ func RecordFileRead(path string, isPartial bool) {
 	defer readFileState.Unlock()
 	// A narrower reread does not erase knowledge from a prior complete read,
 	// write, or edit. Keep partial-only files guarded until a complete read.
-	entry := ReadFileEntry{IsPartial: isPartial}
+	entry := ReadFileEntry{IsPartial: isPartial, legacy: true}
 	if previous := readFileState.m[path]; isPartial && previous != nil && !previous.IsPartial {
 		entry = *previous
 	}

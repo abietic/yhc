@@ -50,13 +50,20 @@ func EditTool() ToolImpl {
 		fullPath = filepath.Clean(fullPath)
 
 		// File-not-read guard: require complete read coverage before mutation.
-		if !hasFileBeenReadContext(ctx, fullPath) {
+		observed, ok := completeFileRead(ctx, fullPath)
+		if !ok {
 			return "", fmt.Errorf("edit: file has not been fully read yet; use Read to read the complete file before editing it%s", readPageRejectionHint(ctx, fullPath))
+		}
+		if !observed.legacy && observed.sha256 == "" {
+			return "", fmt.Errorf("edit: no verified text observation for this file")
 		}
 
 		data, err := os.ReadFile(fullPath)
 		if err != nil {
 			return "", fmt.Errorf("edit: %w", err)
+		}
+		if !observed.matchesEditInput(data) {
+			return "", fmt.Errorf("edit: file changed since the last complete observation. Use Read to check the current file before retrying%s", readPageRejectionHint(ctx, fullPath))
 		}
 
 		content := string(data)
