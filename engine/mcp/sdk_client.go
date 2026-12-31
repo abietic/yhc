@@ -349,6 +349,10 @@ func (t *MCPToolCallTarget) Generation() uint64 {
 // verifiable response. A new connection cannot establish its outcome.
 var ErrToolResultUnknown = errors.New("MCP tool result unknown")
 
+// OutcomeUnknownMeta lets an MCP bridge report a missing downstream
+// receipt while retaining its human-readable error for older clients.
+const OutcomeUnknownMeta = "io.github.abietic.yhc/outcomeUnknown"
+
 // CallTool invokes a tool on the exact SDK session captured by the target.
 func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[string]any) (*ToolResult, error) {
 	if t == nil || t.session == nil {
@@ -390,7 +394,7 @@ func (t *MCPToolCallTarget) CallTool(ctx context.Context, name string, args map[
 		}
 		return nil, fmt.Errorf("%w: %w", ErrToolResultUnknown, err)
 	}
-	if result == nil {
+	if result == nil || result.Meta[OutcomeUnknownMeta] == true {
 		if admission != nil {
 			admission.finish(true, false)
 		}

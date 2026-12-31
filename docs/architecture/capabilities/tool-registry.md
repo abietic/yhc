@@ -312,12 +312,11 @@ their existing echoed text.
 On a timeout or cancellation, Bash keeps the output it already captured and
 reports the interruption in the final progress event.
 
-If the persistent shell exits before its terminal record, Bash returns a tool
-error with a bounded preview of the captured command output. An exit code
-requires a complete terminal record from the shell.
-These are presentation limits: a preview cannot recover bytes already dropped
-by the shell's containment output cap, and it does not change execution,
-permissions, background-shell monitoring, or tool-error classification.
+前台 Bash 收到完整终态记录后才报告退出码。比如 `(exit 7)` 只退出子 Shell，模型仍能看到退出码 7。若持久 Shell 在派发后退出、超时或被取消，且终态记录缺失或损坏，工具保留可用的输出预览，返回 `tools.ErrToolResultUnknown`。排队时取消还没有派发命令。
+
+后台启动只确认任务已接收。`BashOutput` 和 `Monitor` 在丢失终态记录时保留核对提示。等待输出超时不影响仍在运行的命令。
+
+文件工具打开文件时可能已经创建或截断了文件。随后写入或关闭失败，或队友提交计划时邮箱追加结果无法确认，也返回同一个错误。前台子代理会把未确认的结果传回父回合。引擎停止模型续调，保留未结清的审批记录，等待[人工核对](../../guides/sessions.md#工具执行到一半时进程退出了)。[跨进程回归测试](../../../engine/external_receipt_recovery_test.go)
 
 [`LSP`](../../../tools/lsp.go) 用 ripgrep 搜索工作区文本，最多展示 50 个候选位置，并标明结果截断。它不能区分同名接收者、作用域或构建条件。`hover` 仅在找到单个候选时展示该处上下文，多个候选时列出位置和匹配行，未命中时标明展示的是查询处源码。搜索或文件读取失败会返回错误。取消会终止正在运行的搜索。
 

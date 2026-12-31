@@ -1258,6 +1258,9 @@ func (e *SubAgentExecutor) ExecuteAgent(ctx context.Context, opts tools.AgentExe
 	}
 	if terminal.Reason != TerminalCompleted {
 		if terminal.Reason == TerminalAbortedStreaming || terminal.Reason == TerminalAbortedTools {
+			if errors.Is(terminal.Err, ErrToolExecutionUncertain) {
+				return partial, errors.Join(context.Canceled, terminal.Err)
+			}
 			return partial, context.Canceled
 		}
 		if terminal.Err != nil {

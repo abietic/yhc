@@ -480,13 +480,20 @@ func runProjectGraphQueryToolRound(
 		yield:             runtime.yield,
 	})
 	if err != nil {
-		if runtime.params.RuntimePermissionDecision != nil && errors.Is(err, ErrToolExecutionUncertain) {
+		switch {
+		case !errors.Is(err, ErrToolExecutionUncertain):
+			return projectGraphToolRound{}, err
+		case runtime.params.RuntimePermissionDecision != nil:
 			// No receipt can be committed. Leave the durable approval in
 			// dispatching so neither Close nor a new host can retire it.
 			runtime.terminal = &Terminal{Reason: TerminalPersistenceError, Err: fmt.Errorf("%w: %w", errGraphResultsNotRecorded, err)}
-			return projectGraphToolRound{}, runtime.terminal.Err
+		case ctx.Err() != nil:
+			// Cancellation stops the turn, but cannot undo a dispatched action.
+			runtime.terminal = &Terminal{Reason: TerminalAbortedTools, Err: err}
+		default:
+			runtime.terminal = &Terminal{Reason: TerminalModelError, Err: err}
 		}
-		return projectGraphToolRound{}, err
+		return projectGraphToolRound{}, runtime.terminal.Err
 	}
 	runtime.model.toolUseContext = runtime.tool.toolUseContext
 	for _, outcome := range runtime.tool.outcomes {

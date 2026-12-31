@@ -9,6 +9,8 @@ const { createLocalPage } = require('./cdp-page.cjs');
 const { startChromiumOwner } = require('./owner-client.cjs');
 const { control, validPreviewInput: validPreviewInputShape, MAX_PREVIEW_INPUT_BYTES } = require('../browser_control.cjs');
 
+class UnknownActionOutcome extends Error {}
+
 const actionableSelector = [
   'button',
   'input',
@@ -546,7 +548,7 @@ class BrowserUseSession {
       return result;
     } catch (error) {
       if (dispatched) {
-        throw new Error('Action outcome unknown. Observe the current state before considering another write.');
+        throw new UnknownActionOutcome('Action outcome unknown. Observe the current state before considering another write.');
       }
       throw error;
     }
@@ -571,8 +573,9 @@ class BrowserUseSession {
   }
 
   async open(inputPath, signal) {
-    return this.enqueue(async () => {
+    return this.enqueue(async (_epoch, markDispatched) => {
       const target = safePath(this.origin, inputPath);
+      markDispatched();
       const response = await this.page.goto(target, { waitUntil: 'domcontentloaded' });
       if (!response || this.page.url() !== target) {
         this.invalidate();
@@ -872,4 +875,4 @@ class BrowserUseSession {
   }
 }
 
-module.exports = { BrowserUseSession, control, createLoopbackProxy, exactLoopbackOrigin, safePath, startChromiumOwner };
+module.exports = { BrowserUseSession, UnknownActionOutcome, control, createLoopbackProxy, exactLoopbackOrigin, safePath, startChromiumOwner };

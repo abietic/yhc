@@ -485,10 +485,19 @@ func executeToolCall(
 	collectedAttachments := append([]*schema.Message(nil), toolAttachments...)
 	attachmentMu.Unlock()
 	if execErr != nil {
+		var preview string
 		switch {
 		case errors.Is(execErr, mcp.ErrToolResultUnknown):
 			// Report the missing response without exposing a transport URL.
-			execErr = fmt.Errorf("%w: no MCP response for %q. Verify the effects before retrying", ErrToolExecutionUncertain, toolName)
+			execErr = fmt.Errorf("%w: no confirmed MCP result for %q. Verify the effects before retrying", ErrToolExecutionUncertain, toolName)
+			outcome.terminalErr = execErr
+		case errors.Is(execErr, tools.ErrToolResultUnknown), errors.Is(execErr, ErrToolExecutionUncertain):
+			// A foreground Agent can wrap a child's unknown outcome along
+			// with private diagnostics. Propagate the fact, not its error text.
+			if errors.Is(execErr, tools.ErrToolResultUnknown) {
+				preview = result
+			}
+			execErr = fmt.Errorf("%w for %q. Verify the effects before retrying", ErrToolExecutionUncertain, toolName)
 			outcome.terminalErr = execErr
 		case execution.IsProviderUsageTerminalError(execErr):
 			outcome.terminalErr = execErr
@@ -506,7 +515,11 @@ func executeToolCall(
 				}
 			}
 		}
-		outcome.Result = newToolResultMessage(toolCall, formatToolError(execErr.Error()), true)
+		message := execErr.Error()
+		if preview != "" {
+			message += "\n" + preview
+		}
+		outcome.Result = newToolResultMessage(toolCall, formatToolError(message), true)
 		return outcome
 	}
 

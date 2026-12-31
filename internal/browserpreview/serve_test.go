@@ -244,6 +244,11 @@ func TestServeObservationAndScreenshotGuidance(t *testing.T) {
 	source := `const lines = require("node:readline").createInterface({input:process.stdin});
 lines.on("line", line => {
   const {id, method} = JSON.parse(line);
+  if (method === "click") {
+    const {ref} = JSON.parse(line).params;
+    process.stdout.write(JSON.stringify({id, error:"stale observation", outcomeUnknown:ref==="applied"})+"\n");
+    return;
+  }
   const value = {init:{ready:true}, observe:{content:"Pending", elements:[], status:[]},
     screenshot:{data:"` + base64.StdEncoding.EncodeToString(data.Bytes()) + `", mimeType:"image/png"}}[method];
   process.stdout.write(JSON.stringify({id, value}) + "\n");
@@ -304,6 +309,12 @@ lines.on("line", line => {
 		return res.Content
 	}
 	obs := call("observe")
+	for _, ref := range []string{"applied", "rejected"} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "click", Arguments: map[string]any{"session": "a", "version": 1, "ref": ref}})
+		if err != nil || !result.IsError || (result.Meta["io.github.abietic.yhc/outcomeUnknown"] == true) != (ref == "applied") {
+			t.Fatalf("click %s: result=%+v err=%v", ref, result, err)
+		}
+	}
 	if len(obs) != 1 || !strings.Contains(obs[0].(*mcp.TextContent).Text, `"content":"Pending"`) {
 		t.Fatal("worker document content lost")
 	}

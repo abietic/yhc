@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -259,12 +260,13 @@ Ensure your plan is complete and unambiguous:
 			agentID := AgentIDFromCtx(ctx)
 			filePath := planFilePathFromCtx(ctx, sessionID, agentID)
 
-			plan := readPlanFile(filePath)
-
-			// Persist plan to disk so the approval dialog can read it.
-			if plan != "" {
-				_ = savePlanFile(filePath, plan)
+			// The plan is already on disk. Rewriting this snapshot could
+			// overwrite a newer edit before the request reaches the lead.
+			data, err := os.ReadFile(filePath)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("read plan: %w", err)
 			}
+			plan := string(data)
 
 			// Teammate approval flow: if running as a teammate with required plan mode,
 			// send plan to team lead for approval via mailbox instead of prompting locally.
@@ -295,7 +297,9 @@ Ensure your plan is complete and unambiguous:
 					Text:      string(approvalJSON),
 					Timestamp: time.Now().UTC().Format(time.RFC3339),
 				}
-				_ = WriteToMailbox("team-lead", msg, teamName)
+				if err := WriteToMailbox("team-lead", msg, teamName); err != nil {
+					return "", fmt.Errorf("submit plan for approval: %w", err)
+				}
 
 				return fmt.Sprintf(`Your plan has been submitted to the team lead for approval.
 

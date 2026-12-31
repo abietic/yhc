@@ -18,11 +18,11 @@ lines.on('line', line => {
   if (action === 'bind') value = {};
   if (action === 'observe') {
     observations++;
-    if (observations === 1 || observations === 4) value = {revision:'native-r1',elements:[{ref:'target',role:'AXButton',actions:['press']}]};
+    if (observations === 1 || observations >= 4) value = {revision:'native-r1',elements:[{ref:'target',role:'AXButton',actions:['press']}]};
   }
   if (action === 'press' && observations === 1) value = {performed:true};
   if (action === 'frame') value = {width:2,height:2,jpeg:Buffer.from('frame').toString('base64')};
-  const code = action === 'press' ? 'unknown' : observations === 2 ? 'window' : 'private-helper-detail';
+  const code = action === 'press' ? (observations === 5 ? 'stale' : 'unknown') : observations === 2 ? 'window' : 'private-helper-detail';
   console.log(JSON.stringify(value ? {id,ok:true,value} : {id,ok:false,code,error:'private-helper-detail'}));
 });
 `;
@@ -167,12 +167,21 @@ if (process.argv[2] === '--computer-helper') {
     for (const [id, expected] of [[6, 'The approved window is unavailable.'], [7, 'Computer window is unavailable.']]) {
       const failed = await request({jsonrpc:'2.0', id, method:'tools/call', params:{name:'observe',arguments:{}}});
       assert.equal(failed.result.isError, true);
+      assert.equal(failed.result._meta, undefined);
       assert.equal(failed.result.content[0].text, expected);
     }
     const refreshed = await request({jsonrpc:'2.0', id:8, method:'tools/call', params:{name:'observe',arguments:{}}});
     const {revision} = JSON.parse(refreshed.result.content[0].text);
     const uncertain = await request({jsonrpc:'2.0', id:9, method:'tools/call', params:{name:'press',arguments:{revision,ref:'target'}}});
     assert.equal(uncertain.result.isError, true);
+    assert.equal(uncertain.result._meta['io.github.abietic.yhc/outcomeUnknown'], true);
     assert.equal(uncertain.result.content[0].text, 'Action outcome unknown. Observe before another action.');
+    const next = await request({jsonrpc:'2.0', id:10, method:'tools/call', params:{name:'observe',arguments:{}}});
+    const stale = await request({jsonrpc:'2.0', id:11, method:'tools/call', params:{name:'press',arguments:{
+      revision:JSON.parse(next.result.content[0].text).revision, ref:'target',
+    }}});
+    assert.equal(stale.result.isError, true);
+    assert.equal(stale.result._meta, undefined);
+    assert.match(stale.result.content[0].text, /Observe the window again/);
   });
 }

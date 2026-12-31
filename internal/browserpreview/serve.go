@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	yhcmcp "github.com/abietic/yhc/engine/mcp"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -25,11 +26,16 @@ type request struct {
 	Params map[string]any `json:"params,omitempty"`
 }
 type response struct {
-	ID    int64          `json:"id"`
-	Value map[string]any `json:"value"`
-	Error string         `json:"error"`
-	Fatal bool           `json:"fatal"`
+	ID             int64          `json:"id"`
+	Value          map[string]any `json:"value"`
+	Error          string         `json:"error"`
+	OutcomeUnknown bool           `json:"outcomeUnknown"`
+	Fatal          bool           `json:"fatal"`
 }
+
+type unknownOutcomeError string
+
+func (e unknownOutcomeError) Error() string { return string(e) }
 
 type bridge struct {
 	cmd    *exec.Cmd
@@ -198,20 +204,28 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 	}
 	written := make(chan error, 1)
 	go func() {
-		_, writeErr := b.input.Write(append(line, '\n'))
-		written <- writeErr
+		n, writeErr := b.input.Write(append(line, '\n'))
+		switch {
+		case n < len(line)+1:
+			// The worker only dispatches complete newline-delimited frames.
+			written <- errors.New("browser session is unavailable")
+		case writeErr != nil:
+			written <- unknownOutcomeError("browser session is unavailable")
+		default:
+			written <- nil
+		}
 	}()
 	select {
 	case err = <-written:
 		if err != nil {
 			b.forceClose()
-			return nil, errors.New("browser session is unavailable")
+			return nil, err
 		}
 	case <-ctx.Done():
 		b.forceClose()
-		return nil, errors.New("browser operation outcome unknown")
+		return nil, unknownOutcomeError("browser operation outcome unknown")
 	case <-b.done:
-		return nil, errors.New("browser session is unavailable")
+		return nil, unknownOutcomeError("browser session is unavailable")
 	}
 	type received struct {
 		reply response
@@ -232,9 +246,12 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 	}()
 	select {
 	case got := <-next:
-		if !got.ok || got.reply.Fatal {
+		if !got.ok || got.reply.Fatal || (got.reply.Error == "" && got.reply.Value == nil) {
 			b.forceClose()
-			return nil, errors.New("browser session is unavailable")
+			return nil, unknownOutcomeError("browser session is unavailable")
+		}
+		if got.reply.OutcomeUnknown {
+			return nil, unknownOutcomeError("browser operation outcome unknown")
 		}
 		if got.reply.Error != "" {
 			return nil, browserError(got.reply.Error)
@@ -242,12 +259,12 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 		return got.reply.Value, nil
 	case <-ctx.Done():
 		b.forceClose()
-		return nil, errors.New("browser operation outcome unknown")
+		return nil, unknownOutcomeError("browser operation outcome unknown")
 	case <-b.done:
-		return nil, errors.New("browser session is unavailable")
+		return nil, unknownOutcomeError("browser session is unavailable")
 	case <-time.After(10 * time.Second):
 		b.forceClose()
-		return nil, errors.New("browser operation unavailable")
+		return nil, unknownOutcomeError("browser operation unavailable")
 	}
 }
 
@@ -364,7 +381,11 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 			}
 			value, callErr := worker.call(call, definition.name, args)
 			if callErr != nil {
-				return rejected(callErr.Error()), nil
+				result := rejected(callErr.Error())
+				if _, unknown := errors.AsType[unknownOutcomeError](callErr); unknown && !definition.readOnly {
+					result.Meta = mcp.Meta{yhcmcp.OutcomeUnknownMeta: true}
+				}
+				return result, nil
 			}
 			if definition.name == "screenshot" {
 				encoded, _ := value["data"].(string)

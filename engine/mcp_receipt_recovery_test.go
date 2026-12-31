@@ -79,7 +79,13 @@ func (s *receiptServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.cut == "lost" || s.cut == "crash" || s.cut == "automatic" {
 			panic(http.ErrAbortHandler)
 		}
-		result = map[string]any{"isError": s.cut == "error", "content": []any{map[string]string{"type": "text", "text": "server receipt"}}}
+		reply := map[string]any{"isError": s.cut == "error" || s.cut == "helper", "content": []any{map[string]string{"type": "text", "text": "server receipt"}}}
+		if s.cut == "helper" {
+			// Same error text as a confirmed business error. Only the
+			// structured receipt distinguishes a lost downstream reply.
+			reply["_meta"] = map[string]bool{"io.github.abietic.yhc/outcomeUnknown": true}
+		}
+		result = reply
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -100,7 +106,7 @@ func TestMCPReceiptRecovery(t *testing.T) {
 					t.Skip("bundled SQLite provider requires Python 3")
 				}
 			}
-			for _, cut := range []string{"lost", "crash", "cancel", "automatic", "ok", "error", "denied"} {
+			for _, cut := range []string{"lost", "crash", "cancel", "automatic", "ok", "error", "denied", "helper"} {
 				t.Run(cut, func(t *testing.T) {
 					checkMCPReceiptHosts(t, backend, cut)
 				})
@@ -201,7 +207,7 @@ func runMCPReceiptChild(t *testing.T, dir, backend, cut, stage string) {
 	if stage != "writer" {
 		info := session.SessionInfo{SessionID: goalGraphSession, CWD: dir, TranscriptDir: dir}
 		resumed, err := q.SessionService().ResumeInfo(t.Context(), info)
-		if cut == "lost" || cut == "crash" || cut == "cancel" {
+		if cut == "lost" || cut == "crash" || cut == "cancel" || cut == "helper" {
 			if !errors.Is(err, ErrToolExecutionUncertain) || q.SessionID() == goalGraphSession {
 				t.Errorf("wanted manual review, got %v", err)
 			}
@@ -244,7 +250,7 @@ func runMCPReceiptChild(t *testing.T, dir, backend, cut, stage string) {
 		cancel()
 	}
 	end := collectGraphHITLEvents(events)
-	if cut == "lost" || cut == "crash" || cut == "cancel" {
+	if cut == "lost" || cut == "crash" || cut == "cancel" || cut == "helper" {
 		checkUnknownMCPReceipt(t, end, model, cut == "cancel")
 		if end.terminal.Reason != TerminalPersistenceError {
 			t.Fatalf("terminal=%+v", end.terminal)

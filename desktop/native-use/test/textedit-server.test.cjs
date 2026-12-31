@@ -24,6 +24,7 @@ process.stdin.on('data', data => {
     else if (request.action === 'observe') reply({text, revision});
     else if (request.action === 'append') {
       if (request.text === 'die') process.exit(1);
+      if (request.text === 'lost') { text += request.text; revision = 'c'.repeat(64); reply({}); continue; }
       const send = () => { text += request.text; revision = revision === 'a'.repeat(64) ? 'b'.repeat(64) : 'c'.repeat(64); reply({revision, text}); };
       if (request.text === 'wait') setTimeout(send, 50); else send();
     } else if (request.action === 'frame') reply({width:2,height:2,jpeg:Buffer.from('frame').toString('base64')});
@@ -155,9 +156,10 @@ test('TextEdit sidecar launches from flags and serves MCP over stdio', async t =
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => { stderr += chunk; });
   const request = rpc(child);
+  const exited = new Promise(resolve => child.once('exit', resolve));
   t.after(async () => {
     child.stdin.end();
-    await new Promise(resolve => child.once('exit', resolve));
+    await exited;
     await fsp.rm(dir, { recursive:true, force:true });
   });
   const initialized = await request({ jsonrpc:'2.0', id:1, method:'initialize', params:{
@@ -170,6 +172,13 @@ test('TextEdit sidecar launches from flags and serves MCP over stdio', async t =
   const value = JSON.parse(observed.result.content[0].text);
   const appended = await request({ jsonrpc:'2.0', id:4, method:'tools/call', params:{name:'append_text', arguments:{revision:value.revision, text:'!'}} });
   assert.deepEqual(JSON.parse(appended.result.content[0].text), { appended:true });
+  const fresh = await request({ jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'observe_document', arguments:{}} });
+  const {revision} = JSON.parse(fresh.result.content[0].text);
+  const lost = await request({ jsonrpc:'2.0', id:6, method:'tools/call', params:{name:'append_text', arguments:{revision, text:'lost'}} });
+  assert.equal(lost.result.isError, true);
+  assert.equal(lost.result._meta['io.github.abietic.yhc/outcomeUnknown'], true);
+  const check = await request({ jsonrpc:'2.0', id:7, method:'tools/call', params:{name:'observe_document', arguments:{}} });
+  assert.equal(JSON.parse(check.result.content[0].text).text, 'initial!lost');
   assert.equal(stderr, '');
 });
 

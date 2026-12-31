@@ -8,7 +8,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Server, StdioServerTransport, CallToolRequestSchema, ListToolsRequestSchema } = require('playwright-core/lib/utilsBundle');
-const { attachHelper, callHelper, cancelled, privateSocket } = require('./sidecar.cjs');
+const { attachHelper, callHelper, cancelled, privateSocket, toolError } = require('./sidecar.cjs');
 const MAX_TEXT_BYTES = 4096;
 const MAX_CONTROL_BYTES = 512;
 const MAX_CHILD_LINE_BYTES = 2 * 1024 * 1024;
@@ -164,7 +164,9 @@ class ComputerSession {
         return { performed: true,
           ...(action === 'type_text' && revision(value.writeReceipt) && {writeReceipt: value.writeReceipt}) };
       } catch (error) {
-        if (dispatched || error.message === 'unknown')
+        // ComputerWindow can report unsupported after attempting an AX write.
+        if (helperErrors.has(error.code) && error.code !== 'unsupported') throw error;
+        if (dispatched)
           throw Object.assign(new Error('unknown'), { code: 'unknown' });
         throw error;
       }
@@ -258,7 +260,6 @@ class ComputerSession {
 
 function response(value) { return { content: [{ type: 'text', text: JSON.stringify(value) }] }; }
 
-function toolError(error) { return { isError: true, content: [{ type: 'text', text: publicError(error).message }] }; }
 
 async function serve(argv) {
   const helper = option(argv, '--helper');
@@ -294,7 +295,7 @@ async function serve(argv) {
       }
       throw new Error('invalid');
     } catch (error) {
-      return toolError(error);
+      return toolError(error, publicError);
     }
   });
   let stopped = false;

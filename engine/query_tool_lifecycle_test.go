@@ -552,8 +552,10 @@ func TestQueryLongBashErrorKeepsUnicodeDiagnostics(t *testing.T) {
 			return tools.BashTool().ExecuteCtx(tools.WithShellManager(ctx, manager), input)
 		},
 	})
-	if terminal.Reason != TerminalCompleted {
-		t.Fatalf("query terminal = %q, want completed", terminal.Reason)
+	// exit closes the persistent shell itself, so there is no final
+	// command status even though the diagnostic reached the reader.
+	if terminal.Reason != TerminalModelError || !errors.Is(terminal.Err, ErrToolExecutionUncertain) {
+		t.Fatalf("closed shell terminal = %+v", terminal)
 	}
 	for _, event := range events {
 		if event.Type != EventToolResult {
@@ -563,7 +565,7 @@ func TestQueryLongBashErrorKeepsUnicodeDiagnostics(t *testing.T) {
 		if result == nil || result.Extra["is_error"] != true {
 			t.Fatal("closed shell did not produce an error tool result")
 		}
-		for _, diagnostic := range []string{"开始诊断", "最终断言", "characters truncated"} {
+		for _, diagnostic := range []string{"Verify", "开始诊断", "最终断言", "characters truncated"} {
 			if !strings.Contains(result.Content, diagnostic) {
 				t.Errorf("tool result lost %q", diagnostic)
 			}

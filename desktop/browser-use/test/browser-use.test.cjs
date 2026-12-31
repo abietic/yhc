@@ -182,7 +182,7 @@ test('rejects stale references, cross-origin navigation, and paused use', async 
   await session.page.evaluate(() => document.body.setAttribute('data-fixture-change', '1'));
   await session.page.waitForTimeout(0);
   await assert.rejects(() => session.type(current.session, current.version, input.ref, 'dom changed'), /stale observation/);
-  await assert.rejects(() => session.open('/redirect'), /navigation/);
+  await assert.rejects(() => session.open('/redirect'), /outcome unknown/i);
   await session.open('/');
   assert.equal(await control(controlDir, 'pause'), 'paused');
   await assert.rejects(() => session.observe(), /paused/);

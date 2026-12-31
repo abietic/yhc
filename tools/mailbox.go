@@ -51,19 +51,19 @@ func WriteToMailbox(recipientName string, msg MailboxMessage, teamName string) e
 		return fmt.Errorf("mailbox: mkdir %s: %w", dir, err)
 	}
 
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
 	path := filepath.Join(dir, strings.ToLower(recipientName)+".jsonl")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("mailbox: open %s: %w", path, err)
 	}
-	defer f.Close() //nolint:errcheck
-
-	data, err := json.Marshal(msg)
-	if err != nil {
-		return err
+	if err := finishToolWrite(f, append(data, '\n')); err != nil {
+		return fmt.Errorf("mailbox: append: %w", err)
 	}
-	_, err = f.Write(append(data, '\n'))
-	return err
+	return nil
 }
 
 // ReadMailbox reads and clears all messages from a teammate's mailbox.
