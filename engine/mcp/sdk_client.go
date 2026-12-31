@@ -270,18 +270,26 @@ func (c *MCPClient) Reconnect(ctx context.Context) error {
 	return c.Connect(ctx)
 }
 
-// ListTools returns the complete tool catalog for one session or no tools on error.
-func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
+// readSession snapshots one session for the entire read, including all pages.
+// Tool dispatch must bind the generation and gate through BindToolCallTarget.
+func (c *MCPClient) readSession() (*sdkmcp.ClientSession, error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if !c.connected || c.session == nil {
-		c.mu.Unlock()
 		return nil, fmt.Errorf("mcp: client is not connected")
 	}
-	session := c.session
-	c.mu.Unlock()
+	return c.session, nil
+}
+
+// ListTools returns the complete tool catalog for one session or no tools on error.
+func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
+	session, err := c.readSession()
+	if err != nil {
+		return nil, err
+	}
 
 	var tools []MCPTool
-	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+	err = c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
 		result, err := session.ListTools(ctx, &sdkmcp.ListToolsParams{Cursor: cursor})
 		if err != nil {
 			return "", err
@@ -441,16 +449,13 @@ func (c *MCPClient) walkCatalog(ctx context.Context, visit func(context.Context,
 
 // ListResources sends a resources/list request and returns available resources.
 func (c *MCPClient) ListResources(ctx context.Context) ([]MCPResource, error) {
-	c.mu.Lock()
-	if !c.connected || c.session == nil {
-		c.mu.Unlock()
-		return nil, fmt.Errorf("mcp: client is not connected")
+	session, err := c.readSession()
+	if err != nil {
+		return nil, err
 	}
-	session := c.session
-	c.mu.Unlock()
 
 	var resources []MCPResource
-	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+	err = c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
 		result, err := session.ListResources(ctx, &sdkmcp.ListResourcesParams{Cursor: cursor})
 		if err != nil {
 			return "", err
@@ -475,13 +480,10 @@ func (c *MCPClient) ListResources(ctx context.Context) ([]MCPResource, error) {
 
 // ReadResource reads a specific resource by URI.
 func (c *MCPClient) ReadResource(ctx context.Context, uri string) ([]ResourceContent, error) {
-	c.mu.Lock()
-	if !c.connected || c.session == nil {
-		c.mu.Unlock()
-		return nil, fmt.Errorf("mcp: client is not connected")
+	session, err := c.readSession()
+	if err != nil {
+		return nil, err
 	}
-	session := c.session
-	c.mu.Unlock()
 
 	result, err := session.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: uri})
 	if err != nil {
@@ -548,16 +550,13 @@ func (c *MCPClient) SetElicitationHandler(fn ElicitationHandler) {
 
 // ListResourceTemplates fetches resource templates from the server.
 func (c *MCPClient) ListResourceTemplates(ctx context.Context) ([]MCPResourceTemplate, error) {
-	c.mu.Lock()
-	if !c.connected || c.session == nil {
-		c.mu.Unlock()
-		return nil, fmt.Errorf("mcp: client is not connected")
+	session, err := c.readSession()
+	if err != nil {
+		return nil, err
 	}
-	session := c.session
-	c.mu.Unlock()
 
 	var templates []MCPResourceTemplate
-	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+	err = c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
 		result, err := session.ListResourceTemplates(ctx, &sdkmcp.ListResourceTemplatesParams{Cursor: cursor})
 		if err != nil {
 			return "", err
@@ -582,16 +581,13 @@ func (c *MCPClient) ListResourceTemplates(ctx context.Context) ([]MCPResourceTem
 
 // ListPrompts fetches available prompts from the server.
 func (c *MCPClient) ListPrompts(ctx context.Context) ([]MCPPrompt, error) {
-	c.mu.Lock()
-	if !c.connected || c.session == nil {
-		c.mu.Unlock()
-		return nil, fmt.Errorf("mcp: client is not connected")
+	session, err := c.readSession()
+	if err != nil {
+		return nil, err
 	}
-	session := c.session
-	c.mu.Unlock()
 
 	var prompts []MCPPrompt
-	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+	err = c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
 		result, err := session.ListPrompts(ctx, &sdkmcp.ListPromptsParams{Cursor: cursor})
 		if err != nil {
 			return "", err
@@ -622,13 +618,10 @@ func (c *MCPClient) ListPrompts(ctx context.Context) ([]MCPPrompt, error) {
 
 // GetPrompt retrieves a specific prompt by name with optional arguments.
 func (c *MCPClient) GetPrompt(ctx context.Context, name string, args map[string]string) (*MCPPromptResult, error) {
-	c.mu.Lock()
-	if !c.connected || c.session == nil {
-		c.mu.Unlock()
-		return nil, fmt.Errorf("mcp: client is not connected")
+	session, err := c.readSession()
+	if err != nil {
+		return nil, err
 	}
-	session := c.session
-	c.mu.Unlock()
 
 	result, err := session.GetPrompt(ctx, &sdkmcp.GetPromptParams{
 		Name:      name,
@@ -849,14 +842,10 @@ func (c *MCPClient) Notifications() *NotificationDispatcher {
 
 // Ping sends a ping request to the server to check connectivity.
 func (c *MCPClient) Ping(ctx context.Context) error {
-	c.mu.Lock()
-	if !c.connected || c.session == nil {
-		c.mu.Unlock()
-		return fmt.Errorf("mcp: client is not connected")
+	session, err := c.readSession()
+	if err != nil {
+		return err
 	}
-	session := c.session
-	c.mu.Unlock()
-
 	return session.Ping(ctx, &sdkmcp.PingParams{})
 }
 
