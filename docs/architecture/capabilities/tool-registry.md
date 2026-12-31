@@ -133,13 +133,6 @@ it retain the process-global guard. These contexts neither change tool schemas
 nor grant permission. Headless guard capture and cold handoff use isolated
 owners, so another invocation's global read credit cannot authorize their edits.
 
-Edit compares the bytes it will edit with the last complete text Read or
-successful Write or Edit. If another writer changed the file, read the current
-version again before retrying, even when the old text still occurs exactly once.
-A partial reread cannot approve changed bytes until the pages cover that version.
-Native file tools never create the legacy `RecordFileRead` marker. For
-compatibility, Edit accepts an explicit complete marker without a content check.
-
 An opt-in snapshot binds each entry to bytes observed by the file tool, its
 relative path, size and partial/full state. Capture checks current bytes against
 that evidence and detects concurrent owner updates. A later partial read keeps
@@ -363,6 +356,13 @@ macOS, Read can combine numbered pages and UTF-8 byte ranges from long lines wit
 session, thread, and Agent identity. An explicit owner also supports standalone
 calls without a runtime identity. Each range must come from the same file bytes.
 Read announces when the ranges cover every line.
+
+Edit compares the bytes it will edit with the last complete text Read or
+successful Write or Edit. If another writer changed the file, read the current
+version again before retrying, even when the old text still occurs exactly once.
+A partial reread cannot approve changed bytes until the pages cover that version.
+Native file tools never create the legacy `RecordFileRead` marker. For
+compatibility, Edit accepts an explicit complete marker without a content check.
 
 If text is still missing,
 Edit and Write can identify the next line page or byte offset to read. The
