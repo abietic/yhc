@@ -208,14 +208,10 @@ func (e *QueryEngine) SubmitRuntimeItem(
 	if item.Kind == RuntimeItemPermissionDecision {
 		item = cloneRuntimeItem(item)
 		if item.PermissionDecision == nil {
-			return closedRuntimeItemError(fmt.Errorf("runtime item %q has no permission decision", item.ID))
+			return rejectInput(TerminalModelError, fmt.Errorf("runtime item %q has no permission decision", item.ID))
 		}
 		if err := e.reserveGraphDecision(item); err != nil {
-			events := make(chan QueryEvent, 1)
-			terminal := Terminal{Reason: TerminalPersistenceError, Err: err}
-			events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-			close(events)
-			return events, terminal
+			return rejectInput(TerminalPersistenceError, err)
 		}
 		return e.submitMessageWithRuntimeItem(
 			ctx,
@@ -231,14 +227,14 @@ func (e *QueryEngine) SubmitRuntimeItem(
 		item.UserPrompt.durablePrompt != nil {
 		coordinator, _, err := e.runtimeInputOwner()
 		if err != nil {
-			return closedPromptInputError(err)
+			return rejectInput(TerminalPromptInputError, err)
 		}
 		authoritative, err := coordinator.processingDurableRuntimePrompt(item)
 		if err != nil {
 			if !errors.Is(err, errRuntimePromptAlreadySubmitting) {
 				e.releaseRuntimeItem(item.ID)
 			}
-			return closedPromptInputError(err)
+			return rejectInput(TerminalPromptInputError, err)
 		}
 		item = authoritative
 		admitted, err := e.admitPromptInput(
@@ -248,7 +244,7 @@ func (e *QueryEngine) SubmitRuntimeItem(
 		)
 		if err != nil {
 			e.releaseRuntimeItem(item.ID)
-			return closedPromptInputError(err)
+			return rejectInput(TerminalPromptInputError, err)
 		}
 		return e.submitMessageWithRuntimeItem(
 			ctx,
@@ -261,14 +257,7 @@ func (e *QueryEngine) SubmitRuntimeItem(
 	}
 	prompt := strings.TrimSpace(runtimeItemPrompt(item))
 	if prompt == "" {
-		events := make(chan QueryEvent, 1)
-		terminal := Terminal{
-			Reason: TerminalModelError,
-			Err:    fmt.Errorf("runtime item %q has no model prompt", item.ID),
-		}
-		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-		close(events)
-		return events, terminal
+		return rejectInput(TerminalModelError, fmt.Errorf("runtime item %q has no model prompt", item.ID))
 	}
 	var images []UserImage
 	if item.UserPrompt != nil {
@@ -308,7 +297,8 @@ func (e *QueryEngine) SubmitGoalContinuation(
 	item RuntimeItem,
 ) (<-chan QueryEvent, Terminal) {
 	if !e.goalWorkflowEnabled() {
-		return closedRuntimeItemError(
+		return rejectInput(
+			TerminalModelError,
 			fmt.Errorf(
 				"goal continuation requires an enabled saved root TUI, Plain, dedicated headless Goal, or negotiated ACP session",
 			),

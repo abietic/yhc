@@ -521,7 +521,8 @@ func (e *QueryEngine) submitGoalContinuation(
 ) (<-chan QueryEvent, Terminal) {
 	if item.Kind != RuntimeItemGoalContinuation ||
 		item.GoalContinuation == nil {
-		return closedRuntimeItemError(
+		return rejectInput(
+			TerminalModelError,
 			fmt.Errorf("runtime item %q is not a Goal continuation", item.ID),
 		)
 	}
@@ -540,14 +541,6 @@ func (e *QueryEngine) submitGoalContinuation(
 		&item,
 		nil,
 	)
-}
-
-func closedRuntimeItemError(err error) (<-chan QueryEvent, Terminal) {
-	events := make(chan QueryEvent, 1)
-	terminal := Terminal{Reason: TerminalModelError, Err: err}
-	events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-	close(events)
-	return events, terminal
 }
 
 func (s *goalService) beginContinuationTurn(
