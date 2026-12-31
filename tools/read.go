@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -158,15 +159,14 @@ func ReadTool() ToolImpl {
 			return "", fmt.Errorf("read: %w", err)
 		}
 
-		lines := strings.Split(string(data), "\n")
-		totalLines := len(lines)
+		totalLines := bytes.Count(data, []byte{'\n'}) + 1
 
 		if params.ByteOffset != nil {
 			lineNumber := *params.Line
 			if lineNumber > totalLines {
 				return "", fmt.Errorf("read: line %d is beyond the file's %d lines", lineNumber, totalLines)
 			}
-			line, start := lines[lineNumber-1], *params.ByteOffset
+			line, start := readLineWindow(data, totalLines, lineNumber-1, 1)[0], *params.ByteOffset
 			result, end, err := formatReadLineChunk(lineNumber, line, start)
 			if err != nil {
 				return "", err
@@ -212,11 +212,7 @@ func ReadTool() ToolImpl {
 		if offset >= totalLines {
 			return "", nil
 		}
-		lines = lines[offset:]
-
-		if limit < len(lines) {
-			lines = lines[:limit]
-		}
+		lines := readLineWindow(data, totalLines, offset, min(limit, totalLines-offset))
 
 		// Record file-read state for Edit/Write guards.
 		isPartial := offset > 0 || len(lines) < totalLines
@@ -295,6 +291,35 @@ func ReadTool() ToolImpl {
 		return execute(ctx, rewritten)
 	}
 	return impl
+}
+
+// readLineWindow selects count lines from an in-bounds zero-based offset.
+// Preserve empty records, including the one following a trailing newline.
+func readLineWindow(data []byte, total, offset, count int) []string {
+	// Start at the nearer edge so a last-page read skips the prefix.
+	sep := []byte{'\n'}
+	if after := total - offset - count; after < offset {
+		for range after {
+			data, _, _ = bytes.CutLast(data, sep)
+		}
+		before := data
+		for range count {
+			before, _, _ = bytes.CutLast(before, sep)
+		}
+		data = data[len(before)+1:]
+	} else {
+		for range offset {
+			_, data, _ = bytes.Cut(data, sep)
+		}
+		if after > 0 {
+			rest := data
+			for range count {
+				_, rest, _ = bytes.Cut(rest, sep)
+			}
+			data = data[:len(data)-len(rest)-1]
+		}
+	}
+	return strings.Split(string(data), "\n")
 }
 
 func formatReadLineChunk(lineNumber int, line string, start int) (string, int, error) {

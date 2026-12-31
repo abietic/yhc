@@ -97,16 +97,20 @@ func formatWorkspaceDiff(snapshot WorkspaceDiffSnapshot) *CommandResult {
 		if strings.TrimSpace(snapshot.Patch) == "" {
 			return &CommandResult{Output: "No unstaged or staged patch is available."}
 		}
-		lines := strings.Split(snapshot.Patch, "\n")
 		var sb strings.Builder
 		if snapshot.HasHead {
 			sb.WriteString("Full diff (git diff HEAD):\n\n")
 		} else {
 			sb.WriteString("Full staged diff before the initial commit:\n\n")
 		}
-		if len(lines) > maxDiffLines {
-			sb.WriteString(strings.Join(lines[:maxDiffLines], "\n"))
-			fmt.Fprintf(&sb, "\n\n... truncated (%d more lines)", len(lines)-maxDiffLines)
+		// Count the trailing empty line just as strings.Split would.
+		if extra := strings.Count(snapshot.Patch, "\n") + 1 - maxDiffLines; extra > 0 {
+			remaining := snapshot.Patch
+			for range maxDiffLines {
+				_, remaining, _ = strings.Cut(remaining, "\n")
+			}
+			sb.WriteString(snapshot.Patch[:len(snapshot.Patch)-len(remaining)-1])
+			fmt.Fprintf(&sb, "\n\n... truncated (%d more lines)", extra)
 		} else {
 			sb.WriteString(snapshot.Patch)
 		}
@@ -137,7 +141,7 @@ func formatWorkspaceDiff(snapshot WorkspaceDiffSnapshot) *CommandResult {
 			sb.WriteString("\n")
 		}
 		sb.WriteString("Untracked files:\n")
-		for _, file := range strings.Split(untracked, "\n") {
+		for file := range strings.SplitSeq(untracked, "\n") {
 			if strings.TrimSpace(file) != "" {
 				fmt.Fprintf(&sb, "  %s\n", file)
 				files++
@@ -152,19 +156,22 @@ func formatNumstat(sb *strings.Builder, numstat string) (files, totalAdd, totalD
 	if numstat == "" {
 		return 0, 0, 0
 	}
-	for _, line := range strings.Split(numstat, "\n") {
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 {
+	for line := range strings.SplitSeq(numstat, "\n") {
+		added, rest, ok := strings.Cut(line, "\t")
+		if !ok {
 			continue
 		}
-		added, deleted := parts[0], parts[1]
+		deleted, path, ok := strings.Cut(rest, "\t")
+		if !ok {
+			continue
+		}
 		if added == "-" {
 			added = "bin"
 		}
 		if deleted == "-" {
 			deleted = "bin"
 		}
-		fmt.Fprintf(sb, "  %-50s +%-6s -%s\n", parts[2], added, deleted)
+		fmt.Fprintf(sb, "  %-50s +%-6s -%s\n", path, added, deleted)
 		files++
 		if value := parseInt(added); value >= 0 {
 			totalAdd += value

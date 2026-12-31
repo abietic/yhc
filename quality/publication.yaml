@@ -3644,27 +3644,27 @@ privacy:
       match_sha256: 8172a023f8733c1c6377deccd97aefc669393f2a8f077b5bee2d1682d9bc307e
       purpose: synthetic-security-fixture
     - path: scripts/publication/materialize_test.go
-      line: 112
+      line: 111
       rule_id: private-email
       match_sha256: ed7fc132a73d586f1cac3e03a77e10e343effb98e2c111e214670618bf324531
       purpose: synthetic-security-fixture
     - path: scripts/publication/materialize_test.go
-      line: 151
+      line: 150
       rule_id: private-email
       match_sha256: ed7fc132a73d586f1cac3e03a77e10e343effb98e2c111e214670618bf324531
       purpose: synthetic-security-fixture
     - path: scripts/publication/materialize_test.go
-      line: 168
+      line: 167
       rule_id: private-email
       match_sha256: ed7fc132a73d586f1cac3e03a77e10e343effb98e2c111e214670618bf324531
       purpose: synthetic-security-fixture
     - path: scripts/publication/materialize_test.go
-      line: 171
+      line: 170
       rule_id: private-email
       match_sha256: ed7fc132a73d586f1cac3e03a77e10e343effb98e2c111e214670618bf324531
       purpose: synthetic-security-fixture
     - path: scripts/publication/materialize_test.go
-      line: 402
+      line: 401
       rule_id: private-email
       match_sha256: ed7fc132a73d586f1cac3e03a77e10e343effb98e2c111e214670618bf324531
       purpose: synthetic-security-fixture

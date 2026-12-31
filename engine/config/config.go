@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -281,25 +282,23 @@ func applyOverrides(dst, src *Config, allowPortfolioDefinitions bool) {
 		if dst.ModelAliases == nil {
 			dst.ModelAliases = make(map[string]string)
 		}
-		for name, model := range src.ModelAliases {
-			dst.ModelAliases[name] = model
-		}
+		maps.Copy(dst.ModelAliases, src.ModelAliases)
 	}
 	if allowPortfolioDefinitions {
 		if src.ModelProfile != "" {
 			dst.ModelProfile = src.ModelProfile
 		}
 		if src.ProviderAccounts != nil {
-			dst.ProviderAccounts = cloneMap(src.ProviderAccounts)
+			dst.ProviderAccounts = maps.Clone(src.ProviderAccounts)
 		}
 		if src.ModelProfiles != nil {
-			dst.ModelProfiles = cloneMap(src.ModelProfiles)
+			dst.ModelProfiles = maps.Clone(src.ModelProfiles)
 		}
 		if src.ModelRoles != nil {
-			dst.ModelRoles = cloneMap(src.ModelRoles)
+			dst.ModelRoles = maps.Clone(src.ModelRoles)
 		}
 		if src.FailoverPolicies != nil {
-			dst.FailoverPolicies = cloneMap(src.FailoverPolicies)
+			dst.FailoverPolicies = maps.Clone(src.FailoverPolicies)
 		}
 		if src.Sandbox != nil {
 			dst.Sandbox = &SandboxConfig{
@@ -328,9 +327,7 @@ func applyOverrides(dst, src *Config, allowPortfolioDefinitions bool) {
 		if dst.MCPServers == nil {
 			dst.MCPServers = make(map[string]MCPServerConfig)
 		}
-		for k, v := range src.MCPServers {
-			dst.MCPServers[k] = v
-		}
+		maps.Copy(dst.MCPServers, src.MCPServers)
 	}
 	if src.AllowedTools != nil {
 		dst.AllowedTools = src.AllowedTools
@@ -472,17 +469,6 @@ func hasForbiddenProjectPortfolio(config *Config) bool {
 		len(config.ModelProfiles) > 0 ||
 		len(config.ModelRoles) > 0 ||
 		len(config.FailoverPolicies) > 0
-}
-
-func cloneMap[K comparable, V any](source map[K]V) map[K]V {
-	if source == nil {
-		return nil
-	}
-	result := make(map[K]V, len(source))
-	for key, value := range source {
-		result[key] = value
-	}
-	return result
 }
 
 // UnmarshalJSON records whether max_turns was present so an explicit zero can

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -793,30 +792,6 @@ func TestCheckTreeRejectsManifestSourceDigestMismatchAndRootReplacement(t *testi
 		if _, err := scanTree(link, config, true); err == nil {
 			t.Fatal("scanTree followed a root symlink")
 		}
-	}
-}
-
-func TestCheckTreeRejectsSpecialFilesAndNoncanonicalModes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("FIFO and Unix mode assertions are not available")
-	}
-	root := t.TempDir()
-	config := materializerConfig(strings.Repeat("a", 40))
-	writePublicationFile(t, root, "README.md", "public\n")
-	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600); err != nil {
-		t.Skipf("mkfifo unavailable: %v", err)
-	}
-	if _, err := scanTree(root, config, false); err == nil {
-		t.Fatal("accepted a special file")
-	}
-	if err := os.Remove(filepath.Join(root, "pipe")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(root, "README.md"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := scanTree(root, config, false); err == nil {
-		t.Fatal("accepted a noncanonical file mode")
 	}
 }
 

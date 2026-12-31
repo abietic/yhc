@@ -76,7 +76,7 @@ func buildChatRequest(
 			userID = strings.TrimSpace(*specific.userID)
 		}
 		if specific.doSample != nil {
-			doSample = boolPtr(*specific.doSample)
+			doSample = new(*specific.doSample)
 		}
 		if specific.toolStream != nil {
 			toolStream = *specific.toolStream
@@ -119,7 +119,7 @@ func buildChatRequest(
 		UserID:          userID,
 	}
 	if stream && len(tools) > 0 {
-		req.ToolStream = boolPtr(toolStream)
+		req.ToolStream = new(toolStream)
 	}
 	return req, nil
 }

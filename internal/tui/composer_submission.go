@@ -228,12 +228,10 @@ func (a *App) handleComposerAdmissionSettled(msg composerAdmissionSettledMsg) te
 }
 
 func composerAdmissionFailureMessage(err error, busy bool) string {
-	var validationErr *engine.PromptInputValidationError
-	if errors.As(err, &validationErr) {
+	if validationErr, ok := errors.AsType[*engine.PromptInputValidationError](err); ok {
 		return validationErr.Error()
 	}
-	var admissionErr *engine.PromptInputAdmissionError
-	if errors.As(err, &admissionErr) {
+	if admissionErr, ok := errors.AsType[*engine.PromptInputAdmissionError](err); ok {
 		return admissionErr.Error()
 	}
 	if busy {

@@ -399,6 +399,25 @@ fmt-check: prepare-gofumpt
 		exit 1; \
 	fi
 
+# go fix -diff exits 1 for both suggestions and analysis failures.
+# Run the same analyzers through vet so suggestions stay informational.
+.PHONY: go-fix-preview
+go-fix-preview: export GO_FIX_RULES ?= stringsseq mapsloop newexpr errorsastype
+go-fix-preview: export GO_FIX_PACKAGES ?= ./...
+go-fix-preview:
+	@set -ef; flags=(); \
+	for rule in $$GO_FIX_RULES; do \
+		case "$$rule" in \
+			stringsseq|stringscut|stringscutprefix|mapsloop|newexpr|errorsastype|rangeint|minmax|slicescontains|slicessort) flags+=("-$$rule") ;; \
+			*) echo "Unsupported preview rule: $$rule" >&2; exit 2 ;; \
+		esac; \
+	done; \
+	set -- $$GO_FIX_PACKAGES; \
+	if [[ $${#flags[@]} == 0 || $$# == 0 ]]; then echo "Specify rules and local packages" >&2; exit 2; fi; \
+	for pkg; do case "$$pkg" in .|./*) ;; *) echo "Expected a local package: $$pkg" >&2; exit 2 ;; esac; done; \
+	tool="$$($(GO) tool -n fix)"; \
+	$(GO) vet -mod=readonly -vettool="$$tool" -fix=false -json "$${flags[@]}" "$$@"
+
 # ── Lint ───────────────────────────────────────────────
 lint: prepare-golangci-lint-v2
 	$(GOLINT_V2) run --config .golangci.v2.yml ./...

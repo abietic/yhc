@@ -95,21 +95,21 @@ func WithReasoningEffort(effort ReasoningEffort) model.Option {
 // WithClearThinking controls historical reasoning preservation for one call.
 func WithClearThinking(clear bool) model.Option {
 	return model.WrapImplSpecificOptFn(func(opts *callOptions) {
-		opts.clearThinking = boolPtr(clear)
+		opts.clearThinking = new(clear)
 	})
 }
 
 // WithToolStream controls incremental tool-argument output for one call.
 func WithToolStream(enabled bool) model.Option {
 	return model.WrapImplSpecificOptFn(func(opts *callOptions) {
-		opts.toolStream = boolPtr(enabled)
+		opts.toolStream = new(enabled)
 	})
 }
 
 // WithRequestID sets the provider request correlation ID for one call.
 func WithRequestID(requestID string) model.Option {
 	return model.WrapImplSpecificOptFn(func(opts *callOptions) {
-		opts.requestID = stringPtr(requestID)
+		opts.requestID = new(requestID)
 	})
 }
 
@@ -117,14 +117,14 @@ func WithRequestID(requestID string) model.Option {
 // Callers must not place PII in this value.
 func WithUserID(userID string) model.Option {
 	return model.WrapImplSpecificOptFn(func(opts *callOptions) {
-		opts.userID = stringPtr(userID)
+		opts.userID = new(userID)
 	})
 }
 
 // WithDoSample controls GLM sampling for one call.
 func WithDoSample(enabled bool) model.Option {
 	return model.WrapImplSpecificOptFn(func(opts *callOptions) {
-		opts.doSample = boolPtr(enabled)
+		opts.doSample = new(enabled)
 	})
 }
 
@@ -324,9 +324,6 @@ type responseUsage struct {
 func conversionError(messageIndex, blockIndex int, reason string) *ConversionError {
 	return &ConversionError{MessageIndex: messageIndex, BlockIndex: blockIndex, ReasonCode: reason}
 }
-
-func boolPtr(value bool) *bool       { return &value }
-func stringPtr(value string) *string { return &value }
 
 func supportedModel(name string) bool {
 	return name == ModelGLM53 || name == ModelGLM53Flash || name == ModelGLM53FlashX

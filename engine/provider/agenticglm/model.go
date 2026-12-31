@@ -102,7 +102,7 @@ func New(_ context.Context, config *Config) (*Model, error) {
 	}
 	clearThinking := config.ClearThinking
 	if clearThinking == nil {
-		clearThinking = boolPtr(false)
+		clearThinking = new(false)
 	}
 	return &Model{
 		httpClient:       httpClient,
@@ -447,13 +447,12 @@ func cloneBool(value *bool) *bool {
 	if value == nil {
 		return nil
 	}
-	cloned := *value
-	return &cloned
+	return new(*value)
 }
 
 func optionalStringPointer(value string) *string {
 	if value == "" {
 		return nil
 	}
-	return stringPtr(value)
+	return new(value)
 }
