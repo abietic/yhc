@@ -554,7 +554,7 @@ func (e *QueryEngine) SubmitPromptInput(
 ) (<-chan QueryEvent, Terminal) {
 	admitted, err := e.admitPromptInput(ctx, input, "")
 	if err != nil {
-		return closedPromptInputError(err)
+		return rejectInput(TerminalPromptInputError, err)
 	}
 	return e.submitMessageWithRuntimeItem(
 		ctx,
@@ -605,11 +605,7 @@ func (e *QueryEngine) SubmitMessageWithImages(
 ) (<-chan QueryEvent, Terminal) {
 	images = append([]UserImage(nil), images...)
 	if err := validateUserImages(images); err != nil {
-		terminal := Terminal{Reason: TerminalImageError, Err: err}
-		events := make(chan QueryEvent, 1)
-		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-		close(events)
-		return events, terminal
+		return rejectInput(TerminalImageError, err)
 	}
 	if len(images) == 0 ||
 		commands.IsCommand(strings.TrimSpace(prompt)) {
@@ -634,7 +630,7 @@ func (e *QueryEngine) SubmitMessageWithImages(
 		processed.ModelOverride,
 	)
 	if err != nil {
-		return closedPromptInputError(err)
+		return rejectInput(TerminalPromptInputError, err)
 	}
 	return e.submitMessageWithRuntimeItem(
 		ctx,
@@ -644,14 +640,6 @@ func (e *QueryEngine) SubmitMessageWithImages(
 		nil,
 		admitted,
 	)
-}
-
-func closedPromptInputError(err error) (<-chan QueryEvent, Terminal) {
-	terminal := Terminal{Reason: TerminalPromptInputError, Err: err}
-	events := make(chan QueryEvent, 1)
-	events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-	close(events)
-	return events, terminal
 }
 
 // SubmitMessageWithMetadata submits a user message with stable transport
@@ -689,27 +677,14 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			e.releaseAdmittedPrompt(admittedPrompt)
 		}
 	}()
-	events := make(chan QueryEvent, 256)
 	e.mu.Lock()
 	logicalWorkErr := e.logicalWorkErr
 	e.mu.Unlock()
 	if logicalWorkErr != nil {
-		terminal := Terminal{
-			Reason: TerminalModelError,
-			Err:    logicalWorkErr,
-		}
-		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-		close(events)
-		return events, terminal
+		return rejectInput(TerminalModelError, logicalWorkErr)
 	}
 	if err := e.ensureRestoreStagingCommitted(); err != nil {
-		terminal := Terminal{
-			Reason: TerminalModelError,
-			Err:    err,
-		}
-		events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal}
-		close(events)
-		return events, terminal
+		return rejectInput(TerminalModelError, err)
 	}
 	turnID := generateUUID()
 	initialRuntimeItemID := runtimeItemIDFromMetadata(extra)
@@ -733,6 +708,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			runtimeItem.GoalContinuation.ContinuationTurnID,
 		)
 	}
+	events := make(chan QueryEvent, 256)
 	emitter := newTurnEventEmitter(ctx, e, events, turnID)
 	if runtimeItem != nil {
 		initialRuntimeItemID = strings.TrimSpace(runtimeItem.ID)
@@ -742,66 +718,17 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		!isGraphResume &&
 		initialRuntimeItemID == "" &&
 		commands.IsCommand(strings.TrimSpace(prompt))
-	var turnKernel queryKernel
-	if !isNewSessionEscapeCommand(isCommand, prompt) {
-		var kernelErr error
-		turnKernel, kernelErr = e.queryKernelForTurn(ctx)
-		if kernelErr != nil {
+	turnKernel, planTurn, rejection := e.reserveTurn(ctx, turnID, isCommand, prompt)
+	if rejection.Reason != "" {
+		var result *CommandResultEvent
+		if isCommand {
+			result = e.commandAdmissionFailure(prompt, rejection.Err)
+		} else {
 			e.releaseRuntimeItem(initialRuntimeItemID)
-			terminal := Terminal{
-				Reason: TerminalModelError,
-				Err:    kernelErr,
-			}
-			if errors.Is(kernelErr, transcript.ErrIncompleteScan) || errors.Is(kernelErr, transcript.ErrRecordTooLarge) {
-				terminal.Reason = TerminalPersistenceError
-			}
-			go func() {
-				defer close(events)
-				// Kernel admission must precede command dispatch, input
-				// overrides, reducer mutation, and transcript writes. /new is
-				// the sole exception because it creates a fresh Graph Session
-				// without mutating the rejected source transcript.
-				if isCommand {
-					events <- QueryEvent{
-						Type: EventCommandResult,
-						CommandResult: e.commandAdmissionFailure(
-							prompt,
-							kernelErr,
-						),
-					}
-				}
-				events <- QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: &terminal,
-				}
-			}()
-			return events, terminal
 		}
+		return unsequencedRejection(rejection, result)
 	}
-
 	if isCommand {
-		if _, err := e.beginPlanTurn(turnID); err != nil {
-			terminal := Terminal{
-				Reason: TerminalModelError,
-				Err:    err,
-			}
-			result := e.commandAdmissionFailure(prompt, err)
-			go func() {
-				defer close(events)
-				// The command was never admitted as a runtime turn. Publish an
-				// unsequenced typed rejection to the caller without corrupting
-				// the active turn's reducer identity or sequence.
-				events <- QueryEvent{
-					Type:          EventCommandResult,
-					CommandResult: result,
-				}
-				events <- QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: &terminal,
-				}
-			}()
-			return events, terminal
-		}
 		run := e.currentSessionRunState()
 		emitter.release = func() {
 			run.finishTurn()
@@ -826,24 +753,6 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		return events, Terminal{}
 	}
 
-	planTurn, planTurnErr := e.beginPlanTurn(turnID)
-	if planTurnErr != nil {
-		e.releaseRuntimeItem(initialRuntimeItemID)
-		terminal := Terminal{
-			Reason: TerminalModelError,
-			Err:    planTurnErr,
-		}
-		go func() {
-			defer close(events)
-			// This input was not admitted as a runtime turn. Keep the
-			// rejection out of the active turn's reducer and sequence.
-			events <- QueryEvent{
-				Type:         EventTerminal,
-				TerminalInfo: &terminal,
-			}
-		}()
-		return events, terminal
-	}
 	ownsAdmittedPrompt = false
 	releaseAdmission := func() {
 		e.releaseAdmittedPrompt(admittedPrompt)
