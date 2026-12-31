@@ -6,7 +6,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Server, StdioServerTransport, CallToolRequestSchema, ListToolsRequestSchema } = require('playwright-core/lib/utilsBundle');
-const { attachHelper, callHelper, cancelled, privateSocket } = require('./sidecar.cjs');
+const { attachHelper, callHelper, cancelled, privateSocket, toolError } = require('./sidecar.cjs');
 
 const MAX_TEXT_BYTES = 4096;
 const MAX_CONTROL_BYTES = 512;
@@ -236,7 +236,6 @@ class TextEditSession {
 }
 
 function response(value) { return { content:[{ type:'text', text:JSON.stringify(value) }] }; }
-function toolError(error) { return { isError:true, content:[{ type:'text', text:publicError(error).message }] }; }
 
 async function serve(argv) {
   const helper = option(argv, '--helper');
@@ -257,7 +256,7 @@ async function serve(argv) {
       if (request.params.name === 'observe_document' && Object.keys(args).length === 0) return response(await session.observe(signal));
       if (request.params.name === 'append_text') return response(await session.append(args.revision, args.text, signal));
       throw new Error('invalid');
-    } catch (error) { return toolError(error); }
+    } catch (error) { return toolError(error, publicError); }
   });
   let stopped = false;
   const stop = async () => { if (stopped) return; stopped = true; await session.stop(); process.exit(0); };

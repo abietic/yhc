@@ -3,7 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -19,6 +21,27 @@ Usage:
 - Prefer the Edit tool for modifying existing files — it only sends the diff. Only use this tool to create new files or for complete rewrites.
 - NEVER create documentation files (*.md) or README files unless explicitly requested by the User.
 - Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.`
+
+// Opening a file can already create or truncate it. After that point, even a
+// failed write or close cannot be taken as evidence that nothing changed.
+func writeToolFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	return finishToolWrite(f, data)
+}
+
+func finishToolWrite(f io.WriteCloser, data []byte) error {
+	n, err := f.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		return errors.Join(ErrToolResultUnknown, err, closeErr)
+	}
+	return nil
+}
 
 func WriteTool() ToolImpl {
 	execute := func(ctx context.Context, input string) (string, error) {
@@ -58,7 +81,7 @@ func WriteTool() ToolImpl {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return "", fmt.Errorf("write: create directory: %w", err)
 		}
-		if err := os.WriteFile(fullPath, []byte(params.Content), 0o644); err != nil {
+		if err := writeToolFile(fullPath, []byte(params.Content)); err != nil {
 			return "", fmt.Errorf("write: %w", err)
 		}
 

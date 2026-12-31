@@ -5,8 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func fixtureHelper(t *testing.T, script string) (*swiftHelper, context.Context) {
@@ -83,5 +86,57 @@ func TestHelperEOFOverlongReplyAndTimeoutTerminateProcess(t *testing.T) {
 				t.Fatal("helper not reaped")
 			}
 		})
+	}
+}
+
+func TestNativeWriteMissingReplySurvivesMCP(t *testing.T) {
+	// One helper process, one applied action, then a lost reply. Control
+	// failures before dispatch still arrive as ordinary tool errors.
+	dir := t.TempDir()
+	journal := filepath.Join(dir, "effects")
+	script := `read -r line
+printf '%s\n' '{"id":1,"ok":true,"value":{"revision":"helper","elements":[{"ref":"button","role":"button","actions":["press"]}]}}'
+read -r line
+printf '%s\n' '{"id":2,"ok":false,"code":"stale"}'
+read -r line
+printf '%s\n' '{"id":3,"ok":true,"value":{"revision":"new","elements":[{"ref":"button","role":"button","actions":["press"]}]}}'
+read -r line
+printf x >> '` + strings.ReplaceAll(journal, "'", "'\\''") + `'
+exit 1`
+	child, _ := fixtureHelper(t, script)
+	s := newSession("computer", child.call)
+	server := mcp.NewServer(&mcp.Implementation{Name: "native", Version: "1"}, nil)
+	registerTools(server, "computer", s)
+	ct, st := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() { _ = server.Run(ctx, st) }()
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	observation, err := s.tool(ctx, "observe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"local rejection", "helper rejection", "lost"} {
+		if stage == "lost" {
+			observation, err = s.tool(ctx, "observe", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		revision := observation["revision"].(string)
+		if stage == "local rejection" {
+			revision = "stale"
+		}
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "press", Arguments: map[string]any{"ref": "button", "revision": revision}})
+		if err != nil || !res.IsError || (res.Meta["io.github.abietic.yhc/outcomeUnknown"] == true) != (stage == "lost") {
+			t.Errorf("%s: result=%+v err=%v", stage, res, err)
+		}
+	}
+	if got, err := os.ReadFile(journal); err != nil || string(got) != "x" {
+		t.Fatalf("effects=%q: %v", got, err)
 	}
 }

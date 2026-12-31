@@ -2,7 +2,7 @@
 
 // Private JSONL bridge for yhc serve browser-preview. It intentionally exposes
 // only the fixed BrowserUseSession operations, never CDP or arbitrary JavaScript.
-const { BrowserUseSession } = require('./lib.cjs');
+const { BrowserUseSession, UnknownActionOutcome } = require('./lib.cjs');
 
 const MAX_LINE = 7 * 1024 * 1024;
 const MAX_QUEUE = 8;
@@ -12,8 +12,10 @@ let buffer = '';
 let queue = [];
 let running = false;
 
-async function reply(id, value, error, fatal = false) {
-  const line = JSON.stringify(error ? { id, error, fatal } : { id, value });
+async function reply(id, value, error) {
+  const line = JSON.stringify(error
+    ? { id, error: safeError(error), outcomeUnknown: error instanceof UnknownActionOutcome }
+    : { id, value });
   if (Buffer.byteLength(line) > MAX_LINE) return stop();
   if (!process.stdout.write(line + '\n')) await new Promise(resolve => process.stdout.once('drain', resolve));
 }
@@ -57,7 +59,7 @@ async function stop() {
 
 function safeError(error) {
   const message = String(error?.message || '');
-  if (message.startsWith('Action outcome unknown.')) return 'outcome unknown: observe again before considering another write';
+  if (error instanceof UnknownActionOutcome) return 'outcome unknown: observe again before considering another write';
   if (/^(stale|page changed|page left|element |canvas |text must|invalid |preview |outcome unknown|session is closed|browser-use pilot)/i.test(message)) return message;
   return 'browser operation unavailable';
 }
@@ -68,7 +70,7 @@ async function run() {
   while (!stopping && queue.length) {
     const request = queue.shift();
     try { await reply(request.id, await dispatch(request)); }
-    catch (error) { await reply(request.id, null, safeError(error)); }
+    catch (error) { await reply(request.id, null, error); }
   }
   running = false;
 }

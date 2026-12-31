@@ -1728,11 +1728,10 @@ func (r *AgentRunner) settleForegroundWait(
 	}
 	if wait.state == agentForegroundWaitParentCanceled &&
 		wait.parentErr != nil &&
-		errors.Is(err, context.Canceled) {
-		err = fmt.Errorf(
-			"agent_runner: sub-agent execution failed: %w",
-			wait.parentErr,
-		)
+		errors.Is(err, context.Canceled) && !errors.Is(err, wait.parentErr) {
+		// The child may also report an unconfirmed tool result. Keep that
+		// evidence alongside the parent's cancellation or deadline.
+		err = errors.Join(wait.parentErr, err)
 	}
 	switch wait.state {
 	case agentForegroundWaitActive, agentForegroundWaitParentCanceled:

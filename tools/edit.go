@@ -84,7 +84,7 @@ func EditTool() ToolImpl {
 			return "", fmt.Errorf("edit: %w", err)
 		}
 
-		if err := os.WriteFile(fullPath, []byte(newContent), 0o644); err != nil {
+		if err := writeToolFile(fullPath, []byte(newContent)); err != nil {
 			return "", fmt.Errorf("edit: write: %w", err)
 		}
 

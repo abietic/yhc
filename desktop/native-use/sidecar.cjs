@@ -84,4 +84,10 @@ function callHelper(session, action, extra = {}, options = {}, limits) {
   session.childTail = result.catch(() => { });
   return result;
 }
-module.exports = { attachHelper, callHelper, cancelled, privateSocket };
+function toolError(error, publicError) {
+  const result = { isError: true, content: [{ type: 'text', text: publicError(error).message }] };
+  if (error?.code === 'unknown') result._meta = { 'io.github.abietic.yhc/outcomeUnknown': true };
+  return result;
+}
+
+module.exports = { attachHelper, callHelper, cancelled, privateSocket, toolError };

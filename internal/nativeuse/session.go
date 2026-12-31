@@ -436,8 +436,17 @@ func (s *session) previewFrameWithStatus(ctx context.Context, epoch int64, statu
 }
 
 func (s *session) callError(err error, dispatched bool) error {
+	// ComputerWindow checks these conditions before attempting the AX
+	// operation. "unsupported" can also mean that a write was attempted.
 	if dispatched {
-		return unknown(s.kind)
+		if s.kind != "computer" {
+			return unknown(s.kind)
+		}
+		switch helperCode(err) {
+		case "stale", "window", "access", "sensitive", "invalid", "screen":
+		default:
+			return unknown(s.kind)
+		}
 	}
 	if errors.Is(err, ErrHelperRejected) {
 		if s.kind == "computer" {
@@ -593,11 +602,15 @@ func stale(kind string) error {
 	return publicMessageError("Observe the window again before acting.")
 }
 
+type unknownOutcomeError string
+
+func (e unknownOutcomeError) Error() string { return string(e) }
+
 func unknown(kind string) error {
 	if kind == "textedit" {
-		return publicMessageError("Append outcome unknown. Observe before another write.")
+		return unknownOutcomeError("Append outcome unknown. Observe before another write.")
 	}
-	return publicMessageError("Action outcome unknown. Observe before another action.")
+	return unknownOutcomeError("Action outcome unknown. Observe before another action.")
 }
 func paused() error { return publicMessageError("Human takeover is active.") }
 func cancelled(kind string) error {

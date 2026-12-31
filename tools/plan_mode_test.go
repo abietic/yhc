@@ -3,12 +3,42 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestTeammatePlanSubmissionRequiresMailbox(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AGENT_NAME", "worker")
+	t.Setenv("CLAUDE_CODE_TEAM_NAME", "team")
+	mailboxMu.Lock()
+	previous := mailboxDir
+	mailboxMu.Unlock()
+	t.Cleanup(func() { SetMailboxDir(previous) })
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plan.md")
+	if err := os.WriteFile(path, []byte("ship once"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithPlanFileIdentity(t.Context(), path)
+	submit := ExitPlanModeTool().ExecuteCtx
+	SetMailboxDir(filepath.Join(path, "blocked"))
+	if result, err := submit(ctx, "{}"); err == nil || errors.Is(err, ErrToolResultUnknown) || result != "" {
+		t.Fatalf("mailbox creation failed before submission: result=%q err=%v", result, err)
+	}
+	SetMailboxDir(dir)
+	result, err := submit(ctx, "{}")
+	if err != nil || !strings.Contains(result, "submitted") {
+		t.Fatalf("submission=%q err=%v", result, err)
+	}
+	messages, err := ReadMailbox("team-lead", "team")
+	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, "ship once") {
+		t.Fatalf("messages=%v err=%v", messages, err)
+	}
+}
 
 func TestGetPlanFilePath(t *testing.T) {
 	home := t.TempDir()

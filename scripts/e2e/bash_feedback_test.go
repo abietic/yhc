@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,21 +18,21 @@ import (
 	"time"
 )
 
+const failingBashScript = "printf 'check started\\n'\nprintf '%12000s' ' '\nprintf '\\nFINAL_ASSERTION_FAILED\\n'\nexit 7\n"
+
 func TestBashFailureFeedbackReachesNextModelRequest(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Bash process fixture requires Unix")
 	}
 	// The expected diagnostic exists only in the fixture's output, not in the
 	// echoed command. Seeing the command cannot satisfy the provider oracle.
-	const check = "printf 'check started\\n'\nprintf '%12000s' ' '\nprintf '\\nFINAL_ASSERTION_FAILED\\n'\nexit 7\n"
-	digest := sha256.Sum256([]byte(check))
+	digest := sha256.Sum256([]byte(failingBashScript))
 	for _, test := range []struct {
-		name      string
-		command   string
-		model     string
-		extra     []string
-		masked    bool
-		shellExit bool
+		name    string
+		command string
+		model   string
+		extra   []string
+		masked  bool
 	}{
 		{name: "large output", command: "bash check.sh"},
 		{name: "command preview and large output", command: "bash check.sh\n# " + strings.Repeat("padding ", 750)},
@@ -47,13 +49,6 @@ func TestBashFailureFeedbackReachesNextModelRequest(t *testing.T) {
 			extra:   []string{"--provider", "agenticdeepseek", "--model", "deepseek-flash"},
 			masked:  true,
 		},
-		{
-			name:      "native DeepSeek diagnostic before shell exits",
-			command:   "set -e; bash check.sh",
-			model:     "deepseek-flash",
-			extra:     []string{"--provider", "agenticdeepseek", "--model", "deepseek-flash"},
-			shellExit: true,
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args, err := json.Marshal(map[string]string{"command": test.command})
@@ -69,9 +64,7 @@ func TestBashFailureFeedbackReachesNextModelRequest(t *testing.T) {
 				},
 			}
 			prior := []priorToolResult{{CallID: "fixture-check", Contains: "FINAL_ASSERTION_FAILED"}}
-			if test.shellExit {
-				prior = append(prior, priorToolResult{CallID: "fixture-check", Contains: "[partial shell output]"})
-			} else if !test.masked {
+			if !test.masked {
 				prior = append(prior, priorToolResult{CallID: "fixture-check", Contains: "[exit code: 7]"})
 			}
 			// A compound command reports its final command's status. Its earlier
@@ -80,8 +73,33 @@ func TestBashFailureFeedbackReachesNextModelRequest(t *testing.T) {
 				{Kind: "tool_call", CallID: "fixture-check", Tool: "Bash", Arguments: args, ExpectModel: test.model},
 				{Kind: "final", Text: "The fixture check failed.", ExpectModel: test.model, ExpectPrior: prior},
 			}}
-			runScenarioData(t, s, p, map[string]string{"check.sh": check}, test.extra...)
+			runScenarioData(t, s, p, map[string]string{"check.sh": failingBashScript}, test.extra...)
 		})
+	}
+}
+
+// With errexit the shell itself exits before the status frame. Keep
+// diagnostics for inspection without handing a retry to the model.
+func TestBashLostReceiptStopsBeforeNextModelRequest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Bash process fixture requires Unix")
+	}
+	root, repo := scenarioRepo(t, map[string]string{"check.sh": failingBashScript})
+	s := scenario{Prompt: "Run the fixture check.", Tools: []string{"Bash"}, PermissionMode: "bypass", MaxTurns: 3}
+	p := newProvider(t, providerScript{SchemaVersion: 1, Steps: []providerStep{{
+		Kind: "tool_call", CallID: "fixture-check", Tool: "Bash", Arguments: json.RawMessage(`{"command":"set -e; bash check.sh"}`), ExpectModel: "deepseek-flash",
+	}}}, s.Tools)
+	defer p.server.Close()
+	binary := e2eBinary(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	out, err := runInvocation(ctx, t, binary, root, repo, s, p.server.URL, "--provider", "agenticdeepseek", "--model", "deepseek-flash")
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 || out.Status != "failed" || out.ExitCode != 1 || out.Error == nil || !strings.Contains(out.Error.Message, "uncertain") || p.requestCount() != 1 {
+		t.Fatalf("missing receipt: err=%v terminal=%s status=%s error=%v calls=%d", err, out.TerminalReason, out.Status, out.Error, p.requestCount())
+	}
+	raw, err := os.ReadFile(filepath.Join(durableTranscriptDir(t, root, out.SessionID), out.SessionID+".jsonl"))
+	if err != nil || !bytes.Contains(raw, []byte("[partial shell output]")) || !bytes.Contains(raw, []byte("FINAL_ASSERTION_FAILED")) {
+		t.Fatalf("partial diagnostic missing: %v", err)
 	}
 }
 

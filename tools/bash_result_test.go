@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -65,8 +66,8 @@ func TestBashInterruptedFeedback(t *testing.T) {
 				"command": test.command,
 				"timeout": test.timeout,
 			}))
-			if err != nil {
-				t.Fatal(err)
+			if !errors.Is(err, ErrToolResultUnknown) {
+				t.Fatalf("missing receipt after interruption: %v", err)
 			}
 			if !strings.Contains(result, "\n"+test.diagnostic+"\n") || !strings.Contains(result, test.outcome) {
 				t.Errorf("result lost captured diagnostic or interruption status: %q", result)

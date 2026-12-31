@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	yhcmcp "github.com/abietic/yhc/engine/mcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -162,7 +163,11 @@ func registerTools(server *mcp.Server, kind string, s *session) {
 			}
 			value, err := s.tool(ctx, t.name, args)
 			if err != nil {
-				return rejected(err.Error()), nil
+				result := rejected(err.Error())
+				if _, unknown := errors.AsType[unknownOutcomeError](err); unknown {
+					result.Meta = mcp.Meta{yhcmcp.OutcomeUnknownMeta: true}
+				}
+				return result, nil
 			}
 			if t.name == "screenshot" {
 				encoded, _ := value["jpeg"].(string)

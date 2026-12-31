@@ -101,8 +101,8 @@ func TestBashExplicitExecutionTimeoutInForegroundAndBackground(t *testing.T) {
 				"timeout":           250,
 				"run_in_background": mode.background,
 			}))
-			if err != nil {
-				t.Fatal(err)
+			if mode.background && err != nil || !mode.background && !errors.Is(err, ErrToolResultUnknown) {
+				t.Fatalf("background=%v, dispatch error=%v", mode.background, err)
 			}
 			if mode.background {
 				_, tail, ok := strings.Cut(result, "Shell ID: ")
@@ -121,6 +121,26 @@ func TestBashExplicitExecutionTimeoutInForegroundAndBackground(t *testing.T) {
 				t.Fatalf("execution timeout did not preserve the shell outcome: %s", result)
 			}
 		})
+	}
+}
+
+func TestBackgroundBashMissingReceipt(t *testing.T) {
+	manager := NewShellManager()
+	t.Cleanup(func() { _ = manager.KillAll() })
+	started, err := runBackgroundCommand(t.Context(), manager, t.TempDir(), "printf 'partial\\n'; kill -KILL $$", "lost reply", bashMaxExecutionTimeout)
+	_, tail, ok := strings.Cut(started, "Shell ID: ")
+	if err != nil || !ok {
+		t.Fatalf("launch=%q err=%v", started, err)
+	}
+	id, _, _ := strings.Cut(tail, "\n")
+	t.Cleanup(func() { backgroundShells.Delete(id) })
+	result, err := executeBashOutput(manager, fileToolInput(t, map[string]any{"bash_id": id, "wait": true, "timeout_ms": 5000}))
+	if err != nil || !strings.Contains(result, "Status: unknown") || !strings.Contains(result, "partial") || strings.Contains(result, "[execution failed]") {
+		t.Fatalf("unconfirmed feedback: %q", result)
+	}
+	next, err := executeBashOutput(manager, fileToolInput(t, map[string]any{"bash_id": id, "filter": "unmatched"}))
+	if err != nil || !strings.Contains(next, "outcome unknown") || strings.Contains(next, "partial") {
+		t.Fatalf("missing persistent warning: %q err=%v", next, err)
 	}
 }
 

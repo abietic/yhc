@@ -1,6 +1,6 @@
 'use strict';
 
-const { BrowserUseSession, control } = require('./lib.cjs');
+const { BrowserUseSession, UnknownActionOutcome, control } = require('./lib.cjs');
 
 function option(argv, name) {
   const index = argv.indexOf(name);
@@ -73,7 +73,9 @@ async function serve(argv) {
           default: throw new Error('unknown tool');
         }
       } catch (error) {
-        return { isError: true, content: [{ type: 'text', text: error.message }] };
+        const result = { isError: true, content: [{ type: 'text', text: error.message }] };
+        if (error instanceof UnknownActionOutcome) result._meta = { 'io.github.abietic.yhc/outcomeUnknown': true };
+        return result;
       }
     });
     let stopping = false;

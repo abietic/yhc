@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,16 +22,23 @@ import (
 // policy no longer matches the execution target at submission time.
 var ErrSandboxBindingExpired = errors.New("sandbox_binding_expired")
 
+// Preserve the bounded shell diagnostic and the underlying I/O error.
+type shellReceiptError struct{ error }
+
+func (e shellReceiptError) Unwrap() []error { return []error{ErrToolResultUnknown, e.error} }
+
 // ShellResult holds the output and metadata from a shell command execution.
 type ShellResult struct {
-	Stdout    string
-	Stderr    string
-	ExitCode  int
-	CWD       string
-	Duration  time.Duration
-	TimedOut  bool
-	Canceled  bool
-	Truncated bool
+	// An interrupted wait for a shell slot never submitted the command.
+	unconfirmed bool
+	Stdout      string
+	Stderr      string
+	ExitCode    int
+	CWD         string
+	Duration    time.Duration
+	TimedOut    bool
+	Canceled    bool
+	Truncated   bool
 }
 
 // ShellInfo provides metadata about a running shell session.
@@ -707,7 +715,11 @@ func readShellProtocol(reader *bufio.Reader, initial, endMarker string) (string,
 		if index := strings.Index(protocol, endMarker); index >= 0 {
 			rest := protocol[index+len(endMarker):]
 			if terminator := strings.Index(rest, "___"); terminator >= 0 {
-				return protocol[:index], parseExitCode(endMarker+rest[:terminator+3], endMarker), nil
+				code, err := strconv.ParseUint(rest[:terminator], 10, 8)
+				if err != nil {
+					return "", 0, errors.New("invalid shell exit status")
+				}
+				return protocol[:index], int(code), nil
 			}
 		}
 		if len(protocol) >= maxShellProtocolBytes {
@@ -841,12 +853,15 @@ func (m *ShellManager) executeLocked(ctx context.Context, shell *PersistentShell
 	if err := ctx.Err(); err != nil {
 		return shellInterruptedBeforeSubmission(err), nil
 	}
-	_, err := io.WriteString(shell.stdin, wrappedCmd)
+	n, err := io.WriteString(shell.stdin, wrappedCmd)
 	if err != nil {
 		if shell.isStopping() {
-			return &ShellResult{Stdout: "(command canceled)", CWD: shell.cwd, Duration: time.Since(start), Canceled: true}, nil
+			return &ShellResult{Stdout: "(command canceled)", CWD: shell.cwd, Duration: time.Since(start), Canceled: true, unconfirmed: n > 0}, nil
 		}
 		m.retireLocked(shellID, shell)
+		if n > 0 {
+			return nil, shellReceiptError{fmt.Errorf("partial write to shell: %w", err)}
+		}
 		return nil, fmt.Errorf("write to shell: %w", err)
 	}
 
@@ -976,10 +991,14 @@ func (m *ShellManager) executeLocked(ctx context.Context, shell *PersistentShell
 
 	select {
 	case <-ctx.Done():
-		timedOut = ctx.Err() == context.DeadlineExceeded
-		canceled = !timedOut
 		m.retireLocked(shellID, shell)
 		result = <-resultCh
+		// A complete terminal record wins even when cancellation races
+		// delivery. A killed process alone cannot prove an action failed.
+		if result.err != nil {
+			timedOut = ctx.Err() == context.DeadlineExceeded
+			canceled = !timedOut
+		}
 	case result = <-resultCh:
 		if result.err != nil {
 			if !shell.isStopping() {
@@ -988,7 +1007,7 @@ func (m *ShellManager) executeLocked(ctx context.Context, shell *PersistentShell
 				if result.output != "" {
 					diagnostic = "\n[partial shell output]\n" + truncateShellText(result.output, bashMaxOutputPerStream, "stdout")
 				}
-				return nil, fmt.Errorf("read from shell: %w%s", result.err, diagnostic)
+				return nil, shellReceiptError{fmt.Errorf("read from shell: %w%s", result.err, diagnostic)}
 			}
 			canceled = true
 		}
@@ -1023,14 +1042,15 @@ func (m *ShellManager) executeLocked(ctx context.Context, shell *PersistentShell
 	}
 
 	return &ShellResult{
-		Stdout:    result.output,
-		Stderr:    stderr,
-		ExitCode:  result.exitCode,
-		CWD:       currentCWD,
-		Duration:  duration,
-		TimedOut:  timedOut,
-		Canceled:  canceled,
-		Truncated: result.truncated || stderrTruncated,
+		unconfirmed: timedOut || canceled,
+		Stdout:      result.output,
+		Stderr:      stderr,
+		ExitCode:    result.exitCode,
+		CWD:         currentCWD,
+		Duration:    duration,
+		TimedOut:    timedOut,
+		Canceled:    canceled,
+		Truncated:   result.truncated || stderrTruncated,
 	}, nil
 }
 
@@ -1051,30 +1071,6 @@ func (m *ShellManager) retireLocked(id string, shell *PersistentShell) {
 	m.mu.Unlock()
 
 	shell.terminate()
-}
-
-// parseExitCode extracts the exit code from the end sentinel line.
-// Expected format: ___SENTINEL_END_<uuid>_<exitcode>___
-func parseExitCode(line, endMarker string) int {
-	idx := strings.Index(line, endMarker)
-	if idx < 0 {
-		return -1
-	}
-	// endMarker is "___SENTINEL_END_<uuid>_", remaining is "<exitcode>___"
-	rest := line[idx+len(endMarker):]
-	// Strip trailing "___"
-	rest = strings.TrimSuffix(rest, "___")
-	rest = strings.TrimSpace(rest)
-
-	code := 0
-	for _, ch := range rest {
-		if ch >= '0' && ch <= '9' {
-			code = code*10 + int(ch-'0')
-		} else {
-			break
-		}
-	}
-	return code
 }
 
 // Kill terminates a specific shell session.

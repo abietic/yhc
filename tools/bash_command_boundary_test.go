@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -174,7 +175,7 @@ func TestShellManagerTerminatedCommandRetiresShell(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := manager.Execute(context.Background(), "", test.command, time.Second)
-			if result != nil || !errors.Is(err, io.EOF) {
+			if result != nil || !errors.Is(err, io.EOF) || !errors.Is(err, ErrToolResultUnknown) {
 				t.Fatalf("expected an unverified EOF, result=%+v err=%v", result, err)
 			}
 			message := err.Error()
@@ -195,6 +196,14 @@ func TestShellManagerTerminatedCommandRetiresShell(t *testing.T) {
 				t.Fatalf("terminated shell was not replaced: %v", err)
 			}
 		})
+	}
+}
+
+func TestShellReceiptRequiresCompleteExitStatus(t *testing.T) {
+	for _, status := range []string{"", "err", "0bad", "256", "-1"} {
+		if _, _, err := readShellProtocol(bufio.NewReader(strings.NewReader("")), "/tmp_END_"+status+"___", "_END_"); err == nil {
+			t.Fatalf("invalid exit status %q accepted", status)
+		}
 	}
 }
 

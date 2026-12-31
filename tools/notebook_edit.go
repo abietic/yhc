@@ -202,7 +202,7 @@ func writeNotebook(path string, nb *Notebook) error {
 	}
 	// Ensure trailing newline
 	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := writeToolFile(path, data); err != nil {
 		return fmt.Errorf("writing notebook: %w", err)
 	}
 	return nil

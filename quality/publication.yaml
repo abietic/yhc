@@ -56,14 +56,19 @@ privacy:
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
       purpose: runtime-loopback
     - path: internal/browserpreview/serve_test.go
-      line: 259
+      line: 264
       rule_id: private-url
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
       purpose: runtime-loopback
     - path: internal/browserpreview/serve_test.go
-      line: 373
+      line: 384
       rule_id: private-url
       match_sha256: 10d8eb39449320b2c5808410ff44ca02e3633416d46f60d42077b9e0051c2d17
+      purpose: runtime-loopback
+    - path: desktop/test/browser_receipt.test.mjs
+      line: 26
+      rule_id: private-url
+      match_sha256: 0e8a5d9c064c6ff7b3320df5bd0e4262e09fb1a39e54bcb32a10aec7a2e8b4f6
       purpose: runtime-loopback
     - path: server/appserver/desktop_capabilities_test.go
       line: 217

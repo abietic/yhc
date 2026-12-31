@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -121,11 +122,16 @@ func (entry *backgroundShellEntry) finishWithContext(ctx context.Context, comman
 		output = formatShellResult(command, result)
 		notice = persistTruncatedShellOutput(ctx, result)
 	}
-	if err != nil {
+	if errors.Is(err, ErrToolResultUnknown) {
+		status, outcome = "unknown", ""
+	} else if err != nil && result != nil {
 		status = "failed"
-		if result != nil {
-			outcome += "[execution failed]\n"
-		}
+		outcome += "[execution failed]\n"
+	}
+	if status == "unknown" || (result != nil && result.unconfirmed) {
+		outcome += "[outcome unknown: verify effects before retrying]\n"
+	}
+	if err != nil {
 		output += "[execution error: " + truncateShellText(err.Error(), bashMaxCommandPreview, "error") + "]\n"
 	}
 	entry.mu.Lock()
@@ -211,6 +217,9 @@ func BashTool() ToolImpl {
 			}
 			result, err := mgr.ExecuteAt(ctx, shellID, cwd, params.Command, timeout)
 			if err != nil {
+				if errors.Is(err, ErrToolResultUnknown) {
+					return err.Error(), err
+				}
 				return "", fmt.Errorf("bash: shell execution failed: %w", err)
 			}
 
@@ -232,7 +241,11 @@ func BashTool() ToolImpl {
 				trackGitOperation(params.Command, result.Stdout, DefaultGitTracker)
 			}
 
-			return formatShellResult(params.Command, result) + persistTruncatedShellOutput(ctx, result), nil
+			feedback := formatShellResult(params.Command, result) + persistTruncatedShellOutput(ctx, result)
+			if result.unconfirmed {
+				return feedback, ErrToolResultUnknown
+			}
+			return feedback, nil
 		},
 	}
 }

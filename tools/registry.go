@@ -12,6 +12,11 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+// ErrToolResultUnknown signals that dispatch may have taken effect without
+// a verifiable receipt. A tool may return a separate, display-safe preview.
+// Rejections before dispatch and confirmed failures must not use this error.
+var ErrToolResultUnknown = errors.New("tool result unknown")
+
 // RegistryHook is called during tool lifecycle events (register/unregister).
 type RegistryHook func(name string, impl ToolImpl)
 
