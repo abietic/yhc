@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -279,5 +280,74 @@ func TestPackagePresentationRecipesAreBoundedAndSelectable(t *testing.T) {
 		if _, err := pkg.coreModules(false); err == nil {
 			t.Fatalf("accepted invalid presentation recipe %s", raw)
 		}
+	}
+}
+
+// Use the public JSON keys as an independent inventory of selectable roles.
+func TestCoreSelectionRoleConsistency(t *testing.T) {
+	raw, err := json.Marshal(defaultCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var defaults map[string]string
+	if err := json.Unmarshal(raw, &defaults); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"tui", "desktopRenderer", "query", "permission", "persistence", "context", "compaction", "toolVisibility", "modelRecovery", "scheduling", "promptSuggestions", "background"}
+	if len(defaults) != len(order) || len(builtinProfile.CoreOptions()) != len(order) {
+		t.Fatal("core role inventory changed")
+	}
+	modules := make(map[string]RuntimeModule)
+	want := make([]string, len(order))
+	for _, m := range builtinCoreModules() {
+		modules[m.Name] = m
+	}
+	for i, role := range order {
+		want[i] = defaults[role]
+	}
+	if !slices.Equal(defaultCore.names(), want) {
+		t.Fatalf("validation order: %v, want %v", defaultCore.names(), want)
+	}
+	for i, role := range order {
+		t.Run(role, func(t *testing.T) {
+			original := defaults[role]
+			alias := modules[original]
+			alias.Name = "test." + role
+			base, err := NewRuntimeProfile(alias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			field := fmt.Sprintf(`{%q:%q}`, role, alias.Name)
+			selection, err := decodeSelection(json.RawMessage(`{"version":1,"core":` + field + `}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := json.Marshal(selection.Core); err != nil || string(got) != field {
+				t.Fatalf("configured role: %s, want %s, err=%v", got, field, err)
+			}
+			chosen, err := base.WithCore(selection.Core)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := slices.Clone(want)
+			names[i] = alias.Name
+			if !slices.Equal(chosen.core.names(), names) || !chosen.active[alias.Name] || chosen.active[original] || base.active[alias.Name] || base.core != defaultCore {
+				t.Fatalf("wrong selection or leaked overlay: %+v", chosen.core)
+			}
+			_, err = chosen.WithModules(map[string]bool{alias.Name: false})
+			if err == nil || err.Error() != fmt.Sprintf("core %s provider %q is missing or disabled", role, alias.Name) {
+				t.Fatalf("disabled: %v", err)
+			}
+			other := defaults[order[(i+1)%len(order)]]
+			if err := selection.Core.Set(role, other); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := base.WithCore(selection.Core); err == nil || err.Error() != fmt.Sprintf("module %q does not provide core %s", other, role) {
+				t.Fatalf("wrong role: %v", err)
+			}
+		})
+	}
+	if _, err := builtinProfile.WithCore(CoreSelection{Query: "missing", Scheduling: "missing"}); err == nil || err.Error() != `core query provider "missing" is missing or disabled` {
+		t.Fatalf("first error: %v", err)
 	}
 }

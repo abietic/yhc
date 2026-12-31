@@ -219,8 +219,9 @@ func activeRuntimeModules(modules []RuntimeModule, enabled map[string]bool, core
 			active[builtinToolModuleName(group)] = false
 		}
 	}
+	selected := core.names()
 	for _, module := range modules {
-		if module.core != nil && !slices.Contains(core.names(), module.Name) {
+		if module.core != nil && !slices.Contains(selected, module.Name) {
 			active[module.Name] = false
 		}
 	}
