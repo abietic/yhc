@@ -14,11 +14,13 @@ linters:
     - errname
     - errorlint
     - fatcontext
+    - gocheckcompilerdirectives
     - gocritic
     - gosec
     - govet
     - ineffassign
     - misspell
+    - nilnesserr
     - noctx
     - revive
     - staticcheck
