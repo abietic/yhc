@@ -139,7 +139,7 @@ func ReadTool() ToolImpl {
 			if err != nil {
 				return "", fmt.Errorf("read: %w", err)
 			}
-			recordFileReadUnverified(ctx, fullPath, false)
+			recordFileReadUnverified(ctx, fullPath)
 			return result, nil
 		}
 		if rasterImage {
@@ -147,7 +147,7 @@ func ReadTool() ToolImpl {
 			if err != nil {
 				return "", fmt.Errorf("read: %w", err)
 			}
-			recordFileReadUnverified(ctx, fullPath, false)
+			recordFileReadUnverified(ctx, fullPath)
 			return result, nil
 		}
 
@@ -281,7 +281,7 @@ func ReadTool() ToolImpl {
 			if err != nil {
 				return "", fmt.Errorf("read: %w", err)
 			}
-			recordFileReadUnverified(ctx, fullPath, false)
+			recordFileReadUnverified(ctx, fullPath)
 			return result, nil
 		}
 		rewritten, err := rewriteExecutionPathInput(ctx, input, "file_path", false)

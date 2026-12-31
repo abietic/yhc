@@ -63,7 +63,7 @@ func TestEditRejectsChangedReadVersion(t *testing.T) {
 			replace(external)
 			reject()
 
-			recordFileReadUnverified(ctx, path, false)
+			recordFileReadUnverified(ctx, path)
 			if err := edit("one", "new"); err == nil {
 				t.Fatal("unverified observation authorized an edit")
 			}

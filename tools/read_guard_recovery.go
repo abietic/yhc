@@ -166,11 +166,11 @@ func recordFileReadObserved(ctx context.Context, path string, partial bool, data
 	guards.revision++
 }
 
-func recordFileReadUnverified(ctx context.Context, path string, partial bool) {
+func recordFileReadUnverified(ctx context.Context, path string) {
 	guards := fileReadGuardsFromContext(ctx)
 	guards.Lock()
 	defer guards.Unlock()
-	guards.m[path] = &ReadFileEntry{Timestamp: time.Now().UnixMilli(), IsPartial: partial}
+	guards.m[path] = &ReadFileEntry{Timestamp: time.Now().UnixMilli()}
 	guards.revision++
 }
 
