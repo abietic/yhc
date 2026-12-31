@@ -513,7 +513,7 @@ func TestLoaderRegisterMCPServersFromEnabledPlugins(t *testing.T) {
 		"name": "mcp-plugin",
 		"version": "1.0.0",
 		"mcpServers": [
-			{"name":"docs","command":"docs-mcp","args":["--stdio"],"env":{"TOKEN":"abc"},"cwd":"server","type":"stdio"},
+			{"name":"docs","command":"docs-mcp","args":["--stdio"],"headers":{},"env":{"TOKEN":"abc"},"cwd":"server","type":"stdio"},
 			{"name":"remote","type":"http","url":"https://example.com/mcp","headers":{"X-Test":"yes"},"enabled":false}
 		]
 	}`)
@@ -545,10 +545,14 @@ func TestLoaderRegisterMCPServersFromEnabledPlugins(t *testing.T) {
 		return
 	}
 
-	// Ensure env map was cloned.
+	if docs.Headers != nil || remote.Env != nil {
+		t.Fatal("empty and omitted manifest maps must both normalize to nil")
+	}
 	docs.Env["TOKEN"] = "mutated"
-	if plugin, _ := loader.Get("mcp-plugin"); plugin.MCPServers[0].Env["TOKEN"] != "abc" {
-		t.Fatal("plugin env should not be mutated through MCP config")
+	remote.Headers["X-Test"] = "mutated"
+	plugin, _ := loader.Get("mcp-plugin")
+	if plugin.MCPServers[0].Env["TOKEN"] != "abc" || plugin.MCPServers[1].Headers["X-Test"] != "yes" {
+		t.Fatal("MCP configuration shares maps with the plugin")
 	}
 }
 

@@ -1819,22 +1819,22 @@ privacy:
       match_sha256: 9ff820ba9fcd04724a0c5d335c04f5be13b1d8d27976cbb0b14d87d9bfbd4810
       purpose: synthetic-security-fixture
     - path: engine/mcp/client_test.go
-      line: 1223
+      line: 1237
       rule_id: private-url
       match_sha256: a76d8c3e94eba61fc46b5cc05fc51e5f6df1d0f46d901d32e9c27bb251f155ae
       purpose: synthetic-security-fixture
     - path: engine/mcp/client_test.go
-      line: 1234
+      line: 1248
       rule_id: private-url
       match_sha256: a76d8c3e94eba61fc46b5cc05fc51e5f6df1d0f46d901d32e9c27bb251f155ae
       purpose: synthetic-security-fixture
     - path: engine/mcp/client_test.go
-      line: 1438
+      line: 1452
       rule_id: bearer-token
       match_sha256: b13ae34b9231f95675ff502761b64aedd0c278f5b6e8730ce99b72f35b2ddfb0
       purpose: synthetic-security-fixture
     - path: engine/mcp/client_test.go
-      line: 1452
+      line: 1466
       rule_id: bearer-token
       match_sha256: b13ae34b9231f95675ff502761b64aedd0c278f5b6e8730ce99b72f35b2ddfb0
       purpose: synthetic-security-fixture

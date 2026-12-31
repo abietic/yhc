@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,8 +107,7 @@ func LoadMCPConfig(projectDir string) (*MCPConfig, error) {
 	}
 
 	// Merge: user < legacy project < .mcp.json (highest priority).
-	merged := mergeMCPFileConfigs(userConfig, projectConfig)
-	merged = mergeMCPFileConfigs(merged, mcpJSONConfig)
+	merged := mergeMCPFileConfigs(userConfig, projectConfig, mcpJSONConfig)
 
 	// Convert to MCPConfig with env var resolution.
 	return buildMCPConfig(merged), nil
@@ -221,32 +221,18 @@ func loadMCPConfigFile(path string) (*mcpConfigFileJSON, error) {
 	return &cfg, nil
 }
 
-// mergeMCPFileConfigs merges two parsed config files. Project entries override
-// user entries with the same server name. Global timeout from project takes
-// precedence if set.
-func mergeMCPFileConfigs(user, project *mcpConfigFileJSON) *mcpConfigFileJSON {
-	merged := &mcpConfigFileJSON{
-		MCPServers: make(map[string]mcpServerJSON),
-	}
-
-	// Apply user-level servers.
-	if user != nil {
-		for k, v := range user.MCPServers {
-			merged.MCPServers[k] = v
+// Later files replace whole server entries and override the timeout only when set.
+func mergeMCPFileConfigs(files ...*mcpConfigFileJSON) *mcpConfigFileJSON {
+	merged := &mcpConfigFileJSON{MCPServers: make(map[string]mcpServerJSON)}
+	for _, file := range files {
+		if file == nil {
+			continue
 		}
-		merged.GlobalTimeout = user.GlobalTimeout
-	}
-
-	// Apply project-level servers (overrides user).
-	if project != nil {
-		for k, v := range project.MCPServers {
-			merged.MCPServers[k] = v
-		}
-		if project.GlobalTimeout != nil {
-			merged.GlobalTimeout = project.GlobalTimeout
+		maps.Copy(merged.MCPServers, file.MCPServers)
+		if file.GlobalTimeout != nil {
+			merged.GlobalTimeout = file.GlobalTimeout
 		}
 	}
-
 	return merged
 }
 
