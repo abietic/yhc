@@ -81,6 +81,7 @@ func TestListToolsCatalog(t *testing.T) {
 		next []string
 	}{
 		{"complete", []string{"a", ""}},
+		{"replace-session", []string{"a", ""}},
 		{"repeat", []string{"a", "a"}},
 		{"cycle", []string{"a", "b", "a"}},
 		{"cancel-last", []string{"a", ""}},
@@ -96,6 +97,11 @@ func TestListToolsCatalog(t *testing.T) {
 			}
 			defer func() { _ = ss.Close() }()
 			client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "reader", Version: "1"}, nil)
+			c := NewMCPClient(ServerConfig{Name: "pages", Timeout: time.Second})
+			var replacement *sdkmcp.ClientSession
+			if tc.name == "replace-session" {
+				replacement = newGenerationTestSession(t, "replacement")
+			}
 			var pages int
 			var deadline time.Time
 			client.AddSendingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
@@ -117,6 +123,15 @@ func TestListToolsCatalog(t *testing.T) {
 						t.Errorf("page %d: missing or reset discovery deadline", i)
 					}
 					deadline = d
+					if replacement != nil && i == 0 {
+						// Publish another session while the first page is in flight.
+						if !c.mu.TryLock() {
+							return nil, errors.New("client lock held during SDK request")
+						}
+						c.session = replacement
+						c.connectionGeneration++
+						c.mu.Unlock()
+					}
 					if tc.name == "cancel-last" && i == 1 {
 						cancel()
 					}
@@ -131,13 +146,12 @@ func TestListToolsCatalog(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = session.Close() }()
-			c := NewMCPClient(ServerConfig{Name: "pages", Timeout: time.Second})
 			c.session, c.connected = session, true
 			tools, err := c.ListTools(ctx)
 			if pages != len(tc.next) {
 				t.Fatalf("requests = %d, want %d", pages, len(tc.next))
 			}
-			if tc.name == "complete" {
+			if tc.name == "complete" || tc.name == "replace-session" {
 				if err != nil || len(tools) != 2 || tools[0].Name != "one" || tools[1].Name != "two" || tools[1].ServerName != "pages" {
 					t.Fatalf("complete list: %+v %v", tools, err)
 				}
