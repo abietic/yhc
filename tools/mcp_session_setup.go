@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -102,22 +103,10 @@ func nonEmptyStrings(values ...string) []string {
 }
 
 func cloneMCPServerConfig(config mcp.ServerConfig) mcp.ServerConfig {
-	cloned := config
-	cloned.Args = append([]string(nil), config.Args...)
-	if config.Env != nil {
-		cloned.Env = make(map[string]string, len(config.Env))
-		for name, value := range config.Env {
-			cloned.Env[name] = value
-		}
-	}
-	if config.Headers != nil {
-		cloned.Headers = make(map[string]string, len(config.Headers))
-		for name, value := range config.Headers {
-			cloned.Headers[name] = value
-		}
-	}
-	cloned.ExecutionBinding = config.ExecutionBinding
-	return cloned
+	config.Args = append([]string(nil), config.Args...)
+	config.Env = maps.Clone(config.Env)
+	config.Headers = maps.Clone(config.Headers)
+	return config
 }
 
 // PrepareSessionMCPManagerWithBinding initializes session MCP before engine

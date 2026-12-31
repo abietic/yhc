@@ -9,6 +9,26 @@ import (
 	"github.com/abietic/yhc/engine/mcp"
 )
 
+func TestCloneMCPServerConfigPreservesSessionOwnership(t *testing.T) {
+	if zero := cloneMCPServerConfig(mcp.ServerConfig{}); zero.Env != nil || zero.Headers != nil {
+		t.Fatal("omitted session maps became non-nil")
+	}
+	src := mcp.ServerConfig{
+		Args: []string{"--stdio"}, Env: map[string]string{"KEY": "value"},
+		Headers: map[string]string{}, ToolGate: mcp.NewToolCallGate("demo"),
+	}
+	dst := cloneMCPServerConfig(src)
+	if dst.Env["KEY"] != "value" || dst.Headers == nil || dst.ToolGate != src.ToolGate {
+		t.Fatal("session clone lost a value, explicit empty map or gate identity")
+	}
+	dst.Args[0] = "changed"
+	dst.Env["KEY"] = "changed"
+	dst.Headers["Header"] = "changed"
+	if src.Args[0] != "--stdio" || src.Env["KEY"] != "value" || len(src.Headers) != 0 {
+		t.Fatal("session clone aliases its source")
+	}
+}
+
 func TestP420MCPManagerRejectsSharedRootReplacementBeforeServerOwnership(t *testing.T) {
 	cwd := t.TempDir()
 	first := containment.DisabledCompatibilitySnapshot(cwd, containment.EntrypointACP)

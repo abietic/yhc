@@ -1004,6 +1004,17 @@ func characterizeMCPConfigMergePrecedence(t *testing.T) {
 	}`
 	_ = os.WriteFile(filepath.Join(fakeHome, ".claude", "mcp_servers.json"), []byte(userJSON), 0o644)
 
+	legacy := `{"globalTimeout":17,"mcpServers":{
+		"shared-server":{"command":"legacy","disabled":true},
+		"legacy-only":{"command":"keep"}
+	}}`
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "mcp_servers.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	// Project-level .mcp.json (overrides shared-server)
 	projectJSON := `{
 		"mcpServers": {
@@ -1031,8 +1042,11 @@ func characterizeMCPConfigMergePrecedence(t *testing.T) {
 
 	// shared-server should be the project version (project overrides user)
 	srv := config.Servers["shared-server"]
-	if srv.Command != "project-version" {
-		t.Fatalf("expected project override for shared-server, got command %q", srv.Command)
+	if config.GlobalTimeout != 17*time.Second || config.Servers["legacy-only"] == nil {
+		t.Fatalf("lost legacy server or timeout: %v", config)
+	}
+	if srv == nil || !srv.Enabled || srv.Command != "project-version" {
+		t.Fatalf("expected complete project override for shared-server, got %+v", srv)
 	}
 }
 
