@@ -140,7 +140,9 @@ func TestComposerContextRealCLIWorkflowPTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	cliContextWritePTY(t, terminal, "\r")
-	cliContextWait(t, cmd, output, "CLI_CONTEXT_ACCEPTED")
+	// A text delta can render while /quit is still unavailable. Wait for
+	// the terminal recap after this reply, not the previous turn's recap.
+	cliContextWaitScreenAfter(t, cmd, output, "CLI_CONTEXT_ACCEPTED", "Execution completed")
 	cliContextWritePTY(t, terminal, "/quit\r")
 
 	done := make(chan error, 1)
@@ -568,9 +570,15 @@ func cliContextWaitScreenAbsent(t *testing.T, command *exec.Cmd, output *cliCont
 
 func cliContextWaitScreenContains(t *testing.T, command *exec.Cmd, output *cliContextPTYOutput, needle string) {
 	t.Helper()
+	cliContextWaitScreenAfter(t, command, output, "", needle)
+}
+
+func cliContextWaitScreenAfter(t *testing.T, command *exec.Cmd, output *cliContextPTYOutput, marker, needle string) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(strings.Join(output.rows(), "\n"), needle) {
+		_, rest, found := strings.Cut(strings.Join(output.rows(), "\n"), marker)
+		if found && strings.Contains(rest, needle) {
 			return
 		}
 		if command.ProcessState != nil && command.ProcessState.Exited() {
@@ -582,7 +590,7 @@ func cliContextWaitScreenContains(t *testing.T, command *exec.Cmd, output *cliCo
 	if len(screen) > 4096 {
 		screen = screen[:4096]
 	}
-	t.Fatalf("timeout displaying %q (terminal bytes=%d, screen=%q)", needle, output.size(), screen)
+	t.Fatalf("timeout displaying %q after %q (terminal bytes=%d, screen=%q)", needle, marker, output.size(), screen)
 }
 
 func cliContextDragOutput(t *testing.T, terminal *os.File, output *cliContextPTYOutput, text string) {
