@@ -73,8 +73,37 @@ type CoreSelection struct {
 	Background        string `json:"background,omitempty"`
 }
 
+type coreRole struct {
+	key      string
+	provider *string
+}
+
+// Keep the order of selection validation and first-error reporting stable.
+// Each field belongs to this selection, never to a shared host profile.
+func (s *CoreSelection) roles() []coreRole {
+	return []coreRole{
+		{"tui", &s.TUI},
+		{"desktopRenderer", &s.DesktopRenderer},
+		{"query", &s.Query},
+		{"permission", &s.Permission},
+		{"persistence", &s.Persistence},
+		{"context", &s.Context},
+		{"compaction", &s.Compaction},
+		{"toolVisibility", &s.ToolVisibility},
+		{"modelRecovery", &s.ModelRecovery},
+		{"scheduling", &s.Scheduling},
+		{"promptSuggestions", &s.PromptSuggestions},
+		{"background", &s.Background},
+	}
+}
+
 func (s CoreSelection) names() []string {
-	return []string{s.TUI, s.DesktopRenderer, s.Query, s.Permission, s.Persistence, s.Context, s.Compaction, s.ToolVisibility, s.ModelRecovery, s.Scheduling, s.PromptSuggestions, s.Background}
+	roles := s.roles()
+	names := make([]string, len(roles))
+	for i, role := range roles {
+		names[i] = *role.provider
+	}
+	return names
 }
 
 // Set selects one role by its configuration name.
@@ -82,73 +111,21 @@ func (s *CoreSelection) Set(role, name string) error {
 	if err := validateSelectionName(name); err != nil {
 		return fmt.Errorf("invalid core provider %q: %w", name, err)
 	}
-	switch role {
-	case "tui":
-		s.TUI = name
-	case "desktopRenderer":
-		s.DesktopRenderer = name
-	case "scheduling":
-		s.Scheduling = name
-	case "modelRecovery":
-		s.ModelRecovery = name
-	case "toolVisibility":
-		s.ToolVisibility = name
-	case "context":
-		s.Context = name
-	case "compaction":
-		s.Compaction = name
-	case "query":
-		s.Query = name
-	case "permission":
-		s.Permission = name
-	case "persistence":
-		s.Persistence = name
-	case "promptSuggestions":
-		s.PromptSuggestions = name
-	case "background":
-		s.Background = name
-	default:
-		return fmt.Errorf("unknown core role %q", role)
+	for _, field := range s.roles() {
+		if field.key == role {
+			*field.provider = name
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("unknown core role %q", role)
 }
 
 func (s CoreSelection) overlay(next CoreSelection) CoreSelection {
-	if next.TUI != "" {
-		s.TUI = next.TUI
-	}
-	if next.DesktopRenderer != "" {
-		s.DesktopRenderer = next.DesktopRenderer
-	}
-	if next.Scheduling != "" {
-		s.Scheduling = next.Scheduling
-	}
-	if next.ModelRecovery != "" {
-		s.ModelRecovery = next.ModelRecovery
-	}
-	if next.ToolVisibility != "" {
-		s.ToolVisibility = next.ToolVisibility
-	}
-	if next.Context != "" {
-		s.Context = next.Context
-	}
-	if next.Compaction != "" {
-		s.Compaction = next.Compaction
-	}
-	if next.Query != "" {
-		s.Query = next.Query
-	}
-	if next.Permission != "" {
-		s.Permission = next.Permission
-	}
-	if next.Persistence != "" {
-		s.Persistence = next.Persistence
-	}
-	if next.PromptSuggestions != "" {
-		s.PromptSuggestions = next.PromptSuggestions
-	}
-	if next.Background != "" {
-		s.Background = next.Background
+	fields := s.roles()
+	for i, role := range next.roles() {
+		if name := *role.provider; name != "" {
+			*fields[i].provider = name
+		}
 	}
 	return s
 }
@@ -353,74 +330,31 @@ func resolveCore(modules []RuntimeModule, enabled map[string]bool, selection Cor
 	for _, module := range modules {
 		catalog[module.Name] = module.core
 	}
-	lookup := func(role, name string) (*coreModule, error) {
+	for _, role := range selection.roles() {
+		name := *role.provider
 		if !enabled[name] {
-			return nil, fmt.Errorf("core %s provider %q is missing or disabled", role, name)
+			return coreProviders{}, fmt.Errorf("core %s provider %q is missing or disabled", role.key, name)
 		}
-		module := catalog[name]
-		if module == nil || module.role != role {
-			return nil, fmt.Errorf("module %q does not provide core %s", name, role)
+		if module := catalog[name]; module == nil || module.role != role.key {
+			return coreProviders{}, fmt.Errorf("module %q does not provide core %s", name, role.key)
 		}
-		return module, nil
 	}
-	tui, err := lookup("tui", selection.TUI)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	desktop, err := lookup("desktopRenderer", selection.DesktopRenderer)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	query, err := lookup("query", selection.Query)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	permission, err := lookup("permission", selection.Permission)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	persistence, err := lookup("persistence", selection.Persistence)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	preparation, err := lookup("context", selection.Context)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	compaction, err := lookup("compaction", selection.Compaction)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	visibility, err := lookup("toolVisibility", selection.ToolVisibility)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	retry, err := lookup("modelRecovery", selection.ModelRecovery)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	scheduler, err := lookup("scheduling", selection.Scheduling)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	promptSuggestions, err := lookup("promptSuggestions", selection.PromptSuggestions)
-	if err != nil {
-		return coreProviders{}, err
-	}
-	background, err := lookup("background", selection.Background)
-	if err != nil {
-		return coreProviders{}, err
-	}
+	persistence := catalog[selection.Persistence]
 	return coreProviders{
-		scheduling:    scheduler.scheduling,
-		modelRecovery: retry.modelRecovery,
-		visibility:    visibility.visibility,
-		query:         query.query, permission: permission.permission,
-		persistence: persistence.persistence, storage: persistence.storage, externalStorage: persistence.externalStorage,
-		preparation: preparation.preparation, compaction: compaction.compaction,
-		tui: tui.tui, desktopRenderer: desktop.desktopRenderer,
-		promptSuggestions: promptSuggestions.promptSuggestions,
-		background:        background.background,
+		tui:               catalog[selection.TUI].tui,
+		desktopRenderer:   catalog[selection.DesktopRenderer].desktopRenderer,
+		query:             catalog[selection.Query].query,
+		permission:        catalog[selection.Permission].permission,
+		persistence:       persistence.persistence,
+		storage:           persistence.storage,
+		externalStorage:   persistence.externalStorage,
+		preparation:       catalog[selection.Context].preparation,
+		compaction:        catalog[selection.Compaction].compaction,
+		visibility:        catalog[selection.ToolVisibility].visibility,
+		modelRecovery:     catalog[selection.ModelRecovery].modelRecovery,
+		scheduling:        catalog[selection.Scheduling].scheduling,
+		promptSuggestions: catalog[selection.PromptSuggestions].promptSuggestions,
+		background:        catalog[selection.Background].background,
 	}, nil
 }
 
