@@ -151,10 +151,6 @@ func fileReadGuardsFromContext(ctx context.Context) *FileReadGuards {
 
 func recordFileReadObserved(ctx context.Context, path string, partial bool, data []byte) {
 	guards := fileReadGuardsFromContext(ctx)
-	if guards == readFileState {
-		RecordFileRead(path, partial)
-		return
-	}
 	hash := sha256.Sum256(data)
 	entry := &ReadFileEntry{Timestamp: time.Now().UnixMilli(), IsPartial: partial, sha256: hex.EncodeToString(hash[:]), size: int64(len(data))}
 	guards.Lock()
@@ -172,10 +168,6 @@ func recordFileReadObserved(ctx context.Context, path string, partial bool, data
 
 func recordFileReadUnverified(ctx context.Context, path string, partial bool) {
 	guards := fileReadGuardsFromContext(ctx)
-	if guards == readFileState {
-		RecordFileRead(path, partial)
-		return
-	}
 	guards.Lock()
 	defer guards.Unlock()
 	guards.m[path] = &ReadFileEntry{Timestamp: time.Now().UnixMilli(), IsPartial: partial}
@@ -183,23 +175,42 @@ func recordFileReadUnverified(ctx context.Context, path string, partial bool) {
 }
 
 func hasFileBeenReadContext(ctx context.Context, path string) bool {
+	_, ok := completeFileRead(ctx, path)
+	return ok
+}
+
+// Return the same observation that was admitted. A concurrent Read must
+// not silently substitute a newer version after this check.
+func completeFileRead(ctx context.Context, path string) (ReadFileEntry, bool) {
 	guards := fileReadGuardsFromContext(ctx)
 	guards.RLock()
 	value := guards.m[path]
 	if value == nil || value.IsPartial {
 		guards.RUnlock()
-		return false
+		return ReadFileEntry{}, false
 	}
 	entry, root, restored := *value, guards.root, guards.restored
 	guards.RUnlock()
 	if entry.paged && entry.pageOwner != readPageOwnerFromContext(ctx) {
-		return false
+		return ReadFileEntry{}, false
 	}
 	if !restored && !entry.paged {
-		return true
+		return entry, true
 	}
 	actual, err := readCurrentGuardFile(root, path, restored)
-	return err == nil && actual.SHA256 == entry.sha256 && actual.Size == entry.size
+	return entry, err == nil && actual.SHA256 == entry.sha256 && actual.Size == entry.size
+}
+
+func (entry ReadFileEntry) matchesEditInput(data []byte) bool {
+	// Explicit legacy RecordFileRead markers carry no byte observation.
+	if entry.legacy {
+		return true
+	}
+	if entry.size != int64(len(data)) {
+		return false
+	}
+	hash := sha256.Sum256(data)
+	return entry.sha256 == hex.EncodeToString(hash[:])
 }
 
 func readCurrentGuardFile(root, path string, restored bool) (ReadGuardEntry, error) {
