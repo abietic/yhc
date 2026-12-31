@@ -89,14 +89,9 @@ semantic duplicate before manager or process construction and fingerprints
 canonical names plus exact values without persisting either descriptor or
 secret material.
 
-Initial connection publishes one complete server contribution.
-`tools/list_changed` keeps the connection owner and atomically replaces its
-complete contribution, including a valid empty list. Manual reconnect prepares
-a new client, generation, and owner before one atomic old-to-new replacement.
-Disconnect and unexpected close remove only the exact owner. Listing,
-identity, collision, or registry-generation failure removes that server's
-stale rows and closes it instead of retaining a split manager/registry view.
-Other servers and built-ins remain untouched.
+首次连接、重连和收到 `notifications/tools/list_changed` 时，[客户端](../../../engine/mcp/sdk_client.go)都通过 `walkCatalog` 逐页调用 SDK 的 `ListTools`。空页仍可带有下一页游标。所有页共享一个超时，遇到已见过的游标就停止，末页返回后也要检查取消状态。只有完整结果才会交给管理器。
+
+[管理器](../../../tools/mcp_session_setup.go)按连接代次和注册表所有者发布整组工具。刷新沿用当前所有者，允许用有效空列表撤下全部工具。重连先准备新客户端、代次和所有者，再一次替换旧注册。断开或异常关闭只清理对应的所有者。刷新时若取页失败、工具身份无效、名称冲突或注册表代次已变，管理器会撤下该代工具并关闭连接，保留其他服务和内置工具。[分页与取消测试](../../../engine/mcp/discovery_pages_test.go) · [通知与重连测试](../../../tools/mcp_catalog_test.go)
 
 Once registered, MCP tools use normal QueryEngine validation, repeated-call,
 hook, permission, execution, and result paths. Permission settlement binds the

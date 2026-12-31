@@ -74,3 +74,76 @@ func TestMCPDiscoveryReadsAllPages(t *testing.T) {
 		t.Fatalf("canceled discovery: %+v %v", items, err)
 	}
 }
+
+func TestListToolsCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next []string
+	}{
+		{"complete", []string{"a", ""}},
+		{"repeat", []string{"a", "a"}},
+		{"cycle", []string{"a", "b", "a"}},
+		{"cancel-last", []string{"a", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "pages", Version: "1"}, nil)
+			ct, st := sdkmcp.NewInMemoryTransports()
+			ss, err := server.Connect(ctx, st, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "reader", Version: "1"}, nil)
+			var pages int
+			var deadline time.Time
+			client.AddSendingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+				return func(pageCtx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+					if method != "tools/list" {
+						return next(pageCtx, method, req)
+					}
+					i := pages
+					pages++
+					if i >= len(tc.next) {
+						return nil, errors.New("unexpected extra page")
+					}
+					cursor := req.GetParams().(*sdkmcp.ListToolsParams).Cursor
+					if i == 0 && cursor != "" || i > 0 && cursor != tc.next[i-1] {
+						t.Errorf("page %d: unexpected cursor %q", i, cursor)
+					}
+					d, ok := pageCtx.Deadline()
+					if !ok || i > 0 && d != deadline {
+						t.Errorf("page %d: missing or reset discovery deadline", i)
+					}
+					deadline = d
+					if tc.name == "cancel-last" && i == 1 {
+						cancel()
+					}
+					return &sdkmcp.ListToolsResult{
+						Tools:      []*sdkmcp.Tool{{Name: []string{"one", "two", "three"}[i]}},
+						NextCursor: tc.next[i],
+					}, nil
+				}
+			})
+			session, err := client.Connect(ctx, ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			c := NewMCPClient(ServerConfig{Name: "pages", Timeout: time.Second})
+			c.session, c.connected = session, true
+			tools, err := c.ListTools(ctx)
+			if pages != len(tc.next) {
+				t.Fatalf("requests = %d, want %d", pages, len(tc.next))
+			}
+			if tc.name == "complete" {
+				if err != nil || len(tools) != 2 || tools[0].Name != "one" || tools[1].Name != "two" || tools[1].ServerName != "pages" {
+					t.Fatalf("complete list: %+v %v", tools, err)
+				}
+			} else if tools != nil || err == nil || tc.name == "cancel-last" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("failed discovery: %+v %v", tools, err)
+			}
+		})
+	}
+}
