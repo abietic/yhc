@@ -32,7 +32,6 @@ type MCPClient struct {
 	mu        sync.Mutex
 	status    ServerStatus
 	connected bool
-	tools     []MCPTool
 
 	connectionGeneration uint64
 	nextGeneration       uint64
@@ -234,7 +233,6 @@ func (c *MCPClient) Disconnect() error {
 	c.session = nil
 	c.connected = false
 	c.status = StatusDisconnected
-	c.tools = nil
 	c.mu.Unlock()
 
 	if session != nil {
@@ -272,8 +270,7 @@ func (c *MCPClient) Reconnect(ctx context.Context) error {
 	return c.Connect(ctx)
 }
 
-// ListTools fetches the available tools from the server.
-// Uses the paginated iterator to automatically handle pagination.
+// ListTools returns the complete tool catalog for one session or no tools on error.
 func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
 	c.mu.Lock()
 	if !c.connected || c.session == nil {
@@ -283,19 +280,20 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]MCPTool, error) {
 	session := c.session
 	c.mu.Unlock()
 
-	// Use paginated iterator for auto-pagination.
 	var tools []MCPTool
-	for tool, err := range session.Tools(ctx, &sdkmcp.ListToolsParams{}) {
+	err := c.walkCatalog(ctx, func(ctx context.Context, cursor string) (string, error) {
+		result, err := session.ListTools(ctx, &sdkmcp.ListToolsParams{Cursor: cursor})
 		if err != nil {
-			return nil, fmt.Errorf("mcp: tools/list failed: %w", err)
+			return "", err
 		}
-		tools = append(tools, sdkToolToMCPTool(tool, c.config.Name))
+		for _, tool := range result.Tools {
+			tools = append(tools, sdkToolToMCPTool(tool, c.config.Name))
+		}
+		return result.NextCursor, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mcp: tools/list failed: %w", err)
 	}
-
-	c.mu.Lock()
-	c.tools = tools
-	c.mu.Unlock()
-
 	return tools, nil
 }
 
@@ -427,8 +425,11 @@ func (c *MCPClient) walkCatalog(ctx context.Context, visit func(context.Context,
 			return err
 		}
 		next, err := visit(ctx, cursor)
-		if err != nil || next == "" {
+		if err != nil {
 			return err
+		}
+		if next == "" {
+			return ctx.Err()
 		}
 		if seen[next] {
 			return fmt.Errorf("repeated discovery cursor")
