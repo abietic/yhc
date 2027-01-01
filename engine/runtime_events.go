@@ -81,7 +81,7 @@ func (e *turnEventEmitter) Emit(evt QueryEvent) bool {
 	if evt.Type == EventTerminal && evt.TerminalInfo != nil {
 		end := decideTurnEnd(*evt.TerminalInfo, ownsGoalTurn)
 		end = e.checkpointTerminal(end, string(end.terminal.Reason))
-		delivered, _ := e.publishTurnEndLocked(end, nil)
+		delivered, _ := e.publishTurnEndLocked(end)
 		return delivered
 	}
 	decorated, reducerAccepted, delivered := e.reduceAndPublishLocked(evt)
@@ -137,23 +137,24 @@ func (e *turnEventEmitter) checkpointTerminal(end turnEndDecision, status string
 
 // publishTurnEnd follows the session or graph write. Only a pending Goal
 // transaction may still write. Return true only for a published success.
-func (e *turnEventEmitter) publishTurnEnd(end turnEndDecision, answer *graphTurnAnswer) bool {
+func (e *turnEventEmitter) publishTurnEnd(end turnEndDecision) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
 		return false
 	}
-	_, completed := e.publishTurnEndLocked(end, answer)
+	_, completed := e.publishTurnEndLocked(end)
 	return completed
 }
 
-func (e *turnEventEmitter) publishTurnEndLocked(end turnEndDecision, answer *graphTurnAnswer) (delivered, completed bool) {
+func (e *turnEventEmitter) publishTurnEndLocked(end turnEndDecision) (delivered, completed bool) {
 	e.closed = true
 	evt := QueryEvent{Type: EventTerminal, TerminalInfo: &end.terminal}
 	if !end.commitGoal {
 		_, _, delivered = e.reduceAndPublishLocked(evt)
 		return delivered, delivered && end.status == RuntimeThreadCompleted
 	}
+	answer := end.goalAnswer
 	events, err := e.engine.commitGoalTerminalEvents(e.turnID, e.identity, e.clock, evt, answer)
 	if err != nil {
 		if answer != nil {

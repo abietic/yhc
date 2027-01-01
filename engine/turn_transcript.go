@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"sync/atomic"
 
 	"github.com/abietic/yhc/engine/transcript"
@@ -64,4 +67,44 @@ func (t *turnTranscript) write(messages []*schema.Message, boundary transcript.L
 	}
 	t.confirm(len(messages), boundary != "")
 	return nil
+}
+
+// commit settles a turn without a pending graph answer. Only a rejected
+// transcript record can make the preview too large to repair. A metadata
+// failure keeps the messages available for the next checkpoint.
+func (t *turnTranscript) commit(
+	ctx context.Context, end turnEndDecision, messages []*schema.Message,
+	kernel queryKernel, coordinator *RuntimeInputCoordinator, decisionID string,
+) turnEndDecision {
+	e := t.engine
+	err := t.flush(messages)
+	oversized := errors.Is(err, transcript.ErrRecordTooLarge)
+	if err != nil {
+		err = fmt.Errorf("persist final transcript checkpoint: %w", err)
+		if oversized {
+			err = fmt.Errorf("%w: %w", errGraphTurnCommit, err)
+		}
+	} else {
+		var graph *projectGraphCheckpointStore
+		if kernel.kind() == queryKernelProjectGraph {
+			graph = e.projectGraphCheckpoint
+		}
+		err = e.checkpointTurnEnd(ctx, end, messages, graph, coordinator, decisionID)
+	}
+
+	// Publish the repair state and any input block to the same binding.
+	// An uncertain dispatch must never become permission to execute again.
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !oversized {
+		e.messages = messages
+	}
+	e.transcriptCheckpointRequired = err != nil
+	if err == nil {
+		return end
+	}
+	if oversized || decisionID != "" {
+		e.blockRuntimeInputLocked(coordinator, err)
+	}
+	return end.persistenceFailure(err)
 }

@@ -748,7 +748,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				CommandResult: execution.result,
 			})
 			end := emitter.checkpointCommand(execution.terminal())
-			emitter.publishTurnEnd(end, nil)
+			emitter.publishTurnEnd(end)
 		}()
 		return events, Terminal{}
 	}
@@ -780,7 +780,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		go func() {
 			defer close(events)
 			defer emitter.Close()
-			emitter.publishTurnEnd(decideTurnEnd(terminal, false), nil)
+			emitter.publishTurnEnd(decideTurnEnd(terminal, false))
 		}()
 		return events, terminal
 	}
@@ -1453,59 +1453,28 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		finalMessages := history.Messages()
 		end := decideTurnEnd(terminal, ownsGoal)
-		var commitErr error
-		var goalAnswer *graphTurnAnswer
+		end.completedItemID = initialRuntimeItemID
 		if end.status == RuntimeThreadCompleted && pendingGraphAnswer(finalMessages) {
 			answer := &graphTurnAnswer{
 				ctx: turnAbortController.Ctx, coordinator: inputCoordinator,
 				decisionID: initialRuntimeItemID, messages: finalMessages,
 			}
 			if end.commitGoal {
-				// Only the Goal terminal transaction knows the final sequence,
-				// accounting revision and continuation identity.
-				goalAnswer = answer
+				// The Goal transaction publishes command completion together
+				// with the answer, accounting revision and terminal sequence.
+				end.goalAnswer = answer
+				end.completedItemID = ""
 			} else if err := e.commitGraphAnswer(turnID, emitter.identity, answer); err != nil {
 				finishPromptHooks()
-				emitter.publishTurnEnd(end.persistenceFailure(err), nil)
+				emitter.publishTurnEnd(end.persistenceFailure(err))
 				return
 			}
 		} else {
-			finalTranscriptErr := turnLog.flush(finalMessages)
-			if finalTranscriptErr != nil {
-				commitErr = fmt.Errorf("persist final transcript checkpoint: %w", finalTranscriptErr)
-			} else {
-				var graph *projectGraphCheckpointStore
-				if turnKernel.kind() == queryKernelProjectGraph {
-					graph = e.projectGraphCheckpoint
-				}
-				var decisionID string
-				if isGraphResume {
-					decisionID = initialRuntimeItemID
-				}
-				commitErr = e.checkpointTurnEnd(queryCtx, end, finalMessages, graph, inputCoordinator, decisionID)
+			var decisionID string
+			if isGraphResume {
+				decisionID = initialRuntimeItemID
 			}
-			if commitErr != nil {
-				end = end.persistenceFailure(commitErr)
-			}
-
-			// A full repair cannot fit an oversized record either. Do not
-			// let another turn or Close checkpoint the uncommitted preview.
-			oversized := errors.Is(finalTranscriptErr, transcript.ErrRecordTooLarge)
-			if oversized {
-				end.terminal.Err = fmt.Errorf("%w: %w", errGraphTurnCommit, end.terminal.Err)
-				e.blockRuntimeInput(inputCoordinator, end.terminal.Err)
-			}
-			e.mu.Lock()
-			if !oversized {
-				e.messages = finalMessages
-			}
-			e.transcriptCheckpointRequired = commitErr != nil
-			e.mu.Unlock()
-
-			if isGraphResume && initialRuntimeItemID != "" && commitErr != nil {
-				// Never turn an uncertain dispatch back into permission to execute.
-				e.blockRuntimeInput(inputCoordinator, commitErr)
-			}
+			end = turnLog.commit(queryCtx, end, finalMessages, turnKernel, inputCoordinator, decisionID)
 		}
 
 		if end.status != RuntimeThreadWaitingInput {
@@ -1542,18 +1511,18 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			})
 		}
 
-		if initialRuntimeItemID != "" && commitErr == nil && goalAnswer == nil {
+		if end.completedItemID != "" {
 			emitter.Emit(QueryEvent{
 				Type: EventCommandLifecycle,
 				CommandLifecycle: &CommandLifecycleEvent{
-					CommandUUID: initialRuntimeItemID,
+					CommandUUID: end.completedItemID,
 					Phase:       CommandLifecycleCompleted,
 				},
 			})
 		}
 
 		finishPromptHooks()
-		if emitter.publishTurnEnd(end, goalAnswer) && notifications != nil {
+		if emitter.publishTurnEnd(end) && notifications != nil {
 			notify.NotifyCompletion(notifications, emitter.identity.SessionID, "Turn completed")
 		}
 	}()

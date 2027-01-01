@@ -447,6 +447,10 @@ func (e *QueryEngine) finishRuntimeInputTurn(
 func (e *QueryEngine) blockRuntimeInput(coordinator *RuntimeInputCoordinator, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.blockRuntimeInputLocked(coordinator, err)
+}
+
+func (e *QueryEngine) blockRuntimeInputLocked(coordinator *RuntimeInputCoordinator, err error) {
 	if e.inputCoordinator == coordinator && e.inputCoordinatorErr == nil {
 		e.inputCoordinatorErr = err
 	}
