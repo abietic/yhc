@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,9 +29,10 @@ type turnEndJournal struct {
 	rollbackClaim     []byte
 	retiring          bool
 	*transcript.Recorder
-	refuseGoal        bool
-	cancelAfterCommit context.CancelFunc
-	completing        bool
+	refuseGoal          bool
+	cancelAfterCommit   context.CancelFunc
+	completing          bool
+	oversizedCompletion bool
 }
 
 func (j *turnEndJournal) RecordMetadata(key, value string) error {
@@ -43,6 +45,9 @@ func (j *turnEndJournal) RecordMetadata(key, value string) error {
 			return errGoalGraphWrite
 		}
 		j.completing = m.Status == string(TerminalCompleted)
+		if j.completing && j.oversizedCompletion {
+			return transcript.ErrRecordTooLarge
+		}
 		j.retiring = m.Status == "interrupted"
 		if j.refuseGoal && m.GoalState != nil && m.GoalState.LastTerminalSequence != 0 {
 			return errGoalGraphWrite
@@ -308,6 +313,73 @@ func TestTurnEndSurvivesCancellationAfterCommit(t *testing.T) {
 			meta := session.ReadSessionMetadataFull(sessionWriterProjection(t, wrapped))
 			if thread.Status != RuntimeThreadCompleted || thread.LastTerminal == nil || thread.LastTerminal.Sequence != last.Sequence || meta == nil || meta.Status != string(TerminalCompleted) {
 				t.Fatalf("status=%s terminal=%+v after committed completion", thread.Status, thread.LastTerminal)
+			}
+		})
+	}
+}
+
+// A command finishes when its input is settled, even if the model failed.
+// A rejected session write must withhold completion but retain a durable
+// answer for repair, unlike a rejected transcript record.
+func TestTurnItemCompletionAfterSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		reason        TerminalReason
+		notifications int
+	}{{TerminalCompleted, 1}, {TerminalModelError, 0}, {TerminalPersistenceError, 0}} {
+		reason := tc.reason
+		t.Run(string(reason), func(t *testing.T) {
+			model := &canonicalScriptModel{}
+			if reason == TerminalModelError {
+				model.responses = []canonicalModelResponse{{err: errors.New("model refused request")}}
+			}
+			cfg := turnEndConfig(t, t.TempDir(), "jsonl", model)
+			n := &turnNotifications{}
+			cfg.NotifyManager = notify.NewNotificationManager()
+			cfg.NotifyManager.AddHandler(n)
+			eng := NewQueryEngine(cfg)
+			defer eng.Close()
+			if reason == TerminalPersistenceError {
+				j := &turnEndJournal{Recorder: eng.GetTranscript(), oversizedCompletion: true}
+				wrapped, err := transcript.NewRecorderWithJournal(cfg.SessionID, cfg.TranscriptDir, j)
+				if err != nil {
+					t.Fatal(err)
+				}
+				eng.transcript = wrapped
+			}
+
+			events, admission := eng.SubmitMessageWithMetadata(t.Context(), "turn", map[string]any{"runtime_item_id": "item"})
+			if admission.Reason != "" || admission.Err != nil {
+				t.Fatal(admission)
+			}
+			var last QueryEvent
+			var phases []CommandLifecyclePhase
+			var terminals int
+			for evt := range events {
+				last = evt
+				if evt.Type == EventTerminal {
+					terminals++
+				}
+				if cmd := evt.CommandLifecycle; cmd != nil && cmd.CommandUUID == "item" {
+					phases = append(phases, cmd.Phase)
+				}
+			}
+			if terminals != 1 || last.TerminalInfo == nil || last.TerminalInfo.Reason != reason {
+				t.Fatalf("terminals=%d last=%+v", terminals, last.TerminalInfo)
+			}
+			want := []CommandLifecyclePhase{CommandLifecycleStarted}
+			if reason != TerminalPersistenceError {
+				want = append(want, CommandLifecycleCompleted)
+			}
+			if !slices.Equal(phases, want) || n.completed != tc.notifications {
+				t.Fatalf("lifecycle=%v notifications=%d", phases, n.completed)
+			}
+			if reason == TerminalPersistenceError {
+				if !errors.Is(last.TerminalInfo.Err, transcript.ErrRecordTooLarge) || errors.Is(last.TerminalInfo.Err, errGraphTurnCommit) {
+					t.Fatalf("metadata failure=%v", last.TerminalInfo.Err)
+				}
+				if len(eng.GetMessages()) != 2 || eng.inputCoordinatorErr != nil || !eng.transcriptCheckpointRequired {
+					t.Fatal("metadata failure lost the answer or blocked repair")
+				}
 			}
 		})
 	}

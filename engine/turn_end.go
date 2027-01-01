@@ -6,6 +6,11 @@ type turnEndDecision struct {
 	terminal   Terminal
 	status     RuntimeThreadStatus
 	commitGoal bool
+
+	// Settlement can complete an input even if the model failed. A pending
+	// Goal answer owns its own completion. A failed commit publishes neither.
+	completedItemID string
+	goalAnswer      *graphTurnAnswer
 }
 
 // Decide from the observed outcome, without sampling the clock, context or
