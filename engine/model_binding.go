@@ -582,12 +582,7 @@ func (e *QueryEngine) admitResumedModelBinding(
 			"model_binding_reasoning_cleared: persisted reasoning is not supported by the current route",
 		)
 	}
-	warning := compact.CalculateTokenWarningStateForContextWindow(
-		tokenEstimate,
-		candidate.APIModel,
-		candidate.ContextWindowTokens,
-	)
-	if warning.IsAtBlockingLimit {
+	if bindingAtBlockingLimit(candidate, tokenEstimate) {
 		admission.block = newModelDispatchBlock(
 			ModelDispatchBlockCompactRequired,
 			selector,
@@ -617,12 +612,7 @@ func limitDecreased(previous, current *int) bool {
 }
 
 func (e *QueryEngine) checkModelDispatch(_ string) error {
-	if e == nil {
-		return nil
-	}
-	e.mu.Lock()
-	block := cloneModelDispatchBlock(e.modelDispatchBlock)
-	e.mu.Unlock()
+	block := e.ModelDispatchBlockSnapshot()
 	if block == nil {
 		return nil
 	}
@@ -634,12 +624,7 @@ func (e *QueryEngine) checkModelDispatch(_ string) error {
 }
 
 func (e *QueryEngine) checkModelCompaction(_ string) error {
-	if e == nil {
-		return nil
-	}
-	e.mu.Lock()
-	block := cloneModelDispatchBlock(e.modelDispatchBlock)
-	e.mu.Unlock()
+	block := e.ModelDispatchBlockSnapshot()
 	if block == nil || block.ContextOnly {
 		return nil
 	}
@@ -663,12 +648,15 @@ func (e *QueryEngine) clearContextModelDispatchBlock(
 		e.modelBinding == nil {
 		return
 	}
-	warning := compact.CalculateTokenWarningStateForContextWindow(
-		compact.EstimateTokenCount(messages),
-		e.modelBinding.APIModel,
-		e.modelBinding.ContextWindowTokens,
-	)
-	if !warning.IsAtBlockingLimit {
+	if !bindingAtBlockingLimit(e.modelBinding, compact.EstimateTokenCount(messages)) {
 		e.modelDispatchBlock = nil
 	}
+}
+
+// Apply the same limit when admitting restored history and when deciding
+// whether a durable compaction can lift a context-only block.
+func bindingAtBlockingLimit(binding *session.PersistedModelBinding, tokenEstimate int) bool {
+	return compact.CalculateTokenWarningStateForContextWindow(
+		tokenEstimate, binding.APIModel, binding.ContextWindowTokens,
+	).IsAtBlockingLimit
 }

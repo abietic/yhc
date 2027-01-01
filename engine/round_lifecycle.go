@@ -58,49 +58,45 @@ type canonicalRoundPreparationResult struct {
 // and does not pin the later dispatch route.
 func preparationContextWindow(params QueryParams, modelName string) int {
 	selected := strings.TrimSpace(modelName)
-	if identity := params.modelCall; identity != nil &&
-		(strings.EqualFold(identity.Selector, selected) ||
-			identity.Profile != "" && strings.EqualFold(identity.Profile, selected)) {
-		if identity.binding == nil || identity.binding.ValidateV1() != nil {
-			return compact.GetEffectiveContextWindowSize("")
-		}
-		return compact.GetEffectiveContextWindowSizeForContextWindow(
-			identity.binding.APIModel, identity.binding.ContextWindowTokens,
-		)
-	}
-	if inventory, ok := params.modelResolver.(runtimeModelInventory); ok {
+	identity := params.modelCall
+	direct := identity != nil && (strings.EqualFold(identity.Selector, selected) ||
+		identity.Profile != "" && strings.EqualFold(identity.Profile, selected))
+	inventory, strict := params.modelResolver.(runtimeModelInventory)
+	if strict && !direct {
 		if entry, err := inventory.ResolveInventorySelector(selected); err == nil {
 			return compact.GetEffectiveContextWindowSizeForContextWindow(
 				entry.APIModel, knownPositiveMetadataInt(entry.Metadata.ContextWindowTokens),
 			)
 		}
-		// A failed strict selector lookup is not proof that an API-name alias
-		// has no colliding profile. Check the admitted namespace snapshot before
-		// using the dispatch identity's API-name compatibility path.
-		identity := params.modelCall
-		if identity == nil || identity.binding == nil {
-			return compact.GetEffectiveContextWindowSize("")
-		}
-		snapshot := inventory.InventorySnapshot()
-		if snapshot.Revision == "" || snapshot.Revision != identity.binding.PortfolioRevision {
-			return compact.GetEffectiveContextWindowSize("")
-		}
-		for _, entry := range snapshot.Entries {
-			if entry.ProfileID != "" && strings.EqualFold(entry.ProfileID, selected) {
-				return compact.GetEffectiveContextWindowSize("")
-			}
-		}
-		if !modelCallIdentityMatches(identity, selected) || identity.binding.ValidateV1() != nil {
-			return compact.GetEffectiveContextWindowSize("")
+	}
+
+	if modelCallIdentityMatches(identity, selected) && identity.binding.ValidateV1() == nil {
+		if !strict || direct || inventoryAllowsBindingAlias(inventory, selected, identity.binding.PortfolioRevision) {
+			return compact.GetEffectiveContextWindowSizeForContextWindow(
+				identity.binding.APIModel, identity.binding.ContextWindowTokens,
+			)
 		}
 	}
-	if identity := params.modelCall; modelCallIdentityMatches(identity, selected) &&
-		identity.binding != nil && identity.binding.ValidateV1() == nil {
-		return compact.GetEffectiveContextWindowSizeForContextWindow(
-			identity.binding.APIModel, identity.binding.ContextWindowTokens,
-		)
+	if strict || direct {
+		// A profile name cannot establish API model capabilities.
+		return compact.GetEffectiveContextWindowSize("")
 	}
 	return compact.GetEffectiveContextWindowSize(selected)
+}
+
+// A failed strict lookup alone cannot rule out a same-name profile. Only the
+// admitted namespace can establish that the API alias is unambiguous.
+func inventoryAllowsBindingAlias(inventory runtimeModelInventory, selected, revision string) bool {
+	snapshot := inventory.InventorySnapshot()
+	if snapshot.Revision == "" || snapshot.Revision != revision {
+		return false
+	}
+	for _, entry := range snapshot.Entries {
+		if entry.ProfileID != "" && strings.EqualFold(entry.ProfileID, selected) {
+			return false
+		}
+	}
+	return true
 }
 
 // runCanonicalRoundPreparation owns the safe pre-model boundary: asynchronous

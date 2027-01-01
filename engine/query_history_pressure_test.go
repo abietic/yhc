@@ -419,3 +419,34 @@ func TestQuerySnipUsesPreparationModel(t *testing.T) {
 		})
 	}
 }
+
+func TestContextCapacityAfterStrictLookupMiss(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	resolver := newP292InventoryResolver(1048576)
+	resolver.snapshot.Entries[0].APIModel = "gpt-4o"
+	engine := newP292BindingEngine(t, resolver)
+	identity := engine.modelCallIdentitySnapshot()
+	params := QueryParams{modelCall: identity, modelResolver: resolver}
+	// The test resolver matches Selector only. A profile visible in the
+	// snapshot must still take precedence over the bound API alias.
+	resolver.snapshot.Entries[1].ProfileID = "GPT-4O"
+	if got := preparationContextWindow(params, " gpt-4o "); got != 200000 {
+		t.Fatalf("ambiguous alias capacity = %d", got)
+	}
+	resolver.snapshot.Entries[1].ProfileID = "secondary"
+	if got := preparationContextWindow(params, " gpt-4o "); got != 1048576 {
+		t.Fatalf("unambiguous alias capacity = %d", got)
+	}
+	resolver.snapshot.Revision = ""
+	if got := preparationContextWindow(params, "gpt-4o"); got != 200000 {
+		t.Fatalf("unavailable namespace capacity = %d", got)
+	}
+	identity.binding = nil
+	if got := preparationContextWindow(params, "primary"); got != 200000 {
+		t.Fatalf("missing committed binding capacity = %d", got)
+	}
+	params.modelResolver = nil
+	if got := preparationContextWindow(params, "gpt-4o"); got != 128000 {
+		t.Fatalf("legacy API lookup capacity = %d", got)
+	}
+}

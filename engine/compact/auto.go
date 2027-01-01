@@ -59,10 +59,7 @@ type AutoCompactResult struct {
 	Summary                   string // Formatted summary text for display (analysis stripped).
 }
 
-// GetEffectiveContextWindowSize returns the usable input budget for the main
-// loop. Uses the centralized model capability table; falls back to the local
-// map if the model is not found in the centralized table, and ultimately to
-// the default 200k if the model is unknown.
+// GetEffectiveContextWindowSize returns the usable input budget for the main loop.
 func GetEffectiveContextWindowSize(model string) int {
 	return GetEffectiveContextWindowSizeForContextWindow(model, nil)
 }
@@ -71,19 +68,12 @@ func GetEffectiveContextWindowSize(model string) int {
 // limit when available. The existing environment override can only narrow it.
 func GetEffectiveContextWindowSizeForContextWindow(model string, contextWindow *int) int {
 	window := defaultEffectiveContextWindow
-	if model != "" {
-		// Prefer centralized model capability table
-		centralWindow := modelcap.ContextWindow(model)
-		if centralWindow > 0 {
-			window = centralWindow
-		} else if modelWindow, ok := modelContextWindows[strings.ToLower(model)]; ok {
-			// Fallback to local map for backwards compatibility
-			window = modelWindow
-		}
-	}
-
 	if contextWindow != nil && *contextWindow > 0 {
 		window = *contextWindow
+	} else if model != "" {
+		if capacity := modelcap.ContextWindow(model); capacity > 0 {
+			window = capacity
+		}
 	}
 	if override := strings.TrimSpace(os.Getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW")); override != "" {
 		if parsed, err := strconv.Atoi(override); err == nil && parsed > 0 && parsed < window {
@@ -92,36 +82,6 @@ func GetEffectiveContextWindowSizeForContextWindow(model string, contextWindow *
 	}
 
 	return window
-}
-
-// modelContextWindows is the legacy local fallback map. The centralized
-// model.ContextWindow() function is preferred; this map is retained for
-// backwards compatibility with any models not yet in the centralized table.
-var modelContextWindows = map[string]int{
-	// Claude 3.5 / 4 family
-	"claude-sonnet-4-20250514":   200000,
-	"claude-3-5-sonnet-20241022": 200000,
-	"claude-3-5-sonnet-20240620": 200000,
-	"claude-3-5-haiku-20241022":  200000,
-	"claude-3-opus-20240229":     200000,
-	"claude-3-sonnet-20240229":   200000,
-	"claude-3-haiku-20240307":    200000,
-	"claude-sonnet-4":            200000,
-	"claude-3-5-sonnet":          200000,
-	"claude-3-5-haiku":           200000,
-	"claude-3-opus":              200000,
-	"claude-3-sonnet":            200000,
-	"claude-3-haiku":             200000,
-	// GPT-4 family
-	"gpt-4":               8192,
-	"gpt-4-turbo":         128000,
-	"gpt-4-turbo-preview": 128000,
-	"gpt-4o":              128000,
-	"gpt-4o-mini":         128000,
-	// Gemini
-	"gemini-1.5-pro":   1000000,
-	"gemini-1.5-flash": 1000000,
-	"gemini-2.0-flash": 1000000,
 }
 
 // GetAutoCompactThreshold returns the proactive compaction threshold.
