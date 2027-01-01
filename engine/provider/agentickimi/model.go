@@ -16,6 +16,8 @@ import (
 	"github.com/cloudwego/eino/components"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/internal/providerdiag"
 )
 
 var _ model.AgenticModel = (*Model)(nil)
@@ -153,7 +155,7 @@ func (m *Model) Generate(ctx context.Context, input []*schema.AgenticMessage, op
 	stop := context.AfterFunc(ctx, func() { _ = response.Body.Close() })
 	defer stop()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, decodeAPIError(response)
+		return nil, providerdiag.ResponseRetryAfter(response).Wrap(decodeAPIError(response))
 	}
 	raw, err := readBounded(response.Body, maxResponseBytes)
 	if err != nil {
@@ -202,7 +204,7 @@ func (m *Model) Stream(ctx context.Context, input []*schema.AgenticMessage, opts
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		defer response.Body.Close()
-		return nil, decodeAPIError(response)
+		return nil, providerdiag.ResponseRetryAfter(response).Wrap(decodeAPIError(response))
 	}
 	mediaType, _, mimeErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if mimeErr != nil || mediaType != "text/event-stream" {

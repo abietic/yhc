@@ -16,6 +16,8 @@ import (
 	"github.com/cloudwego/eino/components"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/abietic/yhc/engine/internal/providerdiag"
 )
 
 const modelType = "AgenticGLM"
@@ -153,7 +155,7 @@ func (m *Model) Generate(
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, m.decodeAPIError(response)
+		return nil, providerdiag.ResponseRetryAfter(response).Wrap(m.decodeAPIError(response))
 	}
 	raw, err := readBounded(response.Body, maxResponseBytes)
 	if err != nil {
@@ -205,7 +207,7 @@ func (m *Model) Stream(
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		defer response.Body.Close()
-		return nil, m.decodeAPIError(response)
+		return nil, providerdiag.ResponseRetryAfter(response).Wrap(m.decodeAPIError(response))
 	}
 	mediaType, _, parseErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if parseErr != nil || mediaType != "text/event-stream" {

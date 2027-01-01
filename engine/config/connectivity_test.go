@@ -151,14 +151,14 @@ func TestCheckConnectivity_Forbidden(t *testing.T) {
 	defer server.Close()
 
 	result := CheckConnectivity(model.ProviderAnthropic, "sk-expired", &ConnectivityCheckOptions{
-		Timeout: 5 * time.Second,
-		HTTPClient: &http.Client{
-			Transport: &rewriteTransport{baseURL: server.URL},
-		},
+		Timeout:    5 * time.Second,
+		HTTPClient: &http.Client{Transport: &rewriteTransport{baseURL: server.URL}},
 	})
 
-	if result.Status != StatusAuthFailed {
-		t.Errorf("expected StatusAuthFailed for 403, got %q", result.Status)
+	if result.IsOK() || result.HTTPStatus != http.StatusForbidden ||
+		result.Status != "forbidden" || !strings.Contains(result.Message, "permissions") ||
+		strings.Contains(result.Message, "API key") {
+		t.Errorf("403 must diagnose denied access: %+v", result)
 	}
 }
 

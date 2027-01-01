@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -154,7 +155,7 @@ func newAgenticClaude(ctx context.Context, cfg Config) (model.AgenticModel, erro
 		maxTokens = 8192
 	}
 	return agenticclaude.New(ctx, &agenticclaude.Config{
-		HTTPClient: claudeHTTPClientForBaseURL(cfg.BaseURL),
+		HTTPClient: claudeModelHTTPClient(cfg.BaseURL),
 		BaseURL:    cfg.BaseURL,
 		APIKey:     cfg.APIKey,
 		Model:      cfg.Model,
@@ -254,11 +255,16 @@ func newAgenticQwen(ctx context.Context, cfg Config) (model.AgenticModel, error)
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = os.Getenv("QWEN_BASE_URL")
 	}
-	return agenticqwen.New(ctx, &agenticqwen.Config{
-		BaseURL: cfg.BaseURL,
-		APIKey:  cfg.APIKey,
-		Model:   cfg.Model,
+	client, err := agenticqwen.New(ctx, &agenticqwen.Config{
+		HTTPClient: &http.Client{Transport: retryAfterTransport{}},
+		BaseURL:    cfg.BaseURL,
+		APIKey:     cfg.APIKey,
+		Model:      cfg.Model,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &qwenModel{client}, nil
 }
 
 // agenticChatModel wraps model.AgenticModel as model.BaseChatModel

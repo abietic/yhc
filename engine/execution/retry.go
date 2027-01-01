@@ -12,7 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
 	openaisdk "github.com/meguminnnnnnnnn/go-openai"
+	openai "github.com/openai/openai-go/v3"
+
+	"github.com/abietic/yhc/engine/internal/providerdiag"
 )
 
 const (
@@ -269,6 +273,13 @@ func CallModelWithRetry(
 
 		// Calculate backoff delay
 		delay := RetryDelay(attempt, persistent, config.BaseDelay)
+		if rateLimit {
+			var stop error
+			delay, stop = rateLimitDelay(ctx, config.Budget, err, delay, persistent)
+			if stop != nil {
+				return nil, stop
+			}
+		}
 
 		// Notify caller about the wait (for UI display)
 		if onRetryWait != nil {
@@ -288,6 +299,52 @@ func CallModelWithRetry(
 		totalElapsed += delay
 	}
 }
+
+// Never shorten a server minimum to fit a deadline or the local wait cap.
+// If no retry can fit, return the rejection while the caller is still live.
+func rateLimitDelay(ctx context.Context, budget *ModelAttemptBudget, cause error, backoff time.Duration, persistent bool) (time.Duration, error) {
+	var minimum time.Duration
+	var hint interface{ RetryAfter() time.Duration }
+	if errors.As(cause, &hint) {
+		minimum = hint.RetryAfter()
+	} else {
+		_, delay := sdkHTTPError(cause)
+		minimum = time.Duration(delay)
+	}
+	limit := time.Minute
+	if persistent {
+		limit = PersistentMaxBackoffMS * time.Millisecond
+	}
+	delay := max(backoff, minimum)
+	if budget != nil {
+		budget.mu.Lock()
+		exhausted := budget.providerCalls >= budget.maxProviderCalls
+		remaining := budget.deadline.Sub(budget.now())
+		budget.mu.Unlock()
+		if exhausted {
+			return 0, ErrProviderCallBudgetExhausted
+		}
+		if delay >= remaining {
+			return 0, &rateLimitStopError{cause, "not enough time to retry before the attempt deadline"}
+		}
+	}
+	if minimum > limit {
+		return 0, &rateLimitStopError{cause, "Retry-After exceeds the retry wait limit"}
+	}
+	if deadline, ok := ctx.Deadline(); ok && delay >= time.Until(deadline) {
+		return 0, &rateLimitStopError{cause, "not enough time to retry before the request deadline"}
+	}
+	return delay, nil
+}
+
+type rateLimitStopError struct {
+	cause  error
+	reason string
+}
+
+func (e *rateLimitStopError) Error() string       { return "HTTP 429 rate limited: " + e.reason }
+func (e *rateLimitStopError) Unwrap() error       { return e.cause }
+func (e *rateLimitStopError) HTTPStatusCode() int { return 429 }
 
 // RetryDelay calculates the project-owned retry delay used by both the legacy
 // query loop and project Graph kernel. It mirrors withRetry.ts
@@ -328,15 +385,13 @@ func isPersistentRetryEnabled() bool {
 }
 
 // IsOverloadedError detects a 529 overloaded error from the error chain.
-// Checks both HTTP status code presence and "overloaded_error" type in the message.
-// The anthropic SDK's internal error type cannot be imported directly,
-// so we use string matching on the error message which has a stable format.
+// Only use legacy text matching when the provider did not report an HTTP status.
 func IsOverloadedError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if statusCodeFromError(err) == 529 {
-		return true
+	if status := statusCodeFromError(err); status != 0 {
+		return status == 529
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "overloaded_error") ||
@@ -348,8 +403,8 @@ func IsRateLimitError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if statusCodeFromError(err) == 429 {
-		return true
+	if status := statusCodeFromError(err); status != 0 {
+		return status == 429
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "rate_limit_error") ||
@@ -363,7 +418,28 @@ func statusCodeFromError(err error) int {
 	if errors.As(err, &statusCoder) {
 		return statusCoder.HTTPStatusCode()
 	}
-	return 0
+	var apiErr *openaisdk.APIError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return apiErr.HTTPStatusCode
+	}
+	var requestErr *openaisdk.RequestError
+	if errors.As(err, &requestErr) && requestErr != nil {
+		return requestErr.HTTPStatusCode
+	}
+	status, _ := sdkHTTPError(err)
+	return status
+}
+
+func sdkHTTPError(err error) (int, providerdiag.RetryAfter) {
+	var responsesErr *openai.Error
+	if errors.As(err, &responsesErr) && responsesErr != nil {
+		return responsesErr.StatusCode, providerdiag.ResponseRetryAfter(responsesErr.Response)
+	}
+	var claudeErr *anthropic.Error
+	if errors.As(err, &claudeErr) && claudeErr != nil {
+		return claudeErr.StatusCode, providerdiag.ResponseRetryAfter(claudeErr.Response)
+	}
+	return 0, 0
 }
 
 // IsTransientAPIError returns true if the error is a transient API error

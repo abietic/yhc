@@ -21,6 +21,8 @@ const (
 	StatusUnreachable ConnectivityStatus = "unreachable"
 	// StatusAuthFailed indicates the endpoint is reachable but authentication failed.
 	StatusAuthFailed ConnectivityStatus = "auth_failed"
+	// StatusForbidden indicates that access was denied by the endpoint.
+	StatusForbidden ConnectivityStatus = "forbidden"
 	// StatusTimeout indicates the connectivity check timed out.
 	StatusTimeout ConnectivityStatus = "timeout"
 )
@@ -228,9 +230,12 @@ func interpretResponse(provider model.ProviderID, resp *http.Response, latency t
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		result.Status = StatusReachable
 		result.Message = fmt.Sprintf("provider %s is reachable (HTTP %d, latency %s)", provider, resp.StatusCode, latency.Round(time.Millisecond))
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+	case resp.StatusCode == http.StatusUnauthorized:
 		result.Status = StatusAuthFailed
 		result.Message = fmt.Sprintf("authentication failed for provider %s (HTTP %d): check your API key", provider, resp.StatusCode)
+	case resp.StatusCode == http.StatusForbidden:
+		result.Status = StatusForbidden
+		result.Message = fmt.Sprintf("access denied for provider %s (HTTP 403): check endpoint permissions and access policies", provider)
 	case resp.StatusCode == http.StatusNotFound:
 		// A 404 often means the endpoint exists but the specific path doesn't.
 		// This still indicates the provider is reachable.

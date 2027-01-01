@@ -40,6 +40,16 @@ logical-request coordinator. The coordinator may start the next constructable
 ordered profile under one provider-call, switch, and absolute-deadline budget.
 All other failure classes are terminal or pre-dispatch skips.
 
+A structured HTTP status takes precedence over keywords in the error body.
+For a 429, main and side queries wait at least the local backoff and any
+valid `Retry-After` supplied by the adapter (seconds or HTTP date). The
+millisecond header `Retry-After-Ms` can raise that minimum. If the
+delay cannot fit the request or attempt deadline, or the server minimum
+exceeds the local retry limit (60 seconds, 300 for persistent main queries),
+the caller sees the rate limit immediately. Cancellation and terminal
+usage-accounting errors still stop retries. The delay applies only to that
+request.
+
 Before resolving candidates, the coordinator admits the complete immutable
 request footprint: normalized messages, system prompt, and serialized tool
 schemas including `ToolInfo.Extra`. This is a conservative context-fit
@@ -59,7 +69,7 @@ The detailed attempt and entrypoint contract belongs to
 P30.3 media recovery disables this generic coordinator because it owns a
 separate exact `1 + 1 + 1` sequence. Legacy `fallback_model` otherwise compiles
 into the same overload-only coordinator. There is no last-success stickiness,
-transport switching, Retry-After cooldown, adaptive health, or background
+transport switching, cross-request cooldown, adaptive health, or background
 probe.
 
 ### Prompt too long

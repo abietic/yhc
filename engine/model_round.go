@@ -622,7 +622,9 @@ func runCanonicalModelRound(
 			return result
 		}
 		callFailure := execution.ClassifyModelFailure(callErr)
-		if callErr != nil && startReadbackReply(callFailure) {
+		// A rate-limited readback can only retry via the admitted wait above.
+		// Starting a new answer here would bypass the deadline or retry limit.
+		if callErr != nil && callFailure != execution.ModelFailureRateLimited && startReadbackReply(callFailure) {
 			continue
 		}
 		nextCandidate, canSwitch := coordinator.nextSwitchCandidate(
