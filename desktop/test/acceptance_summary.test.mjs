@@ -150,10 +150,18 @@ function ownership() {
   const attempt = r.attempts[0];
   attempt.pickers = [selection(),selection(),selection()];
   attempt.native = {oldAuthorizationRejected:true,pairedReadback:true,replayRejected:true,
-    originalUnavailable:true,replacementUnchanged:true,socketsRemoved:true,changes:1,foregroundCharacters:1};
+    originalUnavailable:true,replacementOutcome:'rejected',replacementUnchanged:true,socketsRemoved:true,changes:1,foregroundCharacters:1};
   attempt.handoff = {writeBlocked:true,staleResumeRejected:true,approvals:2,epochs:[0,1,2]};
   return {...r,mode:'local-scenario',fixture:'ownership',planned:1,attempts:[attempt]};
 }
+
+test('window replacement requires an explicit rejection before writing', () => {
+  for (const outcome of [undefined, 'unknown']) {
+    const r = ownership();
+    r.attempts[0].native.replacementOutcome = outcome;
+    assert.equal(summarizeEvidence([r]).results.ownership.status,'fail');
+  }
+});
 
 test('every successful selection needs all four ordered picker steps, including reconnects', () => {
   assert.equal(summarizeEvidence([ownership()]).results.ownership.status,'pass');

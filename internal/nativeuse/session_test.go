@@ -3,6 +3,7 @@ package nativeuse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestComputerRequiresFreshObservationAndReturnsScreenshot(t *testing.T) {
 	}
 }
 
-func TestComputerReceiptsAndHelperCodesAreRestricted(t *testing.T) {
+func TestComputerReceiptsAreRestricted(t *testing.T) {
 	s := newSession("computer", helper(map[string]map[string]any{
 		"observe":   {"revision": "helper", "readbackReceipt": "swift-read", "elements": []any{map[string]any{"ref": "field", "role": "text", "actions": []any{"type_text"}}}},
 		"type_text": {"performed": true, "writeReceipt": "swift-write"},
@@ -69,10 +70,44 @@ func TestComputerReceiptsAndHelperCodesAreRestricted(t *testing.T) {
 	if err != nil || acted["writeReceipt"] != "swift-write" {
 		t.Fatalf("write receipt = %#v, %v", acted, err)
 	}
-	for code, want := range map[string]string{"access": "Accessibility permission is unavailable.", "screen": "Screen recording permission is unavailable.", "sensitive": "The approved window contains sensitive input.", "unknown-private-code": "Computer window is unavailable."} {
-		if got := s.callError(helperRejectedError{code: code}, false).Error(); got != want {
-			t.Fatalf("code %s = %q", code, got)
-		}
+}
+
+func TestHelperRejectionAtDispatch(t *testing.T) {
+	for _, tt := range []struct {
+		code      string
+		message   string
+		ambiguous bool
+	}{
+		{"window", "The approved window is unavailable.", false},
+		{"stale", "Observe the window again before acting.", false},
+		{"access", "Accessibility permission is unavailable.", false},
+		{"screen", "Screen recording permission is unavailable.", false},
+		{"sensitive", "The approved window contains sensitive input.", false},
+		{"invalid", "The window request is invalid.", false},
+		{"unsupported", "The requested window operation is unsupported.", true},
+		{"", "Computer window is unavailable.", true},
+		{"unknown-private-code", "Computer window is unavailable.", true},
+	} {
+		t.Run("code="+tt.code, func(t *testing.T) {
+			err := fmt.Errorf("helper: %w", helperRejectedError{code: tt.code})
+			for _, kind := range []string{"computer", "textedit"} {
+				s := newSession(kind, nil)
+				for _, sent := range []bool{false, true} {
+					want := tt.message
+					if kind == "textedit" {
+						want = "Observe the document again before writing."
+					}
+					uncertain := sent && (kind == "textedit" || tt.ambiguous)
+					if uncertain {
+						want = unknown(kind).Error()
+					}
+					got := s.callError(err, sent)
+					if _, ok := errors.AsType[unknownOutcomeError](got); ok != uncertain || got.Error() != want {
+						t.Errorf("%s dispatched=%t: got %T %q, want %q (unknown=%t)", kind, sent, got, got, want, uncertain)
+					}
+				}
+			}
+		})
 	}
 }
 
