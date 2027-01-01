@@ -452,3 +452,76 @@ func TestQueryEngineReloadsCompactedTranscriptShape(t *testing.T) {
 		t.Fatal("auto compact removed the pre-compact transcript audit")
 	}
 }
+
+type compactWriteJournal struct {
+	*transcript.Recorder
+	loseAck  bool
+	attempts []transcript.LifecycleBoundaryKind
+}
+
+func (j *compactWriteJournal) RecordLifecycleBoundaryWithUsage(
+	kind transcript.LifecycleBoundaryKind, messages []*schema.Message,
+	replacements []transcript.Replacement, files map[string]transcript.FileState,
+	usage transcript.UsageSummary, known bool,
+) error {
+	j.attempts = append(j.attempts, kind)
+	first := len(j.attempts) == 1
+	if first && !j.loseAck {
+		return errors.New("compact write refused")
+	}
+	if err := j.Recorder.RecordLifecycleBoundaryWithUsage(kind, messages, replacements, files, usage, known); err != nil {
+		return err
+	}
+	if first {
+		return &transcript.DurabilityUncertainError{Operation: "sync compact boundary", Err: errors.New("lost acknowledgement")}
+	}
+	return nil
+}
+
+func TestTurnTranscriptCompactFailureBeforeFinalAnswer(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "2000")
+	for _, tc := range []struct {
+		name    string
+		loseAck bool
+		retry   transcript.LifecycleBoundaryKind
+	}{
+		{"refused", false, transcript.LifecycleCompact},
+		{"lost acknowledgement", true, transcript.LifecycleCheckpoint},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &captureInputModel{}
+			dir := t.TempDir()
+			eng := NewQueryEngine(QueryEngineConfig{
+				SessionID: "compact-failure", CWD: dir, TranscriptDir: dir, ChatModel: model, MaxTurns: 4,
+			})
+			defer eng.Close()
+			eng.SetResumedMessages([]*schema.Message{
+				schema.UserMessage("original requirements"),
+				{Role: schema.Assistant, Content: strings.Repeat("discardable investigation ", 500)},
+				{Role: schema.Assistant, Content: "recent observation"},
+			})
+			j := &compactWriteJournal{Recorder: eng.GetTranscript(), loseAck: tc.loseAck}
+			wrapped, err := transcript.NewRecorderWithJournal(eng.SessionID(), dir, j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng.transcript = wrapped
+			events := drainRuntimeEvents(t, eng, strings.Repeat("hello world ", 260))
+			last := events[len(events)-1]
+			if last.TerminalInfo == nil || last.TerminalInfo.Reason != TerminalCompleted || model.calls != 1 {
+				t.Fatalf("terminal=%+v calls=%d", last.TerminalInfo, model.calls)
+			}
+			if len(j.attempts) != 2 || j.attempts[0] != transcript.LifecycleCompact || j.attempts[1] != tc.retry {
+				t.Fatalf("boundary attempts=%v", j.attempts)
+			}
+			loaded, err := wrapped.LoadFull()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(loaded.Messages) != len(eng.GetMessages()) || len(loaded.Messages) == 0 ||
+				loaded.Messages[len(loaded.Messages)-1].Content != "after compact" {
+				t.Fatalf("committed messages=%d live=%d", len(loaded.Messages), len(eng.GetMessages()))
+			}
+		})
+	}
+}
