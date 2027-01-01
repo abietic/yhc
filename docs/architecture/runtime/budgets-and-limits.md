@@ -428,7 +428,9 @@ Cost reporting and hard cost enforcement are therefore not equivalent. Until a p
 
 ## 上下文窗口不足
 
-[`GetEffectiveContextWindowSize`](../../../engine/compact/auto.go) uses the centralized model capability table, a legacy fallback map, and finally a 200k default. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` may lower, but not raise, the effective window. Explicit `[1m]` and `[2m]` model suffixes are parsed by [`splitContextSuffix`](../../../engine/model/capabilities.go).
+[回合准备](compaction.md)按当时选中的模型估算上下文压力。压缩后，派发仍会重新选路。若严格查询未命中 API 别名，只有绑定有效、清单版本与绑定一致且清单中没有同名配置时，才能沿用绑定的容量。
+
+[窗口计算](../../../engine/compact/auto.go)优先使用路由元数据中的正数上限。缺少有效上限时，按 API 模型名查[模型能力表](../../../engine/model/capabilities.go)，包括显式的 `[1m]` 和 `[2m]` 后缀。无法确认配置身份或识别模型时，默认按 200,000 token 估算。`CLAUDE_CODE_AUTO_COMPACT_WINDOW` 只能调低这个窗口。
 
 Current threshold buffers are defined in [`engine/compact/auto.go`](../../../engine/compact/auto.go):
 
