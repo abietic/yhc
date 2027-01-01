@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	yhcmcp "github.com/abietic/yhc/engine/mcp"
 	"github.com/google/uuid"
 )
 
@@ -590,15 +591,11 @@ func stale(kind string) error {
 	return publicMessageError("Observe the window again before acting.")
 }
 
-type unknownOutcomeError string
-
-func (e unknownOutcomeError) Error() string { return string(e) }
-
 func unknown(kind string) error {
 	if kind == "textedit" {
-		return unknownOutcomeError("Append outcome unknown. Observe before another write.")
+		return yhcmcp.UnknownOutcomeError("Append outcome unknown. Observe before another write.")
 	}
-	return unknownOutcomeError("Action outcome unknown. Observe before another action.")
+	return yhcmcp.UnknownOutcomeError("Action outcome unknown. Observe before another action.")
 }
 func paused() error { return publicMessageError("Human takeover is active.") }
 func cancelled(kind string) error {
