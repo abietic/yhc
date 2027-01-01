@@ -811,137 +811,24 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 	if restoreContextErr != nil {
 		e.releaseRuntimeItem(initialRuntimeItemID)
 		emitter.Close()
-		terminal := Terminal{Reason: TerminalPersistenceError, Err: restoreContextErr}
-		go func() { defer close(events); events <- QueryEvent{Type: EventTerminal, TerminalInfo: &terminal} }()
-		return events, terminal
+		return rejectInput(TerminalPersistenceError, restoreContextErr)
 	}
-	if admittedPrompt != nil {
-		if err := e.activateAdmittedPrompt(
-			admittedPrompt,
-			planTurn,
-		); err != nil {
+	rejected := e.checkPromptTurn(admittedPrompt, planTurn, turnKernel, isGraphResume)
+	if rejected.Reason == "" && !isGraphResume && admittedPrompt == nil {
+		rejected = e.admitPromptGoal(ctx, emitter, runtimeItem)
+	}
+	if rejected.Reason != "" {
+		// Permanent Goal rejection already settled the claim. Releasing it
+		// would put a retired continuation back into the queue.
+		if !errors.Is(rejected.Err, errGoalContinuationPermanentlyRejected) {
 			e.releaseRuntimeItem(initialRuntimeItemID)
-			terminal := Terminal{
-				Reason: TerminalPromptInputError,
-				Err:    err,
-			}
-			go func() {
-				defer close(events)
-				defer emitter.Close()
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: &terminal,
-				})
-			}()
-			return events, terminal
-		}
-	}
-	if isGraphResume && turnKernel.kind() != queryKernelProjectGraph {
-		e.releaseRuntimeItem(initialRuntimeItemID)
-		terminal := Terminal{
-			Reason: TerminalModelError,
-			Err: fmt.Errorf(
-				"project graph permission decision cannot resume query kernel %q",
-				turnKernel.kind(),
-			),
 		}
 		go func() {
 			defer close(events)
 			defer emitter.Close()
-			emitter.Emit(QueryEvent{
-				Type:         EventTerminal,
-				TerminalInfo: &terminal,
-			})
+			emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &rejected})
 		}()
-		return events, terminal
-	}
-	if !isGraphResume &&
-		turnKernel.kind() == queryKernelProjectGraph &&
-		e.projectGraphCheckpoint != nil {
-		if _, waiting := e.projectGraphCheckpoint.ActiveInterrupt(); waiting {
-			e.releaseRuntimeItem(initialRuntimeItemID)
-			terminal := Terminal{
-				Reason: TerminalWaitingInput,
-				Err: fmt.Errorf(
-					"project graph interaction must be resolved before a new prompt",
-				),
-			}
-			go func() {
-				defer close(events)
-				defer emitter.Close()
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: &terminal,
-				})
-			}()
-			return events, terminal
-		}
-	}
-	if !isGraphResume && admittedPrompt == nil {
-		if err := ctx.Err(); err != nil {
-			e.releaseRuntimeItem(initialRuntimeItemID)
-			terminal := Terminal{
-				Reason: TerminalAbortedStreaming,
-				Err:    err,
-			}
-			go func() {
-				defer close(events)
-				defer emitter.Close()
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: &terminal,
-				})
-			}()
-			return events, terminal
-		}
-		goalEvent, goalIdentity, goalErr := e.goalService.beginTurn(
-			turnID,
-			!isGoalContinuation,
-			runtimeItem,
-			emitter.clock().UTC(),
-		)
-		if goalErr != nil || (isGoalContinuation && goalIdentity == nil) {
-			// A pause can retire a claimed continuation before admission.
-			// It must never fall through as an ordinary user message.
-			terminal := Terminal{Reason: TerminalAbortedStreaming}
-			if goalErr != nil {
-				terminal = Terminal{Reason: TerminalPersistenceError, Err: goalErr}
-			}
-			if !errors.Is(
-				goalErr,
-				errGoalContinuationPermanentlyRejected,
-			) {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-			}
-			go func() {
-				defer close(events)
-				defer emitter.Close()
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: &terminal,
-				})
-			}()
-			return events, terminal
-		}
-		if goalIdentity != nil {
-			emitter.BindGoal(goalIdentity)
-			if !emitter.Emit(goalEvent) {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-				terminal := Terminal{
-					Reason: TerminalPersistenceError,
-					Err:    fmt.Errorf("goal turn projection was rejected"),
-				}
-				go func() {
-					defer close(events)
-					defer emitter.Close()
-					emitter.Emit(QueryEvent{
-						Type:         EventTerminal,
-						TerminalInfo: &terminal,
-					})
-				}()
-				return events, terminal
-			}
-		}
+		return events, rejected
 	}
 
 	ctx, cancelRunDeadline := execution.WithRunDeadline(ctx, e.config.RunDeadline)
@@ -1000,6 +887,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			})
 		}
 
+		failPrompt := func(terminal Terminal) {
+			e.releaseRuntimeItem(initialRuntimeItemID)
+			emitter.Emit(QueryEvent{Type: EventTerminal, TerminalInfo: &terminal})
+		}
 		var promptHookAttachments []*schema.Message
 		var promptHookResult *hooks.UserPromptSubmitHookResult
 		if !isGraphResume &&
@@ -1017,15 +908,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 						hookResult.UpdatedPrompt,
 					)
 					if err != nil {
-						e.releaseRuntimeItem(initialRuntimeItemID)
-						terminal := &Terminal{
-							Reason: TerminalPromptInputError,
-							Err:    err,
-						}
-						emitter.Emit(QueryEvent{
-							Type:         EventTerminal,
-							TerminalInfo: terminal,
-						})
+						failPrompt(Terminal{Reason: TerminalPromptInputError, Err: err})
 						return
 					}
 					admittedPrompt = rewritten
@@ -1046,65 +929,13 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if admittedPrompt.binding != nil {
 				currentModel = admittedPrompt.binding.selectedModelSpec
 			}
-			if err := e.checkAdmittedPromptRoute(
-				admittedPrompt,
-				currentModel,
-			); err != nil {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-				terminal := &Terminal{
-					Reason: TerminalPromptInputError,
-					Err:    err,
-				}
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: terminal,
-				})
+			if err := e.checkAdmittedPromptRoute(admittedPrompt, currentModel); err != nil {
+				failPrompt(Terminal{Reason: TerminalPromptInputError, Err: err})
 				return
 			}
-			if err := ctx.Err(); err != nil {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-				terminal := &Terminal{
-					Reason: TerminalAbortedStreaming,
-					Err:    err,
-				}
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: terminal,
-				})
+			if rejection := e.admitPromptGoal(ctx, emitter, nil); rejection.Reason != "" {
+				failPrompt(rejection)
 				return
-			}
-			goalEvent, goalIdentity, goalErr := e.goalService.beginTurn(
-				turnID,
-				true,
-				nil,
-				emitter.clock().UTC(),
-			)
-			if goalErr != nil {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-				terminal := &Terminal{
-					Reason: TerminalPersistenceError,
-					Err:    goalErr,
-				}
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: terminal,
-				})
-				return
-			}
-			if goalIdentity != nil {
-				emitter.BindGoal(goalIdentity)
-				if !emitter.Emit(goalEvent) {
-					e.releaseRuntimeItem(initialRuntimeItemID)
-					terminal := &Terminal{
-						Reason: TerminalPersistenceError,
-						Err:    fmt.Errorf("goal turn projection was rejected"),
-					}
-					emitter.Emit(QueryEvent{
-						Type:         EventTerminal,
-						TerminalInfo: terminal,
-					})
-					return
-				}
 			}
 			for _, event := range bufferedHookStatuses {
 				emitter.Emit(event)
@@ -1113,40 +944,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 
 		if promptHookResult != nil && promptHookResult.Reject {
-			reason := strings.TrimSpace(promptHookResult.RejectReason)
-			if reason == "" {
-				reason = "rejected by user-prompt-submit hook"
-			}
-			rejectionExtra := cloneMessageExtra(extra)
-			if rejectionExtra == nil {
-				rejectionExtra = make(map[string]any)
-			}
-			rejectionExtra["is_meta"] = true
-			rejectionExtra["attachment_kind"] = promptRejectionKind
-			rejection := &schema.Message{
-				Role: schema.User, Content: reason, Extra: rejectionExtra,
-			}
-			emitter.Emit(QueryEvent{
-				Type:              EventAttachment,
-				AttachmentMessage: rejection,
-			})
-			if err := e.recordTranscriptMessages([]*schema.Message{rejection}); err != nil {
-				e.releaseRuntimeItem(initialRuntimeItemID)
-				terminal := &Terminal{
-					Reason: TerminalPersistenceError,
-					Err:    fmt.Errorf("persist user prompt rejection: %w", err),
-				}
-				emitter.Emit(QueryEvent{
-					Type:         EventTerminal,
-					TerminalInfo: terminal,
-				})
+			if err := e.recordPromptRejection(emitter, promptHookResult.RejectReason, extra); err != nil {
+				failPrompt(Terminal{Reason: TerminalPersistenceError, Err: err})
 				return
 			}
-			// The transcript contains the notice, never the rejected prompt.
-			// The terminal checkpoint and any subsequent write use this history.
-			e.mu.Lock()
-			e.messages = append(e.messages, rejection)
-			e.mu.Unlock()
 			if initialRuntimeItemID != "" {
 				emitter.Emit(QueryEvent{
 					Type: EventCommandLifecycle,
@@ -1174,15 +975,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				var err error
 				userMsg, err = admittedPrompt.message(extra)
 				if err != nil {
-					e.releaseRuntimeItem(initialRuntimeItemID)
-					terminal := &Terminal{
-						Reason: TerminalPromptInputError,
-						Err:    err,
-					}
-					emitter.Emit(QueryEvent{
-						Type:         EventTerminal,
-						TerminalInfo: terminal,
-					})
+					failPrompt(Terminal{Reason: TerminalPromptInputError, Err: err})
 					return
 				}
 			}
