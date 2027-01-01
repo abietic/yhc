@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/abietic/yhc/engine/execution"
+	"github.com/abietic/yhc/engine/internal/providerdiag"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -39,6 +40,7 @@ func TestConfirmedDesktopReadbackRequiresPairedResults(t *testing.T) {
 }
 
 func TestDesktopReadbackAnswerOnlyRecovery(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_UNATTENDED_RETRY", "")
 	write := schema.ToolCall{ID: "rewrite", Function: schema.FunctionCall{Name: "mcp__yhc-computer-use__type_text", Arguments: "{}"}}
 	for _, tt := range []struct {
 		name       string
@@ -50,6 +52,7 @@ func TestDesktopReadbackAnswerOnlyRecovery(t *testing.T) {
 	}{
 		{"answer", true, errors.New("fixture transport failure"), schema.AssistantMessage("已确认 123", nil), 2, true},
 		{"rate limited", true, errors.New("provider: 429 rate limit"), schema.AssistantMessage("已确认 123", nil), 2, true},
+		{"rate limit beyond retry window", true, providerdiag.RetryAfter(time.Hour).Wrap(errors.New("provider: 429 rate limit")), nil, 1, false},
 		{"overloaded again", true, errors.New("provider: 529 overloaded"), nil, 2, false},
 		{"initial stream failure", true, errors.New("fixture stream failure"), schema.AssistantMessage("已确认 123", nil), 2, true},
 		{"attempts second write", true, errors.New("fixture transport failure"), schema.AssistantMessage("", []schema.ToolCall{write}), 2, false},

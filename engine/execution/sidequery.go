@@ -123,7 +123,6 @@ func SideQueryWithRetry(ctx context.Context, chatModel model.BaseChatModel, opts
 		maxRetries = DefaultSideQueryMaxRetries
 	}
 
-	var lastErr error
 	for attempt := 0; ; attempt++ {
 		attemptOpts := opts
 		attemptOpts.UsageModelRetryIndex = attempt
@@ -145,21 +144,23 @@ func SideQueryWithRetry(ctx context.Context, chatModel model.BaseChatModel, opts
 			return nil, err
 		}
 
-		lastErr = err
-
 		// Check retry budget
 		if attempt >= maxRetries {
-			return nil, lastErr
+			return nil, err
 		}
 
 		// Calculate backoff delay
 		delay := RetryDelay(attempt, false, retryConfig.BaseDelay)
 
-		// Wait with cancellation support
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
+		if IsRateLimitError(err) {
+			var stop error
+			delay, stop = rateLimitDelay(ctx, nil, err, delay, false)
+			if stop != nil {
+				return nil, stop
+			}
+		}
+		if err := waitForRetry(ctx, delay); err != nil {
+			return nil, err
 		}
 	}
 }

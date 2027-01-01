@@ -18,9 +18,40 @@ var errDeepSeekAnthropicRequestBodyRead = errors.New(
 	"read DeepSeek Anthropic request body",
 )
 
+// agenticclaude exposes an HTTP client but no retry configuration. Use the
+// Anthropic SDK's response-side retry switch so authorization and throttling
+// reach the engine before any SDK sleep or replay. Keep request dialects intact.
+func claudeModelHTTPClient(baseURL string) *http.Client {
+	client := *http.DefaultClient
+	if custom := claudeHTTPClientForBaseURL(baseURL); custom != nil {
+		client = *custom
+	}
+	if client.Transport == nil {
+		client.Transport = http.DefaultTransport
+	}
+	client.Transport = claudeRetryTransport{client.Transport}
+	return &client
+}
+
+type claudeRetryTransport struct{ http.RoundTripper }
+
+func (t claudeRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err == nil && resp != nil {
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+			if resp.Header == nil {
+				resp.Header = make(http.Header)
+			}
+			resp.Header.Set("X-Should-Retry", "false")
+		}
+	}
+	return resp, err
+}
+
 // claudeHTTPClientForBaseURL selects the narrow request dialect required by
 // DeepSeek's documented Anthropic-compatible endpoint. Other Claude routes
-// retain the upstream agenticclaude transport and wire format unchanged.
+// retain the upstream request format.
 func claudeHTTPClientForBaseURL(rawBaseURL string) *http.Client {
 	canonical, err := canonicalRouteEndpoint(rawBaseURL)
 	if err != nil || canonical != deepSeekAnthropicBaseURL {

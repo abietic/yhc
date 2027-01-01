@@ -170,7 +170,7 @@ func (m *Model) Generate(
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, m.decodeAPIError(response)
+		return nil, providerdiag.ResponseRetryAfter(response).Wrap(m.decodeAPIError(response))
 	}
 	raw, err := readBounded(response.Body, maxResponseBytes)
 	if err != nil {
@@ -240,7 +240,7 @@ func (m *Model) streamRequest(ctx context.Context, input []*schema.AgenticMessag
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		defer response.Body.Close()
-		err := m.decodeAPIError(response)
+		err := providerdiag.ResponseRetryAfter(response).Wrap(m.decodeAPIError(response))
 		observeDiagnosticError(ctx, err)
 		return nil, err
 	}

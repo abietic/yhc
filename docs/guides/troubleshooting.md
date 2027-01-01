@@ -20,6 +20,14 @@
 | `doctor` 通过，启动却报 `cannot be combined with` | 独立诊断未校验命名 profile | 按[冲突来源](models.md#检查命名-profile)清理同层覆盖，再用 `yhc exec /config` 核对 |
 | `session.transcript` 或网络检查被跳过 | 独立诊断没有活动会话，也不联网 | 进入会话运行 `/doctor`。如需联网验证，先确认端点再启用 `--provider-preflight` |
 
+## 提供方拒绝了请求
+
+| 返回状态 | 下一步 |
+|---|---|
+| 401，预检显示 `auth_failed` | 核对提供方和凭据来源，检查密钥是否有效。不要把密钥贴到日志里。 |
+| 403，预检显示 `forbidden` | 检查账号或项目能否访问该端点，以及网关策略是否允许。预检被拒时不会发送模型请求。 |
+| 429 | 预检只能确认服务可达。实际模型请求被限流时，查看服务给出的等待时间和剩余时限。若无法在时限内[同路重试](../architecture/runtime/recovery.md#overload-retry-and-profile-failover)，等限流解除后再发起请求。 |
+
 ## 工具没有运行
 
 ```mermaid
