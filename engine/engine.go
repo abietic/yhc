@@ -965,6 +965,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			return
 		}
 
+		turnLog := turnTranscript{engine: e, persisted: len(baseMessages)}
 		var userMsg *schema.Message
 		var hookTurn int
 		var turnStartAttachments []*schema.Message
@@ -1056,41 +1057,35 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			ContentReplacementState: e.contentReplacementState,
 		}
 
-		turnMessages := make([]*schema.Message, 0, 1+len(promptHookAttachments))
-		if userMsg != nil {
-			turnMessages = append(turnMessages, userMsg)
-			turnMessages = append(turnMessages, promptHookAttachments...)
-		}
-		persistedMessageCount := len(baseMessages) - len(turnMessages)
 		e.mu.Lock()
-		transcriptNeedsCheckpoint := e.transcriptCheckpointRequired
+		turnLog.repair = e.transcriptCheckpointRequired
 		resultStorage := e.resultStorageBinding.storage
-		var fileStateSnapshotRepairRequired atomic.Bool
 		initialTurnTranscriptStored := e.initialTurnTranscriptStored
 		// A fresh prompt can outlive its process before the first model
 		// event. Publish its kernel and controls first, without counting a
 		// message that has not been written yet.
 		firstPrompt := !isGraphResume && !initialTurnTranscriptStored && userMsg != nil &&
-			persistedMessageCount == 0 && inputCoordinator != nil && inputCoordinator.path != "" &&
+			turnLog.persisted == 0 && inputCoordinator != nil && inputCoordinator.path != "" &&
 			inputCoordinator.controls.status == ""
 		if !isGraphResume && initialTurnTranscriptStored {
 			e.initialTurnTranscriptStored = false
 		}
 		e.mu.Unlock()
-		var transcriptPersistenceErr error
+		var promptErr error
 		durableRichPrompt := admittedPrompt != nil &&
 			admittedPrompt.requiresDurablePrompt() &&
 			!isGraphResume &&
 			!initialTurnTranscriptStored
 		if firstPrompt {
-			transcriptPersistenceErr = e.persistSessionCheckpointMessages("running", []*schema.Message{})
+			promptErr = e.persistSessionCheckpointMessages("running", []*schema.Message{})
 		}
-		if transcriptPersistenceErr != nil {
-			// Keep the existing full-checkpoint repair for temporary write
-			// failures. An isolated prompt without a kernel cannot be resumed.
-			transcriptNeedsCheckpoint = true
-		} else if durableRichPrompt {
-			transcriptPersistenceErr = func() error {
+		switch {
+		case promptErr != nil:
+			// Repair the missing kernel and prompt together on the next write.
+		case isGraphResume:
+			// The resumed prompt is already durable.
+		case durableRichPrompt:
+			promptErr = func() error {
 				if err := e.beginMediaLifecycleWrite(); err != nil {
 					return err
 				}
@@ -1109,54 +1104,39 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 						admittedPrompt,
 					)
 				}
-				persistErr := durableRecordErr
-				if durableRecordErr != nil && isDurableRuntimePrompt {
-					e.releaseRuntimeItem(initialRuntimeItemID)
-				}
-				if persistErr == nil {
-					persistErr = e.recordDurableUserPrompt(
-						durableRecord,
-						userMsg,
-						admittedPrompt,
-					)
-				}
-				if persistErr == nil {
-					if transcriptNeedsCheckpoint {
-						persistErr = e.recordTranscriptBoundary(
-							transcript.LifecycleCheckpoint,
-							baseMessages,
-						)
-					} else if len(promptHookAttachments) > 0 {
-						persistErr = e.recordTranscriptMessages(
-							promptHookAttachments,
-						)
+				if durableRecordErr != nil {
+					if isDurableRuntimePrompt {
+						e.releaseRuntimeItem(initialRuntimeItemID)
 					}
+					return durableRecordErr
 				}
-				return persistErr
+				if err := e.recordDurableUserPrompt(durableRecord, userMsg, admittedPrompt); err != nil {
+					return err
+				}
+				// Only the hook attachments remain after the durable prompt.
+				turnLog.persisted++
+				if turnLog.repair || len(promptHookAttachments) > 0 {
+					return turnLog.write(baseMessages, "")
+				}
+				return nil
 			}()
-		} else if isGraphResume {
-			transcriptPersistenceErr = nil
-			persistedMessageCount = len(baseMessages)
-		} else if initialTurnTranscriptStored {
+		case initialTurnTranscriptStored:
 			// AgentRunner already replaced the child transcript with resume
 			// history plus this first user turn before executor entry. Do not
 			// append the same prompt a second time. Turn-start attachments
 			// were produced here, after the runner's initial write.
 			if len(turnStartAttachments) > 0 {
-				transcriptPersistenceErr = e.recordTranscriptMessages(turnStartAttachments)
+				promptErr = e.recordTranscriptMessages(turnStartAttachments)
 			}
-		} else {
+		default:
 			recordPrompt := func() error {
-				if transcriptNeedsCheckpoint {
-					return e.recordTranscriptBoundary(transcript.LifecycleCheckpoint, baseMessages)
-				}
-				return e.recordTranscriptMessages(turnMessages)
+				return turnLog.write(baseMessages, "")
 			}
 			if isGoalContinuation {
-				transcriptPersistenceErr = e.goalService.deliverContinuation(
+				promptErr = e.goalService.deliverContinuation(
 					initialRuntimeItemID, turnID, emitter.clock().UTC(), recordPrompt,
 				)
-				if errors.Is(transcriptPersistenceErr, errGoalContinuationCancelled) {
+				if errors.Is(promptErr, errGoalContinuationCancelled) {
 					emitter.Emit(QueryEvent{
 						Type:         EventTerminal,
 						TerminalInfo: &Terminal{Reason: TerminalAbortedStreaming},
@@ -1164,22 +1144,20 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					return
 				}
 			} else {
-				transcriptPersistenceErr = recordPrompt()
+				promptErr = recordPrompt()
 			}
 		}
-		if transcriptPersistenceErr == nil {
-			persistedMessageCount = len(baseMessages)
-			transcriptNeedsCheckpoint = false
-		} else {
-			transcriptNeedsCheckpoint = true
+		turnLog.repair = promptErr != nil
+		if !turnLog.repair {
+			turnLog.persisted = len(baseMessages)
 		}
-		if transcriptPersistenceErr != nil && (durableRichPrompt || errors.Is(transcriptPersistenceErr, transcript.ErrRecordTooLarge)) {
+		if promptErr != nil && (durableRichPrompt || errors.Is(promptErr, transcript.ErrRecordTooLarge)) {
 			finishPromptHooks()
 			terminal := &Terminal{
 				Reason: TerminalPersistenceError,
 				Err: fmt.Errorf(
 					"persist durable user prompt: %w",
-					transcriptPersistenceErr,
+					promptErr,
 				),
 			}
 			emitter.Emit(QueryEvent{
@@ -1196,12 +1174,12 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				})
 			}
 		}
-		if isGoalContinuation && transcriptPersistenceErr != nil {
+		if isGoalContinuation && promptErr != nil {
 			terminal := Terminal{
 				Reason: TerminalPersistenceError,
 				Err: fmt.Errorf(
 					"persist Goal continuation receipt: %w",
-					transcriptPersistenceErr,
+					promptErr,
 				),
 			}
 			emitter.Emit(QueryEvent{
@@ -1305,7 +1283,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				Transcript:              e.transcript,
 				RecordFileStateSnapshot: e.recordFileStateSnapshot,
 				ReportFileStateSnapshotFailure: func(error) {
-					fileStateSnapshotRepairRequired.Store(true)
+					turnLog.snapshotRepair.Store(true)
 				},
 				ProviderUsage:       e.currentProviderUsageAdmitter(),
 				RecordWorkspaceTool: e.workspaceRecorderForTurn(turnID),
@@ -1319,8 +1297,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		if isGraphResume {
 			params.recordGraphResults = func(round projectGraphRound, tool canonicalToolRoundResult, previous *graphResultReceipt) error {
 				messages := history.Messages()
-				if transcriptNeedsCheckpoint || transcriptPersistenceErr != nil ||
-					fileStateSnapshotRepairRequired.Load() || persistedMessageCount != len(messages) {
+				if !turnLog.confirmed(len(messages)) {
 					// No fully committed batch. A crash still requires review.
 					return nil
 				}
@@ -1348,15 +1325,13 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				return nil
 			}
 		}
-		compactBoundaryCheckpointPending := false
 		pendingGraphAnswer := func(messages []*schema.Message) bool {
-			if !isGraphResume || (emitter.identity.GoalID != "" && !ownsGoal) || compactBoundaryCheckpointPending ||
-				transcriptNeedsCheckpoint || transcriptPersistenceErr != nil || fileStateSnapshotRepairRequired.Load() ||
-				graphBatchEnd != persistedMessageCount || len(messages) != graphBatchEnd+1 ||
+			if !isGraphResume || (emitter.identity.GoalID != "" && !ownsGoal) || turnLog.compactPending ||
+				!turnLog.confirmed(graphBatchEnd) || len(messages) != graphBatchEnd+1 ||
 				!inputCoordinator.hasGraphResults(initialRuntimeItemID) {
 				return false
 			}
-			last := messages[persistedMessageCount]
+			last := messages[graphBatchEnd]
 			return last != nil && last.Role == schema.Assistant && len(last.ToolCalls) == 0 && !isAPIErrorMessage(last)
 		}
 		params.commitProviderOrigin = func(origin providerorigin.Origin) error {
@@ -1379,34 +1354,11 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if pendingGraphAnswer(messages) {
 				return nil
 			}
-			fullCheckpoint := transcriptNeedsCheckpoint ||
-				fileStateSnapshotRepairRequired.Load() ||
-				len(messages) < persistedMessageCount
-			var err error
-			if fullCheckpoint {
-				err = e.recordTranscriptBoundary(
-					transcript.LifecycleCheckpoint,
-					messages,
-				)
-			} else {
-				err = e.recordTranscriptMessages(
-					messages[persistedMessageCount:],
-				)
-			}
-			if err != nil {
-				transcriptNeedsCheckpoint = true
-				transcriptPersistenceErr = err
+			if err := turnLog.write(messages, ""); err != nil {
 				return err
 			}
-			persistedMessageCount = len(messages)
-			transcriptNeedsCheckpoint = false
-			if fullCheckpoint {
-				fileStateSnapshotRepairRequired.Store(false)
-			}
-			transcriptPersistenceErr = nil
 			if err := e.persistSessionCheckpointMessages("running", messages); err != nil {
-				transcriptNeedsCheckpoint = true
-				transcriptPersistenceErr = err
+				turnLog.repair = true
 				return err
 			}
 			return nil
@@ -1441,45 +1393,21 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					// Mirror it before returning even if cancellation races the
 					// later presentation event.
 					history.Replace(messages)
-					persistedMessageCount = len(messages)
-					transcriptNeedsCheckpoint = false
-					fileStateSnapshotRepairRequired.Store(false)
-					transcriptPersistenceErr = nil
+					turnLog.confirm(len(messages), true)
 					return nil
 				}
 			}
 		}
 
 		terminal := queryWithKernel(queryCtx, params, func(evt QueryEvent) {
-			eventTranscriptPersisted := false
-			if compactBoundaryCheckpointPending && evt.Type != EventCompactBoundary {
-				checkpointMessages := history.Messages()
-				err := e.recordTranscriptBoundary(
-					transcript.LifecycleCompact,
-					checkpointMessages,
-				)
-				if err == nil {
-					persistedMessageCount = len(checkpointMessages)
-					transcriptNeedsCheckpoint = false
-					fileStateSnapshotRepairRequired.Store(false)
-					transcriptPersistenceErr = nil
-					_ = e.persistSessionCheckpointMessages("running", checkpointMessages)
-					compactBoundaryCheckpointPending = false
-				} else {
-					transcriptNeedsCheckpoint = true
-					transcriptPersistenceErr = err
-					// An uncertain error means the complete boundary line may
-					// already be visible. Do not append a second compact
-					// boundary; one full checkpoint repair will
-					// deterministically select the intended active state.
-					compactBoundaryCheckpointPending = shouldRetryCompactBoundary(err)
+			if turnLog.compactPending && evt.Type != EventCompactBoundary {
+				messages := history.Messages()
+				if err := turnLog.flush(messages); err == nil {
+					_ = e.persistSessionCheckpointMessages("running", messages)
 				}
 			}
 
 			history.Observe(evt)
-			if evt.Type == EventCompactBoundary {
-				e.observeCompactBoundaryUsageMessage(evt.CompactBoundaryMessage)
-			}
 			if evt.Type == EventToolResult && !evt.modelRoundRejected {
 				e.activities.WithBackground(func(worker plugins.BackgroundEvents) {
 					if !e.goalProviderUsageRequired() {
@@ -1487,59 +1415,30 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 					}
 				})
 			}
-			if evt.Type == EventCompactBoundary &&
-				evt.compactBoundaryCommitted {
-				compactBoundaryCheckpointPending = false
-				persistedMessageCount = len(history.Messages())
-				transcriptNeedsCheckpoint = false
-				fileStateSnapshotRepairRequired.Store(false)
-				transcriptPersistenceErr = nil
-				_ = e.persistSessionCheckpointMessages(
-					"running",
-					history.Messages(),
-				)
-			} else if evt.Type == EventCompactBoundary {
-				compactBoundaryCheckpointPending = true
-			} else if !compactBoundaryCheckpointPending &&
-				shouldCheckpointTranscript(evt) {
-				checkpointMessages := history.Messages()
-				if evt.Type == EventAssistant && pendingGraphAnswer(checkpointMessages) {
+			if evt.Type == EventCompactBoundary {
+				e.observeCompactBoundaryUsageMessage(evt.CompactBoundaryMessage)
+				turnLog.compactPending = !evt.compactBoundaryCommitted
+				if evt.compactBoundaryCommitted {
+					messages := history.Messages()
+					turnLog.confirm(len(messages), true)
+					_ = e.persistSessionCheckpointMessages("running", messages)
+				}
+			} else if !turnLog.compactPending && shouldCheckpointTranscript(evt) {
+				messages := history.Messages()
+				if evt.Type == EventAssistant && pendingGraphAnswer(messages) {
 					emitter.Emit(evt)
 					return
 				}
-				var err error
-				fullCheckpoint := transcriptNeedsCheckpoint ||
-					fileStateSnapshotRepairRequired.Load() ||
-					evt.Type == EventMaxTurnsReached ||
-					len(checkpointMessages) < persistedMessageCount
-				if fullCheckpoint {
-					err = e.recordTranscriptBoundary(
-						transcript.LifecycleCheckpoint,
-						checkpointMessages,
-					)
-				} else {
-					err = e.recordTranscriptMessages(
-						checkpointMessages[persistedMessageCount:],
-					)
+				var boundary transcript.LifecycleBoundaryKind
+				if evt.Type == EventMaxTurnsReached {
+					boundary = transcript.LifecycleCheckpoint
 				}
-				if err == nil {
-					persistedMessageCount = len(checkpointMessages)
-					transcriptNeedsCheckpoint = false
-					if fullCheckpoint {
-						fileStateSnapshotRepairRequired.Store(false)
+				if err := turnLog.write(messages, boundary); err == nil {
+					if err := e.persistSessionCheckpointMessages("running", messages); err != nil && isGraphResume {
+						turnLog.sessionUnconfirmed = true
 					}
-					transcriptPersistenceErr = nil
-					eventTranscriptPersisted = true
-					if checkpointErr := e.persistSessionCheckpointMessages("running", checkpointMessages); checkpointErr != nil && isGraphResume {
-						transcriptPersistenceErr = checkpointErr
-					}
-				} else {
-					transcriptNeedsCheckpoint = true
-					transcriptPersistenceErr = err
+					e.attachTranscriptEntryIdentity(&evt)
 				}
-			}
-			if eventTranscriptPersisted {
-				e.attachTranscriptEntryIdentity(&evt)
 			}
 			emitter.Emit(evt)
 		}, turnKernel)
@@ -1554,6 +1453,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 		}
 		finalMessages := history.Messages()
 		end := decideTurnEnd(terminal, ownsGoal)
+		var commitErr error
 		var goalAnswer *graphTurnAnswer
 		if end.status == RuntimeThreadCompleted && pendingGraphAnswer(finalMessages) {
 			answer := &graphTurnAnswer{
@@ -1570,32 +1470,9 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				return
 			}
 		} else {
-			var finalTranscriptErr error
-			if compactBoundaryCheckpointPending {
-				finalTranscriptErr = e.recordTranscriptBoundary(
-					transcript.LifecycleCompact,
-					finalMessages,
-				)
-				if finalTranscriptErr == nil {
-					fileStateSnapshotRepairRequired.Store(false)
-				}
-			} else if transcriptNeedsCheckpoint ||
-				fileStateSnapshotRepairRequired.Load() ||
-				len(finalMessages) < persistedMessageCount {
-				finalTranscriptErr = e.recordTranscriptBoundary(
-					transcript.LifecycleCheckpoint,
-					finalMessages,
-				)
-				if finalTranscriptErr == nil {
-					fileStateSnapshotRepairRequired.Store(false)
-				}
-			} else {
-				finalTranscriptErr = e.recordTranscriptMessages(
-					finalMessages[persistedMessageCount:],
-				)
-			}
+			finalTranscriptErr := turnLog.flush(finalMessages)
 			if finalTranscriptErr != nil {
-				transcriptPersistenceErr = fmt.Errorf("persist final transcript checkpoint: %w", finalTranscriptErr)
+				commitErr = fmt.Errorf("persist final transcript checkpoint: %w", finalTranscriptErr)
 			} else {
 				var graph *projectGraphCheckpointStore
 				if turnKernel.kind() == queryKernelProjectGraph {
@@ -1605,10 +1482,10 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 				if isGraphResume {
 					decisionID = initialRuntimeItemID
 				}
-				transcriptPersistenceErr = e.checkpointTurnEnd(queryCtx, end, finalMessages, graph, inputCoordinator, decisionID)
+				commitErr = e.checkpointTurnEnd(queryCtx, end, finalMessages, graph, inputCoordinator, decisionID)
 			}
-			if transcriptPersistenceErr != nil {
-				end = end.persistenceFailure(transcriptPersistenceErr)
+			if commitErr != nil {
+				end = end.persistenceFailure(commitErr)
 			}
 
 			// A full repair cannot fit an oversized record either. Do not
@@ -1622,12 +1499,12 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			if !oversized {
 				e.messages = finalMessages
 			}
-			e.transcriptCheckpointRequired = transcriptPersistenceErr != nil
+			e.transcriptCheckpointRequired = commitErr != nil
 			e.mu.Unlock()
 
-			if isGraphResume && initialRuntimeItemID != "" && transcriptPersistenceErr != nil {
+			if isGraphResume && initialRuntimeItemID != "" && commitErr != nil {
 				// Never turn an uncertain dispatch back into permission to execute.
-				e.blockRuntimeInput(inputCoordinator, transcriptPersistenceErr)
+				e.blockRuntimeInput(inputCoordinator, commitErr)
 			}
 		}
 
@@ -1665,7 +1542,7 @@ func (e *QueryEngine) submitMessageWithRuntimeItem(
 			})
 		}
 
-		if initialRuntimeItemID != "" && transcriptPersistenceErr == nil && goalAnswer == nil {
+		if initialRuntimeItemID != "" && commitErr == nil && goalAnswer == nil {
 			emitter.Emit(QueryEvent{
 				Type: EventCommandLifecycle,
 				CommandLifecycle: &CommandLifecycleEvent{
