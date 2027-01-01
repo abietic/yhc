@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/abietic/yhc/engine/commands"
 	"github.com/abietic/yhc/engine/plugins"
 	"github.com/abietic/yhc/engine/services"
+	"github.com/abietic/yhc/tools"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -287,5 +289,47 @@ func TestSessionActivityCloseDrainsBeforeCheckpoint(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() == 0 || background.stopped.Load() != 1 {
 		t.Fatalf("close checkpoint=%v err=%v stops=%d", info, err, background.stopped.Load())
+	}
+}
+
+// Once a durable owner has committed, activation is retry-only. Closing an
+// incomplete attempt must neither sync the preview nor restart its worker.
+func TestSessionActivityCloseAfterFailedActivation(t *testing.T) {
+	failure := errors.New("worker start failed")
+	bg := &sessionActivityBackgroundProbe{startErr: failure}
+	profile := sessionActivityProfile(t, &sessionActivitySuggestionProbe{}, bg)
+	cfg := sessionActivityConfig(t, profile, commands.EntrypointAppServer)
+	const target = "failed-activation"
+	writeP234aRestoreSource(t, cfg.TranscriptDir, target, cfg.CWD)
+	eng := NewRestoreStagingQueryEngine(cfg)
+	t.Cleanup(eng.Close)
+	if _, err := eng.ResumeSession(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.CommitRestoreStaging(); !errors.Is(err, failure) {
+		t.Fatalf("commit = %v", err)
+	}
+	if err := eng.AbortRestoreStaging(); !errors.Is(err, ErrRestoreStagingTransition) {
+		t.Fatalf("abort during incomplete commit = %v", err)
+	}
+	path := filepath.Join(cfg.TranscriptDir, target+".jsonl")
+	before := readP234aTranscript(t, path)
+	bg.startErr = nil
+	eng.Close()
+	eng.Close()
+	if err := eng.CommitRestoreStaging(); !errors.Is(err, ErrRestoreStagingTransition) {
+		t.Fatalf("commit after close = %v", err)
+	}
+	if err := eng.PrepareRestoreSessionMCP(t.Context(), []tools.SessionMCPServer{{}}); !errors.Is(err, ErrRestoreStagingTransition) {
+		t.Fatalf("prepare MCP after close = %v", err)
+	}
+	if err := eng.AbortRestoreStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if bg.started.Load() != 1 || bg.stopped.Load() != 1 || hasSessionBackground(eng) {
+		t.Fatalf("worker starts=%d stops=%d", bg.started.Load(), bg.stopped.Load())
+	}
+	if !bytes.Equal(before, readP234aTranscript(t, path)) {
+		t.Fatal("close rewrote an incompletely activated session")
 	}
 }

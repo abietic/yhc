@@ -123,8 +123,7 @@ func (e *QueryEngine) PrepareRestoreSessionMCP(
 	lifecycle := e.restoreStaging
 	lifecycle.mu.RLock()
 	defer lifecycle.mu.RUnlock()
-	if lifecycle.state != restoreStagingStateStaged ||
-		lifecycle.closeDecisionSet {
+	if lifecycle.state != restoreStagingStateStaged {
 		return fmt.Errorf(
 			"%w: restore staging owner is not available",
 			ErrRestoreStagingTransition,
