@@ -1878,25 +1878,25 @@ func (e *QueryEngine) Close() {
 	if e == nil {
 		return
 	}
-	persist := e.closePersistenceForLifecycle()
-	// Some hosts open the target ID before explicitly resuming it. If
-	// bootstrap already found an unresolved dispatch, its temporary state
-	// must not replace the source session's last durable metadata on close.
-	e.mu.Lock()
-	persist = persist && (e.inputCoordinator != nil || e.inputCoordinatorErr == nil) &&
-		!errors.Is(e.inputCoordinatorErr, ErrToolExecutionUncertain) &&
-		!errors.Is(e.inputCoordinatorErr, errGraphResultsNotRecorded) &&
-		!errors.Is(e.inputCoordinatorErr, errGraphTurnCommit) &&
-		(e.inputCoordinator == nil || !e.inputCoordinator.stale.Load())
-	if !persist {
-		e.pendingRestoreActivation = nil
-	}
-	e.mu.Unlock()
-	e.closeWithPersistence(persist)
+	e.closeWithPersistence(e.restoreStaging.closeForPersistence())
 }
 
 func (e *QueryEngine) closeWithPersistence(persist bool) {
 	e.closeOnce.Do(func() {
+		// Some hosts open the target ID before explicitly resuming it. If
+		// bootstrap already found an unresolved dispatch, its temporary state
+		// must not replace the source session's last durable metadata on close.
+		e.mu.Lock()
+		persist = persist && (e.inputCoordinator != nil || e.inputCoordinatorErr == nil) &&
+			!errors.Is(e.inputCoordinatorErr, ErrToolExecutionUncertain) &&
+			!errors.Is(e.inputCoordinatorErr, errGraphResultsNotRecorded) &&
+			!errors.Is(e.inputCoordinatorErr, errGraphTurnCommit) &&
+			(e.inputCoordinator == nil || !e.inputCoordinator.stale.Load())
+		if !persist {
+			e.pendingRestoreActivation = nil
+		}
+		e.mu.Unlock()
+
 		e.lifetime.persist = persist
 		if !persist {
 			defer e.closeActiveRecorder(false)

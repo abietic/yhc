@@ -24,10 +24,8 @@ const (
 )
 
 type restoreStagingLifecycle struct {
-	mu               sync.RWMutex
-	state            restoreStagingState
-	closeDecisionSet bool
-	closePersistence bool
+	mu    sync.RWMutex
+	state restoreStagingState
 }
 
 type restoreStagingActivation struct {
@@ -104,32 +102,20 @@ func (e *QueryEngine) beginRestoreLifecycle() (bool, func(), error) {
 	}
 }
 
-func (e *QueryEngine) closePersistenceForLifecycle() bool {
-	if e == nil || e.restoreStaging == nil {
+// A committed owner retains ordinary persistence. An incomplete commit may
+// already have advanced some durable owners. Seal it against retries without
+// another write and let the next process reconcile the remaining owners.
+func (l *restoreStagingLifecycle) closeForPersistence() bool {
+	if l == nil {
 		return true
 	}
-	lifecycle := e.restoreStaging
-	lifecycle.mu.Lock()
-	defer lifecycle.mu.Unlock()
-	if !lifecycle.closeDecisionSet {
-		lifecycle.closeDecisionSet = true
-		switch lifecycle.state {
-		case restoreStagingStateStaged:
-			lifecycle.state = restoreStagingStateAborted
-			lifecycle.closePersistence = false
-		case restoreStagingStateCommitting:
-			// A commit attempt may have durably advanced one of several
-			// monotonic recovery owners. Close performs no additional write;
-			// the next process reconciles the remaining owner.
-			lifecycle.state = restoreStagingStateAborted
-			lifecycle.closePersistence = false
-		case restoreStagingStateAborted:
-			lifecycle.closePersistence = false
-		case restoreStagingStateCommitted:
-			lifecycle.closePersistence = true
-		}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state == restoreStagingStateCommitted {
+		return true
 	}
-	return lifecycle.closePersistence
+	l.state = restoreStagingStateAborted
+	return false
 }
 
 // AbortRestoreStaging releases a pre-commit staging owner without invoking
@@ -150,25 +136,14 @@ func (e *QueryEngine) AbortRestoreStaging() error {
 			"%w: committed engine cannot abort persistence",
 			ErrRestoreStagingTransition,
 		)
-	case restoreStagingStateAborted:
-		lifecycle.mu.Unlock()
-		e.closeWithPersistence(false)
-		return nil
 	case restoreStagingStateCommitting:
 		lifecycle.mu.Unlock()
 		return fmt.Errorf(
 			"%w: staging commit has started; retry commit or close",
 			ErrRestoreStagingTransition,
 		)
-	case restoreStagingStateStaged:
+	case restoreStagingStateStaged, restoreStagingStateAborted:
 		lifecycle.state = restoreStagingStateAborted
-		if !lifecycle.closeDecisionSet {
-			lifecycle.closeDecisionSet = true
-			lifecycle.closePersistence = false
-		}
-		e.mu.Lock()
-		e.pendingRestoreActivation = nil
-		e.mu.Unlock()
 		lifecycle.mu.Unlock()
 		e.closeWithPersistence(false)
 		return nil
@@ -210,12 +185,6 @@ func (e *QueryEngine) CommitRestoreStaging() error {
 	default:
 		return fmt.Errorf(
 			"%w: unknown staging state",
-			ErrRestoreStagingTransition,
-		)
-	}
-	if lifecycle.closeDecisionSet {
-		return fmt.Errorf(
-			"%w: staging owner is closing",
 			ErrRestoreStagingTransition,
 		)
 	}
