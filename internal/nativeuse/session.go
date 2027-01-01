@@ -28,14 +28,6 @@ type helperRejectedError struct{ code string }
 func (e helperRejectedError) Error() string { return "native helper rejected request" }
 func (e helperRejectedError) Unwrap() error { return ErrHelperRejected }
 
-func helperCode(err error) string {
-	var rejected helperRejectedError
-	if errors.As(err, &rejected) {
-		return rejected.code
-	}
-	return ""
-}
-
 // helperCall is injected by the Desktop host.  dispatched is called exactly
 // when its request has been accepted for writing to the helper stdin.
 type helperCall func(context.Context, string, map[string]any, func()) (map[string]any, error)
@@ -436,38 +428,34 @@ func (s *session) previewFrameWithStatus(ctx context.Context, epoch int64, statu
 }
 
 func (s *session) callError(err error, dispatched bool) error {
-	// ComputerWindow checks these conditions before attempting the AX
-	// operation. "unsupported" can also mean that a write was attempted.
+	if rejected, ok := errors.AsType[helperRejectedError](err); ok && s.kind == "computer" {
+		// ComputerWindow rejects these requests before attempting an AX write.
+		switch rejected.code {
+		case "window":
+			return publicMessageError("The approved window is unavailable.")
+		case "access":
+			return publicMessageError("Accessibility permission is unavailable.")
+		case "screen":
+			return publicMessageError("Screen recording permission is unavailable.")
+		case "sensitive":
+			return publicMessageError("The approved window contains sensitive input.")
+		case "invalid":
+			return publicMessageError("The window request is invalid.")
+		case "stale":
+			return stale(s.kind)
+		case "unsupported":
+			// A failed AX write can also produce this code.
+			if !dispatched {
+				return publicMessageError("The requested window operation is unsupported.")
+			}
+		}
+	}
 	if dispatched {
-		if s.kind != "computer" {
-			return unknown(s.kind)
-		}
-		switch helperCode(err) {
-		case "stale", "window", "access", "sensitive", "invalid", "screen":
-		default:
-			return unknown(s.kind)
-		}
+		return unknown(s.kind)
 	}
 	if errors.Is(err, ErrHelperRejected) {
 		if s.kind == "computer" {
-			switch helperCode(err) {
-			case "window":
-				return publicMessageError("The approved window is unavailable.")
-			case "access":
-				return publicMessageError("Accessibility permission is unavailable.")
-			case "screen":
-				return publicMessageError("Screen recording permission is unavailable.")
-			case "sensitive":
-				return publicMessageError("The approved window contains sensitive input.")
-			case "unsupported":
-				return publicMessageError("The requested window operation is unsupported.")
-			case "invalid":
-				return publicMessageError("The window request is invalid.")
-			case "stale":
-				return stale(s.kind)
-			default:
-				return unavailable(s.kind)
-			}
+			return unavailable(s.kind)
 		}
 		return stale(s.kind)
 	}

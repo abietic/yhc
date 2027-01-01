@@ -43,6 +43,7 @@ async function withMount(bin, env, id, directory, run) {
     if (rejection) {
       assert.equal(result.isError, true);
       assert.match(part.text, rejection);
+      assert.equal(result._meta?.['io.github.abietic.yhc/outcomeUnknown'], undefined);
       return;
     }
     assert.ok(!result.isError);
@@ -127,13 +128,12 @@ async function exerciseNative({root, paths, compiled, signal, receipt, phase}) {
       phase('native-replacement');
       const last = await observe();
       await editor('replace');
-      // Once dispatched, the bridge deliberately reports an unknown outcome.
-      // Independently check both windows and the loss of the original binding.
-      await write(last.args, /^Action outcome unknown[.] Observe before another action[.]$/);
+      // Swift verifies the original window before attempting the AX write.
+      await write(last.args, /^(The approved window is unavailable|Observe the window again before acting)\.$/);
       await expectGone();
       await editor('verify');
       assert.deepEqual(fixture.readField(), {value:'agent', changes:1});
-      report.replacementOutcome = 'unknown';
+      report.replacementOutcome = 'rejected';
       report.originalUnavailable = true;
       report.replacementUnchanged = true;
       report.changes = 1;

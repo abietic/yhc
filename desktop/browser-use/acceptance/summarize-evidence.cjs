@@ -47,7 +47,8 @@ function workbenchOK(report) {
 function ownershipOK({native, handoff}) {
   return allTrue(native,'oldAuthorizationRejected','pairedReadback','replayRejected',
     'originalUnavailable','replacementUnchanged','socketsRemoved') && native.changes === 1 &&
-    native.foregroundCharacters > 0 && allTrue(handoff,'writeBlocked','staleResumeRejected') &&
+    native.replacementOutcome === 'rejected' && native.foregroundCharacters > 0 &&
+    allTrue(handoff,'writeBlocked','staleResumeRejected') &&
     handoff.approvals === 2 && JSON.stringify(handoff.epochs) === '[0,1,2]';
 }
 
