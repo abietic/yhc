@@ -2,11 +2,14 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/abietic/yhc/engine/compact"
@@ -279,4 +282,142 @@ func waitForCondition(t *testing.T, timeout time.Duration, fn func() bool) {
 	if !fn() {
 		t.Fatalf("condition not met within %v", timeout)
 	}
+}
+
+func TestBackgroundServicesCoalesceWhileBusy(t *testing.T) {
+	for _, activity := range []scheduling.Activity{scheduling.MemoryUpdate, scheduling.Extraction, scheduling.Dream} {
+		t.Run(string(activity), func(t *testing.T) {
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				var calls []string
+				unblock := make(chan struct{})
+				service := NewBackgroundServices(BackgroundServicesConfig{
+					TranscriptDir: dir, SessionID: "current",
+					Policy: scheduling.Policy{Allow: func(a scheduling.Activity) bool { return a == activity }},
+					ModelFn: func(ctx context.Context, _ string, messages []string) (string, error) {
+						calls = append(calls, messages[0])
+						if len(calls) == 1 {
+							select {
+							case <-unblock:
+							case <-ctx.Done():
+							}
+						}
+						return "", errors.New("provider failed")
+					},
+				})
+				service.dream.minSessions = 1
+				service.dream.scanInterval = 0
+				service.Start()
+				defer service.Stop()
+				record := func(value string) {
+					messages := []string{value, "two", "three"}
+					switch activity {
+					case scheduling.MemoryUpdate:
+						n := 10
+						if value == "first" {
+							n = 5
+						}
+						for range n {
+							service.RecordToolCall(messages)
+						}
+					case scheduling.Dream:
+						if err := os.WriteFile(filepath.Join(dir, "past.jsonl"), []byte(value), 0o600); err != nil {
+							t.Fatal(err)
+						}
+						service.RecordTurn(messages)
+					case scheduling.Extraction:
+						service.RecordTurn(messages)
+					}
+					messages[0] = "mutated"
+					synctest.Wait()
+				}
+				record("first")
+				record("superseded")
+				record("latest")
+				if !slices.Equal(calls, []string{"first"}) {
+					t.Fatalf("overlapping calls = %v", calls)
+				}
+				close(unblock)
+				synctest.Wait()
+				record("after idle")
+				if !slices.Equal(calls, []string{"first", "latest", "after idle"}) {
+					t.Fatalf("calls = %v", calls)
+				}
+			})
+		})
+	}
+}
+
+func TestBackgroundServicesStopDropsPendingWork(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "past.jsonl"), []byte("previous"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var started, finished atomic.Int32
+		service := NewBackgroundServices(BackgroundServicesConfig{
+			TranscriptDir: dir, SessionID: "current",
+			ModelFn: func(ctx context.Context, _ string, _ []string) (string, error) {
+				started.Add(1)
+				<-ctx.Done()
+				finished.Add(1)
+				return "", ctx.Err()
+			},
+		})
+		service.dream.minSessions = 1
+		service.dream.scanInterval = 0
+		record := func(n int) {
+			messages := []string{"one", "two", "three"}
+			for range n {
+				service.RecordToolCall(messages)
+			}
+			service.RecordTurn(messages)
+			synctest.Wait()
+		}
+		service.Start()
+		record(5)
+		record(10)
+		if started.Load() != 3 || finished.Load() != 0 {
+			t.Errorf("busy starts=%d finishes=%d", started.Load(), finished.Load())
+		}
+		service.Stop()
+		if finished.Load() != 3 {
+			t.Fatalf("joined %d calls", finished.Load())
+		}
+		record(10)
+		if started.Load() != 3 {
+			t.Fatalf("ran work after stop, starts=%d", started.Load())
+		}
+	})
+}
+
+func TestBackgroundServicesEmptyMemoryUpdateReplacesPending(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		unblock := make(chan struct{})
+		service := NewBackgroundServices(BackgroundServicesConfig{
+			ModelFn: func(context.Context, string, []string) (string, error) {
+				calls.Add(1)
+				<-unblock
+				return "", nil
+			},
+		})
+		service.Start()
+		defer service.Stop()
+		for range 5 {
+			service.RecordToolCall([]string{"first"})
+		}
+		synctest.Wait()
+		for range 10 {
+			service.RecordToolCall([]string{"pending"})
+		}
+		for range 10 {
+			service.RecordToolCall(nil)
+		}
+		close(unblock)
+		synctest.Wait()
+		if calls.Load() != 1 {
+			t.Fatalf("dispatched an empty or superseded update, calls=%d", calls.Load())
+		}
+	})
 }

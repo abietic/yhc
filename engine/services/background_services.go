@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -462,21 +463,26 @@ func (s *AutoDreamService) readSessionSummary(sessionID string) (string, error) 
 // BackgroundServices manages the lifecycle of all background services.
 // It starts with the engine and stops on engine close.
 type BackgroundServices struct {
-	mu             sync.Mutex
-	ctx            context.Context
-	cancel         context.CancelFunc
-	wg             sync.WaitGroup
-	memory         *SessionMemoryService
-	extract        *ExtractMemoriesService
-	dream          *AutoDreamService
-	policy         scheduling.Policy
-	running        bool
-	memoryWorker   bool
-	memoryPending  []string
-	extractWorker  bool
-	extractPending []string
-	dreamWorker    bool
-	dreamPending   bool
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	memory  *SessionMemoryService
+	extract *ExtractMemoriesService
+	dream   *AutoDreamService
+	policy  scheduling.Policy
+	running bool
+
+	memoryJob  backgroundJob
+	extractJob backgroundJob
+	dreamJob   backgroundJob
+}
+
+// Each activity has one worker and at most one replacement. Both fields
+// belong to BackgroundServices.mu. The worker never holds it during I/O.
+type backgroundJob struct {
+	active  bool
+	pending func()
 }
 
 // BackgroundServicesConfig holds configuration for background services.
@@ -532,9 +538,9 @@ func (bs *BackgroundServices) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	bs.running = false
-	bs.memoryPending = nil
-	bs.extractPending = nil
-	bs.dreamPending = false
+	bs.memoryJob.pending = nil
+	bs.extractJob.pending = nil
+	bs.dreamJob.pending = nil
 	bs.cancel()
 	bs.mu.Unlock()
 	done := make(chan struct{})
@@ -559,126 +565,68 @@ func (bs *BackgroundServices) RecordToolCall(messages []string) {
 	if !running || mem == nil || !mem.recordToolCall() {
 		return
 	}
-	bs.queueMemoryUpdate(messages)
+	bs.queue(scheduling.MemoryUpdate, messages)
 }
 
 // RecordTurn schedules durable extraction and auto-dream checks at a natural
 // turn boundary. Both jobs are coalesced and owned by the engine lifecycle.
 func (bs *BackgroundServices) RecordTurn(messages []string) {
-	bs.queueExtraction(messages)
-	bs.queueDream()
+	bs.queue(scheduling.Extraction, messages)
+	bs.queue(scheduling.Dream, nil)
 }
 
-func cloneStrings(values []string) []string {
-	return append([]string(nil), values...)
-}
-
-func (bs *BackgroundServices) queueMemoryUpdate(messages []string) {
-	if !bs.policy.Allows(scheduling.MemoryUpdate) {
+func (bs *BackgroundServices) queue(activity scheduling.Activity, messages []string) {
+	if !bs.policy.Allows(activity) {
 		return
 	}
 	bs.mu.Lock()
-	if !bs.running || bs.memory == nil {
-		bs.mu.Unlock()
+	defer bs.mu.Unlock()
+	if !bs.running {
 		return
 	}
-	bs.memoryPending = cloneStrings(messages)
-	if bs.memoryWorker {
-		bs.mu.Unlock()
-		return
-	}
-	bs.memoryWorker = true
-	bs.wg.Add(1)
-	bs.mu.Unlock()
-	go bs.runMemoryUpdates()
-}
 
-func (bs *BackgroundServices) runMemoryUpdates() {
-	defer bs.wg.Done()
-	for {
-		bs.mu.Lock()
-		if !bs.running || len(bs.memoryPending) == 0 {
-			bs.memoryWorker = false
-			bs.mu.Unlock()
+	switch activity {
+	case scheduling.MemoryUpdate:
+		if len(messages) == 0 {
+			// An empty update supersedes any pending snapshot.
+			bs.memoryJob.pending = nil
 			return
 		}
-		messages := bs.memoryPending
-		bs.memoryPending = nil
-		memory := bs.memory
-		bs.mu.Unlock()
-		memory.update(bs.ctx, messages)
-	}
-}
-
-func (bs *BackgroundServices) queueExtraction(messages []string) {
-	if !bs.policy.Allows(scheduling.Extraction) {
-		return
-	}
-	bs.mu.Lock()
-	if !bs.running || bs.extract == nil || len(messages) < 3 {
-		bs.mu.Unlock()
-		return
-	}
-	bs.extractPending = cloneStrings(messages)
-	if bs.extractWorker {
-		bs.mu.Unlock()
-		return
-	}
-	bs.extractWorker = true
-	bs.wg.Add(1)
-	bs.mu.Unlock()
-	go bs.runExtractions()
-}
-
-func (bs *BackgroundServices) runExtractions() {
-	defer bs.wg.Done()
-	for {
-		bs.mu.Lock()
-		if !bs.running || len(bs.extractPending) == 0 {
-			bs.extractWorker = false
-			bs.mu.Unlock()
+		snapshot := slices.Clone(messages)
+		bs.scheduleLocked(&bs.memoryJob, func() { bs.memory.update(bs.ctx, snapshot) })
+	case scheduling.Extraction:
+		if bs.extract == nil || len(messages) < 3 {
 			return
 		}
-		messages := bs.extractPending
-		bs.extractPending = nil
-		extract := bs.extract
-		bs.mu.Unlock()
-		_ = extract.Extract(bs.ctx, messages)
-	}
-}
-
-func (bs *BackgroundServices) queueDream() {
-	if !bs.policy.Allows(scheduling.Dream) {
-		return
-	}
-	bs.mu.Lock()
-	if !bs.running || bs.dream == nil {
-		bs.mu.Unlock()
-		return
-	}
-	bs.dreamPending = true
-	if bs.dreamWorker {
-		bs.mu.Unlock()
-		return
-	}
-	bs.dreamWorker = true
-	bs.wg.Add(1)
-	bs.mu.Unlock()
-	go bs.runDreams()
-}
-
-func (bs *BackgroundServices) runDreams() {
-	defer bs.wg.Done()
-	for {
-		bs.mu.Lock()
-		if !bs.running || !bs.dreamPending {
-			bs.dreamWorker = false
-			bs.mu.Unlock()
-			return
+		snapshot := slices.Clone(messages)
+		bs.scheduleLocked(&bs.extractJob, func() { _ = bs.extract.Extract(bs.ctx, snapshot) })
+	case scheduling.Dream:
+		if bs.dream != nil {
+			bs.scheduleLocked(&bs.dreamJob, func() { _ = bs.dream.RunIfDue(bs.ctx) })
 		}
-		bs.dreamPending = false
-		dream := bs.dream
-		bs.mu.Unlock()
-		_ = dream.RunIfDue(bs.ctx)
 	}
+}
+
+func (bs *BackgroundServices) scheduleLocked(job *backgroundJob, run func()) {
+	job.pending = run
+	if job.active {
+		return
+	}
+	job.active = true
+	// Register before Shutdown can start waiting. Shutdown clears pending
+	// work under the same lock, leaving only an in-flight call to join.
+	bs.wg.Go(func() {
+		for {
+			bs.mu.Lock()
+			next := job.pending
+			if next == nil {
+				job.active = false
+				bs.mu.Unlock()
+				return
+			}
+			job.pending = nil
+			bs.mu.Unlock()
+			next()
+		}
+	})
 }
