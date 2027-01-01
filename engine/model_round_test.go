@@ -665,3 +665,49 @@ func TestP135c1ProjectGraphPreservesModelFailuresAndWithheldTerminal(t *testing.
 		})
 	}
 }
+
+func TestModelRoundOnlyUsesReasoningFromAdmittedRoute(t *testing.T) {
+	identity := &modelCallIdentity{
+		Role: "main", Selector: "primary", Profile: "primary", Provider: "agenticopenai",
+		APIModel: "gpt-4o", Reasoning: "high",
+	}
+	for _, tc := range []struct {
+		name, selector                  string
+		identity                        *modelCallIdentity
+		recovery                        mediaRecoveryAttempt
+		role, profile, provider, effort string
+	}{
+		{"unbound", "custom", nil, mediaRecoveryAttemptNone, "", "", "", "low"},
+		{"bound alias", "gpt-4o", identity, mediaRecoveryAttemptNone, "main", "primary", "agenticopenai", "high"},
+		{"different route", "other", identity, mediaRecoveryAttemptNone, "main", "", "", ""},
+		{"same route recovery", "primary", identity, mediaRecoveryAttemptSelected, "main", "primary", "agenticopenai", "high"},
+		{"media fallback alias", "gpt-4o", identity, mediaRecoveryAttemptFallback, "main", "", "", ""},
+		{"unbound media fallback", "custom", nil, mediaRecoveryAttemptFallback, "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &p135c1RequestRecorder{call: func(_ int, _ execution.CallModelOptions) (*execution.CallModelResult, error) {
+				return &execution.CallModelResult{StreamReader: schema.StreamReaderFromArray([]*schema.Message{
+					{Role: schema.Assistant, Content: "done", ResponseMeta: &schema.ResponseMeta{FinishReason: "stop"}},
+				})}, nil
+			}}
+			result := runCanonicalModelRound(t.Context(), canonicalModelRoundInput{
+				params:         QueryParams{ChatModel: &canonicalScriptModel{}, modelCall: tc.identity, FallbackModel: "legacy"},
+				deps:           &QueryDeps{CallModel: recorder.callModel},
+				toolUseContext: &ToolUseContext{Options: &ToolUseOptions{MainLoopModel: "primary", EffortValue: "low"}},
+				modelOverride:  tc.selector, mediaRecoveryAttempt: tc.recovery,
+				messagesForQuery: []*schema.Message{schema.UserMessage("question")},
+				yield:            func(QueryEvent) {},
+			})
+			requests := recorder.snapshot()
+			if result.terminal != nil || len(requests) != 1 {
+				t.Fatalf("terminal=%v calls=%d", result.terminal, len(requests))
+			}
+			got := requests[0].options
+			if got.Model != tc.selector || got.ModelRole != tc.role || got.ModelProfile != tc.profile ||
+				got.Provider != tc.provider || got.EffortValue != tc.effort || got.FallbackModel != "" {
+				t.Fatalf("model=%q role=%q profile=%q provider=%q effort=%q fallback=%q", got.Model,
+					got.ModelRole, got.ModelProfile, got.Provider, got.EffortValue, got.FallbackModel)
+			}
+		})
+	}
+}

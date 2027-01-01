@@ -109,7 +109,7 @@ func runCanonicalModelRound(
 	var thinkingConfig *ThinkingConfig
 	toolChoice := ""
 	forcedToolName := ""
-	currentModel := ""
+	selectedModel := ""
 	isNonInteractive := false
 	effortValue := ""
 	if result.toolUseContext != nil && result.toolUseContext.Options != nil {
@@ -117,31 +117,17 @@ func runCanonicalModelRound(
 		thinkingConfig = result.toolUseContext.Options.ThinkingConfig
 		toolChoice = result.toolUseContext.Options.ToolChoice
 		forcedToolName = result.toolUseContext.Options.ForcedToolName
-		currentModel = getRuntimeMainLoopModel(result.toolUseContext.Options, result.messagesForQuery)
+		selectedModel = getRuntimeMainLoopModel(result.toolUseContext.Options, result.messagesForQuery)
 		isNonInteractive = result.toolUseContext.Options.IsNonInteractiveSession
 		effortValue = result.toolUseContext.Options.EffortValue
 	}
 	if override := strings.TrimSpace(input.modelOverride); override != "" {
-		currentModel = override
+		selectedModel = override
 	}
 	visibility := input.params.RuntimeProfile.ToolVisibilityProvider()
 	if name := strings.TrimSpace(forcedToolName); name != "" && visibility != nil && !visibility(name) {
 		result.terminal = &Terminal{Reason: TerminalModelError, Err: fmt.Errorf("forced tool %q is hidden by the configured tool visibility policy", name)}
 		return result
-	}
-	modelRole := ""
-	modelProfile := ""
-	modelProvider := ""
-	modelEffort := effortValue
-	if identity := input.params.modelCall; identity != nil {
-		modelRole = identity.Role
-		if modelCallIdentityMatches(identity, currentModel) {
-			modelProfile = identity.Profile
-			modelProvider = identity.Provider
-			modelEffort = identity.Reasoning
-		} else {
-			modelEffort = ""
-		}
 	}
 
 	modelCtx := ctx
@@ -153,47 +139,40 @@ func runCanonicalModelRound(
 		modelCtx = input.cancellationChain.ModelContext()
 	}
 
-	callOpts := execution.CallModelOptions{
+	baseOpts := execution.CallModelOptions{
 		BindEmptyTools:   visibility != nil,
-		SystemPrompt:     input.fullSystemPrompt,
 		UserContext:      input.userContext,
 		ThinkingConfig:   toExecutionThinkingConfig(thinkingConfig),
-		Tools:            toolInfos,
 		Signal:           modelCtx,
-		Model:            currentModel,
-		Provider:         modelProvider,
-		ModelRole:        modelRole,
-		ModelProfile:     modelProfile,
+		Model:            selectedModel,
 		ToolChoice:       toolChoice,
 		ForcedToolName:   forcedToolName,
 		IsNonInteractive: isNonInteractive,
-		FallbackModel:    input.params.FallbackModel,
 		QuerySource:      string(input.params.QuerySource),
 		QueryTracking:    toExecutionQueryTracking(input.queryTracking),
 		AgentID:          getAgentID(result.toolUseContext),
 		SessionID:        getSessionID(input.params, result.toolUseContext),
 		SkipCacheWrite:   input.params.SkipCacheWrite,
 		MaxOutputTokens:  input.maxOutputTokensOverride,
-		EffortValue:      modelEffort,
+		EffortValue:      effortValue,
 		ProviderUsage:    input.deps.ProviderUsage,
 	}
 	if cap := input.params.modelOutputTokenLimit; cap > 0 &&
-		(callOpts.MaxOutputTokens == nil || *callOpts.MaxOutputTokens > cap) {
-		callOpts.MaxOutputTokens = &cap
+		(baseOpts.MaxOutputTokens == nil || *baseOpts.MaxOutputTokens > cap) {
+		baseOpts.MaxOutputTokens = &cap
 	}
 	if input.usageLogicalRoundID != "" {
-		callOpts.UsageLogicalRoundID = input.usageLogicalRoundID
+		baseOpts.UsageLogicalRoundID = input.usageLogicalRoundID
 	} else if input.deps.ProviderUsage != nil {
-		callOpts.UsageLogicalRoundID = input.deps.ProviderUsage.NewLogicalRoundID()
+		baseOpts.UsageLogicalRoundID = input.deps.ProviderUsage.NewLogicalRoundID()
 	}
-	result.usageLogicalRoundID = callOpts.UsageLogicalRoundID
-	initialModel := currentModel
+	result.usageLogicalRoundID = baseOpts.UsageLogicalRoundID
 	if input.params.TaskBudget != nil {
-		callOpts.TaskBudget = &execution.TaskBudget{
+		baseOpts.TaskBudget = &execution.TaskBudget{
 			Total: input.params.TaskBudget.Total,
 		}
 		if input.taskBudgetRemaining != nil {
-			callOpts.TaskBudget.Remaining = input.taskBudgetRemaining
+			baseOpts.TaskBudget.Remaining = input.taskBudgetRemaining
 		}
 	}
 
@@ -276,7 +255,6 @@ func runCanonicalModelRound(
 		routeGuard = input.params.promptRouteGuard
 	}
 	dispatchGuard := input.params.modelDispatchGuard
-	callOpts.FallbackModel = ""
 	coordinator, coordinatorErr := newModelAttemptCoordinator(
 		input.params,
 		modelFailoverRequest{
@@ -284,7 +262,7 @@ func runCanonicalModelRound(
 			systemPrompt: immutableSystemPrompt,
 			toolInfos:    immutableToolInfos,
 		},
-		callOpts.UsageLogicalRoundID,
+		baseOpts.UsageLogicalRoundID,
 		input.deps.UUID,
 	)
 	if coordinatorErr != nil {
@@ -346,12 +324,11 @@ func runCanonicalModelRound(
 		result.shouldPreventContinuation = input.shouldPreventContinuation
 		result.withheldError = nil
 		result.withheldReason = ""
+
+		callOpts := baseOpts
+		input.bindAttemptRoute(&callOpts, activeAttempt)
+		currentModel := callOpts.Model
 		if activeAttempt != nil {
-			currentModel = activeAttempt.candidate.call.Selector
-			modelRole = string(activeAttempt.candidate.call.Role)
-			modelProfile = activeAttempt.candidate.call.ProfileID
-			modelProvider = activeAttempt.candidate.call.Provider
-			modelEffort = activeAttempt.candidate.call.ReasoningEffort
 			preparedMessagesForCall, cloneErr = cloneModelRequestMessages(
 				immutablePreparedMessages,
 			)
@@ -437,24 +414,10 @@ func runCanonicalModelRound(
 				}
 			}
 		}
-		callOpts.Model = currentModel
-		callOpts.ModelRole = modelRole
-		callOpts.ModelProfile = modelProfile
-		callOpts.Provider = modelProvider
-		callOpts.EffortValue = modelEffort
-		if activeAttempt == nil &&
-			(currentModel != initialModel ||
-				input.mediaRecoveryAttempt == mediaRecoveryAttemptFallback) {
-			// The active-model capability gate does not authorize a fallback
-			// provider. A fallback is therefore sent without provider-specific
-			// reasoning effort unless a future resolver proves that route too.
-			callOpts.EffortValue = ""
-			callOpts.Provider = ""
-			callOpts.ModelProfile = ""
-		}
+		supportsImages := modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt)
 		if name := strings.TrimSpace(forcedToolName); name != "" &&
 			tools.IsDesktopScreenshotTool(name) &&
-			!modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt) {
+			!supportsImages {
 			result.terminal = &Terminal{
 				Reason: TerminalModelError,
 				Err:    fmt.Errorf("forced tool %q requires a model route that supports images", name),
@@ -524,15 +487,13 @@ func runCanonicalModelRound(
 						restoreErr,
 					)
 				}
-				if !modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt) {
+				if !supportsImages {
 					dispatchToolInfos = filterDesktopScreenshotTools(dispatchToolInfos)
 				}
 				if !replyOnly && forcedToolName == "" && (toolChoice == "" || toolChoice == "auto") {
 					dispatchSystemPrompt = desktopTransferPrompt(dispatchSystemPrompt, dispatchToolInfos, input.confirmedReadback)
 				}
 				dispatchCallOpts := callOpts
-				dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
-				dispatchCallOpts.Tools = dispatchToolInfos
 				if len(immutableToolInfos) > 0 && len(dispatchToolInfos) == 0 {
 					dispatchCallOpts.BindEmptyTools = true
 				}
@@ -541,14 +502,14 @@ func runCanonicalModelRound(
 						"Confirmed window readback": "Recover the interrupted reply using the existing tool results. Report the observed value and identify any remaining work. Only a text answer is available.",
 					})
 					dispatchToolInfos = nil
-					dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
-					dispatchCallOpts.Tools = nil
 					dispatchCallOpts.BindEmptyTools = true
 					dispatchCallOpts.ToolChoice = ""
 					if retryIndex == 0 {
 						retryIndex = 1
 					}
 				}
+				dispatchCallOpts.SystemPrompt = dispatchSystemPrompt
+				dispatchCallOpts.Tools = dispatchToolInfos
 				if activeAttempt != nil {
 					activeAttempt.retries = retryIndex
 					dispatchCallOpts.UsageLogicalRequestID = coordinator.logicalRequestID
@@ -907,11 +868,39 @@ func runCanonicalModelRound(
 			}
 		}
 		result.attemptedModel = currentModel
-		result.mediaSupported = modelRoundSupportsImages(currentModel, input.params.modelCall, activeAttempt)
+		result.mediaSupported = supportsImages
 		if activeAttempt != nil {
 			coordinator.commit(input.yield, activeAttempt)
 		}
 		return result
+	}
+}
+
+// Bind each attempt from the original request. A media fallback retains the
+// logical role but cannot inherit the primary route's reasoning settings.
+func (input *canonicalModelRoundInput) bindAttemptRoute(opts *execution.CallModelOptions, attempt *activeModelAttempt) {
+	if attempt != nil {
+		call := &attempt.candidate.call
+		opts.Model = call.Selector
+		opts.ModelRole = string(call.Role)
+		opts.ModelProfile = call.ProfileID
+		opts.Provider = call.Provider
+		opts.EffortValue = call.ReasoningEffort
+		return
+	}
+	identity := input.params.modelCall
+	if identity != nil {
+		opts.ModelRole = identity.Role
+	}
+	switch {
+	case input.mediaRecoveryAttempt == mediaRecoveryAttemptFallback:
+		opts.EffortValue = ""
+	case modelCallIdentityMatches(identity, opts.Model):
+		opts.ModelProfile = identity.Profile
+		opts.Provider = identity.Provider
+		opts.EffortValue = identity.Reasoning
+	case identity != nil:
+		opts.EffortValue = ""
 	}
 }
 
