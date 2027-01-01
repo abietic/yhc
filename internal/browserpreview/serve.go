@@ -364,11 +364,11 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 		server.AddTool(item, func(call context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			args := map[string]any{}
 			if len(request.Params.Arguments) > 0 && json.Unmarshal(request.Params.Arguments, &args) != nil || len(args) != len(definition.keys) {
-				return yhcmcp.BridgeError(item, errors.New("Invalid browser tool arguments.")), nil
+				return yhcmcp.BridgeRejection("Invalid browser tool arguments."), nil
 			}
 			for _, key := range definition.keys {
 				if !validArgument(key, args[key]) {
-					return yhcmcp.BridgeError(item, errors.New("Invalid browser tool arguments.")), nil
+					return yhcmcp.BridgeRejection("Invalid browser tool arguments."), nil
 				}
 			}
 			value, callErr := worker.call(call, definition.name, args)
@@ -379,7 +379,7 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 				encoded, _ := value["data"].(string)
 				data, decodeErr := base64.StdEncoding.DecodeString(encoded)
 				if decodeErr != nil || len(data) == 0 || len(data) > 5*1024*1024 {
-					return yhcmcp.BridgeError(item, errors.New("Browser screenshot is unavailable.")), nil
+					return yhcmcp.BridgeRejection("Browser screenshot is unavailable."), nil
 				}
 				guide := &mcp.TextContent{Text: "Read visual details and text drawn in images or on a canvas directly from the attached image. Use the current observe result for document text (content), live output (status), and control references (elements). Keep page access within the shared browser tools."}
 				content := []mcp.Content{&mcp.ImageContent{MIMEType: "image/png", Data: data}, guide}
@@ -393,7 +393,7 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 			}
 			data, encodeErr := json.Marshal(value)
 			if encodeErr != nil {
-				return yhcmcp.BridgeError(item, errors.New("Browser operation unavailable.")), nil
+				return yhcmcp.BridgeRejection("Browser operation unavailable."), nil
 			}
 			result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 			if definition.name == "close" {
