@@ -2,21 +2,22 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
+import { createInspectorRequests } from '../../internal/webui/assets/workbench_panels.mjs';
 import {
   backendAvailable, initialState, reducer, retainedClosedDescriptor,
 } from '../../internal/webui/assets/state.mjs';
 
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 const actions = source.slice(source.indexOf('async function selectSession(id)'), source.indexOf('function updateDraft(value)'));
-const bind = new Function('state', 'reducer', 'backendAvailable', 'retainedClosedDescriptor', 'api', 'startedStreams', 'loadTranscript', `
+const bind = new Function('state', 'reducer', 'backendAvailable', 'retainedClosedDescriptor', 'api', 'startedStreams', 'loadTranscript', 'loadInspector = () => {}', `
   const drafts = { forget() {} };
   const closingSessions = new Map();
-  const inspectorView = 'activity';
+  let inspectorView = 'activity';
   const requestConfirmation = async () => true;
   function dispatch(action) { state = reducer(state, action); }
   const streams = { start(id) { startedStreams.push(id); }, stop() {} };
   ${actions}
-  return { selectSession, closeSession, dispatch, getState: () => state };
+  return { selectSession, closeSession, dispatch, getState: () => state, showPanel(panel) { inspectorView = panel; } };
 `);
 
 function fixture() {
@@ -83,4 +84,36 @@ test('a close error drops the deferred selection without touching the live sessi
   await f.selectSession('a');
   assert.deepEqual(f.streams, ['a']);
   assert.deepEqual(f.loads, []);
+});
+
+test('a late Changes result cannot reopen Tasks and close a newly selected task detail', async () => {
+  const review = Promise.withResolvers();
+  const calls = [];
+  let detailOpen = false;
+  const load = createInspectorRequests({
+    getState: () => app.getState(),
+    dispatch: action => app.dispatch(action),
+    request(op) {
+      calls.push(op);
+      if (op === 'reviewDiff') return review.promise;
+      return {
+        session_id: 'a', available: true, board_id: 'b1', revision: { board: '1', runtime: '2' },
+        work_items: [], executions: [], links: [], attention: [], diagnostics: [], hidden: {},
+      };
+    },
+    closeDetail: () => { detailOpen = false; },
+    ignoreWhitespace: () => false,
+  });
+  const state = reducer(initialState(), { type: 'SESSION_UPSERT', session: { id: 'a', live: true, status: 'idle' } });
+  const app = bind(state, reducer, backendAvailable, retainedClosedDescriptor, null, [], null, load);
+  app.showPanel('changes');
+  const selection = app.selectSession('a');
+  app.showPanel('tasks');
+  await load('tasks');
+  assert.equal(app.getState().sessions.a.tasks.status, 'ready');
+  detailOpen = true;
+  review.resolve({ sources: [] });
+  await selection;
+  assert.equal(app.getState().sessions.a.review.status, 'ready');
+  assert.deepEqual({ calls, detailOpen }, { calls: ['reviewDiff', 'getTaskExplorer'], detailOpen: true });
 });
