@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	yhcmcp "github.com/abietic/yhc/engine/mcp"
 )
 
 func helper(responses map[string]map[string]any, block chan struct{}, dispatched *int) helperCall {
@@ -102,7 +104,7 @@ func TestHelperRejectionAtDispatch(t *testing.T) {
 						want = unknown(kind).Error()
 					}
 					got := s.callError(err, sent)
-					if _, ok := errors.AsType[unknownOutcomeError](got); ok != uncertain || got.Error() != want {
+					if _, ok := errors.AsType[yhcmcp.UnknownOutcomeError](got); ok != uncertain || got.Error() != want {
 						t.Errorf("%s dispatched=%t: got %T %q, want %q (unknown=%t)", kind, sent, got, got, want, uncertain)
 					}
 				}

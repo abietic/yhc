@@ -154,38 +154,30 @@ func registerTools(server *mcp.Server, kind string, s *session) {
 		server.AddTool(tool, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args map[string]any
 			if len(r.Params.Arguments) > 0 && json.Unmarshal(r.Params.Arguments, &args) != nil || len(args) != len(t.keys) {
-				return rejected("Invalid native tool arguments."), nil
+				return yhcmcp.BridgeRejection("Invalid native tool arguments."), nil
 			}
 			for _, k := range t.keys {
 				if _, ok := args[k].(string); !ok {
-					return rejected("Invalid native tool arguments."), nil
+					return yhcmcp.BridgeRejection("Invalid native tool arguments."), nil
 				}
 			}
 			value, err := s.tool(ctx, t.name, args)
 			if err != nil {
-				result := rejected(err.Error())
-				if _, unknown := errors.AsType[unknownOutcomeError](err); unknown {
-					result.Meta = mcp.Meta{yhcmcp.OutcomeUnknownMeta: true}
-				}
-				return result, nil
+				return yhcmcp.BridgeError(tool, err), nil
 			}
 			if t.name == "screenshot" {
 				encoded, _ := value["jpeg"].(string)
 				b, err := base64.StdEncoding.DecodeString(encoded)
 				if err != nil || len(b) == 0 {
-					return rejected("Computer window is unavailable."), nil
+					return yhcmcp.BridgeRejection("Computer window is unavailable."), nil
 				}
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{MIMEType: "image/jpeg", Data: b}, &mcp.TextContent{Text: "For text, use the shared window’s observe result and read the control’s value in elements. Observe again after an edit. A matching field value verifies the edit. Keep window access within the shared window tools."}}}, nil
 			}
 			data, err := json.Marshal(value)
 			if err != nil {
-				return rejected("Native operation unavailable."), nil
+				return yhcmcp.BridgeRejection("Native operation unavailable."), nil
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil
 		})
 	}
-}
-
-func rejected(message string) *mcp.CallToolResult {
-	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: message}}}
 }

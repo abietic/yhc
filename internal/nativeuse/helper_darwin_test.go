@@ -105,17 +105,7 @@ printf x >> '` + strings.ReplaceAll(journal, "'", "'\\''") + `'
 exit 1`
 	child, _ := fixtureHelper(t, script)
 	s := newSession("computer", child.call)
-	server := mcp.NewServer(&mcp.Implementation{Name: "native", Version: "1"}, nil)
-	registerTools(server, "computer", s)
-	ct, st := mcp.NewInMemoryTransports()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	go func() { _ = server.Run(ctx, st) }()
-	client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client, ctx := nativeTestClient(t, s)
 	observation, err := s.tool(ctx, "observe", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -138,5 +128,51 @@ exit 1`
 	}
 	if got, err := os.ReadFile(journal); err != nil || string(got) != "x" {
 		t.Fatalf("effects=%q: %v", got, err)
+	}
+}
+
+func nativeTestClient(t *testing.T, s *session) (*mcp.ClientSession, context.Context) {
+	t.Helper()
+	server := mcp.NewServer(&mcp.Implementation{Name: "native", Version: "1"}, nil)
+	registerTools(server, s.kind, s)
+	ct, st := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	go func() { _ = server.Run(ctx, st) }()
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client, ctx
+}
+
+func TestNativeTextEditLostAppendConsumesObservation(t *testing.T) {
+	var writes int
+	s := newSession("textedit", func(_ context.Context, action string, _ map[string]any, sent func()) (map[string]any, error) {
+		switch action {
+		case "observe":
+			return map[string]any{"revision": strings.Repeat("a", 64), "text": ""}, nil
+		case "append":
+			sent()
+			writes++
+			return nil, errUnavailable
+		}
+		return nil, errors.New("unexpected call")
+	})
+	client, ctx := nativeTestClient(t, s)
+	obs, err := s.tool(ctx, "observe_document", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &mcp.CallToolParams{Name: "append_text", Arguments: map[string]any{"revision": obs["revision"], "text": "once"}}
+	for _, unknown := range []bool{true, false} {
+		res, err := client.CallTool(ctx, req)
+		if err != nil || !res.IsError || (res.Meta["io.github.abietic.yhc/outcomeUnknown"] == true) != unknown {
+			t.Fatalf("unknown=%t: result=%+v err=%v", unknown, res, err)
+		}
+	}
+	if writes != 1 {
+		t.Fatalf("append writes=%d, want 1", writes)
 	}
 }

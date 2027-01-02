@@ -33,10 +33,6 @@ type response struct {
 	Fatal          bool           `json:"fatal"`
 }
 
-type unknownOutcomeError string
-
-func (e unknownOutcomeError) Error() string { return string(e) }
-
 type bridge struct {
 	cmd    *exec.Cmd
 	input  io.WriteCloser
@@ -210,7 +206,7 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 			// The worker only dispatches complete newline-delimited frames.
 			written <- errors.New("browser session is unavailable")
 		case writeErr != nil:
-			written <- unknownOutcomeError("browser session is unavailable")
+			written <- yhcmcp.UnknownOutcomeError("browser session is unavailable")
 		default:
 			written <- nil
 		}
@@ -223,9 +219,9 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 		}
 	case <-ctx.Done():
 		b.forceClose()
-		return nil, unknownOutcomeError("browser operation outcome unknown")
+		return nil, yhcmcp.UnknownOutcomeError("browser operation outcome unknown")
 	case <-b.done:
-		return nil, unknownOutcomeError("browser session is unavailable")
+		return nil, yhcmcp.UnknownOutcomeError("browser session is unavailable")
 	}
 	type received struct {
 		reply response
@@ -248,10 +244,10 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 	case got := <-next:
 		if !got.ok || got.reply.Fatal || (got.reply.Error == "" && got.reply.Value == nil) {
 			b.forceClose()
-			return nil, unknownOutcomeError("browser session is unavailable")
+			return nil, yhcmcp.UnknownOutcomeError("browser session is unavailable")
 		}
 		if got.reply.OutcomeUnknown {
-			return nil, unknownOutcomeError("browser operation outcome unknown")
+			return nil, yhcmcp.UnknownOutcomeError("browser operation outcome unknown")
 		}
 		if got.reply.Error != "" {
 			return nil, browserError(got.reply.Error)
@@ -259,12 +255,12 @@ func (b *bridge) call(ctx context.Context, method string, params map[string]any)
 		return got.reply.Value, nil
 	case <-ctx.Done():
 		b.forceClose()
-		return nil, unknownOutcomeError("browser operation outcome unknown")
+		return nil, yhcmcp.UnknownOutcomeError("browser operation outcome unknown")
 	case <-b.done:
-		return nil, unknownOutcomeError("browser session is unavailable")
+		return nil, yhcmcp.UnknownOutcomeError("browser session is unavailable")
 	case <-time.After(10 * time.Second):
 		b.forceClose()
-		return nil, unknownOutcomeError("browser operation unavailable")
+		return nil, yhcmcp.UnknownOutcomeError("browser operation unavailable")
 	}
 }
 
@@ -284,10 +280,6 @@ type tool struct {
 	name, description string
 	keys              []string
 	readOnly          bool
-}
-
-func rejected(message string) *mcp.CallToolResult {
-	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: message}}}
 }
 
 func validArgument(key string, value any) bool {
@@ -372,26 +364,22 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 		server.AddTool(item, func(call context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			args := map[string]any{}
 			if len(request.Params.Arguments) > 0 && json.Unmarshal(request.Params.Arguments, &args) != nil || len(args) != len(definition.keys) {
-				return rejected("Invalid browser tool arguments."), nil
+				return yhcmcp.BridgeRejection("Invalid browser tool arguments."), nil
 			}
 			for _, key := range definition.keys {
 				if !validArgument(key, args[key]) {
-					return rejected("Invalid browser tool arguments."), nil
+					return yhcmcp.BridgeRejection("Invalid browser tool arguments."), nil
 				}
 			}
 			value, callErr := worker.call(call, definition.name, args)
 			if callErr != nil {
-				result := rejected(callErr.Error())
-				if _, unknown := errors.AsType[unknownOutcomeError](callErr); unknown && !definition.readOnly {
-					result.Meta = mcp.Meta{yhcmcp.OutcomeUnknownMeta: true}
-				}
-				return result, nil
+				return yhcmcp.BridgeError(item, callErr), nil
 			}
 			if definition.name == "screenshot" {
 				encoded, _ := value["data"].(string)
 				data, decodeErr := base64.StdEncoding.DecodeString(encoded)
 				if decodeErr != nil || len(data) == 0 || len(data) > 5*1024*1024 {
-					return rejected("Browser screenshot is unavailable."), nil
+					return yhcmcp.BridgeRejection("Browser screenshot is unavailable."), nil
 				}
 				guide := &mcp.TextContent{Text: "Read visual details and text drawn in images or on a canvas directly from the attached image. Use the current observe result for document text (content), live output (status), and control references (elements). Keep page access within the shared browser tools."}
 				content := []mcp.Content{&mcp.ImageContent{MIMEType: "image/png", Data: data}, guide}
@@ -405,7 +393,7 @@ func serve(ctx context.Context, node, driver, origin, controlDirectory string, o
 			}
 			data, encodeErr := json.Marshal(value)
 			if encodeErr != nil {
-				return rejected("Browser operation unavailable."), nil
+				return yhcmcp.BridgeRejection("Browser operation unavailable."), nil
 			}
 			result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 			if definition.name == "close" {
