@@ -2,7 +2,7 @@
 
 **Status:** current
 
-**Last verified:** 2026-12-23
+**Last verified:** 2027-01-02
 
 > **Ownership:** `engine.QueryEngine` 标识并发布事件，[`RuntimeStateStore`](../../../engine/runtime_state.go) 保留有限的运行状态，`internal/tui.App` 负责展示。
 
@@ -148,6 +148,14 @@ emission is reduced and then published. The store bounds memory by eviction,
 not by merging newer progress into older events. After context cancellation,
 non-lossless channel delivery is best effort, but reducer application still
 precedes that delivery attempt.
+
+### 上一轮的结束通知为什么不会关闭新回合
+
+[`App.Update`](../../../internal/tui/app.go) 先处理工作区恢复，再按消息类型分派。键盘、粘贴和鼠标交给[输入处理](../../../internal/tui/update_input.go)。返回前，入口把待发的参数补全和通知到期计时与本次命令合批，提前返回也会经过这一步。
+
+`waitForEvent` 读取当前订阅，把本地的 `queryID` 随单条事件、批次或关闭通知一起交回界面。它与引擎的事件序号用途不同。界面只接收当前订阅的消息。[批次处理](../../../internal/tui/update_runtime.go)按顺序投影每条事件，再结算命令面板的提交状态。如果一条命令在终态触发了新回合，`queryID` 随之改变。旧批次到此为止，剩余事件和关闭标记都失效。
+
+通道关闭时，界面释放订阅并结束当前回答。带事件的最后一批只在回合仍在运行时调度后续任务，避免与终态处理重复调度。单独收到关闭通知时，界面还会结束流式显示并重置工具进度。
 
 ## 状态归并规则
 
@@ -509,6 +517,7 @@ disabled state, permissions, and runtime assembly.
 
 ## 核验依据
 
+- 订阅切换和旧批次隔离见 [`TestCommandBatchCannotCloseItsFollowUp`](../../../internal/tui/command_turn_end_test.go)。
 - reducer and replay: [`TestRuntimeStateStoreDeterministicReplayAndDefensiveSnapshot`](../../../engine/runtime_state_test.go)
 - emitter identity and ordering: [`TestQueryEngineEmitsStableRuntimeIdentityAcrossTurns`](../../../engine/runtime_events_test.go)
 - Goal ordering, replay, waits, persistence failure, guards, and exact child
