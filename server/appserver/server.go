@@ -786,6 +786,7 @@ var webAssetPaths = map[string]string{
 	"/agent_execution_detail.mjs":           "assets/agent_execution_detail.mjs",
 	"/agent_conversation.mjs":               "assets/agent_conversation.mjs",
 	"/session_creation.mjs":                 "assets/session_creation.mjs",
+	"/session_streams.mjs":                  "assets/session_streams.mjs",
 	"/replay.mjs":                           "assets/replay.mjs",
 	"/review_diff.mjs":                      "assets/review_diff.mjs",
 	"/markdown.mjs":                         "assets/markdown.mjs",

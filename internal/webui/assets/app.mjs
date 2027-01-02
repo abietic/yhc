@@ -14,7 +14,6 @@ import {
   descriptors,
   initialState,
   interactionDraft,
-  isReopenedLog,
   liveDescriptor,
   modelRebindSelector,
   reducer,
@@ -45,11 +44,8 @@ import {
   activateCreatedSession,
   createSessionCreationGate,
 } from './session_creation.mjs';
-import {
-  replayTranscriptFenceMatches,
-  shouldReconnectReplayGapImmediately,
-  synchronizeReplayGap,
-} from './replay.mjs';
+import { replayTranscriptFenceMatches } from './replay.mjs';
+import { createSessionStreams } from './session_streams.mjs';
 import { createTransport } from './transport.mjs';
 import { mountCommandCompletion, insertCompletionEdit } from './command_completion.mjs';
 import { createDraftSubmissions } from './draft_submission.mjs';
@@ -73,7 +69,6 @@ const DESCRIPTOR_KEY = 'yhc.desktop.sessions.v1';
 const DRAFT_KEY = 'yhc.desktop.drafts.v1';
 const TRANSCRIPT_LIMIT = 100;
 
-const streams = new Map();
 const transcriptLoads = new Set();
 const closingSessions = new Map();
 let state = initialState();
@@ -248,6 +243,16 @@ const pendingWorkspace = createPendingWorkspaceRetry(createSessionForWorkspace);
 const durableHistoryLoader = createDurableHistoryLoader((input) => api(
   'durableTranscriptPage', input,
 ));
+const streams = createSessionStreams({
+  getState: () => state,
+  getTransport: () => transport,
+  dispatch,
+  loadSnapshot: sessionID => api('snapshot', { sessionID }),
+  loadTranscript,
+  loadExecutionSettings,
+  onEvent: handleSessionEvent,
+});
+const { hydrate: hydratePreparedSession } = streams;
 const drafts = createDraftSubmissions({
   getSession: id => state.sessions[id], dispatch, request: api, newID: () => crypto.randomUUID(),
 });
@@ -1331,7 +1336,7 @@ function renderUnknownInteraction(session, interaction) {
   $('interaction-actions').replaceChildren(interactionButton(
     'Reload session',
     'primary',
-    () => reloadInteractionSnapshot(session.id).catch(showError),
+    () => streams.reload(session.id).catch(showError),
   ));
 }
 
@@ -1707,7 +1712,7 @@ function renderPlanInteraction(session, interaction, draft, pending) {
     actions.push(interactionButton(
       'Reload session',
       'primary',
-      () => reloadInteractionSnapshot(session.id).catch(showError),
+      () => streams.reload(session.id).catch(showError),
       resolving,
     ));
   } else if (review.status === 'error') {
@@ -2036,7 +2041,7 @@ async function selectSession(id) {
     return;
   }
   if (session.status !== 'restoring') {
-    startStream(id);
+    streams.start(id);
   }
   if (inspectorView === 'changes') await loadReview();
   if (inspectorView === 'tasks') await loadTasks();
@@ -2064,7 +2069,7 @@ async function closeSession(session) {
     }
   }
   drafts.forget(session.id);
-  stopStream(session.id);
+  streams.stop(session.id);
   const latest = state.sessions[session.id];
   if (!latest) return;
   const retained = retainedClosedDescriptor(latest);
@@ -2202,16 +2207,6 @@ async function cancel() {
     mode: 'immediate',
     reason: 'User cancelled from client',
   });
-}
-
-async function reloadInteractionSnapshot(sessionID) {
-  const stream = streams.get(sessionID);
-  const snapshot = await api('snapshot', { sessionID });
-  // Manual reload may precede the first subscription. Never transfer a
-  // response across a close or a different binding for this session ID.
-  if (!state.sessions[sessionID]?.live || streams.get(sessionID) !== stream) return;
-  dispatch({ type: 'SESSION_SNAPSHOT', id: sessionID, snapshot });
-  if (!stream) startStream(sessionID);
 }
 
 async function loadInteractionPlan(sessionID, requestID) {
@@ -2352,7 +2347,7 @@ async function loadTranscript(
     return;
   }
   if (transcriptLoads.has(sessionID)) return;
-  const stream = streams.get(sessionID);
+  const isCurrent = streams.guard(sessionID);
   transcriptLoads.add(sessionID);
   render();
   try {
@@ -2361,7 +2356,7 @@ async function loadTranscript(
       cursor: replace ? '' : current?.transcriptNextCursor,
       limit: TRANSCRIPT_LIMIT,
     });
-    if (!isCurrentStream(sessionID, stream)) return false;
+    if (!isCurrent()) return false;
     if (
       replace &&
       eventCursorFence !== null &&
@@ -2409,41 +2404,6 @@ function prepareSessionHydration(summary, draft = '', durable = true) {
       live: true,
     },
   });
-}
-
-async function hydratePreparedSession(summary, { requireSnapshot = false } = {}) {
-  // Reserve the stream before the first read. Closing or reattaching this
-  // session invalidates all pending reads, even when its ID is reused.
-  const stream = registerStream(summary.id);
-  let failure;
-  try {
-    await loadTranscript(summary.id, true);
-  } catch (error) {
-    failure = error;
-  }
-  if (!isCurrentStream(summary.id, stream)) return;
-  try {
-    await reloadInteractionSnapshot(summary.id);
-  } catch (error) {
-    // Replaying from zero could briefly re-enable an already settled approval.
-    // Retry the read through the existing reconnect loop, never the decision.
-    stream.needsSnapshot = requireSnapshot;
-    failure = error;
-  }
-  if (!isCurrentStream(summary.id, stream)) return;
-  if (failure) {
-    const current = state.sessions[summary.id];
-    dispatch({
-      type: 'SESSION_NOTICE',
-      id: summary.id,
-      status: !stream.needsSnapshot && current?.status === 'restoring'
-        ? (summary.status || 'idle')
-        : '',
-      notice: `Session restored without complete history: ${failure.message}`,
-    });
-  }
-  void openStream(summary.id, stream);
-  if (!stream.needsSnapshot) await loadExecutionSettings(summary.id);
 }
 
 async function synchronizeSession(summary, draft = '', durable = true) {
@@ -2529,159 +2489,16 @@ function requestConfirmation(title, copy, actionLabel = 'Continue') {
   });
 }
 
-function registerStream(sessionID) {
-  stopStream(sessionID);
-  const stream = {
-    opening: false,
-    retries: 0,
-    stopped: false,
-    timer: null,
-  };
-  streams.set(sessionID, stream);
-  return stream;
-}
-
-function isCurrentStream(sessionID, stream) {
-  return Boolean(stream && !stream.stopped && streams.get(sessionID) === stream &&
-    backendAvailable(state) && state.sessions[sessionID]?.live);
-}
-
-function startStream(sessionID) {
-  if (!backendAvailable(state) || streams.has(sessionID)) return;
-  void openStream(sessionID, registerStream(sessionID));
-}
-
-async function openStream(sessionID, stream) {
-  if (!isCurrentStream(sessionID, stream) || stream.opening) return;
-  stream.opening = true;
-  try {
-    if (stream.reopenGap) {
-      // The new log can catch up to the old cursor before the next attempt.
-      if (!await recoverReplayGap(sessionID, stream, stream.reopenGap)) {
-        throw new Error('event replay recovery failed');
-      }
-      if (!isCurrentStream(sessionID, stream)) return;
-    }
-    if (stream.needsSnapshot) {
-      await reloadInteractionSnapshot(sessionID);
-      if (!isCurrentStream(sessionID, stream)) return;
-      stream.needsSnapshot = false;
-      // Hydration deferred settings until a snapshot could leave restoring.
-      // Block dispatch while loading without delaying the event subscription.
-      void loadExecutionSettings(sessionID);
-    }
-    const after = state.sessions[sessionID].cursor;
-    const result = await transport.startEvents(sessionID, after);
-    if (!isCurrentStream(sessionID, stream)) return;
-    if (result.status === 'gap') {
-      const recovered = await recoverReplayGap(sessionID, stream, { after, latest: result.gap?.latest });
-      if (!recovered) throw new Error('event replay recovery failed');
-      scheduleReconnect(
-        sessionID,
-        stream,
-        shouldReconnectReplayGapImmediately(stream.retries),
-      );
-      return;
-    }
-    stream.retries = 0;
-  } catch (error) {
-    if (!isCurrentStream(sessionID, stream)) return;
-    dispatch({
-      type: 'SESSION_NOTICE',
-      id: sessionID,
-      notice: `Event stream disconnected: ${error.message}`,
-    });
-    scheduleReconnect(sessionID, stream);
-  } finally {
-    stream.opening = false;
+function handleSessionEvent(event, sessionID) {
+  dispatch({ type: 'EVENT', event });
+  drafts.finish(event);
+  if (['terminal', 'turn.finished'].includes(event.type)) {
+    void loadExecutionSettings(sessionID);
   }
-}
-
-function scheduleReconnect(sessionID, stream, immediate = false) {
-  if (!isCurrentStream(sessionID, stream) || stream.timer) return;
-  const delay = immediate ? 0 : Math.min(500 * (2 ** stream.retries), 10_000);
-  stream.retries = Math.min(stream.retries + 1, 6);
-  stream.timer = setTimeout(() => {
-    stream.timer = null;
-    void openStream(sessionID, stream);
-  }, delay);
-}
-
-function stopStream(sessionID) {
-  const stream = streams.get(sessionID);
-  if (!stream) return;
-  stream.stopped = true;
-  clearTimeout(stream.timer);
-  streams.delete(sessionID);
-  void transport.stopEvents(sessionID).catch(() => {});
-}
-
-async function recoverReplayGap(sessionID, stream, gap) {
-  if (isReopenedLog(state.sessions[sessionID].cursor, gap)) stream.reopenGap = gap;
-  dispatch({ type: 'SESSION_REPLAY_GAP', id: sessionID, gap });
-  try {
-    await synchronizeReplayGap({
-      isCurrent: () => isCurrentStream(sessionID, stream),
-      loadTranscript: (snapshot) => loadTranscript(
-        sessionID,
-        true,
-        Number(snapshot.event_cursor || 0),
-      ),
-      loadSnapshot: () => api('snapshot', { sessionID }),
-      applySnapshot: (snapshot) => {
-        const before = state.sessions[sessionID];
-        dispatch({ type: 'SESSION_SNAPSHOT', id: sessionID, snapshot, gap });
-        if (stream.reopenGap) {
-          if (state.sessions[sessionID] === before) throw new Error('reopened session snapshot rejected');
-          stream.reopenGap = null;
-          void loadExecutionSettings(sessionID);
-        }
-      },
-      reportTranscriptFailure: (error) => dispatch({
-        type: 'SESSION_NOTICE',
-        id: sessionID,
-        notice: 'Live state synchronized, but saved history could not be ' +
-          `refreshed: ${error.message}. Reload to retry history.`,
-      }),
-    });
-    return true;
-  } catch (error) {
-    if (!isCurrentStream(sessionID, stream)) return false;
-    dispatch({
-      type: 'SESSION_NOTICE',
-      id: sessionID,
-      status: 'error',
-      notice: `Replay recovery failed: ${error.message}`,
-    });
-    return false;
+  if (sessionID === state.activeID &&
+    ['goal.updated', 'terminal', 'turn.finished'].includes(event.type)) {
+    void goalView.refresh();
   }
-}
-
-function handleEventStream(payload) {
-  const stream = streams.get(payload.sessionID);
-  if (!isCurrentStream(payload.sessionID, stream)) return;
-  if (payload.kind === 'event') {
-    stream.retries = 0;
-    dispatch({ type: 'EVENT', event: payload.event });
-    drafts.finish(payload.event);
-    if (payload.event.type === 'session.closed') stopStream(payload.sessionID);
-    if (['terminal', 'turn.finished'].includes(payload.event.type)) {
-      void loadExecutionSettings(payload.sessionID);
-    }
-    if (payload.sessionID === state.activeID &&
-      ['goal.updated', 'terminal', 'turn.finished'].includes(payload.event.type)) {
-      void goalView.refresh();
-    }
-    return;
-  }
-  if (payload.kind === 'error') {
-    dispatch({
-      type: 'SESSION_NOTICE',
-      id: payload.sessionID,
-      notice: `Event stream error: ${payload.error || 'unknown error'}`,
-    });
-  }
-  scheduleReconnect(payload.sessionID, stream);
 }
 
 function showError(error) {
@@ -2749,7 +2566,7 @@ function handleBackendExit() {
   workbenchPanelRefresh?.stop();
   workbenchPanels.setUnavailable(false);
   nativeSpeech?.stop();
-  for (const id of [...streams.keys()]) stopStream(id);
+  streams.stopAll();
   completeConfirmation(false);
   dispatch({ type: 'BACKEND_UNAVAILABLE' });
 }
@@ -2861,7 +2678,7 @@ async function bootstrapApp() {
   openWeb.onclick = () => {
     if (backendAvailable(state)) transport.openWeb().catch(showError);
   };
-  transport.onEventStream(handleEventStream);
+  transport.onEventStream(streams.receive);
   catalog = createDurableCatalog({
     fetchPage: (input) => api('listDurableSessions', input),
     applyPage: (sessions, replace) => dispatch({
