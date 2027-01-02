@@ -10,6 +10,7 @@ import {
   reducer,
   unverifiedPersistedDescriptor,
 } from '../../internal/webui/assets/state.mjs';
+import { canReadReview } from '../../internal/webui/assets/workbench_panels.mjs';
 
 const asset = (name) => new URL(`../../internal/webui/assets/${name}`, import.meta.url);
 
@@ -211,7 +212,10 @@ test('renderer turns an unexpected backend exit into fixed restart guidance', as
   assert.match(app, /providerButton\.disabled = !backendReady/);
   assert.match(app, /workspaceButton\.disabled = !backendReady/);
   assert.match(app, /loadMore\.disabled = !backendAvailable\(state\)/);
-  assert.match(app, /const inactive = !backendAvailable\(state\)/);
+  assert.match(app, /const inactive = !canReadReview\(current, backendAvailable\(state\)\)/);
+  const live = { live: true, status: 'idle' };
+  assert.equal(canReadReview(live, true), true);
+  assert.equal(canReadReview(live, false), false);
   assert.match(app, /const controlled = backendAvailable\(state\)/);
   assert.match(
     app,
