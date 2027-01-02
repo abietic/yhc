@@ -924,46 +924,51 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		return a, nil
 	}
 
+	cmd := a.dispatchMessage(msg)
+	return a, cmd
+}
+
+func (a *App) dispatchMessage(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case startupThemeDiagnosticsMsg:
 		for _, diagnostic := range msg.diagnostics {
 			a.showNotification(diagnostic.message(msg.effective), NotifyWarning)
 		}
-		return a, nil
+		return nil
 
 	case NotificationDeliveryMsg:
 		a.showNotification(msg.Message, msg.Severity)
-		return a, nil
+		return nil
 
 	case notificationExpiryTickMsg:
 		if !a.acceptNotificationExpiryTick(msg.generation) {
-			return a, nil
+			return nil
 		}
 		a.notifications.PruneAt(a.notificationNow())
-		return a, nil
+		return nil
 
 	case tea.FocusMsg:
 		a.focusState.SetFocused(true)
 		if a.reducedMotion {
-			return a, nil
+			return nil
 		}
-		return a, textarea.Blink
+		return textarea.Blink
 
 	case tea.BlurMsg:
 		a.focusState.SetFocused(false)
-		return a, nil
+		return nil
 
 	case tea.ResumeMsg:
-		return a, a.restoreTerminalCapabilitiesCmd()
+		return a.restoreTerminalCapabilitiesCmd()
 
 	case tea.WindowSizeMsg:
-		return a, a.updateWindowSize(msg)
+		return a.updateWindowSize(msg)
 
 	case tea.KeyPressMsg:
-		return a, a.updateKeyPress(msg)
+		return a.updateKeyPress(msg)
 
 	case tea.PasteMsg:
-		return a, a.updatePaste(msg)
+		return a.updatePaste(msg)
 
 	case sessionViewSaveDueMsg:
 		if msg.generation == a.sessionViewSaveGeneration && !a.sessionRestorePending {
@@ -976,7 +981,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 				a.sessionViewSaveError = ""
 			}
 		}
-		return a, nil
+		return nil
 
 	case clipboardResultMsg:
 		liveResult := a.clipboardPending != nil &&
@@ -984,58 +989,58 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			msg.caller == a.clipboardPending.caller
 		a.handleClipboardResult(msg)
 		a.settleCommandPaletteClipboardResult(msg, liveResult)
-		return a, nil
+		return nil
 
 	case tea.MouseMsg:
-		return a, a.updateMouse(msg)
+		return a.updateMouse(msg)
 
 	case selectionEdgeScrollTickMsg:
-		return a, a.handleSelectionEdgeScrollTick(msg)
+		return a.handleSelectionEdgeScrollTick(msg)
 
 	case mascotTickMsg:
 		if a.reducedMotion || !a.mascotVisible() {
 			a.stopMascotIdle()
-			return a, nil
+			return nil
 		}
 		cmd := a.mascotAnim.Tick()
 		if cmd != nil {
-			return a, cmd
+			return cmd
 		}
 		cmd = a.ensureMascotIdleTick()
-		return a, cmd
+		return cmd
 
 	case mascotIdleTickMsg:
 		if !a.acceptMascotIdleTick(msg.generation) {
-			return a, nil
+			return nil
 		}
-		return a, a.mascotAnim.TriggerIdle(a.mascotIdleSequence())
+		return a.mascotAnim.TriggerIdle(a.mascotIdleSequence())
 
 	case sideQuestionResultMsg:
 		a.handleSideQuestionResult(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case composerSuggestionMsg:
 		a.handleComposerSuggestion(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case argumentCompletionMsg:
 		a.handleArgumentCompletion(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case engineEventMsg:
 		if msg.queryID != a.queryID {
-			return a, nil
+			return nil
 		}
 		cmd := a.projectQueryEvent(msg.queryID, msg.event)
 		if a.running && a.queryID == msg.queryID {
 			cmd = tea.Batch(cmd, a.waitForEvent())
 		}
 		a.updateLayout()
-		return a, cmd
+		return cmd
 
 	case engineBatchMsg:
-		return a, a.updateQueryBatch(msg)
+		return a.updateQueryBatch(msg)
 
 	case asyncHookEventMsg:
 		var cmd tea.Cmd
@@ -1043,7 +1048,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			cmd = tea.Batch(a.handleEngineEvent(msg.event), a.waitForAsyncHookEvent())
 		}
 		a.updateLayout()
-		return a, cmd
+		return cmd
 
 	case runtimeInputReadyMsg:
 		var next tea.Cmd
@@ -1057,32 +1062,32 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 				next = a.scheduleNextQueuedInput()
 			}
 		}
-		return a, tea.Batch(next, a.waitForRuntimeInput())
+		return tea.Batch(next, a.waitForRuntimeInput())
 
 	case goalContinuationReadyMsg:
 		var next tea.Cmd
 		if msg.engine == a.engine && !a.running {
 			next = a.scheduleNextRuntimeWork()
 		}
-		return a, tea.Batch(next, a.waitForGoalContinuation())
+		return tea.Batch(next, a.waitForGoalContinuation())
 
 	case engineStartMsg:
 		if msg.queryID != a.queryID {
-			return a, nil // stale
+			return nil // stale
 		}
 		a.eventChan = msg.events
-		return a, tea.Batch(a.waitForEvent(), a.ensureSpinnerTick())
+		return tea.Batch(a.waitForEvent(), a.ensureSpinnerTick())
 
 	case eventsDoneMsg:
 		if msg.queryID != a.queryID {
-			return a, nil // stale done from old query
+			return nil // stale done from old query
 		}
 		a.finishQuerySubscription()
 		a.streamingCtx.EndStreaming()
 		a.toolProgress.Reset()
 		a.updateLayout()
 		next := a.scheduleNextRuntimeWork()
-		return a, tea.Batch(next, a.scheduleSessionViewSave())
+		return tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
 		kind := msg.kind
@@ -1095,7 +1100,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			SessionScope: msg.sessionScope, Attempt: msg.attempt, Source: "callback", responseCh: msg.responseCh,
 			decisionConstraint: msg.decisionConstraint,
 		})
-		return a, cmd
+		return cmd
 
 	case planApprovalMsg:
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
@@ -1103,17 +1108,17 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			Kind: threadAttentionPlan, Tool: "ExitPlanMode", SessionID: msg.sessionID,
 			Source: "callback", PlanApproval: msg.planApproval, responseCh: msg.responseCh,
 		})
-		return a, cmd
+		return cmd
 
 	case planEditorFinishedMsg:
-		return a, a.applyPlanEditorResult(msg)
+		return a.applyPlanEditorResult(msg)
 
 	case composerEditorFinishedMsg:
 		a.applyComposerEditorResult(msg)
 		if msg.terminalReleased {
-			return a, a.restoreTerminalCapabilitiesCmd()
+			return a.restoreTerminalCapabilitiesCmd()
 		}
-		return a, nil
+		return nil
 
 	case askUserQuestionMsg:
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
@@ -1121,22 +1126,22 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			Kind: threadAttentionQuestion, Tool: "AskUserQuestion", Input: msg.input,
 			Source: "callback", responseCh: msg.responseCh,
 		})
-		return a, cmd
+		return cmd
 
 	case threadAttentionCanceledMsg:
-		return a, a.cancelThreadAttention(msg.requestID)
+		return a.cancelThreadAttention(msg.requestID)
 
 	case threadAttentionAnsweredMsg:
-		return a, a.resolveThreadAttention(msg.requestID, msg.response)
+		return a.resolveThreadAttention(msg.requestID, msg.response)
 
 	case mcpApprovalRequestMsg:
 		a.pushDialog(StateMCPApproval)
 		a.mcpApproval.Show(msg.request, msg.responseCh)
-		return a, nil
+		return nil
 
 	case resumeSessionsLoadedMsg:
 		if !a.hasDialog(StateResume) {
-			return a, nil
+			return nil
 		}
 		a.resume.SetPage(msg.page, msg.generation, msg.reset, msg.err)
 		var page tea.Cmd
@@ -1145,20 +1150,20 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 				page = a.loadResumePage(query, generation, false)
 			}
 		}
-		return a, tea.Batch(page, a.resume.previewRequest())
+		return tea.Batch(page, a.resume.previewRequest())
 
 	case resumeSessionPageRequestMsg:
 		if a.acceptResumeRequest(msg.generation) {
-			return a, a.loadResumePage(msg.query, msg.generation, msg.reset)
+			return a.loadResumePage(msg.query, msg.generation, msg.reset)
 		}
-		return a, nil
+		return nil
 
 	case resumeSessionPreviewRequestMsg:
 		if !a.acceptResumeRequest(msg.generation) {
-			return a, nil
+			return nil
 		}
 		eng := a.engine
-		return a, func() tea.Msg {
+		return func() tea.Msg {
 			if eng == nil || eng.SessionService() == nil {
 				return resumeSessionPreviewLoadedMsg{
 					key:        msg.key,
@@ -1174,14 +1179,14 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		if a.hasDialog(StateResume) {
 			a.resume.SetPreview(msg.key, msg.generation, msg.result, msg.err)
 		}
-		return a, nil
+		return nil
 
 	case resumeSessionTranscriptRequestMsg:
 		if !a.acceptResumeRequest(msg.generation) {
-			return a, nil
+			return nil
 		}
 		eng := a.engine
-		return a, func() tea.Msg {
+		return func() tea.Msg {
 			if eng == nil || eng.SessionService() == nil {
 				return resumeSessionTranscriptLoadedMsg{
 					info:       msg.info,
@@ -1196,16 +1201,16 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 
 	case resumeSessionTranscriptLoadedMsg:
 		if !a.acceptResumeRequest(msg.generation) {
-			return a, nil
+			return nil
 		}
 		a.resume.transcriptLoading = false
 		if msg.err != nil {
 			a.resume.err = msg.err.Error()
-			return a, nil
+			return nil
 		}
 		a.popDialog(StateResume)
 		a.enterExpandContent(renderSessionTranscript(msg.info, msg.result), StateResume)
-		return a, nil
+		return nil
 
 	case resumeSessionActionFinishedMsg:
 		a.sessionRestorePending = false
@@ -1215,7 +1220,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			if !a.hasDialog(StateResume) {
 				a.pushDialog(StateResume)
 			}
-			return a, nil
+			return nil
 		}
 		a.dismissChangeReview()
 		if a.engine != nil {
@@ -1237,7 +1242,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		} else {
 			a.showNotification("Resumed session "+msg.resumedID, NotifySuccess)
 		}
-		return a, tea.Batch(
+		return tea.Batch(
 			a.scheduleSessionViewSave(),
 			a.scheduleNextRuntimeWork(),
 			a.waitForRuntimeInput(),
@@ -1247,72 +1252,72 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 	case composerImageLoadedMsg:
 		a.handleComposerImageLoaded(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case composerAdmissionSettledMsg:
 		cmd := a.handleComposerAdmissionSettled(msg)
 		a.updateLayout()
-		return a, cmd
+		return cmd
 
 	case composerMentionIndexLoadedMsg:
 		a.handleMentionIndexLoaded(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case composerMentionPayloadMsg:
 		a.handleMentionPayload(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case composerDiffContextMsg:
 		a.handleComposerDiffContext(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case startQueuedInputMsg:
-		return a, a.startNextQueuedInput()
+		return a.startNextQueuedInput()
 
 	case startGoalContinuationMsg:
-		return a, a.startNextGoalContinuation()
+		return a.startNextGoalContinuation()
 
 	case spinnerTickMsg:
-		return a, a.updateSpinner()
+		return a.updateSpinner()
 
 	case scrollAnimTickMsg:
 		if a.reducedMotion {
 			a.chat.FinishScrollAnimation()
-			return a, nil
+			return nil
 		}
 		if a.chat.AnimateStep() {
-			return a, scrollAnimTick()
+			return scrollAnimTick()
 		}
-		return a, nil
+		return nil
 
 	case taskExplorerTickMsg:
 		if a.state == StateTaskPanel && a.taskExplorer != nil {
 			a.taskExplorer.Refresh()
-			return a, tea.Batch(
+			return tea.Batch(
 				taskExplorerTickCmd(),
 				a.taskExplorer.ensureLazyDetail(false),
 			)
 		}
-		return a, nil
+		return nil
 
 	case bgTaskTickMsg:
-		return a, a.updateAgentPanel(StateBackgroundTasks)
+		return a.updateAgentPanel(StateBackgroundTasks)
 
 	case teamsTickMsg:
-		return a, a.updateAgentPanel(StateTeams)
+		return a.updateAgentPanel(StateTeams)
 
 	case agentTranscriptPageLoadedMsg:
 		a.applyAgentTranscriptPage(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case taskExplorerExecutionDetailLoadedMsg:
 		if a.state == StateTaskPanel && a.taskExplorer != nil {
 			a.taskExplorer.applyExecutionDetail(msg)
 			a.updateLayout()
 		}
-		return a, nil
+		return nil
 	case shellResultMsg:
 		if msg.isError {
 			a.chat.UpdateToolError(msg.toolID, "Bash", msg.result)
@@ -1320,16 +1325,16 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			a.chat.UpdateToolResult(msg.toolID, "Bash", msg.result)
 		}
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case permissionTimeoutTickMsg:
 		if a.hasDialog(StatePermission) {
-			return a, permissionTimeoutTick()
+			return permissionTimeoutTick()
 		}
-		return a, nil
+		return nil
 	}
 
-	return a, a.updateEditorMessage(msg)
+	return a.updateEditorMessage(msg)
 }
 
 // View implements tea.Model. Terminal capabilities are declared with the
