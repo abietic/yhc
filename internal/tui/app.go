@@ -1793,7 +1793,7 @@ func (a *App) sendMessage() tea.Cmd {
 	return a.beginComposerAdmission(snapshot, false)
 }
 
-func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unparam
+func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd {
 	if evt.Type == engine.EventToolResult || evt.Type == engine.EventTerminal {
 		defer a.refreshChangeReview()
 	}
@@ -1802,153 +1802,11 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		attemptID = evt.ModelAttempt.AttemptID
 	}
 	switch evt.Type {
-	case engine.EventAssistant:
-		if evt.AssistantMessage != nil {
-			a.composerSuggestionTurnSeen = true
-			// Complete assistant message (non-streaming path)
-			a.spinnerState.RecordEvent()
-			if evt.AssistantMessage.ReasoningContent != "" {
-				a.chat.StreamThinkingDeltaAttempt(
-					evt.AssistantMessage.ReasoningContent,
-					attemptID,
-				)
-				if !a.thinkingInd.IsActive() {
-					a.thinkingInd.Start()
-				}
-				a.chat.FinishThinking()
-				a.thinkingInd.Stop()
-			}
-			if evt.AssistantMessage.Content != "" {
-				a.spinnerState.Mode = SpinnerResponding
-				a.chat.AppendOrUpdateAssistantAttempt(
-					evt.AssistantMessage.Content,
-					attemptID,
-				)
-			}
-			if len(evt.AssistantMessage.ToolCalls) > 0 {
-				a.chat.FinishThinking()
-				a.thinkingInd.Stop()
-				for _, tc := range evt.AssistantMessage.ToolCalls {
-					a.spinnerState.Mode = SpinnerToolUse
-					a.spinnerState.ToolName = tc.Function.Name
-					a.chat.AppendOrUpdateToolAttempt(
-						tc.ID,
-						tc.Function.Name,
-						tc.Function.Arguments,
-						attemptID,
-					)
-					a.trackToolStart(
-						tc.ID,
-						tc.Function.Name,
-						tc.Function.Arguments,
-						attemptID,
-					)
-				}
-			}
-		} else if evt.Message != nil {
-			a.composerSuggestionTurnSeen = true
-			// Streaming delta — accumulate, don't replace
-			a.spinnerState.RecordEvent()
-			if evt.Message.ReasoningContent != "" {
-				a.chat.StreamThinkingDeltaAttempt(
-					evt.Message.ReasoningContent,
-					attemptID,
-				)
-				if !a.thinkingInd.IsActive() {
-					a.thinkingInd.Start()
-				}
-			}
-			if evt.Message.Content != "" {
-				a.spinnerState.Mode = SpinnerResponding
-				// Wire streaming context
-				if !a.streamingCtx.IsStreaming() {
-					a.streamingCtx.BeginStreaming()
-				}
-				a.streamingCtx.OnStreamDelta(evt.Message.Content)
-				a.chat.StreamAssistantDeltaAttempt(
-					evt.Message.Content,
-					attemptID,
-				)
-			}
-			if len(evt.Message.ToolCalls) > 0 {
-				a.chat.FinishThinking()
-				a.thinkingInd.Stop()
-				for _, tc := range evt.Message.ToolCalls {
-					a.spinnerState.Mode = SpinnerToolUse
-					a.spinnerState.ToolName = tc.Function.Name
-					a.chat.AppendOrUpdateToolAttempt(
-						tc.ID,
-						tc.Function.Name,
-						tc.Function.Arguments,
-						attemptID,
-					)
-					a.trackToolStart(
-						tc.ID,
-						tc.Function.Name,
-						tc.Function.Arguments,
-						attemptID,
-					)
-				}
-			}
-		}
-
-	case engine.EventStream:
-		if evt.StreamEvent != nil {
-			a.composerSuggestionTurnSeen = true
-			a.spinnerState.RecordEvent()
-			if evt.StreamEvent.ReasoningContent != "" {
-				a.chat.StreamThinkingDeltaAttempt(
-					evt.StreamEvent.ReasoningContent,
-					attemptID,
-				)
-				if !a.thinkingInd.IsActive() {
-					a.thinkingInd.Start()
-				}
-			}
-			if evt.StreamEvent.Content != "" {
-				a.spinnerState.Mode = SpinnerResponding
-				a.chat.StreamAssistantDeltaAttempt(
-					evt.StreamEvent.Content,
-					attemptID,
-				)
-				if !a.streamingCtx.IsStreaming() {
-					a.streamingCtx.BeginStreaming()
-				}
-				a.streamingCtx.OnStreamDelta(evt.StreamEvent.Content)
-			}
-		}
+	case engine.EventAssistant, engine.EventStream:
+		a.projectAssistant(evt, attemptID)
 
 	case engine.EventToolResult:
-		a.spinnerState.RecordEvent()
-		toolCallID := ""
-		name := "tool"
-		content := ""
-		isError := false
-		if evt.ToolResultMessage != nil {
-			toolCallID = evt.ToolResultMessage.ToolCallID
-			if evt.ToolResultMessage.ToolName != "" {
-				name = evt.ToolResultMessage.ToolName
-			}
-			content = evt.ToolResultMessage.Content
-			if evt.ToolResultMessage.Extra != nil {
-				if _, ok := evt.ToolResultMessage.Extra["is_error"]; ok {
-					isError = true
-				}
-			}
-		} else if evt.Message != nil {
-			toolCallID = evt.Message.ToolCallID
-			content = evt.Message.Content
-			if evt.Message.ToolName != "" {
-				name = evt.Message.ToolName
-			}
-		}
-		if isError {
-			a.chat.UpdateToolError(toolCallID, name, content)
-			a.trackToolComplete(toolCallID, ToolError)
-		} else {
-			a.chat.UpdateToolResult(toolCallID, name, content)
-			a.trackToolComplete(toolCallID, ToolSuccess)
-		}
+		a.projectToolResult(evt)
 
 	case engine.EventPlanStateTransition:
 		if evt.PlanStateTransition != nil {
@@ -1963,62 +1821,10 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventTaskProgress:
-		if a.engine != nil {
-			break
-		}
-		if evt.TaskProgress != nil {
-			tp := evt.TaskProgress
-			if tp.Subtype == "done" || tp.Type == "done" {
-				// Task completed — remove from active tree
-				delete(a.activeTasks, tp.TaskID)
-			} else {
-				// Create or update entry
-				entry, ok := a.activeTasks[tp.TaskID]
-				if !ok {
-					entry = &taskEntry{taskID: tp.TaskID}
-					a.activeTasks[tp.TaskID] = entry
-				}
-				if tp.Description != "" {
-					entry.description = tp.Description
-				}
-				if tp.ToolUseID != "" {
-					entry.toolUseID = tp.ToolUseID
-				}
-				if tp.LastToolName != "" {
-					entry.lastTool = tp.LastToolName
-				}
-				if tp.Summary != "" {
-					entry.summary = tp.Summary
-				}
-				entry.toolUses = tp.Usage.ToolUses
-				entry.totalTokens = tp.Usage.TotalTokens
-				entry.durationMS = tp.Usage.DurationMS
-			}
-		}
-		a.updateLayout()
+		a.projectTaskProgress(evt.TaskProgress)
 
 	case engine.EventTaskLifecycle:
-		if a.engine != nil {
-			break
-		}
-		if evt.TaskLifecycle != nil {
-			task := evt.TaskLifecycle
-			if task.TaskID == "" {
-				return nil
-			}
-			entry, ok := a.activeTasks[task.TaskID]
-			if !ok {
-				entry = &taskEntry{taskID: task.TaskID, local: true}
-				a.activeTasks[task.TaskID] = entry
-			}
-			entry.local = true
-			entry.description = task.Subject
-			entry.activeForm = task.ActiveForm
-			entry.status = task.Status
-			entry.phase = task.Phase
-			entry.owner = task.Owner
-		}
-		a.updateLayout()
+		a.projectTaskLifecycle(evt.TaskLifecycle)
 
 	case engine.EventHookStatus:
 		if evt.HookStatus != nil {
@@ -2030,28 +1836,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventHookResponse:
-		if evt.HookResponse != nil {
-			response := evt.HookResponse
-			label := strings.TrimSpace(response.StatusMessage)
-			if label == "" {
-				label = "Background hook"
-			}
-			if response.Phase == "running" {
-				if response.StatusMessage != "" {
-					a.setAsyncHookStatus(response.HookID, response.StatusMessage, true)
-				}
-				break
-			}
-			a.setAsyncHookStatus(response.HookID, "", false)
-			switch response.Outcome {
-			case "failed", "timed_out", "cancelled":
-				a.showNotification(fmt.Sprintf("%s %s (exit %d)", label, strings.ReplaceAll(response.Outcome, "_", " "), response.ExitCode), NotifyWarning)
-			default:
-				if response.StatusMessage != "" {
-					a.showToast(label + " completed")
-				}
-			}
-		}
+		a.projectHookResponse(evt.HookResponse)
 
 	case engine.EventClassifierStatus:
 		if evt.ClassifierStatus != nil {
@@ -2064,177 +1849,27 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventPermissionReview:
-		if evt.PermissionReview != nil {
-			review := evt.PermissionReview
-			tool := permissionReviewDisplayToken(review.CanonicalTool, "tool")
-			switch review.Phase {
-			case engine.PermissionReviewChecking:
-				a.permissionReview = tool
-			case engine.PermissionReviewCompleted:
-				a.permissionReview = ""
-				decision := permissionReviewDisplayToken(review.Decision, "unknown")
-				reason := permissionReviewDisplayToken(review.ReasonCode, "unknown")
-				a.showToast(fmt.Sprintf(
-					"Advisory permission review completed for %s: %s (%s)",
-					tool,
-					decision,
-					reason,
-				))
-			case engine.PermissionReviewUnavailable:
-				a.permissionReview = ""
-				reason := permissionReviewDisplayToken(review.ReasonCode, "unavailable")
-				a.showNotification(fmt.Sprintf(
-					"Advisory permission review unavailable for %s: %s",
-					tool,
-					reason,
-				), NotifyWarning)
-			}
-		}
+		a.projectPermissionReview(evt.PermissionReview)
 
 	case engine.EventCompactBoundary:
-		// Only render the visual boundary for the first "compact_boundary" subtype
-		// event. The engine emits multiple EventCompactBoundary events per compaction
-		// batch (boundary marker, summary, preserved tail); we show a single rich
-		// summary marker and suppress duplicates.
-		msg := evt.CompactBoundaryMessage
-		if msg == nil {
-			break
-		}
-		subtype, _ := msg.Extra["subtype"].(string)
-		if subtype == "snip_boundary" {
-			stats := "History snipped"
-			if tokensFreed, ok := msg.Extra["tokens_freed"].(int); ok && tokensFreed > 0 {
-				stats = fmt.Sprintf("History snipped, ~%s tokens freed", formatTokensShort(tokensFreed))
-			}
-			a.chat.AppendCompactBoundary(stats)
-			break
-		}
-		if subtype == "recovery_boundary" {
-			stats := "Recovering context"
-			switch reason, _ := msg.Extra["recovery_reason"].(string); reason {
-			case "collapse_drain_retry":
-				stats = "Context overflow, retrying staged collapse"
-			case "reactive_compact_retry":
-				stats = "Context overflow, compacting history"
-			}
-			a.chat.AppendCompactBoundary(stats)
-			break
-		}
-		if subtype != "compact_boundary" {
-			// Skip summary and preserved-tail boundary events.
-			break
-		}
-
-		// The compaction model call reports the input used to build the summary,
-		// not the active post-compact context. Until the next main-loop response
-		// there is no provider-reported post-compact token fact to render.
-		a.chat.AppendCompactBoundaryWithStats(0, 0, 0, 0)
-		a.showNotification("Context compacted", NotifySuccess)
+		a.projectCompactBoundary(evt.CompactBoundaryMessage)
 
 	case engine.EventUserInterruption:
 		a.dismissComposerSuggestion()
 		a.composerSuggestionTurnSeen = false
 		a.chat.FinishAssistant()
 		a.appendInterruptionOnce()
-		a.activeTasks = make(map[string]*taskEntry)
-		a.activeTools = make(map[string]*inlineToolEntry)
-		a.activeToolsOrder = nil
+		a.clearTurnActivity()
 		a.hookStatus = "Cancelling..."
 		a.classifierChecking = ""
 		a.permissionReview = ""
 		return nil
 
 	case engine.EventCommandResult:
-		result := evt.CommandResult
-		if result == nil {
-			break
-		}
-		output := result.Output
-		if result.Status == engine.CommandResultSucceeded {
-			switch result.Action {
-			case commands.ActionNew:
-				a.chat.Reset()
-				if a.engine != nil {
-					a.rebindLeaderThreadView(a.engine.ThreadID())
-				}
-			case commands.ActionClear:
-				a.chat.Reset()
-			case commands.ActionCompact:
-				if output != "" {
-					a.chat.AppendCompactBoundary(output)
-					output = ""
-				}
-			case commands.ActionChangeModel:
-				if a.engine != nil {
-					a.model = a.engine.GetModelName()
-					a.showNotification("Model switched to: "+a.model, NotifySuccess)
-				}
-			case commands.ActionChangeMode, commands.ActionPlanMode:
-				if a.engine != nil {
-					a.permMode = a.engine.PermissionMode()
-				}
-			case commands.ActionAddDir:
-				a.showNotification("Working directory added", NotifySuccess)
-			case commands.ActionFork:
-				a.showNotification("Forked and resumed new session", NotifySuccess)
-			}
-			a.pendingCommandPrompt = result.FollowUpPrompt
-		} else {
-			a.showNotification(
-				fmt.Sprintf("/%s %s", result.Command, result.Status),
-				NotifyWarning,
-			)
-		}
-		if output != "" {
-			a.chat.AppendSystem(output)
-		}
+		a.projectCommandResult(evt.CommandResult)
 
 	case engine.EventTerminal:
-		a.eventChan = nil
-		a.stopTurn = nil
-		a.appendExecutionCompletionRecap(evt)
-		a.refreshInputDeliveryReceipts()
-		assistantSeen := a.composerSuggestionTurnSeen
-		a.composerSuggestionTurnSeen = false
-		a.chat.FinishAssistant()
-		a.running = false
-		a.cancelFn = nil
-		a.activeTasks = make(map[string]*taskEntry)
-		a.activeTools = make(map[string]*inlineToolEntry)
-		a.activeToolsOrder = nil
-		a.hookStatus = ""
-		a.classifierChecking = ""
-		a.permissionReview = ""
-		if evt.Message != nil && evt.Message.Content != "" {
-			a.chat.AppendSystem(evt.Message.Content)
-		}
-		if evt.TerminalInfo != nil && evt.TerminalInfo.Err != nil && !strings.HasPrefix(evt.TerminalInfo.Err.Error(), "command:") {
-			errMsg := evt.TerminalInfo.Err.Error()
-			entry := ClassifyError(errMsg)
-			var displayMsg string
-			if entry.Title != "" && entry.Title != errMsg {
-				displayMsg = fmt.Sprintf("[%s] %s: %s", entry.Category, entry.Title, errMsg)
-			} else {
-				displayMsg = fmt.Sprintf("[%s] %s", entry.Category, errMsg)
-			}
-			if len(entry.Suggestions) > 0 {
-				displayMsg += "\n  Suggestion: " + entry.Suggestions[0].Label
-			}
-			a.chat.AppendSystem(displayMsg)
-		}
-		followUpPrompt := a.pendingCommandPrompt
-		a.pendingCommandPrompt = ""
-		if followUpPrompt != "" && evt.TerminalInfo != nil && evt.TerminalInfo.Reason == engine.TerminalCompleted {
-			return a.startEngineRequest(followUpPrompt)
-		}
-		if next := a.scheduleNextRuntimeWork(); next != nil {
-			return next
-		}
-		if assistantSeen && evt.TerminalInfo != nil &&
-			evt.TerminalInfo.Reason == engine.TerminalCompleted {
-			return a.requestComposerSuggestion()
-		}
-		return nil
+		return a.projectTerminal(evt)
 
 	case engine.EventMaxTurnsReached:
 		a.composerSuggestionTurnSeen = false
@@ -2244,9 +1879,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 			info = fmt.Sprintf("max turns reached (%d/%d)", evt.MaxTurnsInfo.TurnCount, evt.MaxTurnsInfo.MaxTurns)
 		}
 		a.chat.AppendSystem(info)
-		a.activeTasks = make(map[string]*taskEntry)
-		a.activeTools = make(map[string]*inlineToolEntry)
-		a.activeToolsOrder = nil
+		a.clearTurnActivity()
 		return nil
 
 	case engine.EventToolUseSummary:
@@ -2271,41 +1904,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		// Model call starting - no-op
 
 	case engine.EventAttachment:
-		if evt.AttachmentMessage != nil && evt.AttachmentMessage.Extra != nil {
-			kind, _ := evt.AttachmentMessage.Extra["attachment_kind"].(string)
-			switch kind {
-			case "session_started":
-				if a.engine != nil {
-					a.rebindLeaderThreadView(a.engine.ThreadID())
-				}
-			case "session_resumed":
-				if a.engine != nil {
-					a.rebindLeaderThreadView(a.engine.ThreadID())
-				}
-				msgCount := len(a.engine.GetMessages())
-				a.reloadChatFromEngine()
-				a.chat.AppendCompactSummary(msgCount)
-			case "image", "file", "pdf":
-				name, _ := evt.AttachmentMessage.Extra["filename"].(string)
-				if name == "" {
-					name = kind
-				}
-				a.chat.AppendSystem(fmt.Sprintf("[Attached: %s]", name))
-			case "skill_prefetch", "memory", "context":
-				src, _ := evt.AttachmentMessage.Extra["source"].(string)
-				if src == "" {
-					src = kind
-				}
-				a.chat.AppendSystem(fmt.Sprintf("[Context loaded: %s]", src))
-			case "queued_command":
-				// The command lifecycle promotes the matching queued row into a
-				// user message. Avoid a duplicate generic attachment marker.
-			default:
-				if kind != "" {
-					a.chat.AppendSystem(fmt.Sprintf("[Attached: %s]", kind))
-				}
-			}
-		}
+		a.projectAttachment(evt.AttachmentMessage)
 
 	case engine.EventTombstone:
 		if attemptID == "" {
@@ -2332,86 +1931,7 @@ func (a *App) handleEngineEvent(evt engine.QueryEvent) tea.Cmd { //nolint:unpara
 		}
 
 	case engine.EventPermissionRequest:
-		if evt.PermissionRequest != nil {
-			req := evt.PermissionRequest
-			// Structured PermissionPromptFn owns presentation. The matching
-			// coordinator event still updates runtime state and transcripts, but
-			// must not enqueue a second dialog for the same request.
-			if req.Source == "coordinator" {
-				return nil
-			}
-			inputJSON, _ := jsonPkg.Marshal(req.Input)
-			kind := threadAttentionPermission
-			switch req.Kind {
-			case engine.PermissionInteractionKindRepeatedTool:
-				kind = threadAttentionRepeatedTool
-			case engine.PermissionInteractionKindQuestion:
-				kind = threadAttentionQuestion
-			case engine.PermissionInteractionKindPlanApproval:
-				kind = threadAttentionPlan
-			}
-			var responseCh chan PermissionResponse
-			source := req.Source
-			if source == "" {
-				source = "prompter"
-			}
-			if source != "callback" {
-				responseCh = make(chan PermissionResponse, 1)
-				go func(request engine.PermissionPromptRequest) {
-					resp := <-responseCh
-					if a.engine != nil {
-						if source == "project_graph" {
-							responseData := a.takeThreadAttentionResponse(
-								request.ToolUseID,
-							)
-							a.engine.ResolvePermissionInteraction(
-								request.ToolUseID,
-								permissionInteractionResult(
-									request,
-									resp,
-									responseData,
-								),
-							)
-							return
-						}
-						decision := permission.DecisionDeny
-						if resp == PermissionAllow ||
-							resp == PermissionAllowSession ||
-							resp == PermissionAllowAlways {
-							decision = permission.DecisionAllow
-						}
-						a.engine.ResolvePermission(
-							request.ToolUseID,
-							decision,
-							"",
-						)
-					}
-				}(engine.PermissionPromptRequest{
-					Kind:               req.Kind,
-					Attempt:            req.Attempt,
-					Source:             req.Source,
-					ToolName:           req.ToolName,
-					CanonicalToolName:  req.CanonicalToolName,
-					ToolUseID:          req.ToolUseID,
-					Input:              req.Input,
-					Message:            req.Message,
-					SessionScope:       req.Message,
-					SessionID:          evt.SessionID,
-					ThreadID:           evt.ThreadID,
-					AgentID:            evt.AgentID,
-					PlanApproval:       req.PlanApproval,
-					Presentation:       req.Presentation,
-					DecisionConstraint: req.DecisionConstraint,
-				})
-			}
-			return a.enqueueThreadAttention(threadAttentionRequest{
-				ID: req.ToolUseID, ThreadID: evt.ThreadID, AgentID: evt.AgentID,
-				Kind: kind, Tool: req.ToolName, Input: string(inputJSON), SessionScope: req.Message, Attempt: req.Attempt,
-				SessionID: evt.SessionID, Source: source,
-				PlanApproval: req.PlanApproval, responseCh: responseCh,
-				decisionConstraint: req.DecisionConstraint,
-			})
-		}
+		return a.projectPermissionRequest(evt)
 
 	case engine.EventPermissionResolved:
 		if evt.PermissionResolved != nil {
