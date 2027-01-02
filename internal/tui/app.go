@@ -924,128 +924,51 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		return a, nil
 	}
 
-	var cmds []tea.Cmd
+	cmd := a.dispatchMessage(msg)
+	return a, cmd
+}
 
+func (a *App) dispatchMessage(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case startupThemeDiagnosticsMsg:
 		for _, diagnostic := range msg.diagnostics {
 			a.showNotification(diagnostic.message(msg.effective), NotifyWarning)
 		}
-		return a, nil
+		return nil
 
 	case NotificationDeliveryMsg:
 		a.showNotification(msg.Message, msg.Severity)
-		return a, nil
+		return nil
 
 	case notificationExpiryTickMsg:
 		if !a.acceptNotificationExpiryTick(msg.generation) {
-			return a, nil
+			return nil
 		}
 		a.notifications.PruneAt(a.notificationNow())
-		return a, nil
+		return nil
 
 	case tea.FocusMsg:
 		a.focusState.SetFocused(true)
 		if a.reducedMotion {
-			return a, nil
+			return nil
 		}
-		return a, textarea.Blink
+		return textarea.Blink
 
 	case tea.BlurMsg:
 		a.focusState.SetFocused(false)
-		return a, nil
+		return nil
 
 	case tea.ResumeMsg:
-		restore := a.restoreTerminalCapabilitiesCmd()
-		return a, restore
+		return a.restoreTerminalCapabilitiesCmd()
 
 	case tea.WindowSizeMsg:
-		a.stopSelectionEdgeScroll()
-		// Bubble Tea ticks cannot be cancelled. Invalidate the old delay before
-		// every resize so a delayed message cannot animate against new geometry.
-		// An active idle sequence is also reset; its already-pending frame tick
-		// will then be inert. Visible resizes deliberately preserve click
-		// sequences, whose immediate interaction contract is independent.
-		idleActive := a.mascotAnim.IdleActive()
-		a.invalidateMascotIdle()
-		if a.width != msg.Width || a.height != msg.Height {
-			a.selection.clearExpandSelection()
-			a.renderEnvironment = a.renderEnvironment.withGeometry()
-			if a.threadViews != nil {
-				a.threadViews.SetRenderEnvironment(a.renderEnvironment)
-			} else {
-				a.chat.SetRenderEnvironment(a.renderEnvironment)
-			}
-			a.projectModalRenderEnvironment()
-		}
-		a.width = msg.Width
-		a.height = msg.Height
-		a.updateLayout()
-		if !a.mascotVisible() || idleActive {
-			a.mascotAnim.Stop()
-		}
-		cmd := a.ensureMascotIdleTick()
-		return a, cmd
+		return a.updateWindowSize(msg)
 
 	case tea.KeyPressMsg:
-		a.stopSelectionEdgeScroll()
-		cmd := a.handleKey(msg)
-		if msg.String() == "ctrl+c" &&
-			a.running &&
-			a.cancelFn == nil &&
-			a.hookStatus == "Cancelling..." {
-			// handleInterrupt has accepted cancellation of the live query.
-			// Do not wait for a terminal event to invalidate palette truth.
-			a.clearCommandPaletteEngineSubmission(a.queryID)
-		}
-		if cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		if a.quitting {
-			a.dismissChangeReview()
-			a.dismissSideQuestion()
-			a.removeDialog(StateDiffContext)
-			a.dismissComposerSuggestion()
-			a.stopMascotIdle()
-			a.invalidateSessionViewSave()
-			_ = a.persistSessionViewState()
-			return a, tea.Quit
-		}
-		if mascotCmd := a.reconcileMascotIdle(); mascotCmd != nil {
-			cmds = append(cmds, mascotCmd)
-		}
-		a.updateLayout() // recalc after editor keys may change content
-		if save := a.scheduleSessionViewSave(); save != nil {
-			cmds = append(cmds, save)
-		}
-		return a, tea.Batch(cmds...)
+		return a.updateKeyPress(msg)
 
 	case tea.PasteMsg:
-		if state, active := a.activeDialogState(); active && state == StateSideQuestion {
-			a.sideQuestionDialog.HandlePaste(msg.Content)
-			return a, nil
-		}
-		if state, active := a.activeDialogState(); active && state == StateCommandPalette {
-			if a.commandPaletteTargetMatches() {
-				a.commandPalette.HandlePaste(msg.Content)
-			}
-			return a, nil
-		}
-		// Only the top manager's search field may consume paste; the draft stays frozen.
-		if a.hasDialog(StateContextManager) {
-			cmd := a.updateComposerContextQuery(msg)
-			return a, cmd
-		}
-		// Modal editors consume paste through their own update paths below.
-		if _, modalActive := a.activeDialogState(); modalActive {
-			break
-		}
-		cmd := a.handleComposerPaste(msg)
-		a.updateLayout()
-		if save := a.scheduleSessionViewSave(); save != nil {
-			return a, tea.Batch(cmd, a.ensureMentionIndex(), save)
-		}
-		return a, tea.Batch(cmd, a.ensureMentionIndex())
+		return a.updatePaste(msg)
 
 	case sessionViewSaveDueMsg:
 		if msg.generation == a.sessionViewSaveGeneration && !a.sessionRestorePending {
@@ -1058,7 +981,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 				a.sessionViewSaveError = ""
 			}
 		}
-		return a, nil
+		return nil
 
 	case clipboardResultMsg:
 		liveResult := a.clipboardPending != nil &&
@@ -1066,317 +989,105 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			msg.caller == a.clipboardPending.caller
 		a.handleClipboardResult(msg)
 		a.settleCommandPaletteClipboardResult(msg, liveResult)
-		return a, nil
+		return nil
 
 	case tea.MouseMsg:
-		{
-			msg := normalizeMouseMsg(msg)
-			if msg.Shift {
-				a.stopSelectionEdgeScroll()
-				if a.selection.IsDragging() {
-					a.selection.Clear()
-				}
-				return a, nil
-			}
-			if msg.Button == tea.MouseLeft &&
-				(msg.Action == mouseActionPress ||
-					msg.Action == mouseActionRelease) {
-				a.stopSelectionEdgeScroll()
-			}
-			if cmd, handled := a.handleMascotMouse(msg); handled {
-				return a, cmd
-			}
-			// Modal layers own pointer input; never leak clicks to the chat below.
-			if dialogState, ok := a.activeDialogState(); ok {
-				if dialogState == StatePlanApproval {
-					a.planDialog.HandleMouse(msg)
-				}
-				return a, nil
-			}
-			// The dedicated Task Explorer owns its full overlay while open. Route
-			// render-derived local coordinates to it before sidebar/chat handling,
-			// and consume every pointer event so none can mutate chat selection.
-			if a.state == StateTaskPanel {
-				if a.taskExplorer != nil && a.taskExplorer.provider != nil &&
-					msg.X >= a.layout.overlayRect.X &&
-					msg.X < a.layout.overlayRect.X+a.layout.overlayRect.Width &&
-					msg.Y >= a.layout.overlayRect.Y &&
-					msg.Y < a.layout.overlayRect.Y+a.layout.overlayRect.Height {
-					local := msg
-					local.X -= a.layout.overlayRect.X
-					local.Y -= a.layout.overlayRect.Y
-					a.taskExplorer.HandleMouse(local)
-				}
-				return a, nil
-			}
-			if a.layout.sidebarRect.Width > 0 && msg.X >= a.layout.sidebarRect.X {
-				return a, nil
-			}
-
-			// Expand view: handle selection and scroll
-			if a.state == StateExpand {
-				switch msg.Button {
-				case tea.MouseWheelUp:
-					a.expandOffset -= 3
-					if a.expandOffset < 0 {
-						a.expandOffset = 0
-					}
-				case tea.MouseWheelDown:
-					a.expandOffset += 3
-					max := len(a.expandLines) - a.height + 4
-					if max < 0 {
-						max = 0
-					}
-					if a.expandOffset > max {
-						a.expandOffset = max
-					}
-				default:
-					// Selection in expand view
-					contentRow, selectable := a.expandMouseSelectionRow(msg)
-					if selectable && a.selection.HandleExpandMouse(msg, msg.X, contentRow, a.expandLines) {
-						if !a.selection.isDragging && a.selection.HasExpandSelection() {
-							text := a.selection.ExtractExpandText(
-								a.expandLines,
-								a.renderEnvironment.normalized().profile,
-							)
-							if text != "" {
-								cmd := a.requestClipboardCopy(
-									ClipboardCallerExpandSelection,
-									text,
-								)
-								return a, cmd
-							}
-						}
-					}
-				}
-				return a, nil
-			}
-
-			// Adjust mouse coordinates to be relative to chat viewport.
-			chatX := msg.X
-			chatY := msg.Y - a.layout.chatRect.Y
-
-			// Click on the new-messages / jump-to-bottom pill: snap to bottom.
-			if msg.Button == tea.MouseLeft && msg.Action == mouseActionPress {
-				if a.pillClickHits(chatX, chatY) {
-					a.chat.ResetFollow()
-					return a, nil
-				}
-			}
-
-			// Edge-scroll during drag: auto-scroll when dragging near/beyond edges.
-			if a.selection.IsDragging() && msg.Action == mouseActionMotion {
-				cmd := a.handleSelectionEdgeMotion(chatX, chatY)
-				return a, cmd
-			}
-
-			// Text selection: handle drag/multi-click events for copy-on-select.
-			if a.selection.HandleMouseForChat(msg, chatX, chatY, a.chat) {
-				// On drag finish or multi-click selection, copy selected text.
-				if !a.selection.isDragging && a.selection.HasSelection() {
-					text := a.selection.ExtractTextFromChat(a.chat)
-					if text != "" {
-						cmd := a.requestClipboardCopy(
-							ClipboardCallerChatSelection,
-							text,
-						)
-						return a, cmd
-					}
-				} else if msg.Button == tea.MouseLeft && msg.Action == mouseActionRelease {
-					if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
-						cmd := a.openAgentDetail(agentID)
-						return a, cmd
-					}
-				}
-				return a, nil
-			}
-			if msg.Button == tea.MouseLeft &&
-				msg.Action == mouseActionRelease &&
-				!a.selection.HasSelection() {
-				if agentID, ok := a.chat.AgentTraceTargetAtViewportRow(chatY); ok {
-					cmd := a.openAgentDetail(agentID)
-					return a, cmd
-				}
-			}
-			switch msg.Button {
-			case tea.MouseWheelUp:
-				a.stopSelectionEdgeScroll()
-				a.selection.Clear()
-				a.chat.ScrollUp(3)
-				cmd := a.loadOlderActiveAgentTranscript()
-				return a, cmd
-			case tea.MouseWheelDown:
-				a.stopSelectionEdgeScroll()
-				a.selection.Clear()
-				a.chat.ScrollDown(3)
-			}
-			return a, nil
-		}
+		return a.updateMouse(msg)
 
 	case selectionEdgeScrollTickMsg:
-		cmd := a.handleSelectionEdgeScrollTick(msg)
-		return a, cmd
+		return a.handleSelectionEdgeScrollTick(msg)
 
 	case mascotTickMsg:
 		if a.reducedMotion || !a.mascotVisible() {
 			a.stopMascotIdle()
-			return a, nil
+			return nil
 		}
 		cmd := a.mascotAnim.Tick()
 		if cmd != nil {
-			return a, cmd
+			return cmd
 		}
 		cmd = a.ensureMascotIdleTick()
-		return a, cmd
+		return cmd
 
 	case mascotIdleTickMsg:
 		if !a.acceptMascotIdleTick(msg.generation) {
-			return a, nil
+			return nil
 		}
-		return a, a.mascotAnim.TriggerIdle(a.mascotIdleSequence())
+		return a.mascotAnim.TriggerIdle(a.mascotIdleSequence())
 
 	case sideQuestionResultMsg:
 		a.handleSideQuestionResult(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case composerSuggestionMsg:
 		a.handleComposerSuggestion(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case argumentCompletionMsg:
 		a.handleArgumentCompletion(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case engineEventMsg:
 		if msg.queryID != a.queryID {
-			return a, nil // stale event from old query
+			return nil
 		}
-		cmd := a.handleEngineEvent(msg.event)
-		a.settleCommandPaletteEngineEvent(msg.queryID, msg.event)
-		if cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		// If handleEngineEvent didn't terminate the run, continue consuming
+		cmd := a.projectQueryEvent(msg.queryID, msg.event)
 		if a.running && a.queryID == msg.queryID {
-			cmds = append(cmds, a.waitForEvent())
+			cmd = tea.Batch(cmd, a.waitForEvent())
 		}
 		a.updateLayout()
-		return a, tea.Batch(cmds...)
-
-	case asyncHookEventMsg:
-		if msg.open {
-			if cmd := a.handleEngineEvent(msg.event); cmd != nil {
-				cmds = append(cmds, cmd)
-			}
-			if wait := a.waitForAsyncHookEvent(); wait != nil {
-				cmds = append(cmds, wait)
-			}
-		}
-		a.updateLayout()
-		return a, tea.Batch(cmds...)
-
-	case runtimeInputReadyMsg:
-		if msg.engine != a.engine {
-			wait := a.waitForRuntimeInput()
-			return a, wait
-		}
-		if err := a.engine.SyncRuntimeItems(contextPkg.Background()); err != nil {
-			a.showNotification("Runtime input synchronization failed: "+err.Error(), NotifyError)
-		}
-		if a.isLeaderThreadView() {
-			a.hydrateQueuedInputPreview()
-			a.refreshInputDeliveryReceipts()
-		}
-		if !a.running {
-			if next := a.scheduleNextQueuedInput(); next != nil {
-				cmds = append(cmds, next)
-			}
-		}
-		if wait := a.waitForRuntimeInput(); wait != nil {
-			cmds = append(cmds, wait)
-		}
-		return a, tea.Batch(cmds...)
-
-	case goalContinuationReadyMsg:
-		if msg.engine != a.engine {
-			wait := a.waitForGoalContinuation()
-			return a, wait
-		}
-		if !a.running {
-			if next := a.scheduleNextRuntimeWork(); next != nil {
-				cmds = append(cmds, next)
-			}
-		}
-		if wait := a.waitForGoalContinuation(); wait != nil {
-			cmds = append(cmds, wait)
-		}
-		return a, tea.Batch(cmds...)
+		return cmd
 
 	case engineBatchMsg:
-		if msg.queryID != a.queryID {
-			return a, nil
-		}
-		for _, evt := range msg.events {
-			cmd := a.handleEngineEvent(evt)
-			a.settleCommandPaletteEngineEvent(msg.queryID, evt)
-			if cmd != nil {
-				cmds = append(cmds, cmd)
-			}
-			if a.queryID != msg.queryID {
-				// A committed command started a follow-up. The batch and
-				// its close belong to the previous subscription.
-				a.updateLayout()
-				return a, tea.Batch(cmds...)
-			}
-		}
-		if msg.done {
-			a.clearCommandPaletteEngineSubmission(msg.queryID)
-			a.pendingCommandPrompt = ""
-			a.stopTurn = nil
-			wasRunning := a.running
-			a.running = false
-			a.eventChan = nil
-			a.cancelFn = nil
-			a.chat.FinishAssistant()
-			a.updateLayout()
-			if wasRunning {
-				if next := a.scheduleNextRuntimeWork(); next != nil {
-					cmds = append(cmds, next)
-				}
-			}
-			if save := a.scheduleSessionViewSave(); save != nil {
-				cmds = append(cmds, save)
-			}
-			return a, tea.Batch(cmds...)
+		return a.updateQueryBatch(msg)
+
+	case asyncHookEventMsg:
+		var cmd tea.Cmd
+		if msg.open {
+			cmd = tea.Batch(a.handleEngineEvent(msg.event), a.waitForAsyncHookEvent())
 		}
 		a.updateLayout()
-		cmds = append(cmds, a.waitForEvent())
-		return a, tea.Batch(cmds...)
+		return cmd
+
+	case runtimeInputReadyMsg:
+		var next tea.Cmd
+		if msg.engine == a.engine {
+			a.syncRuntimeItems()
+			if a.isLeaderThreadView() {
+				a.hydrateQueuedInputPreview()
+				a.refreshInputDeliveryReceipts()
+			}
+			if !a.running {
+				next = a.scheduleNextQueuedInput()
+			}
+		}
+		return tea.Batch(next, a.waitForRuntimeInput())
+
+	case goalContinuationReadyMsg:
+		var next tea.Cmd
+		if msg.engine == a.engine && !a.running {
+			next = a.scheduleNextRuntimeWork()
+		}
+		return tea.Batch(next, a.waitForGoalContinuation())
 
 	case engineStartMsg:
 		if msg.queryID != a.queryID {
-			return a, nil // stale
+			return nil // stale
 		}
 		a.eventChan = msg.events
-		return a, tea.Batch(a.waitForEvent(), a.ensureSpinnerTick())
+		return tea.Batch(a.waitForEvent(), a.ensureSpinnerTick())
 
 	case eventsDoneMsg:
 		if msg.queryID != a.queryID {
-			return a, nil // stale done from old query
+			return nil // stale done from old query
 		}
-		a.clearCommandPaletteEngineSubmission(msg.queryID)
-		a.pendingCommandPrompt = ""
-		a.stopTurn = nil
-		a.running = false
-		a.eventChan = nil
-		a.cancelFn = nil
-		a.chat.FinishAssistant()
+		a.finishQuerySubscription()
 		a.streamingCtx.EndStreaming()
 		a.toolProgress.Reset()
 		a.updateLayout()
 		next := a.scheduleNextRuntimeWork()
-		return a, tea.Batch(next, a.scheduleSessionViewSave())
+		return tea.Batch(next, a.scheduleSessionViewSave())
 
 	case permissionRequestMsg:
 		kind := msg.kind
@@ -1389,7 +1100,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			SessionScope: msg.sessionScope, Attempt: msg.attempt, Source: "callback", responseCh: msg.responseCh,
 			decisionConstraint: msg.decisionConstraint,
 		})
-		return a, cmd
+		return cmd
 
 	case planApprovalMsg:
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
@@ -1397,19 +1108,17 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			Kind: threadAttentionPlan, Tool: "ExitPlanMode", SessionID: msg.sessionID,
 			Source: "callback", PlanApproval: msg.planApproval, responseCh: msg.responseCh,
 		})
-		return a, cmd
+		return cmd
 
 	case planEditorFinishedMsg:
-		restore := a.applyPlanEditorResult(msg)
-		return a, restore
+		return a.applyPlanEditorResult(msg)
 
 	case composerEditorFinishedMsg:
 		a.applyComposerEditorResult(msg)
 		if msg.terminalReleased {
-			restore := a.restoreTerminalCapabilitiesCmd()
-			return a, restore
+			return a.restoreTerminalCapabilitiesCmd()
 		}
-		return a, nil
+		return nil
 
 	case askUserQuestionMsg:
 		cmd := a.enqueueThreadAttention(threadAttentionRequest{
@@ -1417,52 +1126,44 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			Kind: threadAttentionQuestion, Tool: "AskUserQuestion", Input: msg.input,
 			Source: "callback", responseCh: msg.responseCh,
 		})
-		return a, cmd
+		return cmd
 
 	case threadAttentionCanceledMsg:
-		cmd := a.cancelThreadAttention(msg.requestID)
-		return a, cmd
+		return a.cancelThreadAttention(msg.requestID)
 
 	case threadAttentionAnsweredMsg:
-		cmd := a.resolveThreadAttention(msg.requestID, msg.response)
-		return a, cmd
+		return a.resolveThreadAttention(msg.requestID, msg.response)
 
 	case mcpApprovalRequestMsg:
 		a.pushDialog(StateMCPApproval)
 		a.mcpApproval.Show(msg.request, msg.responseCh)
-		return a, nil
+		return nil
 
 	case resumeSessionsLoadedMsg:
-		if a.hasDialog(StateResume) {
-			a.resume.SetPage(msg.page, msg.generation, msg.reset, msg.err)
-			var commands []tea.Cmd
-			if msg.err == nil && a.resume.hasMore && len(a.resume.filtered) == 0 {
-				query, generation := a.resume.beginPage(false)
-				if generation != 0 {
-					commands = append(commands, a.loadResumePage(query, generation, false))
-				}
-			}
-			commands = append(commands, a.resume.previewRequest())
-			if len(commands) == 1 {
-				return a, commands[0]
-			}
-			return a, tea.Batch(commands...)
+		if !a.hasDialog(StateResume) {
+			return nil
 		}
-		return a, nil
+		a.resume.SetPage(msg.page, msg.generation, msg.reset, msg.err)
+		var page tea.Cmd
+		if msg.err == nil && a.resume.hasMore && len(a.resume.filtered) == 0 {
+			if query, generation := a.resume.beginPage(false); generation != 0 {
+				page = a.loadResumePage(query, generation, false)
+			}
+		}
+		return tea.Batch(page, a.resume.previewRequest())
 
 	case resumeSessionPageRequestMsg:
-		if a.hasDialog(StateResume) && msg.generation == a.resume.generation {
-			command := a.loadResumePage(msg.query, msg.generation, msg.reset)
-			return a, command
+		if a.acceptResumeRequest(msg.generation) {
+			return a.loadResumePage(msg.query, msg.generation, msg.reset)
 		}
-		return a, nil
+		return nil
 
 	case resumeSessionPreviewRequestMsg:
-		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
-			return a, nil
+		if !a.acceptResumeRequest(msg.generation) {
+			return nil
 		}
 		eng := a.engine
-		return a, func() tea.Msg {
+		return func() tea.Msg {
 			if eng == nil || eng.SessionService() == nil {
 				return resumeSessionPreviewLoadedMsg{
 					key:        msg.key,
@@ -1478,14 +1179,14 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		if a.hasDialog(StateResume) {
 			a.resume.SetPreview(msg.key, msg.generation, msg.result, msg.err)
 		}
-		return a, nil
+		return nil
 
 	case resumeSessionTranscriptRequestMsg:
-		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
-			return a, nil
+		if !a.acceptResumeRequest(msg.generation) {
+			return nil
 		}
 		eng := a.engine
-		return a, func() tea.Msg {
+		return func() tea.Msg {
 			if eng == nil || eng.SessionService() == nil {
 				return resumeSessionTranscriptLoadedMsg{
 					info:       msg.info,
@@ -1499,17 +1200,17 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		}
 
 	case resumeSessionTranscriptLoadedMsg:
-		if !a.hasDialog(StateResume) || msg.generation != a.resume.generation {
-			return a, nil
+		if !a.acceptResumeRequest(msg.generation) {
+			return nil
 		}
 		a.resume.transcriptLoading = false
 		if msg.err != nil {
 			a.resume.err = msg.err.Error()
-			return a, nil
+			return nil
 		}
 		a.popDialog(StateResume)
 		a.enterExpandContent(renderSessionTranscript(msg.info, msg.result), StateResume)
-		return a, nil
+		return nil
 
 	case resumeSessionActionFinishedMsg:
 		a.sessionRestorePending = false
@@ -1519,7 +1220,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			if !a.hasDialog(StateResume) {
 				a.pushDialog(StateResume)
 			}
-			return a, nil
+			return nil
 		}
 		a.dismissChangeReview()
 		if a.engine != nil {
@@ -1541,7 +1242,7 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 		} else {
 			a.showNotification("Resumed session "+msg.resumedID, NotifySuccess)
 		}
-		return a, tea.Batch(
+		return tea.Batch(
 			a.scheduleSessionViewSave(),
 			a.scheduleNextRuntimeWork(),
 			a.waitForRuntimeInput(),
@@ -1551,133 +1252,72 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 	case composerImageLoadedMsg:
 		a.handleComposerImageLoaded(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case composerAdmissionSettledMsg:
 		cmd := a.handleComposerAdmissionSettled(msg)
 		a.updateLayout()
-		return a, cmd
+		return cmd
 
 	case composerMentionIndexLoadedMsg:
 		a.handleMentionIndexLoaded(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case composerMentionPayloadMsg:
 		a.handleMentionPayload(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case composerDiffContextMsg:
 		a.handleComposerDiffContext(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case startQueuedInputMsg:
-		start := a.startNextQueuedInput()
-		return a, start
+		return a.startNextQueuedInput()
 
 	case startGoalContinuationMsg:
-		start := a.startNextGoalContinuation()
-		return a, start
+		return a.startNextGoalContinuation()
 
 	case spinnerTickMsg:
-		a.spinnerTickScheduled = false
-		if a.engine != nil {
-			if err := a.engine.SyncRuntimeItems(contextPkg.Background()); err != nil {
-				a.showNotification("Runtime input synchronization failed: "+err.Error(), NotifyError)
-			}
-		}
-		attentionCmd := a.syncRuntimeThreadAttention()
-		agentRunning := a.syncAgentToolTraces()
-		threadRunning, transcriptCmd := a.refreshActiveThreadProjectionWithCmd()
-		if a.running || agentRunning || threadRunning {
-			if !a.reducedMotion {
-				a.spinnerCount++
-				a.chat.SetSpinnerCount(a.spinnerCount)
-				a.streamingCtx.Tick()
-				a.thinkingInd.Tick()
-				a.chat.AnimateStep()
-			} else {
-				a.chat.FinishScrollAnimation()
-			}
-			// Permission timeout and runtime polling remain functional.
-			if a.permQueue.IsActive() {
-				if a.permQueue.Prompt().Tick() {
-					// Timeout expired — advance queue
-					if !a.permQueue.AdvanceQueue() {
-						a.popDialog(StatePermission)
-					}
-				}
-			}
-			tick := a.ensureSpinnerTick()
-			return a, tea.Batch(tick, attentionCmd, transcriptCmd)
-		}
-		return a, tea.Batch(attentionCmd, transcriptCmd)
+		return a.updateSpinner()
 
 	case scrollAnimTickMsg:
 		if a.reducedMotion {
 			a.chat.FinishScrollAnimation()
-			return a, nil
+			return nil
 		}
 		if a.chat.AnimateStep() {
-			return a, scrollAnimTick()
+			return scrollAnimTick()
 		}
-		return a, nil
+		return nil
 
 	case taskExplorerTickMsg:
 		if a.state == StateTaskPanel && a.taskExplorer != nil {
 			a.taskExplorer.Refresh()
-			return a, tea.Batch(
+			return tea.Batch(
 				taskExplorerTickCmd(),
 				a.taskExplorer.ensureLazyDetail(false),
 			)
 		}
-		return a, nil
+		return nil
 
 	case bgTaskTickMsg:
-		agentRunning := a.syncAgentToolTraces()
-		threadRunning, transcriptCmd := a.refreshActiveThreadProjectionWithCmd()
-		if a.hasDialog(StateBackgroundTasks) {
-			a.backgroundTasks.Refresh()
-			panelTranscriptCmd := a.backgroundTasks.ensureTranscriptPage()
-			if agentRunning || threadRunning {
-				return a, tea.Batch(bgTaskTickCmd(), a.ensureSpinnerTick(), transcriptCmd, panelTranscriptCmd)
-			}
-			return a, tea.Batch(bgTaskTickCmd(), transcriptCmd, panelTranscriptCmd)
-		}
-		if agentRunning || threadRunning {
-			tick := a.ensureSpinnerTick()
-			return a, tea.Batch(tick, transcriptCmd)
-		}
-		return a, transcriptCmd
+		return a.updateAgentPanel(StateBackgroundTasks)
 
 	case teamsTickMsg:
-		agentRunning := a.syncAgentToolTraces()
-		threadRunning, transcriptCmd := a.refreshActiveThreadProjectionWithCmd()
-		if a.hasDialog(StateTeams) {
-			a.teamsPanel.Refresh()
-			panelTranscriptCmd := a.teamsPanel.ensureTranscriptPage()
-			if agentRunning || threadRunning {
-				return a, tea.Batch(teamsTickCmd(), a.ensureSpinnerTick(), transcriptCmd, panelTranscriptCmd)
-			}
-			return a, tea.Batch(teamsTickCmd(), transcriptCmd, panelTranscriptCmd)
-		}
-		if agentRunning || threadRunning {
-			tick := a.ensureSpinnerTick()
-			return a, tea.Batch(tick, transcriptCmd)
-		}
-		return a, transcriptCmd
+		return a.updateAgentPanel(StateTeams)
 
 	case agentTranscriptPageLoadedMsg:
 		a.applyAgentTranscriptPage(msg)
 		a.updateLayout()
-		return a, nil
+		return nil
 	case taskExplorerExecutionDetailLoadedMsg:
 		if a.state == StateTaskPanel && a.taskExplorer != nil {
 			a.taskExplorer.applyExecutionDetail(msg)
 			a.updateLayout()
 		}
-		return a, nil
+		return nil
 	case shellResultMsg:
 		if msg.isError {
 			a.chat.UpdateToolError(msg.toolID, "Bash", msg.result)
@@ -1685,38 +1325,16 @@ func (a *App) Update(msg tea.Msg) (model tea.Model, resultCmd tea.Cmd) {
 			a.chat.UpdateToolResult(msg.toolID, "Bash", msg.result)
 		}
 		a.updateLayout()
-		return a, nil
+		return nil
 
 	case permissionTimeoutTickMsg:
 		if a.hasDialog(StatePermission) {
-			return a, permissionTimeoutTick()
+			return permissionTimeoutTick()
 		}
-		return a, nil
+		return nil
 	}
 
-	if a.hasDialog(StatePlanApproval) &&
-		a.planDialog.feedbackFocused() {
-		cmd := a.planDialog.Update(msg)
-		a.updateLayout()
-		return a, cmd
-	}
-
-	if state, active := a.activeDialogState(); active && (state == StateContextManager || state == StateDiffContext || state == StateInputDelivery || state == StateInputQueue || state == StateCommandPalette || state == StateSideQuestion || state == StateChangeReview) {
-		if state == StateContextManager {
-			cmds = append(cmds, a.updateComposerContextQuery(msg))
-		}
-		return a, tea.Batch(cmds...)
-	}
-
-	// Update textarea
-	var cmd tea.Cmd
-	a.textarea, cmd = a.textarea.Update(msg)
-	if cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	a.updateLayout() // recalc if textarea height changed
-
-	return a, tea.Batch(cmds...)
+	return a.updateEditorMessage(msg)
 }
 
 // View implements tea.Model. Terminal capabilities are declared with the
@@ -5081,6 +4699,10 @@ func (a *App) openResumeSelector() tea.Cmd {
 	a.resume.Show(a.engine.SessionID())
 	query, generation := a.resume.beginPage(true)
 	return a.loadResumePage(query, generation, true)
+}
+
+func (a *App) acceptResumeRequest(generation uint64) bool {
+	return a.hasDialog(StateResume) && generation == a.resume.generation
 }
 
 func (a *App) loadResumePage(query session.SessionQuery, generation uint64, reset bool) tea.Cmd {
