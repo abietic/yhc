@@ -123,7 +123,7 @@ sequenceDiagram
 
 首次请求失败时，检查器提示正在重试。已有有效清单时保留上次结果，包括成功加载的空清单。窗口隐藏或挂起后，旧请求不会改变提示。收到 404 或后端退出时停止轮询并清除局部提示。见[面板回归测试](../../../desktop/test/workbench_panels.test.mjs)。
 
-未绑定设置文件的嵌入宿主使用静态清单。插件页只投影当前会话允许的字段，内置 Activity、Tasks 和 Changes 各有数据来源。添加面板见[会话面板示例](../runtime/composition.md#给工作台增加会话面板)。
+未绑定设置文件的嵌入宿主使用静态清单。插件页只投影当前会话允许的字段，内置 Activity、Tasks 和 Changes 各有数据来源。Tasks 在同一会话中一次只读取一份概览。Changes 按发起请求时的空白选项读取差异，较晚返回的旧请求不能覆盖新请求。切换会话后，结果只更新原会话。从 Changes 切到 Tasks 后，迟到的差异结果不会触发第二次任务读取或关闭刚打开的详情。见[面板切换测试](../../../desktop/test/close_selection.test.mjs)和[请求顺序测试](../../../desktop/test/inspector_requests.test.mjs)。添加面板见[会话面板示例](../runtime/composition.md#给工作台增加会话面板)。
 
 | 区域 | 可以做什么 | 约束 |
 |---|---|---|

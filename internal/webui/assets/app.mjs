@@ -59,7 +59,9 @@ import { createAgentExecutionDetailView, executionDetailEligibility } from './ag
 import { createAgentConversationView } from './agent_conversation.mjs';
 import { applyAppearance, createSettingsView } from './settings_view.mjs';
 import { homeConfigurationSummary, recentWorkbenchSessions } from './workbench_home.mjs';
-import { createWorkbenchPanelRefresh, createWorkbenchPanelRegistry } from './workbench_panels.mjs';
+import {
+  canReadReview, createInspectorRequests, createWorkbenchPanelRefresh, createWorkbenchPanelRegistry,
+} from './workbench_panels.mjs';
 import {
   buildIdentityViewModel,
   interactionViewModel,
@@ -83,8 +85,6 @@ const streamPaint = createFrameBatch();
 let openSheetKind = null;
 let navCollapsed = false;
 let sheetTrigger = null;
-let reviewRequestID = 0;
-let taskRequestID = 0;
 let executionRequestID = 0;
 let catalog;
 let catalogSearchTimer = null;
@@ -102,6 +102,11 @@ let workbenchPanelRefresh;
 const primaryModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 const $ = (id) => document.getElementById(id);
+const loadInspector = createInspectorRequests({
+  getState: () => state, dispatch, request: api,
+  closeDetail: () => agentDetailView.close(),
+  ignoreWhitespace: () => $('ignore-whitespace').checked,
+});
 const workbenchPanels = createWorkbenchPanelRegistry({
   document,
   inspector: $('inspector'),
@@ -1042,8 +1047,7 @@ function renderActivity(current) {
 function renderReview(current) {
   if (!workbenchPanels.hasNative('changes')) return;
   const review = current?.review || {};
-  const inactive = !backendAvailable(state) || !current?.live ||
-    ['offline', 'restoring', 'saved'].includes(current.status);
+  const inactive = !canReadReview(current, backendAvailable(state));
   $('refresh-review').disabled = inactive || review.status === 'loading';
   $('ignore-whitespace').disabled = inactive || review.status === 'loading';
   if ($('ignore-whitespace').checked !== Boolean(review.ignoreWhitespace)) {
@@ -1135,16 +1139,7 @@ function activateInspectorPanel(panel, { focusRemoved = false } = {}) {
     }
     return;
   }
-  const current = activeSession(state);
-  if (
-    inspectorView === 'changes' &&
-    backendAvailable(state) &&
-    current?.live &&
-    !['offline', 'restoring', 'saved'].includes(current.status)
-  ) {
-    void loadReview();
-  }
-  if (inspectorView === 'tasks') void loadTasks();
+  void loadInspector(inspectorView);
 }
 
 function bootstrapWorkbenchPanels() {
@@ -1165,58 +1160,6 @@ function bootstrapWorkbenchPanels() {
     active: () => backendAvailable(state),
   });
   workbenchPanelRefresh.start();
-}
-
-async function loadTasks() {
-  const current = activeSession(state);
-  if (!canReadTaskExplorer(current, backendAvailable(state)) || current.tasks.status === 'loading') return;
-  agentDetailView.close();
-  const requestID = ++taskRequestID;
-  dispatch({ type: 'SESSION_TASKS_LOADING', id: current.id, requestID });
-  try {
-    const response = await api('getTaskExplorer', { sessionID: current.id });
-    dispatch({ type: 'SESSION_TASKS_SUCCESS', id: current.id, requestID, response });
-  } catch (error) {
-    dispatch({ type: 'SESSION_TASKS_FAILED', id: current.id, requestID, error: error.message });
-  }
-}
-
-async function loadReview() {
-  const current = activeSession(state);
-  if (
-    !backendAvailable(state) ||
-    !current?.live ||
-    ['offline', 'restoring', 'saved'].includes(current.status)
-  ) {
-    return;
-  }
-  const requestID = ++reviewRequestID;
-  const ignoreWhitespace = $('ignore-whitespace').checked;
-  dispatch({
-    type: 'SESSION_REVIEW_LOADING',
-    id: current.id,
-    requestID,
-    ignoreWhitespace,
-  });
-  try {
-    const response = await api('reviewDiff', {
-      sessionID: current.id,
-      ignoreWhitespace,
-    });
-    dispatch({
-      type: 'SESSION_REVIEW_SUCCESS',
-      id: current.id,
-      requestID,
-      response,
-    });
-  } catch (error) {
-    dispatch({
-      type: 'SESSION_REVIEW_FAILED',
-      id: current.id,
-      requestID,
-      error: error.message,
-    });
-  }
 }
 
 const permissionScopeLabels = Object.freeze({
@@ -1975,10 +1918,7 @@ async function createSessionForWorkspace(workspace) {
     },
     async hydrate(created) {
       await hydratePreparedSession(created);
-      if (inspectorView === 'changes' && state.activeID === created.id) {
-        await loadReview();
-      }
-      if (inspectorView === 'tasks' && state.activeID === created.id) await loadTasks();
+      if (state.activeID === created.id) await loadInspector(inspectorView);
     },
   }).catch(error => { throw sessionScopedError(error, summary.id); });
 }
@@ -2043,8 +1983,7 @@ async function selectSession(id) {
   if (session.status !== 'restoring') {
     streams.start(id);
   }
-  if (inspectorView === 'changes') await loadReview();
-  if (inspectorView === 'tasks') await loadTasks();
+  await loadInspector(inspectorView);
 }
 
 async function closeSession(session) {
@@ -2796,11 +2735,11 @@ $('load-earlier').onclick = () => {
     loadTranscript(current.id).catch(showError);
   }
 };
-$('refresh-tasks').onclick = () => void loadTasks();
+$('refresh-tasks').onclick = () => void loadInspector('tasks');
 $('task-search').oninput = () => { agentDetailView.close(); renderTasks(activeSession(state)); };
 $('task-kind').onchange = () => { agentDetailView.close(); renderTasks(activeSession(state)); };
-$('refresh-review').onclick = () => void loadReview();
-$('ignore-whitespace').onchange = () => void loadReview();
+$('refresh-review').onclick = () => void loadInspector('changes');
+$('ignore-whitespace').onchange = () => void loadInspector('changes');
 $('prompt').oninput = () => updateDraft($('prompt').value);
 $('suggest-prompt').onclick = () => void promptSuggestion.request();
 $('dismiss-suggestion').onclick = () => { promptSuggestion.dismiss(); $('prompt').focus(); };

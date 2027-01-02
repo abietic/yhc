@@ -1,3 +1,41 @@
+import { activeSession, backendAvailable } from './state.mjs';
+import { canReadTaskExplorer } from './task_explorer.mjs';
+
+export function canReadReview(session, backendReady) {
+  return Boolean(backendReady && session?.live && !['offline', 'restoring', 'saved'].includes(session.status));
+}
+
+// Task reads coalesce while a review may be superseded by a newer option.
+// The reducer matches each reply to the original session and request.
+export function createInspectorRequests({ getState, dispatch, request, closeDetail, ignoreWhitespace }) {
+  let nextID = 0;
+
+  async function read(id, panel, operation, options = {}) {
+    const requestID = ++nextID;
+    dispatch({ type: `SESSION_${panel}_LOADING`, id, requestID, ...options });
+    try {
+      const response = await request(operation, { sessionID: id, ...options });
+      dispatch({ type: `SESSION_${panel}_SUCCESS`, id, requestID, response });
+    } catch (error) {
+      dispatch({ type: `SESSION_${panel}_FAILED`, id, requestID, error: error.message });
+    }
+  }
+
+  return function loadInspector(panel) {
+    const state = getState();
+    const current = activeSession(state);
+    const ready = backendAvailable(state);
+    if (panel === 'tasks') {
+      if (!canReadTaskExplorer(current, ready) || current.tasks.status === 'loading') return;
+      closeDetail();
+      return read(current.id, 'TASKS', 'getTaskExplorer');
+    }
+    if (panel === 'changes' && canReadReview(current, ready)) {
+      return read(current.id, 'REVIEW', 'reviewDiff', { ignoreWhitespace: ignoreWhitespace() });
+    }
+  };
+}
+
 const nativePrefix = 'native:';
 const contributedPrefix = 'contributed:';
 const allowedFields = new Map([

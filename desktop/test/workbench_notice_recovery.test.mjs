@@ -15,7 +15,7 @@ function productionBetween(start, end) {
   return source.slice(first, last);
 }
 const bind = new Function('$', 'state', 'activeSession', 'dispatch', 'api', 'activateCreatedSession',
-  'backendAvailable', 'prepareSessionHydration', 'hydratePreparedSession', 'loadReview', 'inspectorView',
+  'backendAvailable', 'prepareSessionHydration', 'hydratePreparedSession', 'loadInspector', 'inspectorView',
   'sessionCreation', 'surface', 'providerSetupBusy', 'openSheetKind', 'closeSheet', 'pendingWorkspace', 'selectWorkspace', `
   let workbenchNoticeReceipt = null;
   let sessionCreationNoticeReceipt = null;
@@ -246,7 +246,7 @@ for (const status of ['waiting', 'idle']) {
   });
 }
 
-function fixture({ existing = false, hydrate = async () => {} } = {}) {
+function fixture({ existing = false, hydrate = async () => {}, inspector = 'activity', readPanel = () => {} } = {}) {
   const nodes = {
     'workbench-notice': { hidden: true },
     'workbench-notice-copy': { textContent: '' },
@@ -266,7 +266,7 @@ function fixture({ existing = false, hydrate = async () => {} } = {}) {
     if (action.type === 'SESSION_SELECT') state.activeID = action.id;
     if (action.type === 'SESSION_NOTICE') state.sessions[action.id].notice = action.notice;
   }, async (op) => { assert.equal(op, 'createSession'); return create(); }, activateCreatedSession,
-  () => online, summary => { state.sessions[summary.id] = { ...summary, live: true }; }, hydrate, async () => {}, 'activity',
+  () => online, summary => { state.sessions[summary.id] = { ...summary, live: true }; }, hydrate, readPanel, inspector,
   { begin: () => { flight = gate.begin(); return flight; } }, 'desktop', false, '', () => {}, retry, () => select());
   return {
     nodes, state, trace, functions,
@@ -276,6 +276,28 @@ function fixture({ existing = false, hydrate = async () => {} } = {}) {
     begin() { functions.beginSessionCreation(); return flight; },
   };
 }
+
+test('finishing session hydration refreshes the selected native panel only if the new session is still active', async () => {
+  for (const inspector of ['tasks', 'changes']) {
+    for (const switched of [false, true]) {
+      const started = Promise.withResolvers();
+      const waiting = Promise.withResolvers();
+      const reads = [];
+      const current = fixture({
+        existing: true, inspector,
+        hydrate() { started.resolve(); return waiting.promise; },
+        readPanel: panel => reads.push(panel),
+      });
+      current.create(async () => created);
+      const pending = current.begin();
+      await started.promise;
+      if (switched) current.state.activeID = 'previous';
+      waiting.resolve();
+      await pending;
+      assert.deepEqual(reads, switched ? [] : [inspector]);
+    }
+  }
+});
 
 test('successful workspace activation retires the earlier creation banner', async () => {
   const current = fixture();
