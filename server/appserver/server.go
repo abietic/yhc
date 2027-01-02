@@ -774,6 +774,7 @@ var webAssetPaths = map[string]string{
 	"/catalog.mjs":                          "assets/catalog.mjs",
 	"/command_completion.mjs":               "assets/command_completion.mjs",
 	"/draft_selection.mjs":                  "assets/draft_selection.mjs",
+	"/draft_submission.mjs":                 "assets/draft_submission.mjs",
 	"/prompt_suggestion.mjs":                "assets/prompt_suggestion.mjs",
 	"/layout.mjs":                           "assets/layout.mjs",
 	"/settings_view.mjs":                    "assets/settings_view.mjs",

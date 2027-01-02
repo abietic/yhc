@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { canClearSubmittedDraft, canSubmitTurn, initialState, reducer } from '../../internal/webui/assets/state.mjs';
+import { createDraftSubmissions } from '../../internal/webui/assets/draft_submission.mjs';
+import { canQueuePrompt, canSubmitTurn, initialState, reducer } from '../../internal/webui/assets/state.mjs';
 
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 
@@ -14,16 +15,13 @@ function productionBetween(start, end) {
 }
 
 const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmitTurn', 'canQueuePrompt',
-  'canClearSubmittedDraft', 'api', 'crypto', '$', 'commandCompletion', 'promptSuggestion', 'agentConversationView', 'firstSnapshot', `
-  const attachAttempts = new Map();
-  const queueAttempts = new Map();
-  const turnDraftAttempts = new Map();
+  'createDraftSubmissions', 'api', 'crypto', '$', 'commandCompletion', 'promptSuggestion', 'agentConversationView', 'firstSnapshot', `
+  ${productionBetween('const drafts = createDraftSubmissions(', 'const sessionCreation =')}
   let state = initialState;
   let nativeSpeech;
   let persistenceEnabled = false;
   function dispatch(action) { state = reducer(state, action); }
-  ${productionBetween('function updateDraft(value)', 'async function send(event)')}
-  ${productionBetween('async function send(event)', 'async function cancel()')}
+  ${productionBetween('function updateDraft(value)', 'async function cancelQueuedPrompt(')}
   ${productionBetween('function sessionScopedError(error, sessionID)', 'function handleBackendExit()')}
   ${productionBetween('function prepareSessionHydration(', 'async function hydratePreparedSession(')}
   async function hydratePreparedSession(summary) {
@@ -31,9 +29,9 @@ const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmit
   }
   async function synchronizeSession(summary, draft, durable) {
     prepareSessionHydration(summary, draft, durable);
-    if (firstSnapshot) settleSnapshotDraft(firstSnapshot);
+    if (firstSnapshot) drafts.snapshot(firstSnapshot);
   }
-  return { send, updateDraft, snapshot: value => settleSnapshotDraft(value), finish: event => settleTurnDraft(event), select: id => { state = { ...state, activeID: id }; }, state: () => state };
+  return { send, updateDraft, snapshot: drafts.snapshot, finish: drafts.finish, select: id => { state = { ...state, activeID: id }; }, state: () => state };
 `);
 
 function deferred() {
@@ -43,7 +41,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ childConversationOpen = false, saved = false, firstSnapshot } = {}) {
+function fixture({ childConversationOpen = false, saved = false, queued = false, firstSnapshot } = {}) {
   const prompt = { value: '' };
   const calls = [];
   const requests = [];
@@ -51,7 +49,7 @@ function fixture({ childConversationOpen = false, saved = false, firstSnapshot }
     ...initialState(),
     activeID: 'first',
     sessions: {
-      first: { id: 'first', durable: true, resumable: true, live: !saved, draft: '' },
+      first: { id: 'first', durable: true, resumable: true, live: !saved, draft: '', ...(queued && {active_turn_id:'active',status:'running',queuedPromptRevision:0}) },
       second: { id: 'second', live: true, draft: '' },
     },
   };
@@ -60,10 +58,10 @@ function fixture({ childConversationOpen = false, saved = false, firstSnapshot }
     state => state.sessions[state.activeID],
     reducer,
     canSubmitTurn,
-    () => false,
-    canClearSubmittedDraft,
+    canQueuePrompt,
+    createDraftSubmissions,
     (op, input) => {
-      assert.equal(op, saved ? 'attachTurn' : 'startTurn');
+      assert.equal(op, saved ? 'attachTurn' : queued ? 'queuePrompt' : 'startTurn');
       calls.push(input);
       const request = deferred();
       requests.push(request);
@@ -331,4 +329,69 @@ test('an attach failure or a recovered interaction never submits the draft to th
   assert.equal(recovered.interactions.length, 0);
   assert.equal(canSubmitTurn(recovered), true);
   assert.equal(current.calls.length, 2);
+});
+
+function queueReceipt(call, revision = 1) {
+  return { session_id: call.sessionID, accepted_id: call.clientQueueID, pending: false, revision, items: [] };
+}
+
+test('queue retries reuse one identity until an edit, including after a malformed receipt', async () => {
+  const current = fixture({ queued: true });
+  current.edit('  keep  ');
+  const first = current.send();
+  current.requests[0].reject(new TypeError('offline'));
+  await assert.rejects(first, /offline/);
+  const retry = current.send();
+  assert.deepEqual(current.calls[1], current.calls[0]);
+  current.requests[1].resolve({ ...queueReceipt(current.calls[1]), pending: 0 });
+  await assert.rejects(retry, /invalid response/);
+  assert.equal(current.app.state().sessions.first.draft, '  keep  ');
+  const last = current.send();
+  assert.deepEqual(current.calls[2], current.calls[0]);
+  current.requests[2].resolve(queueReceipt(current.calls[2]));
+  await last;
+  assert.equal(current.app.state().sessions.first.draft, '');
+});
+
+test('a late queue reply updates the revision without clearing a retyped or newer draft', async () => {
+  for (const replacement of ['old', 'new']) {
+    const current = fixture({ queued: true });
+    current.edit('old');
+    const first = current.send();
+    current.edit('');
+    current.edit(replacement);
+    const second = current.send();
+    assert.notEqual(current.calls[0].clientQueueID, current.calls[1].clientQueueID);
+    current.requests[0].resolve(queueReceipt(current.calls[0], 4));
+    await first;
+    const session = () => current.app.state().sessions.first;
+    assert.equal(session().draft, replacement);
+    assert.equal(session().queuedPromptRevision, 4);
+    current.requests[1].resolve(queueReceipt(current.calls[1], 3));
+    await second;
+    assert.equal(session().queuedPromptRevision, 4);
+    assert.equal(session().draft, '');
+  }
+});
+
+test('completion before admission clears once and leaves no draft to restore', async () => {
+  const current = fixture();
+  current.edit('done');
+  const sending = current.send();
+  finish(current, { reason: 'completed' });
+  current.requests[0].resolve({ accepted: true });
+  await sending;
+  finish(current, writerRejection);
+  assert.equal(current.app.state().sessions.first.draft, '');
+  assert.equal(current.calls.length, 1);
+});
+
+test('an edit scheduled immediately after attach admission survives initial hydration', async () => {
+  const current = fixture({ saved: true });
+  current.edit('submitted');
+  const sent = current.send();
+  acceptAttach(current);
+  queueMicrotask(() => current.edit('next'));
+  await sent;
+  assert.equal(current.app.state().sessions.first.draft, 'next');
 });
