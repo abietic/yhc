@@ -157,6 +157,14 @@ precedes that delivery attempt.
 
 通道关闭时，界面释放订阅并结束当前回答。带事件的最后一批只在回合仍在运行时调度后续任务，避免与终态处理重复调度。单独收到关闭通知时，界面还会结束流式显示并重置工具进度。
 
+### 同一段回答如何从增量变成完整消息
+
+[`handleEngineEvent`](../../../internal/tui/app.go) 按事件类型选择投影。工具结果和终态处理完毕后，入口再刷新变更审查面板。
+
+- [聊天与工具](../../../internal/tui/projection_chat.go)按模型尝试区分回答。`EventStream` 的 `StreamEvent` 只投影思考和正文。`EventAssistant` 优先使用 `AssistantMessage`，用完整正文替换同一次尝试中尚未结束的回答。只有 `Message` 时才按增量追加。两种助手消息都能启动工具。工具结果优先读 `ToolResultMessage`，只有这个字段按 `is_error` 键是否存在识别错误。
+- [活动与权限](../../../internal/tui/projection_activity.go)更新任务和钩子状态，把权限请求送到所属线程。协调器已通过结构化回调展示的请求不会再次弹窗。
+- [命令与终态](../../../internal/tui/projection_turn.go)先保存成功命令的跟进提示，等到 `TerminalCompleted` 才启动下一回合。持久化失败时清除提示并保留终态错误。没有启动跟进时，待运行任务优先于输入建议。
+
 ## 状态归并规则
 
 [`RuntimeStateStore.Apply`](../../../engine/runtime_state.go) validates
@@ -517,6 +525,7 @@ disabled state, permissions, and runtime assembly.
 
 ## 核验依据
 
+- 助手消息来源、工具结果和命令提交失败见[投影测试](../../../internal/tui/projection_test.go)。
 - 订阅切换和旧批次隔离见 [`TestCommandBatchCannotCloseItsFollowUp`](../../../internal/tui/command_turn_end_test.go)。
 - reducer and replay: [`TestRuntimeStateStoreDeterministicReplayAndDefensiveSnapshot`](../../../engine/runtime_state_test.go)
 - emitter identity and ordering: [`TestQueryEngineEmitsStableRuntimeIdentityAcrossTurns`](../../../engine/runtime_events_test.go)
