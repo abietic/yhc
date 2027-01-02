@@ -8,14 +8,13 @@ import {
 
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 const actions = source.slice(source.indexOf('async function selectSession(id)'), source.indexOf('function updateDraft(value)'));
-const bind = new Function('state', 'reducer', 'backendAvailable', 'retainedClosedDescriptor', 'api', 'streams', 'loadTranscript', `
+const bind = new Function('state', 'reducer', 'backendAvailable', 'retainedClosedDescriptor', 'api', 'startedStreams', 'loadTranscript', `
   const drafts = { forget() {} };
   const closingSessions = new Map();
   const inspectorView = 'activity';
   const requestConfirmation = async () => true;
   function dispatch(action) { state = reducer(state, action); }
-  function startStream(id) { streams.push(id); }
-  function stopStream() {}
+  const streams = { start(id) { startedStreams.push(id); }, stop() {} };
   ${actions}
   return { selectSession, closeSession, dispatch, getState: () => state };
 `);

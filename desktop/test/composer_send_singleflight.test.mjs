@@ -23,7 +23,7 @@ const bind = new Function('initialState', 'activeSession', 'reducer', 'canSubmit
   function dispatch(action) { state = reducer(state, action); }
   ${productionBetween('function updateDraft(value)', 'async function cancelQueuedPrompt(')}
   ${productionBetween('function sessionScopedError(error, sessionID)', 'function handleBackendExit()')}
-  ${productionBetween('function prepareSessionHydration(', 'async function hydratePreparedSession(')}
+  ${productionBetween('function prepareSessionHydration(', 'async function synchronizeSession(')}
   async function hydratePreparedSession(summary) {
     if (firstSnapshot) dispatch({ type: 'SESSION_SNAPSHOT', id: summary.id, snapshot: firstSnapshot });
   }
