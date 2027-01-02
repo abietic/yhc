@@ -198,17 +198,9 @@ test('saved session selection is history-only and Send uniquely activates it', a
     /openProviderDialog|shouldDeferWorkspaceForProvider/,
   );
   assert.doesNotMatch(retryProvider, /attachTurn|resume|sessionRestorer/);
-  assert.equal((app.match(/api\('attachTurn'/g) || []).length, 1);
-  assert.match(updateDraft, /attachAttempts\.delete\(current\.id\)/);
-  assert.doesNotMatch(app, /attachAttempts\.clear/);
-  assert.match(
-    send,
-    /attachAttempts\.get\(current\.id\)[\s\S]*?attempt\.prompt !== prompt[\s\S]*?crypto\.randomUUID\(\)/,
-  );
-  assert.match(
-    send,
-    /await api\('startTurn'[\s\S]*?dispatch\(\{ type: 'SESSION_DRAFT', id: current\.id, draft: '' \}\)/,
-  );
+  assert.match(updateDraft, /drafts\.forget\(current\.id\)/);
+  assert.match(send, /await drafts\.attach\(current\.id, prompt,/);
+  assert.match(send, /await drafts\.start\(current, prompt\)/);
   assert.match(
     restore,
     /for \(const descriptor of saved\.sessions\)[\s\S]*?unverifiedPersistedDescriptor\(descriptor\)[\s\S]*?await api\('listSessions'\)/,

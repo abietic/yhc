@@ -41,8 +41,7 @@ test('composer keeps draft admission separate and exposes explicit rebind', asyn
     /\$\('send'\)\.disabled = agentConversationView\.isOpen\(\) \|\| !backendReady \|\| !\(canSubmitTurn\(current\) \|\| canQueuePrompt\(current\)\)/,
   );
   assert.match(app, /async function send\(event\)[\s\S]*?if \(agentConversationView\.isOpen\(\)\) return;/);
-  assert.match(app, /api\('queuePrompt'/);
-  assert.match(app, /typeof response\.pending !== 'boolean'/);
+  assert.match(app, /await drafts\.queue\(current\.id, prompt\)/);
   assert.match(app, /api\('cancelQueuedPrompt'/);
   assert.doesNotMatch(app, /ClaimNextRuntimeItem|SubmitRuntimeItem/);
   assert.doesNotMatch(app, /\$\('prompt'\)\.disabled = !canSubmitTurn/);

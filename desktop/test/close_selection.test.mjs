@@ -9,7 +9,7 @@ import {
 const source = await readFile(new URL('../../internal/webui/assets/app.mjs', import.meta.url), 'utf8');
 const actions = source.slice(source.indexOf('async function selectSession(id)'), source.indexOf('function updateDraft(value)'));
 const bind = new Function('state', 'reducer', 'backendAvailable', 'retainedClosedDescriptor', 'api', 'streams', 'loadTranscript', `
-  const attachAttempts = new Map(), queueAttempts = new Map(), turnDraftAttempts = new Map();
+  const drafts = { forget() {} };
   const closingSessions = new Map();
   const inspectorView = 'activity';
   const requestConfirmation = async () => true;

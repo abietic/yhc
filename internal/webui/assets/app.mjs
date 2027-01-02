@@ -8,7 +8,6 @@ import {
   buildQuestionResolution,
   buildRepeatedToolResolution,
   canImportDurableSession,
-  canClearSubmittedDraft,
   canEditDraft,
   canQueuePrompt,
   canSubmitTurn,
@@ -21,7 +20,6 @@ import {
   reducer,
   streamEventPaint,
   retainedClosedDescriptor,
-  sameQueueAttempt,
   savedHistoryNotice,
   sessionMatchesQuery,
   unverifiedPersistedDescriptor,
@@ -54,6 +52,7 @@ import {
 } from './replay.mjs';
 import { createTransport } from './transport.mjs';
 import { mountCommandCompletion, insertCompletionEdit } from './command_completion.mjs';
+import { createDraftSubmissions } from './draft_submission.mjs';
 import { mountDraftSelection } from './draft_selection.mjs';
 import { createPromptSuggestion } from './prompt_suggestion.mjs';
 import { createGoalView } from './goal.mjs';
@@ -76,9 +75,6 @@ const TRANSCRIPT_LIMIT = 100;
 
 const streams = new Map();
 const transcriptLoads = new Set();
-const attachAttempts = new Map();
-const queueAttempts = new Map();
-const turnDraftAttempts = new Map();
 const closingSessions = new Map();
 let state = initialState();
 let transport;
@@ -252,6 +248,9 @@ const pendingWorkspace = createPendingWorkspaceRetry(createSessionForWorkspace);
 const durableHistoryLoader = createDurableHistoryLoader((input) => api(
   'durableTranscriptPage', input,
 ));
+const drafts = createDraftSubmissions({
+  getSession: id => state.sessions[id], dispatch, request: api, newID: () => crypto.randomUUID(),
+});
 const sessionCreation = createSessionCreationGate(createSession, () => render());
 
 function timelinePosition(activeID = state.activeID) {
@@ -271,7 +270,7 @@ function dispatch(action, scrollMode = 'preserve') {
   const previousState = state;
   state = reducer(state, action);
   if (action.type === 'SESSION_SNAPSHOT' && state !== previousState) {
-    settleSnapshotDraft(action.snapshot);
+    drafts.snapshot(action.snapshot);
   }
   const current = activeSession(state);
   if (action.type === 'EVENT' && scrollMode === 'preserve' && !agentConversationView.isOpen()) {
@@ -2064,9 +2063,7 @@ async function closeSession(session) {
       closingSessions.delete(session.id);
     }
   }
-  attachAttempts.delete(session.id);
-  queueAttempts.delete(session.id);
-  turnDraftAttempts.delete(session.id);
+  drafts.forget(session.id);
   stopStream(session.id);
   const latest = state.sessions[session.id];
   if (!latest) return;
@@ -2087,9 +2084,7 @@ async function closeSession(session) {
 function updateDraft(value) {
   const current = activeSession(state);
   if (!current) return;
-  attachAttempts.delete(current.id);
-  queueAttempts.delete(current.id);
-  turnDraftAttempts.delete(current.id);
+  drafts.forget(current.id);
   state = reducer(state, {
     type: 'SESSION_DRAFT',
     id: current.id,
@@ -2099,36 +2094,6 @@ function updateDraft(value) {
   promptSuggestion.dismiss();
 }
 
-// The renderer may receive turn.finished before or after the HTTP reply.
-// Only the submitting tab has the local, unedited text for this client turn.
-function settleTurnDraft(event) {
-  if (event.type !== 'turn.finished') return;
-  const id = event.session_id;
-  const attempt = turnDraftAttempts.get(id);
-  if (!attempt || attempt.clientTurnID !== event.turn_id) return;
-  const rejected = event.data?.prompt_rejected === true;
-  settleDraftAttempt(id, attempt, rejected);
-}
-
-function settleSnapshotDraft(snapshot) {
-  const id = snapshot.session.id;
-  const attempt = turnDraftAttempts.get(id);
-  // Only the submitting renderer holds the original text. An absent receipt
-  // (older server, eviction, or execution failure) cannot prove non-dispatch.
-  if (attempt && Array.isArray(snapshot.rejected_prompt_turn_ids) &&
-      snapshot.rejected_prompt_turn_ids.includes(attempt.clientTurnID)) {
-    settleDraftAttempt(id, attempt, true);
-  }
-}
-
-function settleDraftAttempt(id, attempt, rejected) {
-  attempt.finished = true;
-  if (rejected || attempt.accepted) turnDraftAttempts.delete(id);
-  if (rejected && attempt.accepted && state.sessions[id]?.draft === '') {
-    dispatch({ type: 'SESSION_DRAFT', id, draft: attempt.draft });
-  }
-}
-
 async function send(event) {
   event.preventDefault();
   if (agentConversationView.isOpen()) return;
@@ -2136,120 +2101,22 @@ async function send(event) {
   promptSuggestion.dismiss();
   const current = activeSession(state);
   const prompt = $('prompt').value.trim();
-  if (!current || !prompt ||
-    !(canSubmitTurn(current) || canQueuePrompt(current))) return;
+  const queued = canQueuePrompt(current);
+  if (!current || !prompt || !(queued || canSubmitTurn(current))) return;
   nativeSpeech?.cancelRecording();
-  if (current.live) {
-    if (canQueuePrompt(current)) {
-      let attempt = queueAttempts.get(current.id);
-      if (!attempt || attempt.prompt !== prompt) {
-        attempt = { prompt, clientQueueID: crypto.randomUUID() };
-        queueAttempts.set(current.id, attempt);
-      }
-      try {
-        const response = await api('queuePrompt', {
-          sessionID: current.id,
-          prompt: attempt.prompt,
-          clientQueueID: attempt.clientQueueID,
-        });
-        if (response?.session_id !== current.id ||
-          response.accepted_id !== attempt.clientQueueID ||
-          typeof response.pending !== 'boolean' ||
-          !Number.isSafeInteger(response.revision) || response.revision < 0 ||
-          !Array.isArray(response.items)) {
-          throw new Error('Queue admission returned an invalid response.');
-        }
-        dispatch({
-          type: 'SESSION_QUEUE_SYNC', id: current.id,
-          revision: response.revision, items: response.items,
-        });
-        if (sameQueueAttempt(queueAttempts.get(current.id), attempt)) {
-          if (state.sessions[current.id]?.draft.trim() === attempt.prompt) {
-            dispatch({ type: 'SESSION_DRAFT', id: current.id, draft: '' });
-          }
-          queueAttempts.delete(current.id);
-        }
-      } catch (error) {
-        throw sessionScopedError(error, current.id);
-      }
-      return;
-    }
-    const pending = turnDraftAttempts.get(current.id);
-    if (pending && !pending.accepted) return;
-    const attempt = { prompt, clientTurnID: crypto.randomUUID(), draft: current.draft };
-    turnDraftAttempts.set(current.id, attempt);
-    try {
-      await api('startTurn', {
-        sessionID: current.id,
-        prompt: attempt.prompt,
-        clientTurnID: attempt.clientTurnID,
-      });
-      if (canClearSubmittedDraft(turnDraftAttempts.get(current.id), attempt, state.sessions[current.id]?.draft)) {
-        attempt.accepted = true;
-        dispatch({ type: 'SESSION_DRAFT', id: current.id, draft: '' });
-      }
-    } catch (error) {
-      throw sessionScopedError(error, current.id);
-    } finally {
-      if ((!attempt.accepted || attempt.finished) && turnDraftAttempts.get(current.id) === attempt) {
-        turnDraftAttempts.delete(current.id);
-      }
-    }
-    return;
-  }
-
-  let attempt = attachAttempts.get(current.id);
-  if (!attempt || attempt.prompt !== prompt) {
-    attempt = { prompt, clientTurnID: crypto.randomUUID() };
-    attachAttempts.set(current.id, attempt);
-  }
-  dispatch({ type: 'ATTACH_STARTED', id: current.id });
   try {
-    const response = await api('attachTurn', {
-      sessionID: current.id,
-      prompt: attempt.prompt,
-      clientTurnID: attempt.clientTurnID,
-    });
-    if (response?.status === 'turn_accepted') {
-      const pending = state.sessions[current.id];
-      const clearDraft = canClearSubmittedDraft(attachAttempts.get(current.id), attempt, pending?.draft);
-      dispatch({
-        type: 'ATTACH_ACCEPTED',
-        id: current.id,
-        clientTurnID: attempt.clientTurnID,
-        clearDraft,
-        response,
-      });
-      // The first snapshot can already contain a pre-dispatch rejection.
-      // Only transfer the original text after the reducer accepts this attach.
-      if (clearDraft && pending.activation === 'attaching' && state.sessions[current.id]?.live) {
-        turnDraftAttempts.set(current.id, {
-          clientTurnID: response.turn_id, draft: pending.draft, accepted: true,
-        });
-      }
-    } else if (response?.status === 'interaction_required') {
-      dispatch({
-        type: 'ATTACH_INTERACTION_REQUIRED',
-        id: current.id,
-        clientTurnID: attempt.clientTurnID,
-        response,
-      });
+    if (queued) {
+      await drafts.queue(current.id, prompt);
+    } else if (current.live) {
+      await drafts.start(current, prompt);
     } else {
-      throw new Error('Attach turn returned an invalid response.');
-    }
-    const attached = state.sessions[current.id];
-    if (!attached?.live || attached.activation === 'attaching') {
-      throw new Error('Attach turn returned a mismatched response.');
-    }
-    attachAttempts.delete(current.id);
-    if (response.status === 'interaction_required') {
-      // The reducer has already prepared the session without stale controls.
-      await hydratePreparedSession(response.session, { requireSnapshot: true });
-    } else {
-      await synchronizeSession(response.session, attached.draft, true);
+      await drafts.attach(current.id, prompt, (response, draft) =>
+        response.status === 'interaction_required'
+          ? hydratePreparedSession(response.session, { requireSnapshot: true })
+          : synchronizeSession(response.session, draft, true));
     }
   } catch (error) {
-    dispatch({ type: 'ATTACH_FAILED', id: current.id, error: error.message });
+    if (!current.live) dispatch({ type: 'ATTACH_FAILED', id: current.id, error: error.message });
     throw sessionScopedError(error, current.id);
   }
 }
@@ -2406,7 +2273,7 @@ function readPersisted() {
     const saved = JSON.parse(
       localStorage.getItem(DESCRIPTOR_KEY) || '{"sessions":[]}',
     );
-    const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}');
+    const savedDrafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}');
     return {
       activeID: typeof saved.activeID === 'string' ? saved.activeID : null,
       sessions: Array.isArray(saved.sessions)
@@ -2414,7 +2281,7 @@ function readPersisted() {
           .filter((item) => item?.id && item?.workspace_label)
           .map((item) => ({
             ...item,
-            draft: typeof drafts[item.id] === 'string' ? drafts[item.id] : '',
+            draft: typeof savedDrafts[item.id] === 'string' ? savedDrafts[item.id] : '',
           }))
         : [],
     };
@@ -2796,7 +2663,7 @@ function handleEventStream(payload) {
   if (payload.kind === 'event') {
     stream.retries = 0;
     dispatch({ type: 'EVENT', event: payload.event });
-    settleTurnDraft(payload.event);
+    drafts.finish(payload.event);
     if (payload.event.type === 'session.closed') stopStream(payload.sessionID);
     if (['terminal', 'turn.finished'].includes(payload.event.type)) {
       void loadExecutionSettings(payload.sessionID);
